@@ -1,7 +1,5 @@
 //! Pure domain helpers for the Players workspace:
-//! - Profile depth formatting
 //! - Unrated analyzable match filtering (`can_enter_rating`, `filter_unrated_analyzable_match_ids`)
-//! - Decision-weighted overall / checker / cube PR split summary
 //! - Opponent breakdown aggregation (`compute_opponent_breakdown`)
 //! - Match row perspective helpers (opponent name, player side score/result, PR)
 //! - Default selection resolver (`choose_initial_selection`, preferring `is_me` virtual profile)
@@ -28,19 +26,6 @@ pub fn choose_initial_selection(virtuals: &[VirtualPlayerProfile]) -> Option<Pla
         .find(|vp| vp.is_me)
         .or_else(|| virtuals.first())
         .map(|vp| PlayerSelection::Virtual(vp.id))
-}
-
-/// Formats a stored analysis profile identifier such as `"gnubg-2ply"` or `"3ply"`
-/// into a compact depth label for display.
-pub fn profile_depth(profile: &str) -> String {
-    let trimmed = profile.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    if let Some((_, rest)) = trimmed.rsplit_once('-') {
-        return rest.to_string();
-    }
-    trimmed.to_string()
 }
 
 /// Mirrors `canEnterRating` from `PlayerSummary.tsx`:
@@ -94,77 +79,6 @@ pub fn filter_unrated_analyzable_match_ids(matches: &[DatabaseMatch]) -> Vec<Uui
         }
     }
     out
-}
-
-/// Decision-weighted overall, checker-play, and cube PR breakdown across a profile's
-/// rating history (or across all history points when `profile_filter` is `None`).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct PrSplitSummary {
-    pub overall_pr: Option<f64>,
-    pub checker_pr: Option<f64>,
-    pub cube_pr: Option<f64>,
-    pub total_decisions: i64,
-    pub match_count: usize,
-}
-
-/// Computes the decision-weighted overall PR alongside mean checker PR and mean cube PR.
-pub fn compute_pr_split_summary(
-    history: &[PlayerRatingPoint],
-    profile_filter: Option<&str>,
-) -> PrSplitSummary {
-    let pts: Vec<&PlayerRatingPoint> = history
-        .iter()
-        .filter(|pt| profile_filter.is_none_or(|p| pt.profile == p))
-        .collect();
-    if pts.is_empty() {
-        return PrSplitSummary::default();
-    }
-
-    let total_decisions: i64 = pts.iter().map(|pt| pt.decisions.max(0)).sum();
-    let overall_pr = if total_decisions > 0 {
-        let weighted: f64 = pts
-            .iter()
-            .map(|pt| pt.value * (pt.decisions.max(0) as f64))
-            .sum();
-        Some(weighted / (total_decisions as f64))
-    } else {
-        let sum: f64 = pts.iter().map(|pt| pt.value).sum();
-        Some(sum / (pts.len() as f64))
-    };
-
-    let checker_vals: Vec<(f64, i64)> = pts
-        .iter()
-        .filter_map(|pt| pt.checker_value.map(|v| (v, pt.decisions.max(0))))
-        .collect();
-    let checker_pr = weighted_or_plain_mean(&checker_vals);
-
-    let cube_vals: Vec<(f64, i64)> = pts
-        .iter()
-        .filter_map(|pt| pt.cube_value.map(|v| (v, pt.decisions.max(0))))
-        .collect();
-    let cube_pr = weighted_or_plain_mean(&cube_vals);
-
-    PrSplitSummary {
-        overall_pr,
-        checker_pr,
-        cube_pr,
-        total_decisions,
-        match_count: pts.len(),
-    }
-}
-
-fn weighted_or_plain_mean(values: &[(f64, i64)]) -> Option<f64> {
-    if values.is_empty() {
-        return None;
-    }
-    let total_w: i64 = values.iter().map(|(_, w)| *w).sum();
-    if total_w > 0 {
-        let sum: f64 = values.iter().map(|(v, w)| *v * (*w as f64)).sum();
-        Some(sum / (total_w as f64))
-    } else {
-        let sum: f64 = values.iter().map(|(v, _)| *v).sum();
-        Some(sum / (values.len() as f64))
-    }
 }
 
 /// Outcome of a match from the selected player's perspective.
@@ -650,36 +564,6 @@ mod tests {
         assert_eq!(order(&matches), [1, 2, 3]);
         matches.push(profile_match(3, "alex"));
         assert_eq!(order(&matches), [3, 1, 2]);
-    }
-
-    #[test]
-    fn compute_pr_split_weights_by_decision_count() {
-        let pts = vec![
-            PlayerRatingPoint {
-                match_id: Uuid::new_v4(),
-                date: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-                profile: "3ply".into(),
-                value: 2.0,
-                decisions: 100,
-                checker_value: Some(1.5),
-                cube_value: Some(3.0),
-            },
-            PlayerRatingPoint {
-                match_id: Uuid::new_v4(),
-                date: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
-                profile: "3ply".into(),
-                value: 6.0,
-                decisions: 300,
-                checker_value: Some(5.5),
-                cube_value: None,
-            },
-        ];
-        let summary = compute_pr_split_summary(&pts, Some("3ply"));
-        assert!((summary.overall_pr.unwrap() - 5.0).abs() < 1e-6);
-        assert!((summary.checker_pr.unwrap() - 4.5).abs() < 1e-6);
-        assert!((summary.cube_pr.unwrap() - 3.0).abs() < 1e-6);
-        assert_eq!(summary.total_decisions, 400);
-        assert_eq!(summary.match_count, 2);
     }
 
     #[test]

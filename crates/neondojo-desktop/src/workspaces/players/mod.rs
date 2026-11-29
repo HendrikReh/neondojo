@@ -15,11 +15,10 @@ pub mod dialogs;
 pub mod rating_trend;
 pub mod summary;
 
-use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
-use crate::tokio_bridge::{ReadTask, TokioBridge};
+pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
@@ -34,9 +33,9 @@ use dialogs::{
     open_rename_virtual_profile_dialog,
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Task, TestSupportExt, Window,
+    AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     div,
@@ -44,66 +43,21 @@ use gpui_kit::{
     px,
 };
 use neondojo::databases::{Database, DatabaseMatch, LibraryQuery};
-use neondojo::facade::BackendFacade;
 use neondojo::player_directory::{
     PlayerDetails, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
     VirtualPlayerDetails, VirtualPlayerProfile,
 };
 use neondojo_i18n::{I18n, Locale, Param, format_int, format_naive_date_medium, format_pr};
 use rating_trend::PlayerRatingTrendView;
-use std::future::Future;
 use summary::{
     PlayerMatchOutcome, PlayerSelection, choose_initial_selection, compute_opponent_breakdown,
-    compute_pr_split_summary, filter_unrated_analyzable_match_ids, profile_depth,
-    rating_histories_by_profile, resolve_match_perspective,
+    filter_unrated_analyzable_match_ids, rating_histories_by_profile, resolve_match_perspective,
 };
 use uuid::Uuid;
 
 const PLAYERS_PAGE_SIZE: i64 = 50;
 const MATCHES_PAGE_SIZE: i64 = 25;
 const MAX_BULK_SCAN_MATCHES: usize = 2_000;
-
-/// Runs an abortable read against [`BackendFacade`] on Tokio's blocking pool
-/// (cross-crate SQLx HRTB `Send` workaround).
-pub(crate) fn spawn_facade_read<F, Fut, R>(cx: &App, op: F) -> Option<ReadTask<R>>
-where
-    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
-    if !cx.has_global::<TokioBridge>() {
-        return None;
-    }
-    Some(TokioBridge::spawn_read(cx, async move {
-        let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || handle.block_on(op(facade)))
-            .await
-            .expect("players facade read panicked")
-    }))
-}
-
-/// Runs a non-abortable write mutation against [`BackendFacade`] on Tokio's blocking pool.
-pub(crate) fn spawn_facade_write<F, Fut, R>(
-    cx: &App,
-    op: F,
-) -> Option<Task<Result<R, tokio::task::JoinError>>>
-where
-    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
-    if !cx.has_global::<TokioBridge>() {
-        return None;
-    }
-    Some(TokioBridge::spawn_write(cx, async move {
-        let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || handle.block_on(op(facade)))
-            .await
-            .expect("players facade write panicked")
-    }))
-}
 
 #[derive(Clone)]
 enum SelectedDetails {
@@ -130,6 +84,7 @@ pub struct PlayersWorkspace {
     selection: Option<PlayerSelection>,
     details: Option<SelectedDetails>,
     details_loading: bool,
+    rated_matches: usize,
     detail_scroll: ScrollHandle,
     trend_views: Vec<Entity<PlayerRatingTrendView>>,
     // Matches & Opponent Breakdown
@@ -187,6 +142,7 @@ impl PlayersWorkspace {
             selection: None,
             details: None,
             details_loading: false,
+            rated_matches: 0,
             detail_scroll: ScrollHandle::new(),
             trend_views: Vec::new(),
             databases: Vec::new(),
@@ -410,7 +366,7 @@ impl PlayersWorkspace {
                 ws.details_loading = false;
                 match res {
                     Ok(det) => {
-                        ws.rebuild_trend_views(&det, cx);
+                        ws.update_rating_views(&det, cx);
                         ws.details = Some(det);
                     }
                     Err(err) => {
@@ -422,21 +378,25 @@ impl PlayersWorkspace {
         }));
     }
 
-    fn rebuild_trend_views(&mut self, details: &SelectedDetails, cx: &mut Context<Self>) {
+    fn update_rating_views(&mut self, details: &SelectedDetails, cx: &mut Context<Self>) {
         let history = match details {
             SelectedDetails::Real(d) => &d.rating_history,
             SelectedDetails::Virtual(v) => &v.rating_history,
         };
+        self.rated_matches = history
+            .iter()
+            .map(|point| point.match_id)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
         let grouped = rating_histories_by_profile(history);
         self.trend_views = grouped
             .into_iter()
             .enumerate()
             .map(|(idx, (profile, pts))| {
-                let label = profile_depth(&profile);
                 cx.new(|cx| {
                     PlayerRatingTrendView::new(
                         format!("player-trend-{idx}-{profile}"),
-                        label,
+                        profile,
                         pts,
                         cx,
                     )
@@ -611,7 +571,7 @@ impl PlayersWorkspace {
         let sel = PlayerSelection::Real(details.profile.id);
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Real(details);
-        self.rebuild_trend_views(&wrapped, cx);
+        self.update_rating_views(&wrapped, cx);
         self.details = Some(wrapped);
         self.load_players(cx);
         self.load_virtuals_and_databases(cx);
@@ -632,7 +592,7 @@ impl PlayersWorkspace {
     ) {
         self.selection = Some(PlayerSelection::Virtual(details.profile.id));
         let wrapped = SelectedDetails::Virtual(details);
-        self.rebuild_trend_views(&wrapped, cx);
+        self.update_rating_views(&wrapped, cx);
         self.details = Some(wrapped);
         self.load_virtuals_and_databases(cx);
         self.load_players(cx);
@@ -1035,7 +995,6 @@ impl PlayersWorkspace {
             rateable_count,
             game_count,
             ratings,
-            rating_history,
             is_virtual,
             is_me,
         ) = match details {
@@ -1046,7 +1005,6 @@ impl PlayersWorkspace {
                 d.rateable_match_count,
                 d.profile.game_count,
                 &d.ratings,
-                &d.rating_history,
                 false,
                 false,
             ),
@@ -1057,7 +1015,6 @@ impl PlayersWorkspace {
                 v.profile.rateable_match_count,
                 v.profile.game_count,
                 &v.ratings,
-                &v.rating_history,
                 true,
                 v.profile.is_me,
             ),
@@ -1283,11 +1240,8 @@ impl PlayersWorkspace {
             }
         };
 
-        // PR breakdown section (overall / checker / cube + per-profile badges + Analyze unrated)
-        let primary_profile = ratings.first().map(|r| r.profile.as_str());
-        let split = compute_pr_split_summary(rating_history, primary_profile);
-        let max_rated = ratings.iter().map(|r| r.match_count).max().unwrap_or(0);
-        let unrated_remaining = (rateable_count - max_rated).max(0);
+        // Count each rated match once across analysis profiles and both sides.
+        let unrated_remaining = (rateable_count - self.rated_matches as i64).max(0);
         let analyze_ent = entity.clone();
 
         let pr_card = |label: SharedString, value: Option<f64>, accent_color: Hsla| {
@@ -1319,46 +1273,47 @@ impl PlayersWorkspace {
                 )
         };
 
-        let mut profile_badges = div().h_flex().items_center().gap(px(8.0)).flex_wrap();
-        for r in ratings {
-            profile_badges = profile_badges.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .child(
-                        div()
-                            .text_meta()
-                            .text_color(p.muted)
-                            .child(profile_depth(&r.profile)),
-                    )
-                    .child(
-                        div()
-                            .text_label()
-                            .tabular_nums()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(format_pr(locale, r.value)),
-                    )
-                    .child(div().text_micro().tabular_nums().text_color(p.muted).child(
-                        I18n::format(
-                            locale,
-                            "player-directory",
-                            "coverage",
-                            &[
-                                ("rated", Param::from(r.match_count)),
-                                ("total", Param::from(rateable_count)),
-                            ],
-                        ),
-                    )),
-            );
-        }
+        let profile_rows = ratings.iter().map(|rating| {
+            div()
+                .v_flex()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_label()
+                        .text_color(p.text)
+                        .child(rating.profile.clone()),
+                )
+                .child(div().text_meta().text_color(p.muted).child(I18n::format(
+                    locale,
+                    "player-directory",
+                    "coverage",
+                    &[
+                        ("rated", Param::from(rating.match_count)),
+                        ("total", Param::from(rateable_count)),
+                    ],
+                )))
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(pr_card(
+                            I18n::t(locale, "player-directory", "prTrendTotal").into(),
+                            Some(rating.value),
+                            p.accent,
+                        ))
+                        .child(pr_card(
+                            I18n::t(locale, "player-directory", "prTrendChecker").into(),
+                            rating.checker_value,
+                            p.success_text,
+                        ))
+                        .child(pr_card(
+                            I18n::t(locale, "player-directory", "prTrendCube").into(),
+                            rating.cube_value,
+                            p.bad_text,
+                        )),
+                )
+        });
 
         let pr_section = div()
             .v_flex()
@@ -1380,65 +1335,42 @@ impl PlayersWorkspace {
                         "player-directory",
                         "pr",
                     )))
-                    .when(
-                        unrated_remaining > 0 || ratings.is_empty() && rateable_count > 0,
-                        |this| {
-                            this.child(
-                                ActionButton::new("player-analyze-unrated-btn")
-                                    .icon(ActionIconName::Analysis)
-                                    .label(I18n::format(
-                                        locale,
-                                        "player-directory",
-                                        "analyzeRest",
-                                        &[("count", Param::from(unrated_remaining.max(1)))],
-                                    ))
-                                    .disabled(self.analyzing_unrated)
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
-                                        analyze_ent
-                                            .update(cx, |ws, cx| ws.start_analyze_unrated(cx));
-                                    }),
-                            )
-                        },
-                    ),
+                    .when(unrated_remaining > 0, |this| {
+                        this.child(
+                            ActionButton::new("player-analyze-unrated-btn")
+                                .icon(ActionIconName::Analysis)
+                                .label(I18n::format(
+                                    locale,
+                                    "player-directory",
+                                    "analyzeRest",
+                                    &[("count", Param::from(unrated_remaining))],
+                                ))
+                                .disabled(self.analyzing_unrated)
+                                .palette(p)
+                                .on_click(move |_, _, cx| {
+                                    analyze_ent.update(cx, |ws, cx| ws.start_analyze_unrated(cx));
+                                }),
+                        )
+                    }),
             )
-            .child(if ratings.is_empty() && split.overall_pr.is_none() {
-                div()
-                    .text_body()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "noPr"))
-                    .into_any_element()
-            } else {
-                div()
-                    .v_flex()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .flex_wrap()
-                            .child(pr_card(
-                                I18n::t(locale, "player-directory", "prTrendTotal").into(),
-                                split
-                                    .overall_pr
-                                    .or_else(|| ratings.first().map(|r| r.value)),
-                                p.accent,
-                            ))
-                            .child(pr_card(
-                                I18n::t(locale, "player-directory", "prTrendChecker").into(),
-                                split.checker_pr,
-                                p.success_text,
-                            ))
-                            .child(pr_card(
-                                I18n::t(locale, "player-directory", "prTrendCube").into(),
-                                split.cube_pr,
-                                p.bad_text,
-                            )),
-                    )
-                    .when(!ratings.is_empty(), |this| this.child(profile_badges))
-                    .into_any_element()
-            });
+            .when(ratings.is_empty(), |section| {
+                section
+                    .child(div().text_body().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "player-directory",
+                        "noPr",
+                    )))
+                    .child(div().text_meta().text_color(p.muted).child(I18n::format(
+                        locale,
+                        "player-directory",
+                        "coverage",
+                        &[
+                            ("rated", Param::from(0_i64)),
+                            ("total", Param::from(rateable_count)),
+                        ],
+                    )))
+            })
+            .children(profile_rows);
 
         // Rating Trend charts
         let mut trends_section = div().v_flex().gap(px(10.0));
@@ -1833,22 +1765,24 @@ impl PlayersWorkspace {
                                                     .text_color(p.text)
                                                     .child(title),
                                             )
-                                            .when(is_virtual, |this| {
-                                                this.child(
-                                                    div()
-                                                        .text_meta()
-                                                        .px(px(6.0))
-                                                        .py(px(2.0))
-                                                        .rounded(px(4.0))
-                                                        .bg(p.surface_alt)
-                                                        .text_color(p.muted)
-                                                        .child(I18n::t(
+                                            .child(
+                                                div()
+                                                    .text_meta()
+                                                    .px(px(6.0))
+                                                    .py(px(2.0))
+                                                    .rounded(px(4.0))
+                                                    .bg(p.surface_alt)
+                                                    .text_color(p.muted)
+                                                    .child(if is_virtual {
+                                                        I18n::t(locale, "virtual-player", "kind")
+                                                    } else {
+                                                        I18n::t(
                                                             locale,
-                                                            "virtual-player",
-                                                            "kind",
-                                                        )),
-                                                )
-                                            })
+                                                            "player-directory",
+                                                            "profile",
+                                                        )
+                                                    }),
+                                            )
                                             .when(is_me, |this| {
                                                 this.child(
                                                     div()
@@ -1986,6 +1920,8 @@ mod tests {
             ratings: vec![PlayerRating {
                 profile: "gnubg-2ply".into(),
                 value: 4.25,
+                checker_value: Some(3.7),
+                cube_value: Some(5.5),
                 match_count: 3,
             }],
             rating_history: vec![

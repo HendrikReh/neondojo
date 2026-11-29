@@ -234,6 +234,7 @@ pub struct SimilarPositionsView {
     selected_id: Option<Uuid>,
     loading: bool,
     search_error: Option<SharedString>,
+    search_task: Option<gpui_kit::Task<()>>,
     preview_board: Entity<BoardView>,
 
     // Practice history, chart & persisted failed-save retry queue
@@ -275,6 +276,7 @@ impl SimilarPositionsView {
             selected_id: None,
             loading: false,
             search_error: None,
+            search_task: None,
             preview_board,
             history: Vec::new(),
             history_next_cursor: None,
@@ -402,28 +404,28 @@ impl SimilarPositionsView {
             self.loading = false;
             return;
         };
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
-            let _ = weak.update(cx, |v, cx| {
+        self.search_task = Some(cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |v, cx| {
                 v.loading = false;
-                match res {
-                    Ok(resp) => {
-                        v.hits = resp.items;
-                        v.page = 1;
-                        v.selected_id = v.hits.first().map(|h| h.position.id);
-                        v.sync_preview_board(cx);
-                    }
-                    Err(err) => {
-                        v.search_error = Some(format_domain_error(current_locale(cx), &err).into());
+                let locale = current_locale(cx);
+                let result = match res {
+                    Ok(res) => res.map_err(|err| format_domain_error(locale, &err)),
+                    Err(_) => Err(I18n::t(locale, "app", "error.invalidResponse").to_string()),
+                };
+                match result {
+                    Ok(resp) => v.hits = resp.items,
+                    Err(message) => {
+                        v.hits.clear();
+                        v.search_error = Some(message.into());
                     }
                 }
+                v.page = 1;
+                v.selected_id = v.hits.first().map(|h| h.position.id);
+                v.sync_preview_board(cx);
                 cx.notify();
             });
-        })
-        .detach();
+        }));
         cx.notify();
     }
 
@@ -933,13 +935,40 @@ impl Render for SimilarPositionsView {
 
         if self.loading {
             root = root.child(div().text_body().text_color(p.muted).child(pb("loading")));
-        } else if self.hits.is_empty() {
+        } else if self.hits.is_empty() && self.search_error.is_none() {
+            let ent = ent.clone();
+            let broadest = SimilarSearchFilters {
+                include_current_match: true,
+                ..SimilarSearchFilters::default()
+            };
+            let can_broaden = self.filters != broadest;
             root = root.child(
                 EmptyState::new("similar-empty", pb("similar"), pb("similarEmpty"))
                     .icon(ActionIconName::Similar)
+                    .action(
+                        ActionButton::new("similar-empty-next")
+                            .label(pb(if can_broaden {
+                                "broadenSearch"
+                            } else {
+                                "chooseAnotherPosition"
+                            }))
+                            .tab_stop()
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                ent.update(cx, |v, cx| {
+                                    if can_broaden {
+                                        v.filters = broadest;
+                                        v.run_search(cx);
+                                        cx.notify();
+                                    } else {
+                                        cx.emit(SimilarPositionsEvent::BackToSaved);
+                                    }
+                                })
+                            }),
+                    )
                     .palette(p),
             );
-        } else {
+        } else if !self.hits.is_empty() {
             let last_page = self.hits.len().div_ceil(SIMILAR_PAGE_SIZE).max(1);
             let page = self.page.clamp(1, last_page);
             let start = (page - 1) * SIMILAR_PAGE_SIZE;

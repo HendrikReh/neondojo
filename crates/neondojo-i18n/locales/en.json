@@ -7,7 +7,7 @@
     "loading": "Loading rollout details…",
     "offline": "The library is unavailable.",
     "refresh": "Retry",
-    "invalid": "Enter 36–1,296 trials, a seed from 0 to 4,294,967,295 and 1–24 half-moves for a truncated run.",
+    "invalid": "Enter 36–{max} trials, a seed from 0 to 4,294,967,295 and 1–24 half-moves for a truncated run.",
     "forced": "This roll has fewer than two distinct legal end positions.",
     "choose": "Select a legal move",
     "trials": "Trials per line",
@@ -660,6 +660,7 @@
     "outcome_backgammon": "Backgammon",
     "outcomeHelp": "Total includes gammons and backgammons. Gammon excludes backgammons. — means unavailable.",
     "lossHelp": "Difference from rank 1 in the same unit; — means unavailable or not comparable.",
+    "status": "Status",
     "played": "Played",
     "best": "Best",
     "preview": "Preview",
@@ -967,6 +968,7 @@
     "cardUnavailable": "Not available as a card"
   },
   "deck-library": {
+    "deckActions": "Deck actions",
     "decks": "Manage decks",
     "find": "Find decks by name",
     "open": "Open deck",
@@ -1207,6 +1209,7 @@
     "matchesToAnalyze": "Matches to analyze ({count})",
     "analysisUnavailable": "Matches unavailable for analysis ({count})",
     "analysisAccepted": "Analysis jobs accepted ({count})",
+    "batchRowProgress": "Batch · {progress}",
     "bulkAnalysisProgress": "Bulk analysis · {completed} of {total, plural, one {# match} other {# matches}} analyzed",
     "retryAnalysis": "Try again",
     "database": "Database",
@@ -1634,7 +1637,7 @@
     "counts": "{matches, plural, one {# match} other {# matches}} · {games, plural, one {# game} other {# games}}",
     "matchedAlias": "Matched alias",
     "namePlatforms": "Platform",
-    "coverage": "{rated} of {total, plural, one {# match} other {# matches}} rated",
+    "coverage": "{rated} of {total, plural, one {# eligible match} other {# eligible matches}} rated",
     "mergeWith": "Profile to merge",
     "mergeTarget": "Profile to keep",
     "mergeSource": "Profile to absorb",
@@ -1667,6 +1670,8 @@
     "retry": "Retry"
   },
   "position-browser": {
+    "chooseAnotherPosition": "Choose another position",
+    "broadenSearch": "Broaden search",
     "similar": "Similar positions",
     "findSimilar": "Find similar positions",
     "practiceResults": "Practice results",
@@ -2029,6 +2034,7 @@
     "notes": "Notes"
   },
   "recurring-mistakes": {
+    "searchDatabases": "Search databases",
     "title": "My recurring mistakes",
     "refresh": "Refresh mistakes",
     "coverage": "Completed local analyses take precedence for each game; otherwise, comparable imported XG and BGBlitz analyses are included. Each decision is counted once.",
@@ -2230,6 +2236,7 @@
     "invalidResponse": "The backend returned incomplete settings."
   },
   "study": {
+    "refreshHistory": "Refresh history",
     "moneySession": "Money-game session",
     "totalScore": "Total score",
     "ended": "Ended",
@@ -2268,7 +2275,7 @@
     "tab": "Overview",
     "next": "Next step",
     "dueCards": "Due flashcards",
-    "studyDue": "Study due cards",
+    "studyDue": "Review due cards",
     "deck": "Starts in the deck “{name}”, which holds the card that has been due longest.",
     "openCards": "Open Flashcards & Anki",
     "openMistakes": "Open mistake overview",

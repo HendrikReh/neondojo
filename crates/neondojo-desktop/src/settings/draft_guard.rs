@@ -3,10 +3,13 @@
 //! `SettingsDraftGuardDialog.tsx`).
 
 use crate::i18n::current_locale;
+use crate::local_state::LocalUiState;
 use crate::theme::{NeonPalette, NeonPaletteId, NeonTheme, NeonTypographyExt, ThemeMode};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::workspaces::library::state::ColumnLayoutState;
+use crate::workspaces::positions::columns::SavedTableLayout;
 use gpui_kit::{
     App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, TestSupportExt,
     Window, base::StyledExt, component::WindowExt, div, px,
@@ -81,6 +84,7 @@ impl SettingsCategory {
 pub enum GuardedDestination {
     Close,
     Profiles,
+    SwitchProfile(Uuid),
     OpeningBook,
     Benchmark,
 }
@@ -173,14 +177,17 @@ fn parse_unit_f64(raw: &str) -> Option<f64> {
     v.is_finite().then_some(v)
 }
 
-/// Builds a valid baseline [`ProfileConfiguration`] for offline/demo/test startup
-/// before a PostgreSQL backend finishes loading.
+/// Desktop preferences used to seed the first profile. The store adopts engine
+/// and opening-book settings from the locked installation rows.
 pub fn default_profile_configuration(
     locale: Locale,
     palette_id: NeonPaletteId,
     mode: ThemeMode,
-    board_theme: &str,
+    local: &LocalUiState,
 ) -> ProfileConfiguration {
+    let mut library = local.library.clone();
+    ColumnLayoutState::from_prefs(&local.library).write_to_prefs(&mut library);
+    let positions = SavedTableLayout::from_prefs(&local.positions).to_prefs();
     ProfileConfiguration {
         schema_version: 1,
         general: ConfigurationGeneral {
@@ -189,18 +196,18 @@ pub fn default_profile_configuration(
                 Locale::De => ConfigurationLocale::De,
                 Locale::En => ConfigurationLocale::En,
             },
-            play_sounds: true,
+            play_sounds: local.play_sounds,
         },
         analysis: ConfigurationAnalysis {
             engine: ConfigurationEngine::Gnubg,
             plies: 3,
-            scope: ConfigurationScope::Match,
+            scope: ConfigurationScope::Game,
             search_filter: ConfigurationSearchFilter::EngineDefault,
             error_thresholds: ErrorThresholds::default(),
         },
         play: ConfigurationPlay {
             engine: ConfigurationEngine::Gnubg,
-            plies: 2,
+            plies: 1,
             top_two: false,
             default_mode: PlayMode::Coach,
             tutor_threshold: 0.04,
@@ -219,10 +226,12 @@ pub fn default_profile_configuration(
                 ThemeMode::Dark => ConfigurationMode::Dark,
                 ThemeMode::System => ConfigurationMode::System,
             },
-            board_theme: if board_theme.is_empty() {
-                "forest".into()
+            board_theme: if neondojo_rules::options::board_themes()
+                .contains(&local.board_theme.as_str())
+            {
+                local.board_theme.clone()
             } else {
-                board_theme.to_string()
+                "forest".into()
             },
             checker_theme: None,
             dice_theme: Some("match-board".into()),
@@ -241,13 +250,13 @@ pub fn default_profile_configuration(
             xg_path: neondojo::xg_book::default_path(),
         },
         library: ConfigurationLibrary {
-            database_id: String::new(),
+            database_id: library.database_id,
             filters: ConfigurationLibraryFilters {
                 q: String::new(),
                 player: String::new(),
                 date_from: String::new(),
                 date_to: String::new(),
-                date_field: String::new(),
+                date_field: "played".into(),
                 tag: String::new(),
                 comment: String::new(),
                 position_id: String::new(),
@@ -259,20 +268,20 @@ pub fn default_profile_configuration(
                 match_points_min: String::new(),
                 match_points_max: String::new(),
             },
-            sort: "imported_at".into(),
+            sort: "created_at".into(),
             direction: ConfigurationSortDirection::Desc,
-            visible_columns: Vec::new(),
-            column_order: Vec::new(),
+            visible_columns: library.visible_columns,
+            column_order: library.column_order,
             column_widths: None,
         },
         positions: ConfigurationPositions {
             definition: PositionFilterDefinition::default(),
-            show_played: false,
+            show_played: positions.show_played,
             column_widths: None,
-            visible_columns: Vec::new(),
+            visible_columns: positions.visible_columns,
         },
         learning: ConfigurationLearning {
-            deck_id: "__all__".into(),
+            deck_id: local.study.deck_id.clone(),
             filters: ConfigurationCardFilters {
                 q: String::new(),
                 player: String::new(),
@@ -285,7 +294,7 @@ pub fn default_profile_configuration(
                 status: String::new(),
             },
             generation: ConfigurationGeneration {
-                min_loss: 0.08,
+                min_loss: 0.04,
                 player: String::new(),
             },
         },
@@ -294,7 +303,7 @@ pub fn default_profile_configuration(
             player: String::new(),
             kind: String::new(),
             severity: String::new(),
-            errors_only: false,
+            errors_only: true,
         },
     }
 }
@@ -626,7 +635,7 @@ mod tests {
             Locale::En,
             NeonPaletteId::Graphite,
             ThemeMode::System,
-            "forest",
+            &LocalUiState::default(),
         );
         let host = default_host_settings("gnubg");
         let mut draft = SettingsDraft::new(cfg, 1, host, None);

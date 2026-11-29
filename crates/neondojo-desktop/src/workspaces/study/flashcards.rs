@@ -37,7 +37,12 @@ use gpui_kit::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputState},
-    component::{WindowExt, checkbox::Checkbox},
+    component::{
+        Sizable, WindowExt,
+        button::Button,
+        checkbox::Checkbox,
+        menu::{DropdownMenu, PopupMenuItem},
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -536,6 +541,7 @@ pub enum BatchCardAction {
 /// Renders Study → Flashcards & Anki (`LearningCardBrowser` + Deck sidebar + Resizable Preview).
 pub fn render_flashcards_browser(
     state: &FlashcardsState,
+    recommended_deck: Option<Uuid>,
     resumable_round_id: Option<Uuid>,
     transfer_section: Option<gpui_kit::AnyElement>,
     palette: NeonPalette,
@@ -546,7 +552,7 @@ pub fn render_flashcards_browser(
     let selected_deck = state.selected_deck_record();
     let deck_uuid = state.selected_deck_uuid();
 
-    // ── Header toolbar: Deck actions, Study Now, Practice Round, .apkg & AnkiConnect
+    // ── Review, practice and the deck actions menu
     let mut toolbar = div()
         .id("study-flashcards-toolbar")
         .test_support()
@@ -560,17 +566,27 @@ pub fn render_flashcards_browser(
         .border_color(palette.border);
 
     let mut left_actions = div().h_flex().flex_wrap().items_center().gap(px(6.0));
-    if let Some(id) = deck_uuid {
-        let on_study = cb.on_study_deck.clone();
-        left_actions = left_actions.child(
-            ActionButton::new("flashcards-study-now")
-                .icon(ActionIconName::Cards)
-                .label(I18n::t(locale, "learning", "studyNow"))
-                .primary()
-                .palette(palette)
-                .on_click(move |_, window, cx| on_study(id, window, cx)),
-        );
-    }
+    // The all-cards collection follows the same FSRS recommendation as Overview.
+    let review_deck = if state.selected_deck == ALL_CARDS_DECK {
+        recommended_deck.filter(|id| state.decks.iter().any(|deck| deck.id == *id))
+    } else {
+        selected_deck.map(|deck| deck.id)
+    };
+    let on_study = cb.on_study_deck.clone();
+    left_actions = left_actions.child(
+        ActionButton::new("flashcards-study-now")
+            .icon(ActionIconName::Cards)
+            .label(I18n::t(locale, "study-overview", "studyDue"))
+            .primary()
+            .tab_stop()
+            .disabled(review_deck.is_none())
+            .palette(palette)
+            .on_click(move |_, window, cx| {
+                if let Some(id) = review_deck {
+                    on_study(id, window, cx);
+                }
+            }),
+    );
     let on_round_10 = cb.on_start_round.clone();
     let on_round_20 = cb.on_start_round.clone();
     left_actions = left_actions
@@ -609,80 +625,76 @@ pub fn render_flashcards_browser(
                 .on_click(move |_, window, cx| on_timed(window, cx))
         });
 
-    let mut right_actions = div().h_flex().flex_wrap().items_center().gap(px(6.0));
-    if let Some(id) = deck_uuid {
-        let on_exp = cb.on_export_apkg.clone();
-        let on_imp = cb.on_import_deck_apkg.clone();
-        let on_send = cb.on_send_to_anki.clone();
-        let on_sync = cb.on_sync_with_anki.clone();
-        right_actions = right_actions
-            .child(
-                ActionButton::new("flashcards-export-apkg")
-                    .icon(ActionIconName::Export)
-                    .label(I18n::t(locale, "learning", "export"))
-                    .disabled(state.transfer_busy)
-                    .palette(palette)
-                    .on_click(move |_, window, cx| on_exp(id, window, cx)),
-            )
-            .child(
-                ActionButton::new("flashcards-import-deck-apkg")
-                    .icon(ActionIconName::Import)
-                    .label(I18n::t(locale, "card-practice", "ankiImport"))
-                    .disabled(state.transfer_busy)
-                    .palette(palette)
-                    .on_click(move |_, window, cx| on_imp(id, window, cx)),
-            )
-            .child(
-                ActionButton::new("flashcards-send-anki")
-                    .icon(ActionIconName::Link)
-                    .label(I18n::t(locale, "card-practice", "sendAnki"))
-                    .disabled(state.transfer_busy)
-                    .palette(palette)
-                    .on_click(move |_, window, cx| on_send(id, window, cx)),
-            )
-            .child(
-                ActionButton::new("flashcards-sync-anki")
-                    .icon(ActionIconName::Refresh)
-                    .label(I18n::t(locale, "card-practice", "syncAnkiReviews"))
-                    .disabled(state.transfer_busy)
-                    .palette(palette)
-                    .on_click(move |_, window, cx| on_sync(id, window, cx)),
-            );
-    }
-    right_actions = right_actions
-        .child({
-            let on_ext = cb.on_import_external_apkg.clone();
-            ActionButton::new("flashcards-import-external-apkg")
-                .icon(ActionIconName::Import)
-                .label(I18n::t(locale, "card-practice", "externalAnkiImport"))
-                .disabled(state.transfer_busy)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_ext(window, cx))
-        })
-        .child({
-            let on_sync_ov = cb.on_open_anki_sync_overview.clone();
-            ActionButton::new("flashcards-anki-overview")
-                .icon(ActionIconName::Link)
-                .label(I18n::t(locale, "card-practice", "ankiOverview"))
-                .palette(palette)
-                .on_click(move |_, window, cx| on_sync_ov(window, cx))
-        })
-        .child({
-            let on_manage = cb.on_open_manage_decks.clone();
-            ActionButton::new("flashcards-manage-decks")
-                .icon(ActionIconName::Deck)
-                .label(I18n::t(locale, "deck-library", "decks"))
-                .palette(palette)
-                .on_click(move |_, window, cx| on_manage(window, cx))
-        })
-        .child({
-            let on_dups = cb.on_open_duplicates.clone();
-            ActionButton::new("flashcards-duplicates")
-                .icon(ActionIconName::Duplicates)
-                .label(I18n::t(locale, "deck-library", "duplicates"))
-                .palette(palette)
-                .on_click(move |_, window, cx| on_dups(window, cx))
-        })
+    let busy = state.transfer_busy;
+    let menu_label = I18n::t(locale, "deck-library", "deckActions");
+    let menu = Button::new("flashcards-deck-actions")
+        .small()
+        .label(menu_label)
+        .dropdown_caret(true)
+        .dropdown_menu(move |mut menu, _, _| {
+            if let Some(id) = deck_uuid {
+                for (label, action) in [
+                    (
+                        I18n::t(locale, "learning", "export"),
+                        cb.on_export_apkg.clone(),
+                    ),
+                    (
+                        I18n::t(locale, "card-practice", "ankiImport"),
+                        cb.on_import_deck_apkg.clone(),
+                    ),
+                    (
+                        I18n::t(locale, "card-practice", "sendAnki"),
+                        cb.on_send_to_anki.clone(),
+                    ),
+                    (
+                        I18n::t(locale, "card-practice", "syncAnkiReviews"),
+                        cb.on_sync_with_anki.clone(),
+                    ),
+                ] {
+                    menu = menu.item(
+                        PopupMenuItem::new(label)
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| action(id, window, cx)),
+                    );
+                }
+                menu = menu.separator();
+            }
+            for (label, disabled, action) in [
+                (
+                    I18n::t(locale, "card-practice", "externalAnkiImport"),
+                    busy,
+                    cb.on_import_external_apkg.clone(),
+                ),
+                (
+                    I18n::t(locale, "card-practice", "ankiOverview"),
+                    false,
+                    cb.on_open_anki_sync_overview.clone(),
+                ),
+                (
+                    I18n::t(locale, "deck-library", "decks"),
+                    false,
+                    cb.on_open_manage_decks.clone(),
+                ),
+                (
+                    I18n::t(locale, "deck-library", "duplicates"),
+                    false,
+                    cb.on_open_duplicates.clone(),
+                ),
+            ] {
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .disabled(disabled)
+                        .on_click(move |_, window, cx| action(window, cx)),
+                );
+            }
+            menu
+        });
+    let right_actions = div()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(menu)
         .child({
             let on_tools = cb.on_toggle_tools.clone();
             ActionButton::new("flashcards-study-tools")

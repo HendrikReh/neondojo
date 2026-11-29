@@ -26,22 +26,6 @@ use std::future::Future;
 use std::path::PathBuf;
 use uuid::Uuid;
 
-/// Wraps any `BackendFacade` async operation inside `spawn_blocking + block_on`
-/// to avoid cross-crate SQLx HRTB `Send` issues when spawning onto Tokio.
-pub(crate) async fn run_facade<T, F, Fut>(facade: BackendFacade, f: F) -> Result<T, DomainError>
-where
-    T: Send + 'static,
-    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-    Fut: Future<Output = Result<T, DomainError>> + 'static,
-{
-    let handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || handle.block_on(f(facade)))
-        .await
-        .map_err(|err| {
-            DomainError::new(ErrorKind::Internal, format!("Backend task failed: {err}"))
-        })?
-}
-
 /// Summary of an accepted session checkpoint.
 #[derive(Debug, Clone)]
 pub struct AcceptedSession {
@@ -279,11 +263,8 @@ impl PlaySessionEntity {
         let token = self.generation;
         let facade_read = facade.clone();
         let (tx, rx) = tokio::sync::oneshot::channel::<Result<PlaySession, DomainError>>();
-        let read_task: ReadTask<()> = TokioBridge::spawn_read(cx, async move {
-            let res = run_facade(facade_read, move |f| async move {
-                f.get_play_session(session_id).await
-            })
-            .await;
+        let read_task: ReadTask<()> = TokioBridge::read(cx, move || async move {
+            let res = facade_read.get_play_session(session_id).await;
             let _ = tx.send(res);
         });
 
@@ -367,12 +348,10 @@ impl PlaySessionEntity {
         cx: &mut Context<Self>,
     ) {
         // Once resume mutation starts, use non-abortable spawn_write.
-        let write_task = TokioBridge::spawn_write(
-            cx,
-            run_facade(facade, move |f| async move {
-                f.resume_play_session(session_id, version).await
-            }),
-        );
+        let write_task = TokioBridge::write(cx, move || async move {
+            let f = facade;
+            f.resume_play_session(session_id, version).await
+        });
         let observer = cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = write_task.await else {
                 return;
@@ -579,7 +558,7 @@ impl PlaySessionEntity {
         self.generation = self.generation.wrapping_add(1);
         let token = self.generation;
 
-        let write_task = TokioBridge::spawn_write(cx, run_facade(facade, work));
+        let write_task = TokioBridge::write(cx, move || work(facade));
         let observer = cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = write_task.await else {
                 return;

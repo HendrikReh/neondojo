@@ -48,6 +48,7 @@ export function SelectedAnalysisResult({
         depth={depth}
         played={decision?.played ?? position?.notation}
         position={position}
+        players={players}
         playerName={playerName}
         onPreview={onPreview}
         selectedPreview={selectedPreview}

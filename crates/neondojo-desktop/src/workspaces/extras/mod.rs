@@ -11,24 +11,21 @@ pub mod benchmark;
 pub mod engine_matches;
 pub mod versions;
 
-use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
 use crate::i18n::current_locale;
 use crate::local_state::LocalUiState;
 use crate::theme::{NeonTheme, NeonTypographyExt};
-use crate::tokio_bridge::{ReadTask, TokioBridge};
+pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
 use backup::{DatabaseBackupEvent, DatabaseBackupWorkspace};
 use benchmark::{BenchmarkEvent, BenchmarkWorkspace};
 use engine_matches::{EngineMatchEvent, EngineMatchWorkspace};
 use gpui_kit::{
-    App, AppContext, BorrowAppContext, Context, Entity, EventEmitter, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, TestSupportExt, Window, base::StyledExt, div, px,
+    AppContext, BorrowAppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    TestSupportExt, Window, base::StyledExt, div, px,
 };
-use neondojo::facade::BackendFacade;
 use neondojo_i18n::I18n;
-use std::future::Future;
 use versions::VersionInfoView;
 
 /// Sub-tools hosted inside the Extras workspace.
@@ -74,49 +71,6 @@ impl ExtrasTool {
             Self::Versions => "extras-tab-versions",
         }
     }
-}
-
-/// Runs an abortable read operation against [`BackendFacade`] on Tokio's
-/// blocking thread pool to sidestep cross-crate SQLx HRTB `Send` limitations.
-pub(crate) fn spawn_facade_read<F, Fut, R>(cx: &App, op: F) -> Option<ReadTask<R>>
-where
-    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
-    if !cx.has_global::<TokioBridge>() {
-        return None;
-    }
-    Some(TokioBridge::spawn_read(cx, async move {
-        let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || handle.block_on(op(facade)))
-            .await
-            .expect("facade read task panicked")
-    }))
-}
-
-/// Runs a non-abortable write mutation against [`BackendFacade`] on Tokio's
-/// blocking thread pool (dropping observation never cancels the backend write).
-pub(crate) fn spawn_facade_write<F, Fut, R>(
-    cx: &App,
-    op: F,
-) -> Option<gpui_kit::Task<Result<R, tokio::task::JoinError>>>
-where
-    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
-    if !cx.has_global::<TokioBridge>() {
-        return None;
-    }
-    Some(TokioBridge::spawn_write(cx, async move {
-        let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || handle.block_on(op(facade)))
-            .await
-            .expect("facade write task panicked")
-    }))
 }
 
 /// Short human-readable engine label (`"bgsage"` → `"NeonGammon"`, `"gnubg"` → `"GNUbg"`).

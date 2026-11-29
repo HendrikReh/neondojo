@@ -118,8 +118,9 @@ impl Worker {
     async fn start(profile: &SageSnapshot) -> Result<Self> {
         let probe = include_str!("../../../tools/probe_open_sage.py");
         let script = format!(
-            "import json\nintegrity = {{'__name__': 'neondojo_integrity', 'RELEASES': json.loads({})}}\nexec({}, integrity)\n{}\nmain(integrity)\n",
+            "import json\nintegrity = {{'__name__': 'neondojo_integrity', 'RELEASES': json.loads({}), 'ROLLOUT_SETTINGS': json.loads({})}}\nexec({}, integrity)\n{}\nmain(integrity)\n",
             serde_json::to_string(super::RELEASES_JSON)?,
+            serde_json::to_string(&crate::configuration::OPTIONS["position_rollouts"].to_string())?,
             serde_json::to_string(probe)?,
             include_str!("worker.py")
         );

@@ -3815,7 +3815,10 @@ export interface components {
             /** Format: int32 */
             seed: number;
             subject: components["schemas"]["RolloutSubject"];
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.
+             */
             trials: number;
             /**
              * Format: int32
@@ -5625,6 +5628,16 @@ export interface components {
             virtual_profile?: null | components["schemas"]["VirtualPlayerRef"];
         };
         PlayerRating: {
+            /**
+             * Format: double
+             * @description Saved checker losses over the contributing unforced checker plays.
+             */
+            checker_value?: number | null;
+            /**
+             * Format: double
+             * @description Remaining losses over the contributing close cube decisions.
+             */
+            cube_value?: number | null;
             /** Format: int64 */
             match_count: number;
             profile: string;

@@ -1500,6 +1500,94 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.click("confirm-del-analysis-cancel", cx);
         window.click("catalog-dropdown-trigger", cx);
 
+        // The selected archived GNUbg analysis continues to supply the board and
+        // candidates when new jobs use the NeonGammon calculation profile.
+        entity.update(cx, |ws, cx| {
+            ws.catalog_selected = ws.catalog_items.pop();
+            ws.job_controller.update(cx, |jobs, _| {
+                jobs.options.engine = MatchAnalysisEngine::Bgsage
+            });
+            assert_eq!(ws.calculation_engine(cx), MatchAnalysisEngine::Bgsage);
+            assert_eq!(ws.position_result.as_ref().unwrap().engine, "GNUbg");
+            let pending = DiceTabState::Submitting {
+                position_id: pos1_id,
+                engine: MatchAnalysisEngine::Bgsage,
+            };
+            let previous = std::mem::replace(&mut ws.dice_state, pending);
+            let controller = ws.job_controller.clone();
+            for engine in [MatchAnalysisEngine::Gnubg, MatchAnalysisEngine::Bgsage] {
+                ws.on_job_event(
+                    &controller,
+                    &super::jobs::AnalysisJobEvent::DiceSubmissionFailed {
+                        position_id: pos1_id,
+                        engine,
+                        message: "unavailable".into(),
+                    },
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    matches!(ws.dice_state, DiceTabState::Failed { .. }),
+                    engine == MatchAnalysisEngine::Bgsage
+                );
+            }
+            ws.dice_state = previous;
+            ws.catalog_items.push(ws.catalog_selected.take().unwrap());
+            ws.job_controller.update(cx, |jobs, _| {
+                jobs.options.engine = MatchAnalysisEngine::Gnubg
+            });
+        });
+
+        use gpui_kit::{
+            InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point, px,
+        };
+        let start = window.find("analysis-board-splitter").bounds().center();
+        let finish = start + point(px(60.), px(0.));
+        let before = cx.global::<LocalUiState>().analysis_board_widths.overview;
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        for x in [20., 40., 60.] {
+            window.dispatch_event(
+                MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: start + point(px(x), px(0.)),
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(
+                cx.global::<LocalUiState>().analysis_board_widths.overview,
+                before
+            );
+        }
+        let resized = entity.read(cx).board_widths.widths.overview;
+        assert_ne!(resized, before);
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: finish,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert_eq!(
+            cx.global::<LocalUiState>().analysis_board_widths.overview,
+            resized
+        );
+
         entity.update(cx, |ws, cx| {
             let deck_id = Uuid::new_v4();
             ws.decks = vec![neondojo::learning::Deck {
@@ -1708,10 +1796,10 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-notes-inspector").visible());
         assert!(window.find("notes-conflict-banner").visible());
         window.click("note-add-tag-btn", cx);
-        for (locale, overview, statistics, warning, load, overwrite, empty_tag) in [
+        for (locale, checker, statistics, warning, load, overwrite, empty_tag) in [
             (
                 neondojo_i18n::Locale::De,
-                "Übersicht",
+                "Checkerzug",
                 "Statistik",
                 "Diese Notizen wurden an anderer Stelle geändert. Dein Entwurf bleibt erhalten.",
                 "Neueste Version laden und Entwurf verwerfen",
@@ -1720,7 +1808,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             ),
             (
                 neondojo_i18n::Locale::En,
-                "Overview",
+                "Checker",
                 "Statistics",
                 "These notes were changed elsewhere. Your draft has been preserved.",
                 "Load latest and discard draft",
@@ -1730,7 +1818,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         ] {
             crate::i18n::set_locale(locale, cx);
             window.render_frame(cx);
-            assert_eq!(window.find("analysis-tab-overview").label(), Some(overview));
+            assert_eq!(window.find("analysis-tab-overview").label(), Some(checker));
             assert_eq!(
                 window.find("analysis-tab-statistics").label(),
                 Some(statistics)

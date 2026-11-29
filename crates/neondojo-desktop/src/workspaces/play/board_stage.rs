@@ -206,10 +206,10 @@ impl PlayBoardStage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = self.snapshot.session.clone() else {
+        let Some(session) = self.snapshot.session.as_ref() else {
             return;
         };
-        let review_active = self.snapshot.review.is_active(Some(&session));
+        let review_active = self.snapshot.review.is_active(Some(session));
         let animating = self.animation.read(cx).is_animating();
         let ui_busy = self.snapshot.busy || animating;
         if review_active {
@@ -236,7 +236,7 @@ impl PlayBoardStage {
                 }
             }
             BoardEvent::CubeClicked => {
-                let fb = play_feedback_state(Some(&session));
+                let fb = play_feedback_state(Some(session));
                 if self.snapshot.roll_ready && session.can_double && fb.routine_roll.is_none() {
                     cx.emit(PlayStageEvent::Double);
                 }
@@ -245,7 +245,7 @@ impl PlayBoardStage {
                 if ui_busy {
                     return;
                 }
-                let prev_roll = last_bot_roll(&session);
+                let prev_roll = last_bot_roll(session);
                 if self.snapshot.roll_ready && prev_roll.is_some() {
                     cx.emit(PlayStageEvent::Roll);
                     return;

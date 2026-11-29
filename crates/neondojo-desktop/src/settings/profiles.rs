@@ -43,6 +43,40 @@ pub struct ProfileSectionCallbacks {
     pub on_reload_server: ProfileActionHandler,
 }
 
+/// Resolve how to leave a modified profile before submitting the activation.
+pub(super) fn confirm_profile_switch(
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl Future<Output = Option<neondojo::profiles::ProfileSourceAction>> + use<> {
+    let locale = current_locale(cx);
+    let detail = I18n::format(
+        locale,
+        "profile",
+        "switchMessage",
+        &[("name", Param::from(name))],
+    );
+    let choice = window.prompt(
+        gpui_kit::PromptLevel::Warning,
+        I18n::t(locale, "profile", "switchTitle"),
+        Some(&detail),
+        &[
+            gpui_kit::PromptButton::ok(I18n::t(locale, "profile", "saveSwitch")),
+            gpui_kit::PromptButton::new(I18n::t(locale, "profile", "discardSwitch")),
+            gpui_kit::PromptButton::cancel(I18n::t(locale, "profile", "cancel")),
+        ],
+        cx,
+    );
+    async move {
+        use neondojo::profiles::ProfileSourceAction;
+        match choice.await {
+            Ok(0) => Some(ProfileSourceAction::SaveCurrent),
+            Ok(1) => Some(ProfileSourceAction::Keep),
+            _ => None,
+        }
+    }
+}
+
 /// Translates a dotted `ConfigurationDifference.path` (e.g. `"appearance.ui_theme"`)
 /// into a localized human-readable label using the `"profile"` message group.
 pub fn format_diff_path(locale: Locale, path: &str) -> String {
@@ -352,4 +386,45 @@ pub fn render_profiles_section(
                 )))
                 .child(diff_section),
         )
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+    use gpui_kit::{AppContext, WindowOptions};
+    use neondojo::profiles::ProfileSourceAction;
+
+    #[gpui_kit::test]
+    async fn modified_profile_prompts_before_saving_or_discarding(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| crate::shell::AppShell::new(None, window, cx))
+                })
+            })
+            .unwrap();
+        for (answer, expected) in [
+            ("Save and switch", Some(true)),
+            ("Discard and switch", Some(false)),
+            ("Cancel", None),
+        ] {
+            let pending = cx
+                .update_window(window, |_, window, cx| {
+                    confirm_profile_switch("Training", window, cx)
+                })
+                .unwrap();
+            assert!(cx.pending_prompt().unwrap().1.contains("Training"));
+            cx.simulate_prompt_answer(answer);
+            assert_eq!(
+                pending
+                    .await
+                    .map(|action| matches!(action, ProfileSourceAction::SaveCurrent)),
+                expected
+            );
+        }
+    }
 }

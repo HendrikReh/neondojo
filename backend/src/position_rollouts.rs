@@ -24,6 +24,33 @@ pub enum RolloutSubject {
     Cube,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct RolloutSettings {
+    pub default_trials: i32,
+    pub max_trials: i32,
+    pub truncation_plies: Option<i32>,
+    pub decision_plies: i32,
+    pub bearoff_db: bool,
+}
+
+impl RolloutSubject {
+    pub fn settings(self) -> RolloutSettings {
+        #[derive(Deserialize)]
+        struct Settings {
+            checker: RolloutSettings,
+            cube: RolloutSettings,
+        }
+        static SETTINGS: std::sync::LazyLock<Settings> = std::sync::LazyLock::new(|| {
+            serde_json::from_value(crate::configuration::OPTIONS["position_rollouts"].clone())
+                .expect("valid embedded position rollout settings")
+        });
+        match self {
+            Self::Checker => SETTINGS.checker,
+            Self::Cube => SETTINGS.cube,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, IntoParams, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RolloutTargetQuery {
@@ -40,7 +67,8 @@ pub struct CreateRolloutRequest {
     pub move_id: Option<Uuid>,
     pub subject: RolloutSubject,
     pub boards: Vec<Vec<i32>>,
-    #[schema(minimum = 36, maximum = 1296)]
+    /// Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.
+    #[schema(minimum = 36, maximum = 20736)]
     pub trials: i32,
     /// Null plays through the end of each trial game.
     #[schema(minimum = 1, maximum = 24)]
@@ -144,14 +172,15 @@ fn invalid(e: anyhow::Error) -> DomainError {
 }
 
 async fn submit(state: &AppState, request: CreateRolloutRequest) -> Result<Job, DomainError> {
-    if !(36..=1296).contains(&request.trials)
+    let max_trials = request.subject.settings().max_trials;
+    if !(36..=max_trials).contains(&request.trials)
         || request
             .truncation_plies
             .is_some_and(|n| !(1..=24).contains(&n))
     {
-        return Err(DomainError::invalid(
-            "Choose 36–1296 trials per line and 1–24 half-moves, or a full game",
-        ));
+        return Err(DomainError::invalid(format!(
+            "Choose 36–{max_trials} trials per line and 1–24 half-moves, or a full game"
+        )));
     }
     let query = RolloutTargetQuery {
         position_id: request.position_id,

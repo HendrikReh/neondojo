@@ -46,7 +46,7 @@ To repeat the observation, serve `web/dist` from the production build with a dis
 
 ### Continuous integration
 
-[GitHub Actions](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/ci.yml) runs the default tier every night at 02:17 UTC on `main` and on pushes to `release/**`. Pull requests and pushes to `main` do not trigger a run, so run the relevant checks locally before merging; `gh workflow run ci.yml --ref <branch>` starts a run for a pushed branch. The `Rust` job runs `cargo fmt`, Clippy, and `cargo test -p neondojo -p neondojo-rules -p neondojo-i18n` against a PostgreSQL 17 service on Ubuntu. The `Desktop (macOS GPUI)` job runs `cargo fmt`, Clippy, and headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` on `macos-15`. The `Python tools` job runs `python3 -m unittest discover -s tools -p 'test_*.py'`. The `Web` job runs Vitest, `typecheck:e2e`, and the production web build. The Rust toolchain is pinned in the workflow (`1.100.1`), so new Clippy lints only arrive when someone updates that pin.
+[GitHub Actions](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/ci.yml) runs the default tier every night at 02:17 UTC on `main` and on pushes to `release/**`. Pull requests and pushes to `main` do not trigger a run, so run the relevant checks locally before merging; `gh workflow run ci.yml --ref <branch>` starts a run for a pushed branch. The `Rust` job runs `cargo fmt`, Clippy, and `cargo test -p neondojo -p neondojo-rules -p neondojo-i18n` against a PostgreSQL 17 service on Ubuntu. The `Desktop (macOS GPUI)` job runs `cargo fmt`, Clippy, and headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` on `macos-15`. It also starts PostgreSQL for the native first-run test, which switches from English to German and back across a restart using a fresh SQLx database. The `Python tools` job runs `python3 -m unittest discover -s tools -p 'test_*.py'`. The `Web` job runs Vitest, `typecheck:e2e`, and the production web build. The Rust toolchain is pinned in the workflow (`1.100.1`), so new Clippy lints only arrive when someone updates that pin.
 
 The Rust CI job checks Library job tracking against PostgreSQL. Its reconnect test disconnects the listener in an isolated SQLx database and verifies the visible match and bulk-job status through completion. To run it separately with the maintenance `DATABASE_URL`, use `cargo test -p neondojo --test integration row_and_bulk_follow_commits_and_reconcile_after_listener_reconnect`.
 
@@ -112,6 +112,21 @@ The Ready query looked up the explicit selection once for each of 10,000 matches
 `search_performance::duplicate_finder_and_active_job_checks_use_indexes_on_a_large_library` builds 10,000 library matches in two databases with 100,000 positions. 1,000 pairs (2,000 matches, 20 %) share a played record, 250 of the pairs in the second database (2,500 matches). The jobs table holds 14,000 finished jobs and 10 active ones (0.07 %), none in the second database. With JIT off, it checks that the first page of `GET /api/library/duplicates` reads `matches_played_record_idx` without scanning `matches`, that the active-job check before deleting matches reads only the active jobs through `jobs_active_claim`, and that lease recovery and the job claim use `jobs_active_claim`. On November 23, 2026, warm PostgreSQL execution before → after migration `0094` on the same data was: duplicate groups 12.8 → 8.0 ms (1,385 → 247 shared buffers), in one database 3.9 → 2.0 ms (1,382 → 244 buffers); the active-job check 0.04 → 0.03 ms for one match and 0.09 → 0.08 ms for the 2,500 matches of a database (23 → 22 buffers); lease recovery 0.06 → 0.04 ms and the claim 0.9 → 0.7 ms (50 → 48 buffers). Planning took under 0.6 ms in every case. These measurements cover database execution only, not API or UI latency.
 
 In the default PostgreSQL suite, `review_decisions::review_query_plans_use_the_current_page_parameters` also checks that paginated match review queries keep parameter-specific query plans rather than caching a generic prepared statement across filters and page modes.
+
+### NeonGammon checker rollout reference
+
+Export the maintenance `DATABASE_URL` and set `NEONDOJO_SAGE_PYTHON` to the verified 4.0.0 interpreter. This test runs both checker comparisons through the local job worker. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
+
+```sh
+cargo test -p neondojo --test integration position_rollouts::checker_comparison_issue_54 -- --ignored --nocapture
+```
+
+The [SGF fixture](../../backend/tests/fixtures/rollout-54.sgf) reproduces `xs7BgCGY88gDQA:cAmvAAAAAAAE`. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.
+
+| First move minus second move | 1,296 games per candidate | 20,736 games per candidate |
+| --- | --- | --- |
+| `bar/16` − `bar/22 13/7` | +0.34016 [+0.29218, +0.38814] | +0.35741 [+0.34572, +0.36910] |
+| `bar/22 13/7` − `bar/22 8/2` | −0.01953 [−0.07450, +0.03543] | +0.01558 [+0.00247, +0.02869] |
 
 ### GNUbg executable verification
 

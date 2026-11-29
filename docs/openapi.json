@@ -16401,7 +16401,8 @@
           "trials": {
             "type": "integer",
             "format": "int32",
-            "maximum": 1296,
+            "description": "Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.",
+            "maximum": 20736,
             "minimum": 36
           },
           "truncation_plies": {
@@ -22198,6 +22199,22 @@
           "match_count"
         ],
         "properties": {
+          "checker_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Saved checker losses over the contributing unforced checker plays."
+          },
+          "cube_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Remaining losses over the contributing close cube decisions."
+          },
           "match_count": {
             "type": "integer",
             "format": "int64"

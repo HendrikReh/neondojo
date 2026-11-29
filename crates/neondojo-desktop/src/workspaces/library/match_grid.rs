@@ -154,7 +154,36 @@ impl MatchColumn {
             Self::Data(Data::Tournament) => item.tournament.clone().unwrap_or_else(|| "—".into()),
             Self::Data(Data::PositionCount) => item.position_count.to_string(),
             Self::Data(Data::AnalysisStatus) => {
-                format_library_analysis_status(item.analysis_status.as_deref(), locale).into()
+                let stored = item.analysis_status.as_deref();
+                let mut labels = Vec::new();
+                let mut includes_stored_status = false;
+                for job in ws.bulk_tracker.jobs_for_match(item.id) {
+                    includes_stored_status |= Some(job.status.as_str()) == stored;
+                    let status = format_library_analysis_status(Some(&job.status), locale);
+                    let progress = if job.status == "running" {
+                        let percent = neondojo_i18n::format_percent(
+                            locale,
+                            f64::from(job.progress) / 100.,
+                            0,
+                        );
+                        format!("{status} · {percent}")
+                    } else {
+                        status.to_owned()
+                    };
+                    labels.push(I18n::format(
+                        locale,
+                        "library",
+                        "batchRowProgress",
+                        &[("progress", progress.into())],
+                    ));
+                }
+                if labels.is_empty() {
+                    return format_library_analysis_status(stored, locale).into();
+                }
+                if !includes_stored_status && stored.is_some() {
+                    labels.push(format_library_analysis_status(stored, locale).into());
+                }
+                labels.join(" / ")
             }
             Self::Data(Data::Tags) => item.tags.join(", "),
             Self::Data(Data::Comment) => item.comment.clone(),
@@ -276,6 +305,7 @@ impl LibraryWorkspace {
         &self,
         id: impl Into<ElementId>,
         item: &DatabaseMatch,
+        row_ix: Option<usize>,
         locale: Locale,
         owner: &Entity<Self>,
     ) -> Checkbox {
@@ -289,7 +319,12 @@ impl LibraryWorkspace {
             .disabled(!checked && self.selection.is_at_cap())
             .on_change(move |checked, _, cx| {
                 owner.update(cx, |ws, cx| {
+                    let show_toolbar = *checked && ws.selection.is_empty();
                     ws.selection.set_many(std::slice::from_ref(&item), *checked);
+                    if show_toolbar && let Some(row_ix) = row_ix {
+                        ws.match_table
+                            .update(cx, |table, cx| table.scroll_to_row(row_ix, cx));
+                    }
                     cx.notify();
                 })
             })
@@ -479,7 +514,7 @@ impl TableDelegate for MatchGrid {
                 .h_flex()
                 .items_center()
                 .justify_center()
-                .child(ws.match_row_checkbox(id, item, locale, &owner))
+                .child(ws.match_row_checkbox(id, item, Some(row_ix), locale, &owner))
                 .into_any_element();
         }
         if kind == MatchColumn::Data(LibraryDataColumn::Tags) {
@@ -504,6 +539,33 @@ impl TableDelegate for MatchGrid {
                             .child(format!("+{}", item.tags.len() - 4)),
                     )
                 })
+                .into_any_element();
+        }
+        if kind == MatchColumn::Data(LibraryDataColumn::AnalysisStatus) {
+            let label = kind.text(ws, item, locale);
+            return base()
+                .id(SharedString::from(format!(
+                    "library-row-{}-status",
+                    library_row_key(item)
+                )))
+                .aria_label(label.clone())
+                .test_support()
+                .text_color(match item.analysis_status.as_deref() {
+                    _ if ws
+                        .bulk_tracker
+                        .jobs_for_match(item.id)
+                        .any(|j| j.status == "failed") =>
+                    {
+                        p.danger_text
+                    }
+                    Some("completed") => p.success_text,
+                    Some("running" | "queued") => p.accent,
+                    Some("partial") => p.warning_text,
+                    Some("failed") => p.danger_text,
+                    _ => p.muted,
+                })
+                .child(div().min_w_0().truncate().child(label.clone()))
+                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
                 .into_any_element();
         }
         let text = div()
@@ -534,13 +596,6 @@ impl TableDelegate for MatchGrid {
 
         use LibraryDataColumn as Data;
         let color = match kind {
-            MatchColumn::Data(Data::AnalysisStatus) => match item.analysis_status.as_deref() {
-                Some("completed") => p.success_text,
-                Some("running" | "queued") => p.accent,
-                Some("partial") => p.warning_text,
-                Some("failed") => p.danger_text,
-                _ => p.muted,
-            },
             MatchColumn::Data(col @ (Data::WhitePr | Data::BlackPr))
                 if pr_value(item, col).is_some() =>
             {
