@@ -1603,6 +1603,18 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
         window.render_frame(cx);
         assert!(window.find("library-columns-popover").visible());
 
+        // The width controls support a pointer click followed by keyboard-only adjustments.
+        let white = LibraryDataColumn::White;
+        let initial_width = workspace.read(cx).columns.width_of(white);
+        window.click("library-col-grow-white", cx);
+        assert!(workspace.read(cx).columns.width_of(white) > initial_width);
+        window.press("shift-tab", cx);
+        window.press("space", cx);
+        assert_eq!(workspace.read(cx).columns.width_of(white), initial_width);
+        window.press("tab", cx);
+        window.press("enter", cx);
+        assert!(workspace.read(cx).columns.width_of(white) > initial_width);
+
         window.click("library-col-toggle-created_at", cx);
         window.render_frame(cx);
         assert!(window.find("library-hidden-sort-badge").visible());

@@ -1245,6 +1245,8 @@
     "invalidPositionId": "Eine gültige GNUbg-Positions-ID mit 14 Zeichen eingeben.",
     "games": "Spiele",
     "resizeColumn": "Spalte {column} verbreitern oder verkleinern",
+    "narrowColumn": "Spalte {column} schmaler machen",
+    "widenColumn": "Spalte {column} verbreitern",
     "resetColumnWidths": "Spaltenbreiten zurücksetzen",
     "selection": "Auswahl",
     "sortColumn": "Nach {column} sortieren",
