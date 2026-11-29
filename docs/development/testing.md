@@ -2,20 +2,26 @@
 
 ## Verification
 
-Run the checks relevant to the change from the repository root. Install the frontend dependencies with `npm ci --prefix web`. `cargo test --workspace` includes the backend SQLx tests that need only PostgreSQL, so export `DATABASE_URL` as described under [PostgreSQL test server](#postgresql-test-server) first. Use `cargo test --workspace --lib` to run the Rust library tests without the SQLx integration tests.
+Run the checks relevant to the change from the repository root. `cargo test --workspace` includes the backend SQLx tests that need only PostgreSQL, so export `DATABASE_URL` as described under [PostgreSQL test server](#postgresql-test-server) first. Use `cargo test --workspace --lib` to run the Rust library tests without the SQLx integration tests.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ./tools/build_local_desktop.sh        # release macOS GPUI NeonDojo.app bundle
+python3 -m unittest discover -s tools -p 'test_*.py'
+```
+
+For the archived browser reference, run the manual **React browser reference** workflow or use the following commands locally.
+
+```sh
+npm ci --prefix web
 npm test --prefix web
 npm run typecheck:e2e --prefix web
-npm run test:themes --prefix web
 npm run build --prefix web
 ```
 
-After changing an API contract, run `npm run api:types --prefix web` before the frontend checks. It regenerates [OpenAPI](../openapi.json) and [the TypeScript types](https://github.com/HendrikReh/neondojo/blob/main/web/src/generated-api.d.ts) from the Rust API. `typecheck:e2e` then checks the browser specs, their API mocks, and the components they mount against the regenerated types. Playwright itself only strips types, and its raw `route.fulfill({ json })` accepts any payload. Use [the E2E response helpers](https://github.com/HendrikReh/neondojo/blob/main/web/e2e/helpers/api-fixtures.ts) to check mocks against the generated schema, for example `fulfillJson<'LibraryPage'>(route, { items: [] })` or `fulfillJsonList<'EngineInfo'>(route, engines)`. For `/api/settings` mocks, use `mockSettings` with `settingsFixture()` and override the fields the scenario needs. Its `respond` callback requires every serialized settings field, and `fail` accepts the API error body and HTTP status. Use `mockEngineCatalog(page)` to set deterministic engine availability. The core mock guard checks that inline JSON replies for settings, engine, play-session collection, and library-match collection routes use typed response helpers.
+After changing an API contract, [regenerate the OpenAPI document with Cargo](api.md#api-reference). When updating the archived browser types, run `npm run api:types --prefix web` before its checks. It regenerates [OpenAPI](../openapi.json) and [the TypeScript types](https://github.com/HendrikReh/neondojo/blob/main/web/src/generated-api.d.ts) from the Rust API. `typecheck:e2e` then checks the browser specs, their API mocks, and the components they mount against the regenerated types. Playwright itself only strips types, and its raw `route.fulfill({ json })` accepts any payload. Use [the E2E response helpers](https://github.com/HendrikReh/neondojo/blob/main/web/e2e/helpers/api-fixtures.ts) to check mocks against the generated schema, for example `fulfillJson<'LibraryPage'>(route, { items: [] })` or `fulfillJsonList<'EngineInfo'>(route, engines)`. For `/api/settings` mocks, use `mockSettings` with `settingsFixture()` and override the fields the scenario needs. Its `respond` callback requires every serialized settings field, and `fail` accepts the API error body and HTTP status. Use `mockEngineCatalog(page)` to set deterministic engine availability. The core mock guard checks that inline JSON replies for settings, engine, play-session collection, and library-match collection routes use typed response helpers.
 
 The `test:themes` script discovers the Python tests under `tools/`, including tests for tools beyond theme preparation. Frontend `dev`, `build`, and `test` run `themes:prepare` automatically and abort if the untracked BGBlitz ZIP archives listed in `shared/configuration-options.json` are missing from `themes/` (such as in a fresh worktree); link or copy `themes/*.zip`, or set `NEONDOJO_ALLOW_MISSING_THEMES=1` only when intentionally running without them. The variable leaves the tracked `shared/configuration-options.json` unchanged; only `--update-options` rewrites it.
 
@@ -46,7 +52,7 @@ To repeat the observation, serve `web/dist` from the production build with a dis
 
 ### Continuous integration
 
-[GitHub Actions](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/ci.yml) runs the default tier every night at 02:17 UTC on `main` and on pushes to `release/**`. Pull requests and pushes to `main` do not trigger a run, so run the relevant checks locally before merging; `gh workflow run ci.yml --ref <branch>` starts a run for a pushed branch. The `Rust` job runs `cargo fmt`, Clippy, and `cargo test -p neondojo -p neondojo-rules -p neondojo-i18n` against a PostgreSQL 17 service on Ubuntu. The `Desktop (macOS GPUI)` job runs `cargo fmt`, Clippy, and headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` on `macos-15`. It also starts PostgreSQL for the native first-run test, which switches from English to German and back across a restart using a fresh SQLx database. The `Python tools` job runs `python3 -m unittest discover -s tools -p 'test_*.py'`. The `Web` job runs Vitest, `typecheck:e2e`, and the production web build. The Rust toolchain is pinned in the workflow (`1.100.1`), so new Clippy lints only arrive when someone updates that pin.
+[GitHub Actions](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/ci.yml) runs the default tier every night at 02:17 UTC on `main` and on pushes to `release/**`. Pull requests and pushes to `main` do not trigger a run, so run the relevant checks locally before merging; `gh workflow run ci.yml --ref <branch>` starts a run for a pushed branch. The `Rust` job runs `cargo fmt`, Clippy, and `cargo test -p neondojo -p neondojo-rules -p neondojo-i18n` against a PostgreSQL 17 service on Ubuntu. The `Desktop (macOS GPUI)` job runs `cargo fmt`, Clippy, and headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` on `macos-15`. It also starts PostgreSQL for the native first-run test, which switches from English to German and back across a restart using a fresh SQLx database. The `Python tools` job runs `python3 -m unittest discover -s tools -p 'test_*.py'`. Rust CI also verifies the checked-in OpenAPI document. The separate [React browser reference workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/web-reference.yml) runs Vitest, `typecheck:e2e`, and the production web build on manual dispatch (`gh workflow run web-reference.yml`). The Rust toolchain is pinned in the workflow (`1.100.1`), so new Clippy lints only arrive when someone updates that pin.
 
 The Rust CI job checks Library job tracking against PostgreSQL. Its reconnect test disconnects the listener in an isolated SQLx database and verifies the visible match and bulk-job status through completion. To run it separately with the maintenance `DATABASE_URL`, use `cargo test -p neondojo --test integration row_and_bulk_follow_commits_and_reconcile_after_listener_reconnect`.
 
