@@ -3,7 +3,7 @@
 //! / resizable columns + 3 dynamic Position-ID occurrence columns), and
 //! [`NumberedSearchPagination`].
 
-use crate::theme::{NeonPalette, NeonTypographyExt};
+use crate::theme::{NeonPalette, NeonTypographyExt, TABLE_CHECKBOX_TARGET_SIZE};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::{ActionIconName, action_icon};
@@ -11,15 +11,19 @@ use crate::ui::pagination::NumberedSearchPagination;
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::dialogs::BatchDialogKind;
 use crate::workspaces::library::state::{
-    ColumnLayoutState, LibraryDataColumn, MAX_SELECTION, OccurrenceColumn, PAGE_SIZE,
-    SortDirection, can_show_match_pr, clone_database_match, database_display_name,
-    format_library_analysis_status, format_naive_date, format_play_mode, format_pr,
-    format_utc_date, has_pr_warning, library_row_key, resumable_session_id,
+    ColumnLayoutState, LibraryDataColumn, OccurrenceColumn, PAGE_SIZE, SortDirection,
+    can_show_match_pr, clone_database_match, database_display_name, format_library_analysis_status,
+    format_naive_date, format_play_mode, format_pr, format_utc_date, has_pr_warning,
+    library_row_key, resumable_session_id,
 };
 use gpui_kit::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt,
-    component::tooltip::Tooltip, div, prelude::FluentBuilder, px,
+    AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    base::StyledExt,
+    component::{Disableable, Sizable, checkbox::Checkbox, tooltip::Tooltip},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use neondojo::databases::DatabaseMatch;
 use neondojo_i18n::{I18n, Locale, Param};
@@ -27,7 +31,40 @@ use neondojo_i18n::{I18n, Locale, Param};
 const SELECT_COL_WIDTH: f32 = 34.0;
 const RESIZE_STEP_PX: i32 = 20;
 
+fn table_checkbox(id: impl Into<ElementId>) -> Checkbox {
+    Checkbox::new(id)
+        .large()
+        .size(px(TABLE_CHECKBOX_TARGET_SIZE))
+        .items_center()
+        .justify_center()
+}
+
 impl LibraryWorkspace {
+    pub(super) fn match_row_checkbox(
+        &self,
+        id: impl Into<ElementId>,
+        item: &DatabaseMatch,
+        checked: bool,
+        locale: Locale,
+        cx: &Context<Self>,
+    ) -> Checkbox {
+        let item = clone_database_match(item);
+        table_checkbox(id)
+            .accessibility_label(I18n::format(
+                locale,
+                "library",
+                "selectMatch",
+                &[("name", item.display_name.as_str().into())],
+            ))
+            .checked(checked)
+            .disabled(!checked && self.selection.is_at_cap())
+            .on_change(cx.listener(move |this, checked, _, cx| {
+                this.selection
+                    .set_many(std::slice::from_ref(&item), *checked);
+                cx.notify();
+            }))
+    }
+
     pub(super) fn render_toolbar_and_batch_bar(
         &self,
         p: NeonPalette,
@@ -822,10 +859,7 @@ impl LibraryWorkspace {
         }
 
         // Select-all header cell
-        header_row = header_row.child({
-            let ent = entity.clone();
-            let next_checked = !all_on_page_selected;
-            let disabled = self.loading_matches || self.matches.is_empty();
+        header_row = header_row.child(
             div()
                 .id("library-th-select")
                 .h_flex()
@@ -833,51 +867,21 @@ impl LibraryWorkspace {
                 .justify_center()
                 .w(px(SELECT_COL_WIDTH))
                 .flex_shrink_0()
-                .py(px(7.0))
+                .py(px(2.0))
                 .border_r_1()
                 .border_color(p.border)
                 .child(
-                    div()
-                        .id("library-select-all-checkbox")
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(18.0))
-                        .h(px(18.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(if all_on_page_selected || some_on_page_selected {
-                            p.accent
-                        } else {
-                            p.control_border
-                        })
-                        .bg(if all_on_page_selected || some_on_page_selected {
-                            p.accent
-                        } else {
-                            p.surface
-                        })
-                        .text_meta()
-                        .text_color(p.accent_text)
-                        .when(!disabled, |el| {
-                            el.cursor_pointer().on_click(move |_, _, cx| {
-                                ent.update(cx, |this, cx| {
-                                    let page_items: Vec<_> =
-                                        this.matches.iter().map(clone_database_match).collect();
-                                    this.selection.set_many(&page_items, next_checked);
-                                    cx.notify();
-                                });
-                            })
-                        })
-                        .child(if all_on_page_selected {
-                            "✓"
-                        } else if some_on_page_selected {
-                            "−"
-                        } else {
-                            ""
-                        }),
-                )
-        });
+                    table_checkbox("library-select-all-checkbox")
+                        .accessibility_label(I18n::t(locale, "library", "selectAll"))
+                        .checked(all_on_page_selected)
+                        .indeterminate(some_on_page_selected && !all_on_page_selected)
+                        .disabled(self.loading_matches || self.matches.is_empty())
+                        .on_change(cx.listener(|this, checked, _, cx| {
+                            this.selection.set_many(&this.matches, *checked);
+                            cx.notify();
+                        })),
+                ),
+        );
 
         // Ordered visible data column headers
         for &col in &visible_cols {
@@ -960,7 +964,6 @@ impl LibraryWorkspace {
         for (row_idx, m) in self.matches.iter().enumerate() {
             let row_key = library_row_key(m);
             let checked = self.selection.contains(m.id);
-            let check_disabled = !checked && self.selection.len() >= MAX_SELECTION;
             let row_bg = if checked {
                 p.selected
             } else if row_idx % 2 == 1 {
@@ -1058,43 +1061,21 @@ impl LibraryWorkspace {
             }
 
             // Selection checkbox cell
-            row = row.child({
-                let match_for_sel = clone_database_match(m);
-                let ent_sel = entity.clone();
+            row = row.child(
                 div()
                     .h_flex()
                     .items_center()
                     .justify_center()
                     .w(px(SELECT_COL_WIDTH))
                     .flex_shrink_0()
-                    .py(px(5.0))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("library-row-check-{row_key}")))
-                            .test_support()
-                            .h_flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(18.0))
-                            .h(px(18.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(if checked { p.accent } else { p.control_border })
-                            .bg(if checked { p.accent } else { p.surface })
-                            .text_meta()
-                            .text_color(p.accent_text)
-                            .when(!check_disabled, |el| {
-                                el.cursor_pointer().on_click(move |_, _, cx| {
-                                    let m = clone_database_match(&match_for_sel);
-                                    ent_sel.update(cx, |this, cx| {
-                                        this.selection.set_many(&[m], !checked);
-                                        cx.notify();
-                                    });
-                                })
-                            })
-                            .child(if checked { "✓" } else { "" }),
-                    )
-            });
+                    .child(self.match_row_checkbox(
+                        SharedString::from(format!("library-row-check-{row_key}")),
+                        m,
+                        checked,
+                        locale,
+                        cx,
+                    )),
+            );
 
             // Ordered visible data cells
             for &col in &visible_cols {

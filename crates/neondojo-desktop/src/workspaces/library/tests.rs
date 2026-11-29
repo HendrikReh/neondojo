@@ -990,6 +990,86 @@ async fn new_match_picker_opens_the_paused_database_and_resumes_either_row(
 }
 
 #[gpui_kit::test]
+async fn table_checkboxes_reflect_page_selection_and_the_cross_page_cap(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let db_id = Uuid::new_v4();
+    let matches: Vec<_> = (1..=101)
+        .map(|n| sample_match(Uuid::from_u128(n), n as i64, db_id))
+        .collect();
+    let row = |index: usize| SharedString::from(format!("library-row-check-{}", matches[index].id));
+    let header = "library-select-all-checkbox";
+
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.selection.set_many(&matches[..98], true);
+            ws.seed_test_data(
+                vec![],
+                matches[98..].iter().map(clone_database_match).collect(),
+            );
+            ws.duplicates.groups = vec![DuplicateMatchGroup {
+                kind: DuplicateMatchKind::SameMoves,
+                match_count: 2,
+                items: matches[99..].iter().map(clone_database_match).collect(),
+            }];
+            ws.duplicates.searched = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find(header).checked(), Some(false));
+        window.click(row(98), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(header).indeterminate(), Some(true));
+
+        window.click(header, cx);
+        window.render_frame(cx);
+        assert_eq!(workspace.read(cx).selection.len(), 100);
+        assert_eq!(window.find(header).indeterminate(), Some(true));
+        assert_eq!(window.find(row(99)).checked(), Some(true));
+        assert_eq!(window.find(row(100)).disabled(), Some(true));
+        window.click(row(100), cx);
+        assert!(!workspace.read(cx).selection.contains(matches[100].id));
+        window.click("library-panel-toggle-duplicates", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("library-dup-check-0-0").checked(), Some(true));
+        assert_eq!(window.find("library-dup-check-0-1").disabled(), Some(true));
+        window.click("library-dup-check-0-0", cx);
+        window.click("library-panel-toggle-duplicates", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(row(99)).checked(), Some(false));
+        window.click(row(100), cx);
+        assert!(workspace.read(cx).selection.contains(matches[100].id));
+
+        // A fully selected page can be cleared even when the global selection is full.
+        workspace.update(cx, |ws, cx| {
+            ws.matches = vec![
+                clone_database_match(&matches[98]),
+                clone_database_match(&matches[100]),
+            ];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find(header).checked(), Some(true));
+        window.click(header, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(header).checked(), Some(false));
+        assert_eq!(
+            workspace.read(cx).selection.ids(),
+            matches[..98].iter().map(|m| m.id).collect::<Vec<_>>()
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn headless_position_search_occurrence_columns_column_picker_and_import_paths(
     cx: &mut gpui_kit::TestAppContext,
 ) {
