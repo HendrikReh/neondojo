@@ -1166,6 +1166,11 @@ impl AppShell {
                         }
                         if let Some(play) = shell.workspaces.play.clone() {
                             play.update(cx, |ws, cx| {
+                                ws.set_default_play_mode(
+                                    applied.default_play_mode,
+                                    applied.config_revision,
+                                    cx,
+                                );
                                 ws.set_theme_config(applied.board_config.clone(), cx);
                             });
                         }

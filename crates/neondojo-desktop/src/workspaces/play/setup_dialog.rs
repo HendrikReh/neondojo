@@ -18,13 +18,14 @@ use crate::ui::engine_choices::{
     strength_radios,
 };
 use crate::ui::icons::ActionIconName;
+pub use crate::ui::play_mode::PLAY_MODES;
+use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::dialogs::{PlayArgCallback, PlayVoidCallback};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    SharedString, Styled, TestSupportExt,
     base::StyledExt,
     component::input::{Input, InputState},
-    component::radio::{Radio, RadioGroup},
     div,
     prelude::FluentBuilder,
     px,
@@ -99,20 +100,13 @@ impl MatchStrength {
     }
 }
 
-/// Localized play mode metadata.
-pub const PLAY_MODES: &[(PlayMode, &str, &str)] = &[
-    (PlayMode::Competition, "competition", "competitionHelp"),
-    (PlayMode::Training, "training", "trainingHelp"),
-    (PlayMode::Coach, "coach", "coachHelp"),
-    (PlayMode::Tutor, "tutor", "tutorHelp"),
-];
-
 /// Local form choices for starting a new match (mutually exclusive presets vs top-2).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaySetupChoices {
     pub human_player: i32,
     pub match_length: i32,
-    pub mode: PlayMode,
+    pub(super) default_mode: PlayMode,
+    pub(super) mode_override: Option<PlayMode>,
     pub tutor_threshold: f64,
     pub training_auto_analysis: bool,
     pub player_name: String,
@@ -130,7 +124,8 @@ impl Default for PlaySetupChoices {
         Self {
             human_player: 0,
             match_length: 5,
-            mode: PlayMode::Coach,
+            default_mode: PlayMode::Coach,
+            mode_override: None,
             tutor_threshold: 0.04,
             training_auto_analysis: true,
             player_name: String::new(),
@@ -158,7 +153,8 @@ impl PlaySetupChoices {
         Self {
             human_player: cfg.play.human_player.clamp(0, 1),
             match_length: cfg.play.match_length.clamp(0, 25),
-            mode: cfg.play.default_mode,
+            default_mode: cfg.play.default_mode,
+            mode_override: None,
             tutor_threshold: cfg.analysis.error_thresholds.error,
             training_auto_analysis: cfg.play.training_auto_analysis,
             player_name: cfg.general.player_name.clone(),
@@ -173,6 +169,10 @@ impl PlaySetupChoices {
                 neondojo::configuration::ConfigurationDirection::Right => "right".to_string(),
             },
         }
+    }
+
+    pub fn mode(&self) -> PlayMode {
+        self.mode_override.unwrap_or(self.default_mode)
     }
 
     fn preferred_strength(&self) -> MatchStrength {
@@ -233,7 +233,7 @@ impl PlaySetupChoices {
         };
 
         Some(CreatePlaySession {
-            play_mode: Some(self.mode),
+            play_mode: self.mode_override,
             tutor_threshold: None,
             training_auto_analysis: Some(self.training_auto_analysis),
             human_player: self.human_player.clamp(0, 1),
@@ -348,30 +348,15 @@ pub fn render_play_setup_form(
         );
     }
 
-    let mode_group = RadioGroup::vertical("play-setup-mode-group")
-        .flex_none()
-        .selected_index(
-            PLAY_MODES
-                .iter()
-                .position(|&(mode, _, _)| mode == choices.mode),
-        )
-        .children(PLAY_MODES.iter().map(|&(_, key, help_key)| {
-            let description = I18n::t(locale, "play-mode", help_key);
-            Radio::new(key)
-                .w_full()
-                .label(I18n::t(locale, "play-mode", key))
-                .aria_description(description)
-                .child(
-                    div()
-                        .id(help_key)
-                        .test_support()
-                        .text_meta()
-                        .text_color(p.muted)
-                        .child(description),
-                )
-        }))
-        .disabled(busy)
-        .on_change(move |&index, window, cx| (cb.on_mode)(PLAY_MODES[index].0, window, cx));
+    let mode_group = play_mode_radios(
+        "play-setup-mode-group",
+        choices.mode(),
+        ModeDescriptions::All,
+        locale,
+        palette,
+        busy,
+        move |mode, window, cx| (cb.on_mode)(mode, window, cx),
+    );
 
     let analysis_engine_name = if choices.analysis_engine == "bgsage" {
         "NeonGammon"
@@ -496,7 +481,7 @@ pub fn render_play_setup_form(
                         "mode",
                     )))
                     .child(mode_group)
-                    .when(choices.mode == PlayMode::Tutor, |this| {
+                    .when(choices.mode() == PlayMode::Tutor, |this| {
                         this.child(div().text_meta().tabular_nums().text_color(p.muted).child(
                             format!(
                                 "{} · {}",
@@ -505,7 +490,7 @@ pub fn render_play_setup_form(
                             ),
                         ))
                     })
-                    .when(choices.mode == PlayMode::Training, |this| {
+                    .when(choices.mode() == PlayMode::Training, |this| {
                         let on_auto = cb.on_auto_analysis.clone();
                         let next = !choices.training_auto_analysis;
                         this.child(

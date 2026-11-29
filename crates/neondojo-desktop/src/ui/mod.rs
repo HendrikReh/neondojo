@@ -9,4 +9,5 @@ pub mod filter_chips;
 pub mod icons;
 pub mod modal;
 pub mod pagination;
+pub(crate) mod play_mode;
 pub mod text_nav;

@@ -115,6 +115,7 @@ pub struct PlayWorkspace {
     setup_open: bool,
     setup_focus_on_open: bool,
     setup_choices: PlaySetupChoices,
+    setup_config_revision: i64,
     setup_name_input: Entity<InputState>,
     engines: Vec<EngineInfo>,
     _engines_read: Option<ReadTask<()>>,
@@ -313,6 +314,7 @@ impl PlayWorkspace {
             // CRITICAL: automatic empty-state setup MUST NOT steal focus!
             setup_focus_on_open: false,
             setup_choices,
+            setup_config_revision: 0,
             setup_name_input,
             engines: Vec::new(),
             _engines_read: None,
@@ -401,6 +403,9 @@ impl PlayWorkspace {
         if self.is_ui_busy(cx) {
             return;
         }
+        if !self.setup_open {
+            self.setup_choices.mode_override = None;
+        }
         self.setup_focus_on_open = true;
         self.setup_open = true;
         self.pause_warning_open = false;
@@ -463,6 +468,19 @@ impl PlayWorkspace {
 
     pub fn render_count(&self) -> u64 {
         self.render_count
+    }
+
+    pub(crate) fn set_default_play_mode(
+        &mut self,
+        mode: PlayMode,
+        revision: i64,
+        cx: &mut Context<Self>,
+    ) {
+        if revision >= self.setup_config_revision {
+            self.setup_config_revision = revision;
+            self.setup_choices.default_mode = mode;
+            cx.notify();
+        }
     }
 
     /// Updates the active board/checker/cube/dice artwork configuration live
@@ -540,6 +558,7 @@ impl PlayWorkspace {
                 if let Some(cfg) = cfg_state {
                     let next_choices =
                         PlaySetupChoices::from_configuration(&cfg.current_configuration);
+                    ws.set_default_play_mode(next_choices.default_mode, cfg.revision, cx);
                     if !ws.setup_choices.name_edited {
                         ws.setup_choices.player_name = next_choices.player_name.clone();
                         ws.setup_name_input.update(cx, |inp, cx| {
@@ -1968,7 +1987,7 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |mode, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.mode = mode;
+                            ws.setup_choices.mode_override = Some(mode);
                             cx.notify();
                         });
                     })

@@ -13,6 +13,7 @@ use crate::ui::decimal_input::DecimalInput;
 use crate::ui::engine_choices::{
     EnginePurpose, PlyStrength, analysis_engine, engine_radios, strength_radios,
 };
+use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use gpui_kit::{
     App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window,
     base::StyledExt, div, px,
@@ -84,30 +85,15 @@ pub fn render_playing_section(
     )
     .disabled(disabled || !EnginePurpose::Play.engine_available(engines, engine));
 
-    let modes = [
-        (PlayMode::Competition, "competition", "competitionHelp"),
-        (PlayMode::Training, "training", "trainingHelp"),
-        (PlayMode::Coach, "coach", "coachHelp"),
-        (PlayMode::Tutor, "tutor", "tutorHelp"),
-    ];
-    let active_mode_help = modes
-        .iter()
-        .find(|(m, _, _)| *m == play.default_mode)
-        .map(|(_, _, help)| I18n::t(locale, "play-mode", help))
-        .unwrap_or("");
-
-    let mut mode_row = div().h_flex().gap(px(6.0));
-    for (mode, key, _) in modes {
-        let on_mode = cb.on_mode.clone();
-        mode_row = mode_row.child(
-            ActionButton::new(SharedString::from(format!("settings-play-mode-{key}")))
-                .label(I18n::t(locale, "play-mode", key))
-                .active(play.default_mode == mode)
-                .disabled(disabled)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_mode(mode, window, cx)),
-        );
-    }
+    let mode_row = play_mode_radios(
+        "settings-play-mode-group",
+        play.default_mode,
+        ModeDescriptions::Selected,
+        locale,
+        palette,
+        disabled,
+        move |mode, window, cx| (cb.on_mode)(mode, window, cx),
+    );
 
     let match_lengths = [0, 3, 5, 7, 9, 11];
     let mut length_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
@@ -162,12 +148,6 @@ pub fn render_playing_section(
                     "playFeedbackGroup",
                 )))
                 .child(mode_row)
-                .child(
-                    div()
-                        .text_meta()
-                        .text_color(palette.muted)
-                        .child(active_mode_help),
-                )
                 .child(
                     div()
                         .h_flex()

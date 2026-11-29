@@ -119,6 +119,53 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn default_play_mode_radios_show_selected_help_and_apply(cx: &mut TestAppContext) {
+    use crate::ui::play_mode::PLAY_MODES;
+    use neondojo::play::PlayMode;
+
+    let (window, settings) = open_settings(cx, SettingsCategory::Play);
+    cx.update_window(window, |_, window, cx| {
+        let group = "settings-play-mode-group";
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Coach").checked(),
+            Some(true)
+        );
+        for locale in Locale::LANGUAGES {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            for (index, &(selected, _, _)) in PLAY_MODES.iter().enumerate() {
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+                let radios = window.within(group).find_all_by_role(Role::RadioButton);
+                assert_eq!(radios.len(), 4);
+                for (radio, &(mode, key, help)) in radios.iter().zip(PLAY_MODES) {
+                    assert!(radio.visible());
+                    assert_eq!(radio.label(), Some(I18n::t(locale, "play-mode", key)));
+                    assert_eq!(radio.checked(), Some(mode == selected));
+                    assert_eq!(
+                        radio.description(),
+                        Some(I18n::t(locale, "play-mode", help))
+                    );
+                    assert_eq!(
+                        window.try_find(help).is_some_and(|el| el.visible()),
+                        mode == selected
+                    );
+                }
+                let draft = &settings.read(cx).draft;
+                assert_eq!(draft.draft_config.play.default_mode, selected);
+                assert_eq!(draft.saved_config.play.default_mode, PlayMode::Coach);
+            }
+        }
+        window.click("settings-modal-apply", cx);
+        let draft = &settings.read(cx).draft;
+        assert_eq!(draft.saved_config.play.default_mode, PlayMode::Tutor);
+        assert!(!draft.is_dirty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestAppContext) {
     let (window, settings) = open_settings(cx, SettingsCategory::Play);
     cx.update_window(window, |_, window, cx| {

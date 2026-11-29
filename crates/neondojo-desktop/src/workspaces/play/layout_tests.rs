@@ -177,6 +177,61 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn new_match_uses_the_applied_play_mode_until_the_player_selects_one(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    cx.update_window(window, |_, window, cx| {
+        let group = "play-setup-mode-group";
+        play.update(cx, |ws, cx| {
+            ws.set_default_play_mode(PlayMode::Training, 2, cx);
+            // A setup metadata read started before Apply can finish afterwards.
+            ws.set_default_play_mode(PlayMode::Coach, 1, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Training").checked(),
+            Some(true)
+        );
+        let ws = play.read(cx);
+        assert_eq!(
+            ws.setup_choices
+                .to_create_request(&ws.engines)
+                .unwrap()
+                .play_mode,
+            None
+        );
+
+        window.within(group).click("tutorHelp", cx);
+        play.update(cx, |ws, cx| {
+            ws.set_default_play_mode(PlayMode::Competition, 3, cx)
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Tutor").checked(),
+            Some(true)
+        );
+        let ws = play.read(cx);
+        assert_eq!(
+            ws.setup_choices
+                .to_create_request(&ws.engines)
+                .unwrap()
+                .play_mode,
+            Some(PlayMode::Tutor)
+        );
+
+        play.update(cx, |ws, cx| {
+            ws.setup_open = false;
+            ws.open_new_match_setup(window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Competition").checked(),
+            Some(true)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn new_match_mode_radios_select_from_their_visible_descriptions(cx: &mut TestAppContext) {
     let (window, play) = open_play(cx);
     let group = "play-setup-mode-group";
@@ -223,7 +278,7 @@ fn new_match_mode_radios_select_from_their_visible_descriptions(cx: &mut TestApp
             assert_eq!(radio.disabled(), Some(true));
         }
         window.within(group).click("competitionHelp", cx);
-        assert_eq!(play.read(cx).setup_choices.mode, PlayMode::Tutor);
+        assert_eq!(play.read(cx).setup_choices.mode(), PlayMode::Tutor);
     })
     .unwrap();
 }
@@ -241,7 +296,7 @@ async fn new_match_shows_all_settings_and_keeps_actions_visible_when_resized(
                     crate::i18n::set_locale(locale, cx);
                     play.update(cx, |ws, cx| {
                         ws.setup_choices.select_engine(engine, &ws.engines);
-                        ws.setup_choices.mode = mode;
+                        ws.setup_choices.mode_override = Some(mode);
                         cx.notify();
                     });
                     window.render_frame(cx);

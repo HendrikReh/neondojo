@@ -87,6 +87,8 @@ pub struct AppliedSettingsEvent {
     pub mode: ThemeMode,
     pub board_theme: String,
     pub board_config: BoardThemeConfig,
+    pub default_play_mode: neondojo::play::PlayMode,
+    pub config_revision: i64,
     pub active_profile_name: SharedString,
     pub profile_modified: bool,
 }
@@ -793,6 +795,8 @@ impl SettingsDialogView {
                     mode,
                     board_theme,
                     board_config,
+                    default_play_mode: self.draft.saved_config.play.default_mode,
+                    config_revision: self.draft.config_revision,
                     active_profile_name: self.active_profile_name.clone(),
                     profile_modified: !self.profile_differences.is_empty(),
                 },
