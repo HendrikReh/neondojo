@@ -104,7 +104,7 @@ Build verification: native release bundle, optimized release probe, release back
 
 1. **P1 (resolved in the [A2 follow-up](#a2-follow-up-on-29-november-2026)):** Keep next-decision navigation inside Analysis for imported/unrated cube events; regression must traverse the recorded game-8 checker/cube sequence without opening a notes modal.
 2. **P2 (resolved in the [A4 follow-up](#a4-library-column-resizing)):** Implement continuous Library column dragging using the existing column-width state, and retain keyboard/click access.
-3. **P2:** Clamp native Analysis enlargement to preserve inspector access at the default window size; the recorded maximum hides candidates.
+3. **P2 (resolved in the [A6 follow-up](#a6-splitter-follow-up)):** Preserve inspector access when enlarging the native Analysis board.
 4. **P2:** Align practice-chart point limits and hover detail before comparing equivalent A5 workloads.
 5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. Complete paired wide-window timing with a reliable native observer and run a ≥250-row single-game history case. Do not use this run alone to reopen the client choice.
 
@@ -159,3 +159,19 @@ One warm-up was excluded per client. Callback and CPU values are medians of thre
 After resizing, both clients returned Akiko Yazawa first in ascending order and Atlas Track A first in descending order. The first click on a newly selected White sort is descending in GPUI and ascending in React. For keyboard resizing, React’s focused divider changed width in 10 px steps with the arrow keys. GPUI’s picker changed width in 20 px steps with Enter or Space. Sort and filter latency figures in the checklist still refer to the original baseline.
 
 Local evidence is in `local-data/reviews/desktop-a4-287850ee/`. It includes the three retained runs and warm-up for each client, sampled geometry, screenshots, the timing calculation and the temporary native observer.
+
+## A6 splitter follow-up
+
+The GPUI board width now leaves room for the move history, the 6 px splitter and at least 300 px of inspector. The window can narrow a saved width temporarily and restore it when the viewport grows. Dragging and keyboard resizing store a width that fits the current viewport.
+
+The release GPUI probe opened the imported analysis for WC2014 game 8 in a disposable copy of the Track A database. It measured geometry in logical pixels and clicked the first candidate after rendering. The baseline was `c2f0a7f3`.
+
+| Viewport and action | Board pane before → after | Inspector width after | First candidate before → after |
+| --- | ---: | ---: | --- |
+| 1440 × 900, attempted 880 px drag from minimum | 1,163 → 862 px | 300 px | Outside viewport → clickable |
+| 1440 × 900, End from minimum | 1,680 → 862 px | 300 px | Outside viewport → clickable |
+| 1440 × 900, shrink with a saved 1,200 px board | 1,200 → 862 px | 300 px | Outside viewport → clickable |
+| 2560 × 900, 880 px drag from minimum | 1,200 → 1,200 px | 1,082 px | Clickable → clickable |
+| 2560 × 900, widen again after shrinking | 1,200 → 1,200 px | 1,082 px | Clickable → clickable |
+
+To repeat, open WC2014 game 8 and the Checker tab at 2560 × 900. Focus the splitter, press Home and drag it 880 logical pixels right. Verify the 1,200 px pane and select the first candidate. Resize to 1440 × 900 and select the candidate again, then enlarge the window to verify the wide preference. Reset with Home and repeat the drag and End checks at 1440 × 900. The two sizes refer to the content viewport.
