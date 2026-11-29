@@ -734,3 +734,125 @@ fn an_unfinished_game_followed_by_the_next_game_keeps_its_moves_without_a_result
         )]
     );
 }
+
+const ROLLOUT_ARCHIVE: &[u8] = include_bytes!("../../../tests/fixtures/xg-rollout.xg");
+
+#[test]
+fn rollout_references_resolve_the_original_candidate_and_cube_record() {
+    let records = main_records(ROLLOUT_ARCHIVE).unwrap();
+    let records = records.as_chunks::<RECORD_BYTES>().0;
+    let candidates = checker_analysis(&records[31], 31).unwrap().unwrap();
+    assert_eq!(candidates["candidates"][0]["raw"]["rollout_index"], 0);
+    assert_eq!(candidates["candidates"][1]["raw"]["rollout_index"], 1);
+    assert_eq!(candidates["candidates"][2]["raw"]["rollout_index"], -1);
+    assert_eq!(candidates["candidates"][0]["depth"], "3-ply");
+    assert_eq!(
+        cube_analysis(&records[142], 142).unwrap().unwrap()["raw"]["rollout_index"],
+        2
+    );
+    assert!(!xg_to_sgf(ROLLOUT_ARCHIVE).unwrap().is_empty());
+
+    let stream = super::xg_rollout_stream(ROLLOUT_ARCHIVE).unwrap().unwrap();
+    let detail = super::decode_xg_rollout(&stream, 0, "checker").unwrap();
+    assert_eq!(detail.engine_version, None);
+    assert_eq!(detail.level_names["checker_level_late"], "3-ply");
+    assert_eq!(detail.settings.configured_seed, 1);
+    assert_eq!(detail.settings.effective_seed, -1605778713);
+    assert_eq!(detail.lines.len(), 1);
+    let primary = &detail.lines[0];
+    assert_eq!(primary.trials, 1296);
+    assert!((primary.equity.unwrap() - 1.0614370).abs() < 1e-6);
+    assert!((primary.confidence_95.unwrap() - 0.00712776).abs() < 1e-7);
+    assert!((primary.outcomes.as_ref().unwrap().win - 0.86827946).abs() < 1e-7);
+    assert_eq!(detail.first_rolls.len(), 37);
+    assert_eq!(detail.first_rolls[0].trials, 1296);
+    assert_eq!(detail.first_rolls[1].trials, 36);
+    let second = super::decode_xg_rollout(&stream, 1, "checker").unwrap();
+    assert!((second.lines[0].equity.unwrap() - 1.03056669).abs() < 1e-7);
+    let cube = super::decode_xg_rollout(&stream, 2, "cube").unwrap();
+    assert_eq!(cube.lines.len(), 2);
+    assert_eq!((cube.lines[0].trials, cube.lines[1].trials), (1296, 1296));
+    assert!((cube.lines[0].equity.unwrap() - 0.99786031).abs() < 1e-7);
+    assert!((cube.lines[1].equity.unwrap() - 1.48862672).abs() < 1e-7);
+    assert!((cube.lines[1].confidence_95.unwrap() - 0.00527751).abs() < 1e-7);
+}
+
+#[test]
+fn rollout_decoding_distinguishes_absence_invalid_data_and_zero() {
+    assert!(
+        super::xg_rollout_stream(include_bytes!("../../../tests/fixtures/WC2014.xg"))
+            .unwrap()
+            .is_none()
+    );
+    let mut stream = super::xg_rollout_stream(ROLLOUT_ARCHIVE).unwrap().unwrap();
+    for index in [-1, -2, 3, i32::MAX] {
+        assert!(super::decode_xg_rollout(&stream, index, "checker").is_err());
+    }
+    assert!(super::decode_xg_rollout(&stream[..stream.len() - 1], 0, "checker").is_err());
+    assert!(super::decode_xg_rollout(&stream, 0, "unknown").is_err());
+    let off = 2 * 2184;
+    stream[off + 2168] = 1;
+    set_u32(&mut stream, off + 2140, 1295);
+    set_u32(&mut stream, off + 2024, 0);
+    let detail = super::decode_xg_rollout(&stream, 2, "cube").unwrap();
+    assert!(detail.user_interrupted);
+    assert_eq!(detail.lines[1].trials, 1295);
+    assert_eq!(detail.lines[1].confidence_95, Some(0.0));
+    set_u32(&mut stream, off + 2140, 0);
+    let detail = super::decode_xg_rollout(&stream, 2, "cube").unwrap();
+    assert_eq!(detail.lines[1].trials, 0);
+    assert_eq!(detail.lines[1].confidence_95, None);
+    assert_eq!(detail.lines[1].equity, None);
+    stream[off + 2168] = 2;
+    assert!(super::decode_xg_rollout(&stream, 2, "cube").is_err());
+    stream[off + 2168] = 0;
+    set_u32(&mut stream, off + 2028, f32::NAN.to_bits());
+    assert!(super::decode_xg_rollout(&stream, 2, "cube").is_err());
+}
+
+#[test]
+#[ignore = "requires the publisher's 200-game Session 1 archive in XG_ROLLOUT_SESSION1"]
+fn published_session_rollout_index_base_and_trial_counts() {
+    use sha2::{Digest, Sha256};
+    let source = std::fs::read(std::env::var("XG_ROLLOUT_SESSION1").unwrap()).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(&source)),
+        "de60eeb1a78a55f9923e300236eae368bcafdafefa2eb135acc2c712b0773e54"
+    );
+    let stream = crate::import::xg_rollout_stream(&source).unwrap().unwrap();
+    assert_eq!(stream.len(), 6233 * 2184);
+    let main = main_records(&source).unwrap();
+    let records = main.as_chunks::<RECORD_BYTES>().0;
+
+    // The *saved previous evaluation* is bit-for-bit identical to the
+    // current XG record here. Both adjacent checker slots and the cube
+    // record independently establish the zero-based reference convention.
+    for (slot, reference) in [(0, 3864), (1, 3865)] {
+        assert_eq!(i32_at(&records[3003], 2344 + slot * 4).unwrap(), reference);
+        let detail = crate::import::decode_xg_rollout(&stream, reference, "checker").unwrap();
+        for (i, v) in detail.previous.raw_result.iter().enumerate() {
+            assert_eq!(
+                *v,
+                super::container::f32_at(&records[3003], 1408 + slot * 28 + 4 * i).unwrap()
+            );
+        }
+    }
+    assert_eq!(i32_at(&records[8027], 224).unwrap(), 4475);
+    let cube = crate::import::decode_xg_rollout(&stream, 4475, "cube").unwrap();
+    for (i, v) in cube.previous.raw_result.iter().enumerate() {
+        assert_eq!(
+            *v,
+            super::container::f32_at(&records[8027], 124 + 4 * i).unwrap()
+        );
+    }
+    let asymmetric = crate::import::decode_xg_rollout(&stream, 552, "cube").unwrap();
+    assert_eq!(
+        (asymmetric.lines[0].trials, asymmetric.lines[1].trials),
+        (507, 506)
+    );
+    let interrupted = crate::import::decode_xg_rollout(&stream, 5200, "checker").unwrap();
+    assert!(interrupted.user_interrupted);
+    assert_eq!(interrupted.lines[0].trials, 364);
+    let versioned = crate::import::decode_xg_rollout(&stream, 5721, "checker").unwrap();
+    assert_eq!(versioned.engine_version.as_deref(), Some("2.00"));
+}

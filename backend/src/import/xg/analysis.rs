@@ -3,7 +3,7 @@ use crate::import::sgf::{coord::format_point, encode_retained_analysis};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
-fn level(value: i32) -> (String, Option<i32>, &'static str) {
+pub(super) fn level(value: i32) -> (String, Option<i32>, &'static str) {
     match value {
         0..=6 => (format!("{}-ply", value + 1), Some(value + 1), "evaluation"),
         12 => ("3-ply red".into(), Some(3), "evaluation"),
