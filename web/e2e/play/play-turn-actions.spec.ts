@@ -1,8 +1,4 @@
-import {
-  gotoWorkspace,
-  openWorkspace,
-  seedLocale,
-} from '../helpers/navigation';
+import { openWorkspace, seedLocale } from '../helpers/navigation';
 import {
   fulfillError,
   fulfillJson,
@@ -10,6 +6,7 @@ import {
 } from '../helpers/api-fixtures';
 import { test, expect } from '../helpers/test';
 import { historyFixture } from '../helpers/play-history-review-helpers';
+import { openStoredPlaySession } from '../helpers/play-session-fixture';
 import {
   botDice,
   playMenuItem,
@@ -275,24 +272,24 @@ test('a deleted stored session is forgotten and opens the setup dialog', async (
   page,
 }) => {
   const missing = '00000000-0000-4000-8000-000000000404';
-  await page.addInitScript((id) => {
-    localStorage.setItem('neondojo.locale', 'en');
-    localStorage.setItem('neondojo.play-session', id);
-  }, missing);
   let reads = 0;
   await page.route(`**/api/play/sessions/${missing}`, (route) => {
     reads++;
     return fulfillError(route, 'Not found', 404);
   });
-  await gotoWorkspace(page, 'play');
-  await expect(
-    page.getByRole('dialog', { name: 'New match', exact: true }),
-  ).toBeVisible();
-  await expect(page.locator('.play-error')).toHaveCount(0);
+  const playing = await openStoredPlaySession(page, missing);
+  const setup = playing.getByRole('dialog', { name: 'New match', exact: true });
+  await expect(setup).toBeVisible();
+  await expect(playing.locator('.play-error')).toHaveCount(0);
   expect(reads).toBe(1);
   expect(
     await page.evaluate(() => localStorage.getItem('neondojo.play-session')),
   ).toBeNull();
+
+  await page.reload();
+  await openWorkspace(page, 'play');
+  await expect(setup).toBeVisible();
+  expect(reads).toBe(1);
 });
 
 test('a blocked Double stays visible and names the reason', async ({
