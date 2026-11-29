@@ -1991,6 +1991,7 @@ impl StudyWorkspace {
                 cx.spawn(async move |cx| {
                     let res = task.await;
                     cx.update(|cx| {
+                        let deleted = matches!(res, Ok(Ok(())));
                         st.update(cx, |s, cx| {
                             s.busy = false;
                             match res {
@@ -2012,11 +2013,14 @@ impl StudyWorkspace {
                             cx.notify();
                         });
                         ws2.update(cx, |w, cx| {
-                            if w.flashcards.selected_deck_uuid() == Some(id) {
+                            if deleted && w.flashcards.selected_deck_uuid() == Some(id) {
                                 w.flashcards.selected_deck = ALL_CARDS_DECK.to_string();
                                 update_local_ui_state(cx, |u| {
                                     u.study.deck_id = ALL_CARDS_DECK.to_string()
                                 });
+                            }
+                            if deleted {
+                                w.load_overview(cx);
                             }
                             w.load_decks_and_cards(cx);
                         });
@@ -2157,6 +2161,7 @@ impl StudyWorkspace {
                             if matches!(res, Ok(Ok(()))) {
                                 load2(st.clone(), page, window, cx);
                                 w.load_decks_and_cards(cx);
+                                w.load_overview(cx);
                             }
                         });
                     })
