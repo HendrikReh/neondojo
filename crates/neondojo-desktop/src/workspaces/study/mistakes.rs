@@ -15,6 +15,10 @@ use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig, decimal_separat
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use gpui_kit::{
     App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt,
@@ -437,60 +441,45 @@ pub fn render_recurring_mistakes(
     }
 
     // Mistake Groups Table
-    let mut table = div()
-        .id("study-mistakes-table")
-        .test_support()
-        .v_flex()
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.surface)
-        .overflow_hidden()
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .bg(palette.surface_alt)
-                .border_b_1()
-                .border_color(palette.border)
-                .text_table_heading()
-                .text_color(palette.muted)
-                .child(div().flex_1().child(I18n::t(locale, "game-plan", "title")))
-                .child(
-                    div()
-                        .w(px(140.0))
-                        .child(I18n::t(locale, "recurring-mistakes", "kind")),
-                )
-                .child(div().w(px(70.0)).text_right().child(I18n::t(
-                    locale,
-                    "recurring-mistakes",
-                    "occurrences",
-                )))
-                .child(div().w(px(64.0)).text_right().child(I18n::t(
-                    locale,
-                    "recurring-mistakes",
-                    "matches",
-                )))
-                .child(div().w(px(88.0)).text_right().child(I18n::t(
-                    locale,
-                    "recurring-mistakes",
-                    "errorRate",
-                )))
-                .child(div().w(px(90.0)).text_right().child(I18n::t(
-                    locale,
-                    "recurring-mistakes",
-                    "lossPer100",
-                )))
-                .child(div().w(px(110.0)).text_right().child(I18n::t(
-                    locale,
-                    "recurring-mistakes",
-                    "trend",
-                )))
-                .child(div().w(px(92.0))),
-        );
+    let columns = [
+        (Fill(80.), I18n::t(locale, "game-plan", "title")),
+        (Fixed(140.), I18n::t(locale, "recurring-mistakes", "kind")),
+        (
+            Fixed(70.),
+            I18n::t(locale, "recurring-mistakes", "occurrences"),
+        ),
+        (Fixed(64.), I18n::t(locale, "recurring-mistakes", "matches")),
+        (
+            Fixed(88.),
+            I18n::t(locale, "recurring-mistakes", "errorRate"),
+        ),
+        (
+            Fixed(90.),
+            I18n::t(locale, "recurring-mistakes", "lossPer100"),
+        ),
+        (Fixed(110.), I18n::t(locale, "recurring-mistakes", "trend")),
+        (Fixed(92.), I18n::t(locale, "library", "actions")),
+    ];
+    let cell = table::cells(&columns);
+    let mut table = table::sized(
+        "study-mistakes-table",
+        palette,
+        columns.map(|(width, _)| width),
+        6.,
+    )
+    .accessibility_label(I18n::t(locale, "recurring-mistakes", "title"))
+    .column_count(columns.len())
+    .row_count(data.groups.len() + 1)
+    .child(
+        table::header("mistakes-head", palette).children(columns.iter().enumerate().map(
+            |(idx, (width, label))| {
+                width
+                    .apply(table::head(idx + 1))
+                    .when((2..=6).contains(&idx), |head| head.text_right())
+                    .child(*label)
+            },
+        )),
+    );
 
     for (idx, group) in data.groups.iter().enumerate() {
         let gp = group.game_plan;
@@ -519,60 +508,50 @@ pub fn render_recurring_mistakes(
         };
 
         table = table.child(
-            div()
-                .id(SharedString::from(format!("mistakes-group-row-{idx}")))
-                .test_support()
-                .h_flex()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .border_b_1()
-                .border_color(palette.border)
-                .text_table()
-                .tabular_nums()
-                .text_color(palette.text)
-                .child(
-                    div()
-                        .flex_1()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(game_plan_label(locale, gp)),
-                )
-                .child(div().w(px(140.0)).child(mistake_kind_label(locale, mk)))
-                .child(
-                    div()
-                        .w(px(70.0))
-                        .text_right()
-                        .child(format_int(locale, group.count as i64)),
-                )
-                .child(
-                    div()
-                        .w(px(64.0))
-                        .text_right()
-                        .child(format_int(locale, group.match_count as i64)),
-                )
-                .child(div().w(px(88.0)).text_right().child(rate_txt))
-                .child(div().w(px(90.0)).text_right().child(loss100_txt))
-                .child(
-                    div()
-                        .w(px(110.0))
-                        .text_right()
-                        .text_color(palette.muted)
-                        .child(trend_txt),
-                )
-                .child(
-                    div().w(px(92.0)).h_flex().justify_end().child(
-                        ActionButton::new(SharedString::from(format!("mistakes-practice-{idx}")))
-                            .icon(ActionIconName::Play)
-                            .label(I18n::t(locale, "recurring-mistakes", "practice"))
-                            .palette(palette)
-                            .on_click(move |_, window, cx| on_practice(gp, mk, window, cx)),
-                    ),
+            table::row(
+                SharedString::from(format!("mistakes-group-row-{idx}")),
+                idx + 2,
+                palette,
+            )
+            .tabular_nums()
+            .text_color(palette.text)
+            .child(
+                cell(1)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(game_plan_label(locale, gp)),
+            )
+            .child(cell(2).child(mistake_kind_label(locale, mk)))
+            .child(
+                cell(3)
+                    .text_right()
+                    .child(format_int(locale, group.count as i64)),
+            )
+            .child(
+                cell(4)
+                    .text_right()
+                    .child(format_int(locale, group.match_count as i64)),
+            )
+            .child(cell(5).text_right().child(rate_txt))
+            .child(cell(6).text_right().child(loss100_txt))
+            .child(
+                cell(7)
+                    .text_right()
+                    .text_color(palette.muted)
+                    .child(trend_txt),
+            )
+            .child(
+                cell(8).h_flex().justify_end().child(
+                    ActionButton::new(SharedString::from(format!("mistakes-practice-{idx}")))
+                        .icon(ActionIconName::Play)
+                        .label(I18n::t(locale, "recurring-mistakes", "practice"))
+                        .palette(palette)
+                        .on_click(move |_, window, cx| on_practice(gp, mk, window, cx)),
                 ),
+            ),
         );
     }
 
-    root.child(table)
+    root.child(table::scroll("study-mistakes-scroll", table))
 }
 
 // ── Interactive `RecurringMistakePractice` Modal ─────────────────────────────

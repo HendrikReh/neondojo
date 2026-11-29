@@ -37,6 +37,7 @@ use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
 };
 use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::table;
 use crate::workspaces::scope_picker::{PlayerPicker, database_scope_picker};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -1388,15 +1389,12 @@ impl DecisionSearchView {
             })
         });
 
-        let mut header_row = div()
-            .h_flex()
-            .items_center()
-            .border_b_1()
-            .border_color(p.border)
-            .bg(p.surface_alt)
+        let mut header_row = table::header("decision-search-head", p)
+            .gap_0()
+            .px_0()
             .py(px(6.0));
 
-        for &col in &self.table_layout.visible_columns {
+        for (column_index, &col) in self.table_layout.visible_columns.iter().enumerate() {
             let w = px(self.table_layout.width_for(col) as f32);
             let ent_drag = ent.clone();
             let start_w = self.table_layout.width_for(col);
@@ -1409,6 +1407,8 @@ impl DecisionSearchView {
                 div()
                     .id("ds-sort-loss")
                     .test_support()
+                    .role(gpui_kit::Role::Button)
+                    .aria_label(ds("loss"))
                     .h_flex()
                     .items_center()
                     .gap(px(4.0))
@@ -1440,7 +1440,8 @@ impl DecisionSearchView {
                 });
 
             header_row = header_row.child(
-                div()
+                table::head(column_index + 1)
+                    .aria_label(ds(col.id()))
                     .h_flex()
                     .items_center()
                     .justify_between()
@@ -1455,37 +1456,49 @@ impl DecisionSearchView {
         }
 
         let active_key = self.active_preview().map(DecisionHitRow::ref_key);
-        let mut rows_col = div().v_flex();
-        for hit in &self.items {
+        let content_width: f32 = self
+            .table_layout
+            .visible_columns
+            .iter()
+            .map(|&col| self.table_layout.width_for(col) as f32)
+            .sum();
+        let mut results = table::root("decision-search-table", p)
+            .accessibility_label(ds("title"))
+            .row_count(self.items.len() + 1)
+            .column_count(self.table_layout.visible_columns.len())
+            .min_w(px(content_width + 2.0))
+            .child(header_row);
+        for (row_index, hit) in self.items.iter().enumerate() {
             let key = hit.ref_key();
             let is_active = active_key.as_deref() == Some(key.as_str());
             let ent_sel = ent.clone();
             let key_click = key.clone();
 
-            let mut row = div()
-                .id(SharedString::from(format!("ds-row-{key}")))
-                .test_support()
-                .h_flex()
-                .items_center()
-                .min_h(px(34.0))
-                .py(px(4.0))
-                .border_b_1()
-                .border_color(p.border)
-                .bg(if is_active { p.selected } else { p.surface })
-                .cursor_pointer()
-                .hover(move |s| s.bg(if is_active { p.selected } else { p.surface_alt }))
-                .on_click(move |_, window, cx| {
-                    ent_sel.update(cx, |v, cx| {
-                        window.focus(&v.focus_handle, cx);
-                        v.selected_key = Some(key_click.clone());
-                        v.sync_preview_board(cx);
-                        cx.notify();
-                    });
+            let mut row = table::row(
+                SharedString::from(format!("ds-row-{key}")),
+                row_index + 2,
+                p,
+            )
+            .gap_0()
+            .px_0()
+            .min_h(px(34.0))
+            .py(px(4.0))
+            .aria_selected(is_active)
+            .bg(if is_active { p.selected } else { p.surface })
+            .cursor_pointer()
+            .hover(move |s| s.bg(if is_active { p.selected } else { p.surface_alt }))
+            .on_click(move |_, window, cx| {
+                ent_sel.update(cx, |v, cx| {
+                    window.focus(&v.focus_handle, cx);
+                    v.selected_key = Some(key_click.clone());
+                    v.sync_preview_board(cx);
+                    cx.notify();
                 });
+            });
 
-            for &col in &self.table_layout.visible_columns {
+            for (column_index, &col) in self.table_layout.visible_columns.iter().enumerate() {
                 let w = px(self.table_layout.width_for(col) as f32);
-                let mut cell = div()
+                let mut cell = table::cell(column_index + 1)
                     .w(w)
                     .flex_shrink_0()
                     .px(px(6.0))
@@ -1575,7 +1588,7 @@ impl DecisionSearchView {
                 }
                 row = row.child(cell);
             }
-            rows_col = rows_col.child(row);
+            results = results.child(row);
         }
 
         let last_page = self.total.div_ceil(DECISION_PAGE_SIZE).max(1);
@@ -1661,19 +1674,7 @@ impl DecisionSearchView {
             );
         } else {
             container = container
-                .child(
-                    div()
-                        .id("decision-search-table-scroll")
-                        .v_flex()
-                        .w_full()
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(p.border)
-                        .bg(p.surface)
-                        .overflow_x_scroll()
-                        .child(header_row)
-                        .child(rows_col),
-                )
+                .child(table::scroll("decision-search-table-scroll", results))
                 .child(
                     div().h_flex().justify_end().child(
                         NumberedSearchPagination::new(

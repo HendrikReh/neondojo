@@ -8,4 +8,5 @@ pub mod filter_chips;
 pub mod icons;
 pub mod modal;
 pub mod pagination;
+pub mod table;
 pub mod text_nav;

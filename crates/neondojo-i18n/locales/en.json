@@ -619,6 +619,7 @@
     "outcome_backgammon": "Backgammon",
     "outcomeHelp": "Total includes gammons and backgammons. Gammon excludes backgammons. — means unavailable.",
     "lossHelp": "Difference from rank 1 in the same unit; — means unavailable or not comparable.",
+    "status": "Status",
     "played": "Played",
     "best": "Best",
     "preview": "Preview",

@@ -619,6 +619,7 @@
     "outcome_backgammon": "Backgammon",
     "outcomeHelp": "Gesamt enthält Gammons und Backgammons. Gammon zählt ohne Backgammons. — bedeutet nicht verfügbar.",
     "lossHelp": "Abstand zu Rang 1 in derselben Einheit; — bedeutet nicht verfügbar oder nicht vergleichbar.",
+    "status": "Status",
     "played": "Gespielt",
     "best": "Bester",
     "preview": "Vorschau",

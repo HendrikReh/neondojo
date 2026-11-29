@@ -1374,6 +1374,7 @@ pub struct BulkAnalysisProgress {
 #[derive(Debug, Default, Clone)]
 pub struct BulkAnalysisTracker {
     jobs: BTreeMap<Uuid, TrackedBulkJob>,
+    match_jobs: BTreeSet<(Uuid, Uuid)>,
 }
 
 impl BulkAnalysisTracker {
@@ -1395,7 +1396,10 @@ impl BulkAnalysisTracker {
                 },
             );
         }
-        Self { jobs }
+        Self {
+            jobs,
+            match_jobs: BTreeSet::new(),
+        }
     }
 
     pub fn write_to_prefs(&self, prefs: &mut LibraryUiPrefs) {
@@ -1409,8 +1413,12 @@ impl BulkAnalysisTracker {
     pub fn track_jobs(&mut self, submitted: &[(Job, Uuid)], continues_batch: bool) {
         if !continues_batch && !self.has_active_jobs() {
             self.jobs.clear();
+            self.match_jobs.clear();
         }
         for (job, database_id) in submitted {
+            if let Some(match_id) = job.match_uuid {
+                self.match_jobs.insert((match_id, job.id));
+            }
             self.jobs.insert(
                 job.id,
                 TrackedBulkJob {
@@ -1422,10 +1430,9 @@ impl BulkAnalysisTracker {
     }
 
     pub fn jobs_for_match(&self, match_id: Uuid) -> impl Iterator<Item = &LibraryBulkJobStatus> {
-        self.jobs
-            .values()
-            .map(|tracked| &tracked.job)
-            .filter(move |job| job.match_id == Some(match_id))
+        self.match_jobs
+            .range((match_id, Uuid::nil())..=(match_id, Uuid::max()))
+            .map(|(_, job_id)| &self.jobs[job_id].job)
     }
 
     pub fn active_job_ids(&self) -> Vec<Uuid> {
@@ -1444,11 +1451,15 @@ impl BulkAnalysisTracker {
     pub fn apply_batch(&mut self, statuses: Vec<LibraryBulkJobStatus>) -> (bool, bool) {
         let mut changed = false;
         let mut finished = false;
-        for job in statuses {
+        for mut job in statuses {
             if let Some(tracked) = self.jobs.get_mut(&job.id)
                 && !tracked.is_terminal()
                 && tracked.job != job
             {
+                job.match_id = job.match_id.or(tracked.job.match_id);
+                if let Some(match_id) = job.match_id {
+                    self.match_jobs.insert((match_id, job.id));
+                }
                 tracked.job = job;
                 changed = true;
                 finished |= tracked.is_terminal();
@@ -1479,6 +1490,7 @@ impl BulkAnalysisTracker {
     pub fn dismiss_if_finished(&mut self) {
         if !self.has_active_jobs() {
             self.jobs.clear();
+            self.match_jobs.clear();
         }
     }
 }

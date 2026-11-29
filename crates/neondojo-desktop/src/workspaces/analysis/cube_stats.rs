@@ -18,6 +18,10 @@ use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use gpui_kit::{
     App, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
@@ -732,77 +736,79 @@ fn render_player_stats_card(
         )
         .child(
             // Grade matrix: Severity | Total | Checker | Cube
-            div()
-                .v_flex()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .h_flex()
-                        .px(px(4.0))
-                        .text_table_heading()
-                        .text_color(p.muted)
-                        .child(div().w(px(52.0)).child("Grade"))
-                        .child(div().flex_1().text_right().child("Total"))
-                        .child(div().flex_1().text_right().child("Checker"))
-                        .child(div().flex_1().text_right().child("Cube")),
-                )
-                .children(sev_rows.into_iter().map(|(sev, glyph, tot, chk, cub)| {
-                    let st = SeverityStyle::resolve(sev, &p);
-                    let target = StatsDrilldownTarget {
-                        player: player_idx,
-                        severity: sev,
-                        checker_count: chk,
-                        cube_count: cub,
-                    };
-                    let is_active = active_drilldown == Some(target);
-                    let on_dd = callbacks.on_open_drilldown.clone();
-                    div()
-                        .id(SharedString::from(format!(
-                            "stats-grade-{player_idx}-{}",
-                            sev.as_str()
-                        )))
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .px(px(4.0))
-                        .py(px(3.0))
-                        .rounded(px(4.0))
-                        .bg(if is_active { p.selected } else { p.surface_alt })
-                        .cursor_pointer()
-                        .text_table()
-                        .tabular_nums()
-                        .on_click(move |_, w, cx| {
-                            on_dd(if is_active { None } else { Some(target) }, w, cx);
-                        })
-                        .child(
-                            div()
-                                .w(px(52.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(st.fg)
-                                .child(glyph),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_right()
-                                .text_color(p.text)
-                                .child(format!("{tot}")),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_right()
-                                .text_color(p.muted)
-                                .child(format!("{chk}")),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_right()
-                                .text_color(p.muted)
-                                .child(format!("{cub}")),
-                        )
-                })),
+            {
+                let widths = [Fixed(52.), Fill(0.), Fill(0.), Fill(0.)];
+                table::root(("stats-grades", player_idx as usize), p)
+                    .child(
+                        table::header("headings", p)
+                            .child(widths[0].apply(table::head(1)).child("Grade"))
+                            .child(widths[1].apply(table::head(2)).text_right().child("Total"))
+                            .child(
+                                widths[2]
+                                    .apply(table::head(3))
+                                    .text_right()
+                                    .child("Checker"),
+                            )
+                            .child(widths[3].apply(table::head(4)).text_right().child("Cube")),
+                    )
+                    .children(sev_rows.into_iter().enumerate().map(
+                        |(i, (sev, glyph, tot, chk, cub))| {
+                            let st = SeverityStyle::resolve(sev, &p);
+                            let target = StatsDrilldownTarget {
+                                player: player_idx,
+                                severity: sev,
+                                checker_count: chk,
+                                cube_count: cub,
+                            };
+                            let is_active = active_drilldown == Some(target);
+                            let on_dd = callbacks.on_open_drilldown.clone();
+                            table::row(
+                                SharedString::from(format!(
+                                    "stats-grade-{player_idx}-{}",
+                                    sev.as_str()
+                                )),
+                                i + 2,
+                                p,
+                            )
+                            .py(px(3.))
+                            .bg(if is_active { p.selected } else { p.surface_alt })
+                            .cursor_pointer()
+                            .text_table()
+                            .tabular_nums()
+                            .on_click(move |_, w, cx| {
+                                on_dd(if is_active { None } else { Some(target) }, w, cx);
+                            })
+                            .child(
+                                widths[0]
+                                    .apply(table::cell(1))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(st.fg)
+                                    .child(glyph),
+                            )
+                            .child(
+                                widths[1]
+                                    .apply(table::cell(2))
+                                    .text_right()
+                                    .text_color(p.text)
+                                    .child(format!("{tot}")),
+                            )
+                            .child(
+                                widths[2]
+                                    .apply(table::cell(3))
+                                    .text_right()
+                                    .text_color(p.muted)
+                                    .child(format!("{chk}")),
+                            )
+                            .child(
+                                widths[3]
+                                    .apply(table::cell(4))
+                                    .text_right()
+                                    .text_color(p.muted)
+                                    .child(format!("{cub}")),
+                            )
+                        },
+                    ))
+            },
         )
 }
 
@@ -825,38 +831,20 @@ fn render_per_game_table(
         return div().into_any_element();
     }
 
-    let mut table = div()
-        .id("analysis-stats-games-table")
-        .test_support()
-        .v_flex()
-        .rounded(px(6.0))
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.border)
-        .overflow_hidden()
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(5.0))
-                .bg(p.surface_alt)
-                .border_b_1()
-                .border_color(p.border)
-                .text_table_heading()
-                .text_color(p.muted)
-                .child(
-                    div()
-                        .w(px(95.0))
-                        .child(I18n::t(locale, "review-statistics", "games")),
-                )
-                .child(div().w(px(60.0)).child("Score"))
-                .child(div().flex_1().text_right().child("W PR"))
-                .child(div().flex_1().text_right().child("B PR")),
-        );
+    let widths = [Fixed(95.), Fixed(60.), Fill(0.), Fill(0.)];
+    let mut table = table::root("analysis-stats-games-table", p).child(
+        table::header("headings", p)
+            .child(widths[0].apply(table::head(1)).child(I18n::t(
+                locale,
+                "review-statistics",
+                "games",
+            )))
+            .child(widths[1].apply(table::head(2)).child("Score"))
+            .child(widths[2].apply(table::head(3)).text_right().child("W PR"))
+            .child(widths[3].apply(table::head(4)).text_right().child("B PR")),
+    );
 
-    for g in games {
+    for (index, g) in games.iter().enumerate() {
         let gno = g.game_no;
         let (game_label, open_label) = statistics_game_labels(locale, gno);
         let on_open = callbacks.on_open_game.clone();
@@ -868,22 +856,14 @@ fn render_per_game_table(
             .unwrap_or((None, None));
 
         table = table.child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(5.0))
-                .border_b_1()
-                .border_color(p.border)
-                .text_table()
+            table::row(("game", index), index + 2, p)
                 .tabular_nums()
                 .child(
-                    div()
+                    widths[0]
+                        .apply(table::cell(1))
                         .h_flex()
                         .items_center()
                         .gap(px(4.0))
-                        .w(px(95.0))
                         .text_color(p.text)
                         .child(
                             ActionButton::new(SharedString::from(format!("stats-open-game-{gno}")))
@@ -897,24 +877,35 @@ fn render_per_game_table(
                             el.child(div().text_micro().text_color(p.warning_text).child("!"))
                         }),
                 )
-                .child(div().w(px(60.0)).text_color(p.muted).child(format!(
-                    "{}–{}{}",
-                    g.white_score,
-                    g.black_score,
-                    if g.crawford { " Cr" } else { "" }
-                )))
                 .child(
-                    div().flex_1().text_right().text_color(p.text).child(
-                        wpr.map(|v| format_pr(locale, v)).unwrap_or_else(|| {
-                            if g.analyzed { "—" } else { "Pending" }.to_string()
-                        }),
-                    ),
+                    widths[1]
+                        .apply(table::cell(2))
+                        .text_color(p.muted)
+                        .child(format!(
+                            "{}–{}{}",
+                            g.white_score,
+                            g.black_score,
+                            if g.crawford { " Cr" } else { "" }
+                        )),
                 )
                 .child(
-                    div().flex_1().text_right().text_color(p.text).child(
-                        bpr.map(|v| format_pr(locale, v))
-                            .unwrap_or_else(|| "—".to_string()),
-                    ),
+                    widths[2]
+                        .apply(table::cell(3))
+                        .text_right()
+                        .text_color(p.text)
+                        .child(wpr.map(|v| format_pr(locale, v)).unwrap_or_else(|| {
+                            if g.analyzed { "—" } else { "Pending" }.to_string()
+                        })),
+                )
+                .child(
+                    widths[3]
+                        .apply(table::cell(4))
+                        .text_right()
+                        .text_color(p.text)
+                        .child(
+                            bpr.map(|v| format_pr(locale, v))
+                                .unwrap_or_else(|| "—".to_string()),
+                        ),
                 ),
         );
     }
@@ -1008,45 +999,41 @@ fn render_match_analysis_comparison(
         stats_a.and_then(|s| s.summary.as_ref()),
         stats_b.and_then(|s| s.summary.as_ref()),
     ) {
-        for idx in 0..2 {
-            let pa = &sa.players[idx];
-            let pb = &sb.players[idx];
-            let pra = sa
-                .performance_rating
-                .as_ref()
-                .and_then(|r| r.players[idx].value)
-                .map(|v| format_pr(locale, v))
-                .unwrap_or_else(|| "—".to_string());
-            let prb = sb
-                .performance_rating
-                .as_ref()
-                .and_then(|r| r.players[idx].value)
-                .map(|v| format_pr(locale, v))
-                .unwrap_or_else(|| "—".to_string());
-            card = card.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .rounded(px(4.0))
-                    .bg(p.surface_alt)
-                    .text_table()
-                    .tabular_nums()
-                    .child(players[idx].clone())
-                    .child(format!(
+        let table = table::summary(
+            "Match analysis comparison",
+            p,
+            [(Fill(0.), ""), (Fill(0.), "A"), (Fill(0.), "B")],
+            (0..2).map(|idx| {
+                let pa = &sa.players[idx];
+                let pb = &sb.players[idx];
+                let pra = sa
+                    .performance_rating
+                    .as_ref()
+                    .and_then(|r| r.players[idx].value)
+                    .map(|v| format_pr(locale, v))
+                    .unwrap_or_else(|| "—".to_string());
+                let prb = sb
+                    .performance_rating
+                    .as_ref()
+                    .and_then(|r| r.players[idx].value)
+                    .map(|v| format_pr(locale, v))
+                    .unwrap_or_else(|| "—".to_string());
+                [
+                    div().child(players[idx].clone()),
+                    div().tabular_nums().child(format!(
                         "A: PR {pra} (chk -{}, cube -{})",
                         format_decimal(locale, pa.checker_equity_loss, 3, 3),
                         format_decimal(locale, pa.cube_equity_loss, 3, 3)
-                    ))
-                    .child(format!(
+                    )),
+                    div().tabular_nums().child(format!(
                         "B: PR {prb} (chk -{}, cube -{})",
                         format_decimal(locale, pb.checker_equity_loss, 3, 3),
                         format_decimal(locale, pb.cube_equity_loss, 3, 3)
                     )),
-            );
-        }
+                ]
+            }),
+        );
+        card = card.child(table);
     }
 
     card.into_any_element()

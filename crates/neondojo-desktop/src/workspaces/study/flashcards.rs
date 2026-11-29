@@ -28,6 +28,10 @@ use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use gpui_kit::{
     App, AppContext, CursorStyle, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
@@ -36,6 +40,7 @@ use gpui_kit::{
     component::{
         Sizable, WindowExt,
         button::Button,
+        checkbox::Checkbox,
         menu::{DropdownMenu, PopupMenuItem},
     },
     div,
@@ -1351,33 +1356,37 @@ pub fn render_flashcards_browser(
     }
 
     // Card table list (50/page)
-    let mut table = div()
-        .id("study-card-browser-table")
-        .test_support()
-        .v_flex()
-        .flex_1()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.surface)
-        .overflow_hidden();
-
-    if let Some(err) = &state.cards_error {
-        table = table.child(div().p(px(12.0)).child(
-            StatusBanner::new("cards-load-err", BannerKind::Error, err.clone()).palette(palette),
-        ));
+    let card_status = || {
+        div()
+            .id("study-card-browser-table")
+            .test_support()
+            .v_flex()
+            .flex_1()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.surface)
+    };
+    let browser = if let Some(err) = &state.cards_error {
+        card_status()
+            .p(px(12.0))
+            .child(
+                StatusBanner::new("cards-load-err", BannerKind::Error, err.clone())
+                    .palette(palette),
+            )
+            .into_any_element()
     } else if state.cards_loading && state.card_page.is_none() {
-        table = table.child(
-            div()
-                .p(px(20.0))
-                .text_body()
-                .text_color(palette.muted)
-                .child(I18n::t(locale, "learning", "loading")),
-        );
+        card_status()
+            .p(px(20.0))
+            .text_body()
+            .text_color(palette.muted)
+            .child(I18n::t(locale, "learning", "loading"))
+            .into_any_element()
     } else if let Some(page_data) = &state.card_page {
         if page_data.items.is_empty() {
-            table = table.child(
-                div().p(px(12.0)).child(
+            card_status()
+                .p(px(12.0))
+                .child(
                     EmptyState::new(
                         "cards-empty-state",
                         I18n::t(locale, "learning", "title"),
@@ -1385,9 +1394,31 @@ pub fn render_flashcards_browser(
                     )
                     .icon(ActionIconName::Cards)
                     .palette(palette),
-                ),
-            );
+                )
+                .into_any_element()
         } else {
+            let columns = [
+                (Fixed(22.), ""),
+                (Fill(0.), I18n::t(locale, "learning", "question")),
+                (Fixed(92.), I18n::t(locale, "learning", "tags")),
+            ];
+            let cell = table::cells(&columns);
+            let mut table = table::root("study-card-browser-table", palette)
+                .flex_1()
+                .accessibility_label(I18n::t(locale, "study", "cards"))
+                .row_count(page_data.items.len() + 1)
+                .column_count(columns.len())
+                .child(
+                    table::header("heading", palette)
+                        .child(columns[0].0.apply(table::head(1)).aria_label(I18n::t(
+                            locale,
+                            "library",
+                            "selection",
+                        )))
+                        .children(columns.iter().enumerate().skip(1).map(
+                            |(idx, (width, label))| width.apply(table::head(idx + 1)).child(*label),
+                        )),
+                );
             for (idx, item) in page_data.items.iter().enumerate() {
                 let card_id = item.card.id;
                 let checked = state.selection.contains(card_id);
@@ -1408,91 +1439,75 @@ pub fn render_flashcards_browser(
                 };
 
                 table = table.child(
-                    div()
-                        .id(SharedString::from(format!("card-row-{idx}")))
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .px(px(10.0))
-                        .py(px(7.0))
-                        .border_b_1()
-                        .border_color(palette.border)
-                        .bg(if active {
-                            palette.selected
-                        } else {
-                            palette.surface
-                        })
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .on_click(move |_, window, cx| on_prev(card_id, window, cx))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("card-select-{idx}")))
-                                .test_support()
-                                .w(px(22.0))
-                                .h(px(22.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(if checked {
-                                    palette.accent
-                                } else {
-                                    palette.control_border
-                                })
-                                .bg(if checked {
-                                    palette.accent
-                                } else {
-                                    palette.surface
-                                })
-                                .h_flex()
-                                .items_center()
-                                .justify_center()
-                                .text_micro()
-                                .text_color(palette.accent_text)
-                                .on_click(move |_, window, cx| {
+                    table::row(
+                        SharedString::from(format!("card-row-{idx}")),
+                        idx + 2,
+                        palette,
+                    )
+                    .aria_selected(active)
+                    .bg(if active {
+                        palette.selected
+                    } else {
+                        palette.surface
+                    })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(move |_, window, cx| on_prev(card_id, window, cx))
+                    .child(
+                        cell(1).child(
+                            Checkbox::new(SharedString::from(format!("card-select-{idx}")))
+                                .checked(checked)
+                                .accessibility_label(I18n::format(
+                                    locale,
+                                    "library",
+                                    "select",
+                                    &[("name", prompt_summary.as_str().into())],
+                                ))
+                                .on_change(move |_, window, cx| {
                                     cx.stop_propagation();
                                     on_toggle(meta.clone(), window, cx);
-                                })
-                                .child(if checked { "✓" } else { "" }),
-                        )
-                        .child(
-                            div()
-                                .v_flex()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_table()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(palette.text)
-                                        .truncate()
-                                        .child(prompt_summary),
-                                )
-                                .child(
-                                    div()
-                                        .text_meta()
-                                        .text_color(palette.muted)
-                                        .truncate()
-                                        .child(format!(
-                                            "{} · {}",
-                                            card_kind_str_label(locale, &item.card.kind),
-                                            I18n::format(
-                                                locale,
-                                                "learning",
-                                                "reviewCount",
-                                                &[(
-                                                    "count",
-                                                    Param::from(i64::from(item.card.review_count))
-                                                )],
-                                            )
-                                        )),
-                                ),
-                        )
-                        .when(!item.browse.tags.is_empty(), |this| {
+                                }),
+                        ),
+                    )
+                    .child(
+                        cell(2)
+                            .v_flex()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_table()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.text)
+                                    .truncate()
+                                    .child(prompt_summary),
+                            )
+                            .child(
+                                div()
+                                    .text_meta()
+                                    .text_color(palette.muted)
+                                    .truncate()
+                                    .child(format!(
+                                        "{} · {}",
+                                        card_kind_str_label(locale, &item.card.kind),
+                                        I18n::format(
+                                            locale,
+                                            "learning",
+                                            "reviewCount",
+                                            &[(
+                                                "count",
+                                                Param::from(i64::from(item.card.review_count))
+                                            )],
+                                        )
+                                    )),
+                            ),
+                    )
+                    .child(cell(3).when(
+                        !item.browse.tags.is_empty(),
+                        |this| {
                             this.child(
                                 div()
                                     .text_micro()
+                                    .truncate()
                                     .px(px(6.0))
                                     .py(px(2.0))
                                     .rounded(px(4.0))
@@ -1500,13 +1515,16 @@ pub fn render_flashcards_browser(
                                     .text_color(palette.muted)
                                     .child(item.browse.tags.join(", ")),
                             )
-                        }),
+                        },
+                    )),
                 );
             }
+            table.into_any_element()
         }
     } else {
-        table = table.child(
-            div().p(px(12.0)).child(
+        card_status()
+            .p(px(12.0))
+            .child(
                 EmptyState::new(
                     "cards-disconnected-state",
                     I18n::t(locale, "learning", "title"),
@@ -1514,9 +1532,9 @@ pub fn render_flashcards_browser(
                 )
                 .icon(ActionIconName::Cards)
                 .palette(palette),
-            ),
-        );
-    }
+            )
+            .into_any_element()
+    };
 
     let last_page = state.last_page();
     let on_page = cb.on_select_page.clone();
@@ -1538,7 +1556,7 @@ pub fn render_flashcards_browser(
             )
         })
         .child(selection_bar)
-        .child(table)
+        .child(browser)
         .when(last_page > 1, |this| {
             this.child(
                 div().h_flex().justify_end().child(
@@ -2464,27 +2482,72 @@ pub fn open_anki_sync_overview_modal(
                                 )),
                             );
                         } else {
-                            for entry in rows {
+                            let columns = [
+                                (
+                                    Fixed(136.),
+                                    I18n::t(locale, "card-practice", "ankiHistoryTime"),
+                                ),
+                                (
+                                    Fixed(100.),
+                                    I18n::t(locale, "card-practice", "ankiOverviewStatus"),
+                                ),
+                                (
+                                    Fixed(64.),
+                                    I18n::t(locale, "card-practice", "ankiOverviewReceived"),
+                                ),
+                                (
+                                    Fixed(64.),
+                                    I18n::t(locale, "card-practice", "ankiOverviewSent"),
+                                ),
+                                (
+                                    Fill(0.),
+                                    I18n::t(locale, "card-practice", "ankiHistoryDetails"),
+                                ),
+                                (Fixed(106.), I18n::t(locale, "library", "actions")),
+                            ];
+                            let cell = table::cells(&columns);
+                            let mut history = table::root("anki-history-table", p)
+                                .accessibility_label(I18n::t(
+                                    locale,
+                                    "card-practice",
+                                    "ankiHistory",
+                                ))
+                                .column_count(columns.len())
+                                .row_count(rows.len() + 1)
+                                .child(table::text_header("heading", p, &columns));
+                            for (idx, entry) in rows.into_iter().enumerate() {
                                 let eid = entry.id;
                                 let is_open_fail = entry.outcome == SyncOutcome::Failed
                                     && entry.resolved_at.is_none();
+                                let outcome = match entry.outcome {
+                                    SyncOutcome::Synced => "ankiHistorySucceeded",
+                                    SyncOutcome::NoMatches => "ankiOverviewRetryNoMatches",
+                                    SyncOutcome::Failed => "ankiOverviewRetryFailed",
+                                };
                                 let on_retry = cb.on_retry_entry.clone();
-                                hist_box = hist_box.child(
-                                    div()
-                                        .h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .text_meta()
-                                        .tabular_nums()
-                                        .child(format!(
-                                            "{} · {:?} · ↓{} ↑{} {}",
-                                            format_datetime_short_local(locale, entry.finished_at),
-                                            entry.outcome,
-                                            entry.received_reviews,
-                                            entry.sent_reviews,
-                                            entry.error_detail.as_deref().unwrap_or("")
-                                        ))
-                                        .when(is_open_fail, |this| {
+                                history = history.child(
+                                    table::row(
+                                        SharedString::from(format!("anki-history-row-{eid}")),
+                                        idx + 2,
+                                        p,
+                                    )
+                                    .tabular_nums()
+                                    .child(cell(1).child(format_datetime_short_local(
+                                        locale,
+                                        entry.finished_at,
+                                    )))
+                                    .child(cell(2).child(I18n::t(locale, "card-practice", outcome)))
+                                    .child(
+                                        cell(3).child(format_int(locale, entry.received_reviews)),
+                                    )
+                                    .child(cell(4).child(format_int(locale, entry.sent_reviews)))
+                                    .child(
+                                        cell(5)
+                                            .child(entry.error_detail.clone().unwrap_or_default()),
+                                    )
+                                    .child(cell(6).when(
+                                        is_open_fail,
+                                        |this| {
                                             this.child(
                                                 ActionButton::new(SharedString::from(format!(
                                                     "anki-retry-entry-{eid}"
@@ -2500,9 +2563,11 @@ pub fn open_anki_sync_overview_modal(
                                                     on_retry(did, eid, window, cx)
                                                 }),
                                             )
-                                        }),
+                                        },
+                                    )),
                                 );
                             }
+                            hist_box = hist_box.child(history);
                         }
                         card = card.child(hist_box);
                     }

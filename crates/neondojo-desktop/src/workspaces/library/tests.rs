@@ -2,7 +2,10 @@ use super::state::*;
 use super::*;
 use crate::configure_app;
 use chrono::{NaiveDate, Utc};
-use gpui_kit::{WindowOptions, test::TestWindowExt};
+use gpui_kit::{
+    WindowOptions,
+    test::{TestQueryExt, TestWindowExt},
+};
 use neondojo::databases::{ActionItem, ActionResponse, Database, DatabaseMatch, LibraryOccurrence};
 use neondojo::duplicate_matches::{DuplicateMatchGroup, DuplicateMatchKind};
 use neondojo::model::{ImportWarning, ImportWarningKind, Job};
@@ -1133,10 +1136,15 @@ fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_ki
     cx.update_window(window, |_, window, cx| {
         let match_id = workspace.read(cx).matches[0].id;
         let job = sample_job(Uuid::new_v4(), match_id, "running", 40);
-        let progress_row = SharedString::from(format!("library-row-{match_id}-job-{}", job.id));
+        let progress_row = SharedString::from(format!("library-row-{match_id}-status"));
         workspace.update(cx, |ws, cx| {
             ws.matches.push(sample_match(Uuid::new_v4(), 2, db));
             ws.selection.clear();
+            for &col in LibraryDataColumn::ALL {
+                if col != LibraryDataColumn::AnalysisStatus {
+                    ws.columns.toggle_visible(col, false);
+                }
+            }
             ws.bulk_tracker.track_jobs(&[(job.clone(), db)], false);
             cx.notify();
         });
@@ -1144,7 +1152,7 @@ fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_ki
         assert!(window.try_find("library-batch-bar").is_none());
         assert_eq!(
             window.find(progress_row.clone()).label(),
-            Some("Batch · Running · 40%")
+            Some("Batch · Running · 40% / Completed")
         );
         window.click(
             SharedString::from(format!("library-row-check-{match_id}")),
@@ -1165,7 +1173,10 @@ fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_ki
         assert!(window.try_find("library-batch-open-btn").is_none());
         assert!(window.try_find("library-batch-edit-btn").is_none());
         window.find("library-batch-export-btn");
-        assert_eq!(window.find(progress_row).label(), Some("Batch · Failed"));
+        assert_eq!(
+            window.find(progress_row).label(),
+            Some("Batch · Failed / Completed")
+        );
     })
     .unwrap();
 }
@@ -1755,4 +1766,75 @@ async fn headless_sidebar_switching_sort_toggle_and_visibility_lifecycle(
         assert!(window.find("library-workspace").visible());
     })
     .expect("sidebar, sort, and visibility checks");
+}
+
+#[gpui_kit::test]
+fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let db_id = Uuid::new_v4();
+        workspace.update(cx, |ws, cx| {
+            let matches = (1..=PAGE_SIZE)
+                .map(|i| sample_match(Uuid::from_u128(i as u128), i as i64, db_id))
+                .collect();
+            ws.seed_test_data(vec![], matches);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let table = workspace.read(cx).match_table.clone();
+        let table_nodes = window.find_all_by_role(gpui_kit::Role::Table);
+        assert!(
+            table_nodes
+                .iter()
+                .any(|el| el.label() == Some(I18n::t(current_locale(cx), "workspace", "database")))
+        );
+        let first_rows = table.read(cx).visible_range().rows();
+        assert_eq!(first_rows.start, 0);
+        assert!((1..PAGE_SIZE).contains(&first_rows.end));
+
+        // The native handle is the right edge of the ID column, after selection.
+        let header = window.find(("col-header", 1usize)).bounds();
+        let start = gpui_kit::point(header.right() - px(1.), header.center().y);
+        window.drag(start, start + gpui_kit::point(px(24.), px(0.)), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            table.read(cx).col_width(1),
+            Some(px((LibraryDataColumn::Id.default_width() + 24) as f32))
+        );
+    })
+    .unwrap();
+
+    cx.update_window(window, |_, window, cx| {
+        let table = workspace.read(cx).match_table.clone();
+        let width = LibraryDataColumn::Id.default_width() + 24;
+        assert_eq!(
+            cx.global::<LocalUiState>().library.column_widths.get("id"),
+            Some(&width)
+        );
+        assert_eq!(table.read(cx).col_width(1), Some(px(width as f32)));
+
+        window.scroll(
+            "library-table-scroll-container",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        let last_id = Uuid::from_u128(PAGE_SIZE as u128);
+        window.click(
+            SharedString::from(format!("library-row-check-{last_id}")),
+            cx,
+        );
+        assert!(workspace.read(cx).selection.contains(last_id));
+        assert_eq!(table.read(cx).visible_range().rows().end, PAGE_SIZE);
+    })
+    .unwrap();
 }
