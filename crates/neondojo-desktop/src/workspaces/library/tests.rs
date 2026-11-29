@@ -247,6 +247,112 @@ fn paused_selection_blocks_membership_mutations_and_duplicate_select_copies_skip
 }
 
 #[test]
+fn delete_preview_keeps_selected_matches_across_pages_occurrences_and_duplicate_groups() {
+    let first = sample_database(Uuid::new_v4(), "League", false, false, 1);
+    let second = sample_database(Uuid::new_v4(), "Archive", false, false, 2);
+    let mut m = sample_match(Uuid::new_v4(), 1001, first.id);
+    m.filename = "final.sgf".into();
+    let first_id = m.id;
+    let imported_at = m.created_at;
+    let mut selection = LibrarySelectionState::default();
+    selection.set_many(std::slice::from_ref(&m), true);
+    m.occurrence = Some(LibraryOccurrence {
+        id: Uuid::new_v4(),
+        game_no: 2,
+        move_no: 4,
+        database_name: first.name.clone(),
+    });
+    selection.set_many(&[m], true);
+    let oldest = sample_match(Uuid::new_v4(), 1002, second.id);
+    let mut copy = sample_match(Uuid::new_v4(), 1003, second.id);
+    copy.filename = "final.sgf".into();
+    copy.created_at = imported_at;
+    let copy_id = copy.id;
+    let group = DuplicateMatchGroup {
+        kind: DuplicateMatchKind::IdenticalFiles,
+        match_count: 2,
+        items: vec![oldest, copy],
+    };
+    selection.select_duplicate_copies(&[group]);
+
+    let preview = selection.batch_matches(&[first, second], Locale::En);
+    selection.clear();
+    assert_eq!(
+        preview.iter().map(|m| m.id).collect::<Vec<_>>(),
+        [first_id, copy_id]
+    );
+    for (m, no, database) in [
+        (&preview[0], 1001, "League"),
+        (&preview[1], 1003, "Archive"),
+    ] {
+        assert_eq!(m.filename.as_ref(), "final.sgf");
+        for (locale, label) in [(Locale::En, "Imported"), (Locale::De, "Importiert am")] {
+            let time = neondojo_i18n::format_datetime_medium_local(locale, imported_at);
+            assert_eq!(
+                m.details(locale),
+                format!("ID {no} · {database} · {label} {time}")
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+async fn delete_preview_scrolls_to_last_match_and_cancel_keeps_selection(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        TokioBridge::init(cx).unwrap();
+    });
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| LibraryWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        let handle = TokioBridge::handle(cx);
+        let _guard = handle.enter();
+        // A lazy pool lets this test open and cancel the real dialog offline.
+        let pool = sqlx::PgPool::connect_lazy_with(
+            sqlx::postgres::PgConnectOptions::new().socket("/nonexistent-neondojo-test-socket"),
+        );
+        let db = sample_database(Uuid::new_v4(), "League", false, false, 20);
+        let matches = (1..=20)
+            .map(|no| sample_match(Uuid::from_u128(no), no as i64, db.id))
+            .collect::<Vec<_>>();
+        workspace.update(cx, |ws, cx| {
+            ws.facade = Some(BackendFacade::new(neondojo::api::AppState::new(
+                pool,
+                neondojo::engine::Engine::new("gnubg".into()),
+            )));
+            ws.databases = vec![db];
+            ws.selection.set_many(&matches, true);
+            ws.open_batch_modal(dialogs::BatchDialogKind::Delete, window, cx);
+        });
+        window.render_frame(cx);
+        let last_row = SharedString::from(format!(
+            "library-delete-match-{}",
+            matches.last().unwrap().id
+        ));
+        assert!(!window.find(last_row.clone()).visible());
+        window.scroll(
+            "library-delete-match-list",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        assert!(window.find(last_row).visible());
+        assert!(window.find("library-batch-modal-confirm").visible());
+        window.click("library-batch-modal-cancel", cx);
+        assert!(window.try_find("library-delete-match-list").is_none());
+        assert_eq!(workspace.read(cx).selection.len(), matches.len());
+    })
+    .unwrap();
+}
+
+#[test]
 fn mutually_exclusive_search_panels_switch_and_collapse() {
     let mut active: Option<SearchPanelKind> = None;
 

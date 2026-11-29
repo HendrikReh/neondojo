@@ -908,12 +908,22 @@ async fn catalog_pages_follow_checker_navigation_and_reject_stale_continuations(
             let (epoch, query) = ws.begin_catalog_read(None);
             assert_eq!(query.position_id, Some(first.id));
             assert!(ws.apply_catalog_page(epoch, page("xg", Some("first-next")), false));
+            let read_epoch = ws.position_epoch;
+            assert!(ws.accepts_position_result(read_epoch, first.id, Some("job:chosen")));
+            assert!(!ws.accepts_position_result(read_epoch, first.id, None));
+            assert!(!ws.accepts_position_result(read_epoch, first.id, Some("job:old")));
+            assert!(!ws.accepts_position_result(
+                read_epoch.wrapping_sub(1),
+                first.id,
+                Some("job:chosen")
+            ));
             assert_eq!(ws.effective_compare_ids(&first)[0].as_deref(), Some("xg"));
             let (continuation, query) = ws.begin_catalog_read(ws.catalog_next_cursor.clone());
             assert_eq!(query.position_id, Some(first.id));
             assert_eq!(query.cursor.as_deref(), Some("first-next"));
 
             ws.select_checker_position(second.id, window, cx);
+            assert!(!ws.accepts_position_result(read_epoch, first.id, Some("job:chosen")));
             assert!(ws.catalog_items.is_empty());
             assert!(ws.catalog_next_cursor.is_none());
             assert_eq!(ws.catalog_selected_id.as_deref(), Some("job:chosen"));
@@ -1066,6 +1076,72 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-board-pane").visible());
         assert!(window.find("analysis-game-plan-panel").visible());
         assert!(window.find("analysis-candidate-table").visible());
+
+        entity.update(cx, |ws, cx| {
+            let deck_id = Uuid::new_v4();
+            ws.decks = vec![neondojo::learning::Deck {
+                id: deck_id,
+                name: "Opening errors".into(),
+                version: 0,
+                card_count: 0,
+                due_count: 0,
+                created_at: Utc::now(),
+            }];
+            ws.selected_deck_id = Some(deck_id);
+            // Automatic selection still saves the exact source rendered with this decision.
+            ws.catalog_selected_id = None;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("candidate-row-1", cx);
+        let alternative = entity.read(cx).preview.clone();
+        assert_eq!(alternative.candidate.as_ref().unwrap().route, "13/10 6/5");
+        assert_eq!(
+            window.find("candidate-add-card").label(),
+            Some("Add to “Opening errors”")
+        );
+        window.click("candidate-add-card", cx);
+        let ws = entity.read(cx);
+        assert_eq!(ws.preview, alternative);
+        let request = ws.checker_card_request().unwrap();
+        assert_eq!(
+            (request.position_id, request.match_id, request.game_no),
+            (Some(pos1_id), Some(match_id), Some(1))
+        );
+        assert_eq!(request.analysis_id.as_deref(), Some("job:1"));
+        let second_deck = Uuid::new_v4();
+        entity.update(cx, |ws, cx| {
+            let mut deck = ws.decks[0].clone();
+            deck.id = second_deck;
+            deck.name = "Rematch".into();
+            ws.decks.push(deck);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("popup", cx);
+        window.render_frame(cx);
+        let mut menu = window.within("popup-menu");
+        assert_eq!(menu.find(2_usize).label(), Some("Rematch"));
+        menu.click(2_usize, cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).selected_deck_id, Some(second_deck));
+        assert_eq!(entity.read(cx).preview, alternative);
+        assert_eq!(
+            window.find("candidate-add-card").label(),
+            Some("Add to “Rematch”")
+        );
+        entity.update(cx, |ws, cx| {
+            ws.active_target = Some(ActiveBoardTarget::Cube {
+                review_id: "cube".into(),
+                decision_no: 1,
+                return_position_id: Some(pos1_id),
+            });
+            assert!(ws.checker_card_request().is_none());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("candidate-add-card").is_none());
+        entity.update(cx, |ws, cx| ws.select_checker_position(pos1_id, window, cx));
 
         // Switch to Dice Equity 6x6 tab and click cell (6, 1) -> projects hypothetical dice preview!
         window.click("checker-subtab-dice", cx);
@@ -1394,6 +1470,76 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         // Switch to Compare moves & Observed rolls sub-tabs.
         window.click("checker-subtab-compare", cx);
         window.render_frame(cx);
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(
+        window,
+        gpui_kit::size(gpui_kit::px(1650.), gpui_kit::px(1000.)),
+    );
+    cx.update_window(window, |_, window, cx| {
+        entity.update(cx, |ws, cx| {
+            ws.positions[0].dice = vec![6, 2];
+            ws.positions[0].notation = "24/18 13/11".into();
+            ws.compare_slots[0][0].notation = "24/18 13/11".into();
+            ws.compare_slots[0][0].xg_equity_rank = Some(1);
+            ws.compare_slots[1][0].notation = "24/18 13/11".into();
+            ws.compare_slots[1][0].path = Some("13/11 24/18".into());
+            // A second row sorts ahead of the selected move by absolute equity difference.
+            for (candidates, equity) in ws.compare_slots.iter_mut().zip([0.01, 0.10]) {
+                let mut other = candidates[0].clone();
+                other.notation = "24/16".into();
+                other.path = Some("24/18 18/16".into());
+                other.equity = Some(equity);
+                other.rank = 2;
+                other.xg_equity_rank = Some(2);
+                candidates.push(other);
+            }
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("compare-cell-0-0", cx);
+        assert!(
+            window
+                .find("preview-summary")
+                .label()
+                .unwrap()
+                .contains("XG · #1 · 24/18 13/11")
+        );
+        window.press("tab", cx);
+        window.press("enter", cx);
+        assert!(
+            window
+                .find("preview-summary")
+                .label()
+                .unwrap()
+                .contains("GNUbg · #1 · 13/11 24/18")
+        );
+        window.click("compare-cell-0-2", cx);
+        assert!(
+            window
+                .find("preview-summary")
+                .label()
+                .unwrap()
+                .contains("GNUbg · #1 · 13/11 24/18")
+        );
+        window.click("compare-sort-delta-1", cx);
+        assert_eq!(window.find("compare-cell-1-1").selected(), Some(true));
+        assert!(
+            window
+                .find("preview-summary")
+                .label()
+                .unwrap()
+                .contains("GNUbg · #1 · 13/11 24/18")
+        );
+        entity.update(cx, |ws, cx| {
+            ws.compare_sort_delta = None;
+            ws.compare_slots[0].truncate(1);
+            ws.compare_slots[1].truncate(1);
+            ws.compare_slots[1][0].path = None;
+            ws.preview.reset();
+            cx.notify();
+        });
     })
     .unwrap();
 
