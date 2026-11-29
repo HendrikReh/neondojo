@@ -29,6 +29,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputEvent, InputState},
+    component::radio::RadioGroup,
     component::tooltip::Tooltip,
     div,
     prelude::FluentBuilder,
@@ -634,69 +635,38 @@ impl Render for EngineSeriesSetupDialog {
         let is_paired = self.draft.mode == DiceMode::Paired;
         let ent = cx.entity().clone();
 
-        let format_bar = div()
-            .h_flex()
-            .gap(px(6.0))
-            .child({
-                let e = ent.clone();
-                ActionButton::new("duel-format-match")
-                    .label(I18n::t(locale, "engine-match", "formatMatch"))
-                    .active(!is_money)
-                    .disabled(self.busy.is_busy())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        e.update(cx, |dlg, cx| {
-                            dlg.draft.format = DuelFormat::Match;
-                            cx.notify();
-                        });
-                    })
-            })
-            .child({
-                let e = ent.clone();
-                ActionButton::new("duel-format-money")
-                    .label(I18n::t(locale, "engine-match", "formatMoney"))
-                    .active(is_money)
-                    .disabled(self.busy.is_busy())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        e.update(cx, |dlg, cx| {
-                            dlg.draft.format = DuelFormat::MoneyCubeless;
-                            cx.notify();
-                        });
-                    })
-            });
+        let formats = [
+            (DuelFormat::Match, "formatMatch"),
+            (DuelFormat::MoneyCubeless, "formatMoney"),
+        ];
+        let format_bar = RadioGroup::horizontal("duel-format-group")
+            .flex_none()
+            .selected_index(
+                formats
+                    .iter()
+                    .position(|(format, _)| *format == self.draft.format),
+            )
+            .children(formats.map(|(_, key)| I18n::t(locale, "engine-match", key)))
+            .disabled(self.busy.is_busy())
+            .on_change(cx.listener(move |dlg, &index: &usize, _, cx| {
+                dlg.draft.format = formats[index].0;
+                cx.notify();
+            }));
 
-        let dice_bar = div()
-            .h_flex()
-            .gap(px(6.0))
-            .child({
-                let e = ent.clone();
-                ActionButton::new("duel-dice-paired")
-                    .label(I18n::t(locale, "engine-match", "paired"))
-                    .active(is_paired)
-                    .disabled(self.busy.is_busy())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        e.update(cx, |dlg, cx| {
-                            dlg.draft.mode = DiceMode::Paired;
-                            cx.notify();
-                        });
-                    })
-            })
-            .child({
-                let e = ent.clone();
-                ActionButton::new("duel-dice-random")
-                    .label(I18n::t(locale, "engine-match", "random"))
-                    .active(!is_paired)
-                    .disabled(self.busy.is_busy())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        e.update(cx, |dlg, cx| {
-                            dlg.draft.mode = DiceMode::Random;
-                            cx.notify();
-                        });
-                    })
-            });
+        let dice_modes = [(DiceMode::Paired, "paired"), (DiceMode::Random, "random")];
+        let dice_bar = RadioGroup::horizontal("duel-dice-group")
+            .flex_none()
+            .selected_index(
+                dice_modes
+                    .iter()
+                    .position(|(mode, _)| *mode == self.draft.mode),
+            )
+            .children(dice_modes.map(|(_, key)| I18n::t(locale, "engine-match", key)))
+            .disabled(self.busy.is_busy())
+            .on_change(cx.listener(move |dlg, &index: &usize, _, cx| {
+                dlg.draft.mode = dice_modes[index].0;
+                cx.notify();
+            }));
 
         let adv_ent = ent.clone();
 
@@ -2342,6 +2312,87 @@ impl Render for EngineMatchWorkspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn series_setup_radios_preserve_lengths_and_set_duel_format_and_dice(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+        let (window, dialog) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(crate::local_state::LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let parent = cx.new(|cx| EngineMatchWorkspace::new(window, cx));
+                cx.new(|cx| {
+                    EngineSeriesSetupDialog::new(
+                        SeriesDraft {
+                            match_length: "7".into(),
+                            block_games: "32".into(),
+                            count: "3".into(),
+                            ..SeriesDraft::default()
+                        },
+                        vec![],
+                        false,
+                        ModalBusyLock::new(false),
+                        parent,
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            let format = "duel-format-group";
+            let dice = "duel-dice-group";
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(format).find_by_label("Point match").checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window
+                    .within(dice)
+                    .find_by_label("Paired with sides swapped")
+                    .checked(),
+                Some(true)
+            );
+            window.within(format).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .within(format)
+                    .find_by_label("Money games without cube")
+                    .checked(),
+                Some(true)
+            );
+            assert_eq!(dialog.read(cx).draft.total_money_games(), Some(192));
+            window.within(dice).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .within(dice)
+                    .find_by_label("Independent random rolls")
+                    .checked(),
+                Some(true)
+            );
+            assert_eq!(dialog.read(cx).draft.total_money_games(), Some(96));
+            let request = dialog.read(cx).draft.to_create_request().unwrap();
+            assert_eq!(request.format, DuelFormat::MoneyCubeless);
+            assert_eq!(request.mode, DiceMode::Random);
+            assert_eq!(request.block_games, Some(32));
+            assert_eq!(request.match_length, 0);
+            window.within(format).click(0usize, cx);
+            window.render_frame(cx);
+            let request = dialog.read(cx).draft.to_create_request().unwrap();
+            assert_eq!(request.format, DuelFormat::Match);
+            assert_eq!(request.mode, DiceMode::Random);
+            assert_eq!(request.match_length, 7);
+            assert_eq!(request.block_games, None);
+        })
+        .unwrap();
+    }
 
     #[test]
     fn student_t_975_and_ci_95_match_statistical_reference_values() {
