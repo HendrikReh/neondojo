@@ -80,13 +80,14 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-/// Confirmed checker color, match length, and mode used when opening New Match.
+/// Confirmed play preferences used when opening New Match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavedPlayDefaults {
     pub revision: i64,
     pub human_player: i32,
     pub match_length: i32,
     pub mode: PlayMode,
+    pub training_auto_analysis: bool,
 }
 
 impl Default for SavedPlayDefaults {
@@ -96,6 +97,7 @@ impl Default for SavedPlayDefaults {
             human_player: 0,
             match_length: 5,
             mode: PlayMode::Coach,
+            training_auto_analysis: true,
         }
     }
 }
@@ -107,6 +109,7 @@ impl SavedPlayDefaults {
             human_player: play.human_player.clamp(0, 1),
             match_length: play.match_length,
             mode: play.default_mode,
+            training_auto_analysis: play.training_auto_analysis,
         }
     }
 }

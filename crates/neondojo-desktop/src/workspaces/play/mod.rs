@@ -44,7 +44,7 @@ use crate::settings::{SavedPlayDefaults, draft_guard::SettingsCategory};
 use crate::shell::{AppNotice, AppNoticeText};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::ui::action_button::{ActionButton, ActionButtonVariant};
+use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::icons::ActionIconName;
@@ -81,7 +81,10 @@ use gpui_kit::{
     InteractiveElement, IntoElement, KeyContext, ParentElement, Render, SharedString, Styled,
     Subscription, TestSupportExt, Window,
     base::StyledExt,
-    component::input::{InputEvent, InputState},
+    component::{
+        input::{InputEvent, InputState},
+        switch::Switch,
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -421,6 +424,7 @@ impl PlayWorkspace {
     fn show_setup(&mut self, focus_on_open: bool) {
         if !self.setup_open {
             self.setup_choices.mode_override = None;
+            self.setup_choices.training_auto_analysis_override = None;
             self.setup_choices.human_player_override = None;
             self.setup_choices.match_length_override = None;
         }
@@ -1019,13 +1023,12 @@ impl PlayWorkspace {
         cx.notify();
     }
 
-    fn toggle_mute(&mut self, cx: &mut Context<Self>) {
-        let next = !self.animation_entity.read(cx).is_sounds_enabled();
+    fn set_sounds_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.animation_entity.update(cx, |anim, cx| {
-            anim.set_sounds_enabled(next, cx);
+            anim.set_sounds_enabled(enabled, cx);
         });
         if let Some(mut state) = cx.try_global::<LocalUiState>().cloned() {
-            state.play_sounds = next;
+            state.play_sounds = enabled;
             cx.set_global(state);
         }
         cx.notify();
@@ -1623,12 +1626,6 @@ impl PlayWorkspace {
         let can_forfeit =
             session.match_length > 0 && !paused && !matches!(session.phase, PlayPhase::MatchOver);
 
-        let sound_label = if sounds_on {
-            format!("{} ✓", I18n::t(locale, "play", "sounds"))
-        } else {
-            format!("{} ×", I18n::t(locale, "play", "sounds"))
-        };
-
         div()
             .id("play-match-header")
             .test_support()
@@ -1732,13 +1729,11 @@ impl PlayWorkspace {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        ActionButton::new("play-sound-toggle")
-                            .label(sound_label)
-                            .active(sounds_on)
-                            .variant(ActionButtonVariant::Ghost)
-                            .palette(p)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.toggle_mute(cx);
+                        Switch::new("play-sound-toggle")
+                            .label(I18n::t(locale, "play", "sounds"))
+                            .checked(sounds_on)
+                            .on_change(cx.listener(|this, &enabled, _window, cx| {
+                                this.set_sounds_enabled(enabled, cx);
                             })),
                     )
                     .when(can_resign, |this| {
@@ -1999,7 +1994,7 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |auto, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.training_auto_analysis = auto;
+                            ws.setup_choices.training_auto_analysis_override = Some(auto);
                             cx.notify();
                         });
                     })
@@ -3827,9 +3822,13 @@ mod tests {
         );
 
         // Silencing audio on mute toggle & set_visible(false) increments audio generation & cancels animation.
-        cx.update(|cx| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
             let gen0 = play.read(cx).animation_entity().read(cx).audio_generation();
-            play.update(cx, |ws, cx| ws.toggle_mute(cx));
+            assert_eq!(window.find("play-sound-toggle").checked(), Some(true));
+            window.click("play-sound-toggle", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("play-sound-toggle").checked(), Some(false));
             let gen1 = {
                 let anim_ref = play.read(cx).animation_entity().read(cx);
                 assert!(!anim_ref.is_sounds_enabled());
@@ -3841,7 +3840,8 @@ mod tests {
             let anim_ref = play.read(cx).animation_entity().read(cx);
             assert!(!anim_ref.is_animating());
             assert!(anim_ref.audio_generation() > gen1);
-        });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

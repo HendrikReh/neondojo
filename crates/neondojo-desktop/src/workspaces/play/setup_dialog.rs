@@ -28,7 +28,11 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Entity, InteractiveElement, IntoElement, ParentElement, Styled,
     TestSupportExt,
     base::StyledExt,
-    component::input::{Input, InputState},
+    component::{
+        Disableable,
+        input::{Input, InputState},
+        switch::Switch,
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -111,7 +115,7 @@ pub struct PlaySetupChoices {
     pub(super) match_length_override: Option<i32>,
     pub(super) mode_override: Option<PlayMode>,
     pub tutor_threshold: f64,
-    pub training_auto_analysis: bool,
+    pub(super) training_auto_analysis_override: Option<bool>,
     pub player_name: String,
     pub name_edited: bool,
     pub(super) bot_engine: MatchAnalysisEngine,
@@ -130,7 +134,7 @@ impl Default for PlaySetupChoices {
             match_length_override: None,
             mode_override: None,
             tutor_threshold: 0.04,
-            training_auto_analysis: true,
+            training_auto_analysis_override: None,
             player_name: String::new(),
             name_edited: false,
             bot_engine: MatchAnalysisEngine::Gnubg,
@@ -245,7 +249,7 @@ impl PlaySetupChoices {
         Some(CreatePlaySession {
             play_mode: self.mode_override,
             tutor_threshold: None,
-            training_auto_analysis: Some(self.training_auto_analysis),
+            training_auto_analysis: self.training_auto_analysis_override,
             human_player: self.human_player()?,
             match_length: self.match_length()?,
             human_name,
@@ -471,17 +475,16 @@ pub fn render_play_setup_form(
                         ))
                     })
                     .when(choices.mode() == PlayMode::Training, |this| {
-                        let on_auto = cb.on_auto_analysis.clone();
-                        let next = !choices.training_auto_analysis;
+                        let automatic = choices
+                            .training_auto_analysis_override
+                            .or(choices.saved.map(|s| s.training_auto_analysis));
                         this.child(
-                            ActionButton::new("play-setup-training-auto")
-                                .tab_stop()
+                            Switch::new("play-setup-training-auto")
                                 .label(I18n::t(locale, "play-mode", "automatic"))
-                                .active(choices.training_auto_analysis)
-                                .disabled(busy)
-                                .palette(p)
-                                .on_click(move |_: &ClickEvent, window, cx| {
-                                    on_auto(next, window, cx)
+                                .checked(automatic.unwrap_or_default())
+                                .disabled(busy || automatic.is_none())
+                                .on_change(move |&checked, window, cx| {
+                                    (cb.on_auto_analysis)(checked, window, cx)
                                 }),
                         )
                     }),

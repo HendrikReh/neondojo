@@ -438,6 +438,54 @@ fn new_match_uses_the_applied_play_mode_until_the_player_selects_one(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn new_match_training_switch_overrides_only_this_match(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    cx.update_window(window, |_, window, cx| {
+        let modes = "play-setup-mode-group";
+        let switch = "play-setup-training-auto";
+        let requested = |cx: &App| {
+            let ws = play.read(cx);
+            ws.setup_choices
+                .to_create_request(&ws.engines)
+                .unwrap()
+                .training_auto_analysis
+        };
+        for saved in [false, true] {
+            play.update(cx, |ws, cx| {
+                ws.set_play_defaults(
+                    SavedPlayDefaults {
+                        mode: PlayMode::Training,
+                        training_auto_analysis: saved,
+                        ..SavedPlayDefaults::default()
+                    },
+                    cx,
+                )
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find(switch).checked(), Some(saved));
+            assert_eq!(requested(cx), None);
+            window.click(switch, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(switch).checked(), Some(!saved));
+            assert_eq!(requested(cx), Some(!saved));
+            window.within(modes).click("coachHelp", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(switch).is_none());
+            window.within(modes).click("trainingHelp", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(switch).checked(), Some(!saved));
+            window.click("play-setup-dialog-close", cx);
+            window.render_frame(cx);
+            window.click("play-empty-new-match", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(switch).checked(), Some(saved));
+            assert_eq!(requested(cx), None);
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn new_match_mode_radios_select_from_their_visible_descriptions(cx: &mut TestAppContext) {
     let (window, play) = open_play(cx);
     let group = "play-setup-mode-group";
