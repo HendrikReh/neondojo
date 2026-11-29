@@ -96,6 +96,8 @@ cargo run -p neondojo-desktop
 
 Desktop UI preferences and Finder-safe startup overrides (`DATABASE_URL`, `GNUBG_BINARY`, `custom_themes_dir`) are stored atomically in `~/Library/Application Support/NeonDojo/`.
 
+For AI assessments, the local app bundle reads `OPENAI_API_KEY` and the optional `NEONDOJO_ASSESSMENT_MODEL` from the packaging checkout’s `.env` at startup, including when opened from Finder or copied to Applications. Exported values take precedence. Quit and reopen the app after editing `.env`. If you move the checkout, rebuild the bundle to record the new path.
+
 ### Local use with the built frontend
 
 For regular local use, the backend serves the built frontend and the API on port `8787`. Keep PostgreSQL running and stop any NeonDojo backend already listening on that port before starting the release build with `NEONDOJO_WEB_DIR` set.

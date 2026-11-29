@@ -1,7 +1,7 @@
 //! Start and stop a NeonDojo runtime (headless core or HTTP server) without
 //! installing process-wide handlers.
 
-use crate::{api, database_pool, engine::Engine, facade::BackendFacade};
+use crate::{api, database_pool, engine::Engine, facade::BackendFacade, match_assessment::OpenAi};
 use anyhow::{Context, Result};
 use sqlx::postgres::PgConnectOptions;
 use std::{future::Future, net::SocketAddr, path::PathBuf};
@@ -16,6 +16,8 @@ use tokio_util::sync::CancellationToken;
 pub struct CoreConfig {
     pub database: PgConnectOptions,
     pub gnubg_binary: String,
+    /// Optional dotenv source for desktop assessment settings.
+    pub assessment_dotenv: Option<PathBuf>,
     /// Optional safety pin for an isolated test database.
     pub expected_test_database: Option<String>,
     max_connections: u32,
@@ -26,6 +28,7 @@ impl CoreConfig {
         Self {
             database,
             gnubg_binary: "gnubg".into(),
+            assessment_dotenv: None,
             expected_test_database: None,
             max_connections: database_pool::DEFAULT_MAX_CONNECTIONS,
         }
@@ -110,6 +113,7 @@ impl RuntimeConfig {
         let core = CoreConfig {
             database: self.database,
             gnubg_binary: self.gnubg_binary,
+            assessment_dotenv: None,
             expected_test_database: self.expected_test_database,
             max_connections: self.max_connections,
         };
@@ -179,7 +183,15 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
             tracing::warn!(%error, "GNUbg unavailable; analysis jobs will fail until configured")
         }
     }
-    Ok(api::AppState::new(pool, engine))
+    let dotenv = match config.assessment_dotenv {
+        Some(path) => tokio::fs::read(path).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    Ok(api::AppState::new_with_openai(
+        pool,
+        engine,
+        OpenAi::from_env(&dotenv),
+    ))
 }
 
 fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()> {

@@ -95,6 +95,9 @@ impl ResolvedBootstrap {
         let options = PgConnectOptions::from_str(&self.database_url)?;
         let mut config = CoreConfig::new(options);
         config.gnubg_binary = self.gnubg_binary.clone();
+        config.assessment_dotenv = std::env::current_exe()
+            .ok()
+            .and_then(|exe| assessment_dotenv_path(&exe));
         if let Some(max_conns) = self.max_connections {
             config = config.with_max_connections(&max_conns.to_string())?;
         }
@@ -105,6 +108,19 @@ impl ResolvedBootstrap {
     pub fn redacted_database_url(&self) -> String {
         redact_database_url(&self.database_url)
     }
+}
+
+fn assessment_dotenv_path(exe: &Path) -> Option<PathBuf> {
+    let bin_dir = exe.parent()?;
+    if bin_dir.ends_with("Contents/MacOS") {
+        let resource = bin_dir.parent()?.join("Resources/assessment-env-path");
+        let path = PathBuf::from(fs::read_to_string(resource).ok()?);
+        return path.is_absolute().then_some(path);
+    }
+    // cargo run from the checkout root.
+    Path::new("crates/neondojo-desktop/Cargo.toml")
+        .is_file()
+        .then(|| PathBuf::from(".env"))
 }
 
 /// Redacts any password segment in a PostgreSQL URI before surfacing it in UI banners.
@@ -481,6 +497,21 @@ pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> Boa
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn finder_bundle_locates_the_packaging_checkouts_dotenv_after_being_moved() {
+        let dir = tempdir().unwrap();
+        let dotenv = dir.path().join("NeonDojo checkout/.env");
+        let contents = dir.path().join("Applications/NeonDojo.app/Contents");
+        fs::create_dir_all(contents.join("Resources")).unwrap();
+        fs::write(
+            contents.join("Resources/assessment-env-path"),
+            dotenv.to_str().unwrap(),
+        )
+        .unwrap();
+        let exe = contents.join("MacOS/neondojo-desktop");
+        assert_eq!(assessment_dotenv_path(&exe), Some(dotenv));
+    }
 
     #[test]
     fn redacts_password_from_postgres_uri() {

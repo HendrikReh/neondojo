@@ -22,7 +22,7 @@ pub(crate) use matches::{
 pub use openapi::{ApiDoc, BaseApiDoc};
 
 use crate::json_errors::Json;
-use crate::{configuration::ConfigurationIssue, engine::Engine};
+use crate::{configuration::ConfigurationIssue, engine::Engine, match_assessment::OpenAi};
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
@@ -66,12 +66,16 @@ pub struct AppState {
     /// How often a running analysis job renews its lease.
     pub(crate) job_heartbeat: Duration,
     pub(crate) running_jobs: Arc<crate::jobs::RunningJobs>,
-    pub(crate) openai: Arc<crate::match_assessment::OpenAi>,
+    pub(crate) openai: Arc<OpenAi>,
     pub(crate) review_hit_queue: Arc<crate::review_decisions::HitRefreshQueue>,
 }
 
 impl AppState {
     pub fn new(pool: PgPool, engine: Engine) -> Self {
+        Self::new_with_openai(pool, engine, OpenAi::from_env(&[]))
+    }
+
+    pub(crate) fn new_with_openai(pool: PgPool, engine: Engine, openai: OpenAi) -> Self {
         Self {
             pool,
             engine,
@@ -95,7 +99,7 @@ impl AppState {
             anki_connection: Arc::default(),
             job_heartbeat: crate::jobs::DEFAULT_HEARTBEAT,
             running_jobs: Arc::default(),
-            openai: Arc::new(crate::match_assessment::OpenAi::from_env()),
+            openai: Arc::new(openai),
             review_hit_queue: Arc::default(),
         }
     }

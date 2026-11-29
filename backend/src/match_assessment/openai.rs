@@ -19,11 +19,23 @@ pub(crate) struct OpenAi {
 }
 
 impl OpenAi {
-    pub(crate) fn from_env() -> Self {
-        Self::new(
+    pub(crate) fn from_env(dotenv: &[u8]) -> Self {
+        Self::from_env_values(
             std::env::var("OPENAI_API_KEY").ok(),
             std::env::var("NEONDOJO_ASSESSMENT_MODEL").ok(),
+            dotenv,
         )
+    }
+
+    fn from_env_values(mut key: Option<String>, mut model: Option<String>, dotenv: &[u8]) -> Self {
+        for (name, value) in dotenvy::from_read_iter(dotenv).flatten() {
+            match name.as_str() {
+                "OPENAI_API_KEY" if key.is_none() => key = Some(value),
+                "NEONDOJO_ASSESSMENT_MODEL" if model.is_none() => model = Some(value),
+                _ => {}
+            }
+        }
+        Self::new(key, model)
     }
 
     fn new(key: Option<String>, model: Option<String>) -> Self {
@@ -257,6 +269,23 @@ fn parse(raw: &[u8]) -> Result<Assessment, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_dotenv_configures_assessments_and_respects_exported_settings() {
+        let dotenv = b"export OPENAI_API_KEY='sk-test-file' # assessment\nNEONDOJO_ASSESSMENT_MODEL=file-model\n";
+        let file = OpenAi::from_env_values(None, None, dotenv);
+        assert!(file.configured());
+        assert_eq!(file.model(), "file-model");
+
+        let overrides = OpenAi::from_env_values(
+            Some("sk-test-process".into()),
+            Some("process-model".into()),
+            dotenv,
+        );
+        assert!(overrides.key.as_deref() == Some("sk-test-process"));
+        assert_eq!(overrides.model(), "process-model");
+        assert!(!OpenAi::from_env_values(None, None, b"OPENAI_API_KEY='two words'").configured());
+    }
 
     #[test]
     fn only_a_plausible_key_counts_as_configured() {
