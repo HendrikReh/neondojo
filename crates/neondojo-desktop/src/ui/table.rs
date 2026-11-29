@@ -69,6 +69,25 @@ pub fn header(id: impl Into<ElementId>, p: NeonPalette) -> TableRow {
         .text_color(p.muted)
 }
 
+/// Builds a heading row from the same column widths used by its data cells.
+pub fn text_header(
+    id: impl Into<ElementId>,
+    p: NeonPalette,
+    columns: &[(ColumnWidth, &'static str)],
+) -> TableRow {
+    header(id, p).children(
+        columns
+            .iter()
+            .enumerate()
+            .map(|(index, (width, label))| width.apply(head(index + 1)).child(*label)),
+    )
+}
+
+/// Creates one-based data cells with the widths in the column definition.
+pub fn cells<'a>(columns: &'a [(ColumnWidth, &'static str)]) -> impl Fn(usize) -> TableCell + 'a {
+    move |index| columns[index - 1].0.apply(cell(index))
+}
+
 pub fn row(id: impl Into<ElementId>, index: usize, p: NeonPalette) -> TableRow {
     TableRow::new(id, index)
         .h_flex()
