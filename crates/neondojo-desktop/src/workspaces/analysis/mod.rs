@@ -15,6 +15,7 @@ pub mod header;
 pub mod jobs;
 pub mod move_history;
 pub mod notes_cards;
+mod rollouts;
 pub mod state;
 
 #[cfg(test)]
