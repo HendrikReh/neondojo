@@ -9,7 +9,8 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, TestSupportExt, Window, base::StyledExt, div, prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt, div,
+    prelude::FluentBuilder, px,
 };
 use neondojo_board::BoardViewMode;
 use neondojo_i18n::{I18n, Locale, Param};
@@ -173,6 +174,7 @@ impl RenderOnce for PreviewBoardControls {
             .test_support()
             .key_context(CTX_BOARD_REVIEW)
             .h_flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(12.0))
@@ -193,7 +195,15 @@ impl RenderOnce for PreviewBoardControls {
                 },
             ))
             .when_some(summary, |this, text| {
-                this.child(div().text_meta().text_color(p.muted).truncate().child(text))
+                this.child(
+                    div()
+                        .id("preview-summary")
+                        .aria_label(text.clone())
+                        .test_support()
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(text),
+                )
             })
     }
 }

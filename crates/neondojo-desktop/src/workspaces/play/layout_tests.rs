@@ -48,6 +48,108 @@ fn open_play(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<PlayWorkspace>
 }
 
 #[gpui_kit::test]
+async fn new_match_explains_disabled_presets_and_accepts_supported_strengths(
+    cx: &mut TestAppContext,
+) {
+    use neondojo::engines::SageDifficulty;
+
+    let (window, play) = open_play(cx);
+    for locale in Locale::LANGUAGES {
+        let (unavailable, unsupported, missing_one, missing_three) = match locale {
+            Locale::En => (
+                "NeonGammon is unavailable.",
+                "does not support difficulty presets",
+                "Beginner, Casual, and Intermediate requires verified 1-ply",
+                "Full Strength requires verified 3-ply",
+            ),
+            Locale::De => (
+                "NeonGammon ist nicht verfügbar.",
+                "unterstützt keine Spielstufen",
+                "Einstieg, Hobby und Fortgeschritten muss die Suchtiefe 1-ply",
+                "Volle Stärke muss die Suchtiefe 3-ply",
+            ),
+        };
+        for (available, presets, depths, explanation, beginner, full) in [
+            (false, Some(false), vec![], Some(unavailable), false, false),
+            (
+                true,
+                Some(false),
+                vec![1, 2, 3],
+                Some(unsupported),
+                false,
+                false,
+            ),
+            (true, Some(true), vec![2, 3], Some(missing_one), false, true),
+            (
+                true,
+                Some(true),
+                vec![1, 2],
+                Some(missing_three),
+                true,
+                false,
+            ),
+            (true, Some(true), vec![1, 2, 3], None, true, true),
+            (true, None, vec![1, 2, 3], None, true, true),
+        ] {
+            cx.update_window(window, |_, window, cx| {
+                crate::i18n::set_locale(locale, cx);
+                play.update(cx, |ws, cx| {
+                    ws.setup_choices.select_engine("bgsage");
+                    ws.engines = vec![EngineInfo {
+                        id: "bgsage".into(),
+                        name: "NeonGammon".into(),
+                        available,
+                        version: None,
+                        fork: None,
+                        plies: depths,
+                        difficulty_presets: presets,
+                        max_parallel_threads: None,
+                    }];
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                let note = window.try_find("play-setup-preset-explanation");
+                if let Some(expected) = explanation {
+                    let note = note.expect("disabled presets should have an explanation");
+                    assert!(note.visible());
+                    assert!(
+                        note.label().unwrap().contains(expected),
+                        "{:?}",
+                        note.label()
+                    );
+                } else {
+                    assert!(note.is_none());
+                }
+                let mut selected = None;
+                for (button, difficulty, enabled) in [
+                    (
+                        "play-setup-preset-beginner",
+                        SageDifficulty::Beginner,
+                        beginner,
+                    ),
+                    (
+                        "play-setup-preset-full_strength",
+                        SageDifficulty::FullStrength,
+                        full,
+                    ),
+                ] {
+                    window.click(button, cx);
+                    if enabled {
+                        selected = Some(difficulty);
+                    }
+                    assert_eq!(play.read(cx).setup_choices.bot_difficulty, selected);
+                }
+                if available {
+                    window.click("play-setup-top-two", cx);
+                    assert!(play.read(cx).setup_choices.bot_top_two);
+                }
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
 async fn new_match_shows_all_settings_and_keeps_actions_visible_when_resized(
     cx: &mut TestAppContext,
 ) {

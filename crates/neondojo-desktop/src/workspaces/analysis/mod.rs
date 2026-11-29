@@ -10,6 +10,7 @@
 pub mod board_pane;
 mod candidate_data;
 pub mod candidates;
+mod comparison_load;
 pub mod cube_stats;
 pub mod header;
 pub mod jobs;
@@ -25,7 +26,9 @@ use self::board_pane::{
     BoardPaneCallbacks, BoardPaneProps, BoardPreviewState, HypotheticalDicePreview,
     compute_game_plans, render_board_pane, sync_board_view,
 };
-use self::candidate_data::{CheckerCandidate, comparison_options, extract_candidates};
+use self::candidate_data::{
+    CandidatePreview, CheckerCandidate, comparison_options, extract_candidates,
+};
 use self::candidates::{CheckerCallbacks, CheckerViewProps, render_checker_inspector};
 use self::cube_stats::{
     CubeCallbacks, CubeViewProps, StatsCallbacks, StatsDrilldownTarget, StatsViewProps,
@@ -220,6 +223,7 @@ pub struct AnalysisWorkspace {
     pub(crate) selected_deck_id: Option<Uuid>,
     pub(crate) cards_busy: bool,
     pub(crate) cards_status: Option<String>,
+    checker_card_feedback: Option<(Uuid, String)>,
     pub(crate) card_suggestions: Option<CardSuggestions>,
     pub(crate) card_suggestions_loading: bool,
     pub(crate) selected_suggestions: BTreeSet<SuggestionReference>,
@@ -231,7 +235,8 @@ pub struct AnalysisWorkspace {
     position_epoch: u64,
     match_load_task: Option<gpui_kit::Task<()>>,
     game_load_task: Option<gpui_kit::Task<()>>,
-    position_load_task: Option<ReadTask<()>>,
+    position_load_task: Option<gpui_kit::Task<()>>,
+    comparison: comparison_load::ComparisonLoad,
     stats_load_task: Option<ReadTask<()>>,
     cube_load_task: Option<gpui_kit::Task<()>>,
     rolls_load_task: Option<ReadTask<()>>,
@@ -398,6 +403,7 @@ impl AnalysisWorkspace {
             selected_deck_id: None,
             cards_busy: false,
             cards_status: None,
+            checker_card_feedback: None,
             card_suggestions: None,
             card_suggestions_loading: false,
             selected_suggestions: BTreeSet::new(),
@@ -408,6 +414,7 @@ impl AnalysisWorkspace {
             match_load_task: None,
             game_load_task: None,
             position_load_task: None,
+            comparison: Default::default(),
             stats_load_task: None,
             cube_load_task: None,
             rolls_load_task: None,
@@ -473,6 +480,7 @@ impl AnalysisWorkspace {
             self.game_navigation = None;
             self.loading_game = false;
             self.position_load_task = None;
+            self.comparison = Default::default();
             self.stats_load_task = None;
             self.cube_load_task = None;
             self.rolls_load_task = None;
@@ -554,6 +562,7 @@ impl AnalysisWorkspace {
         self.game_navigation = None;
         self.loading_game = false;
         self.position_load_task = None;
+        self.comparison = Default::default();
         self.stats_load_task = None;
         self.cube_load_task = None;
         self.rolls_load_task = None;
@@ -894,7 +903,11 @@ impl AnalysisWorkspace {
                     ws.match_meta = meta;
                     ws.import_warnings = warnings;
                     ws.decks = decks;
-                    if ws.selected_deck_id.is_none() {
+                    if !ws
+                        .decks
+                        .iter()
+                        .any(|deck| Some(deck.id) == ws.selected_deck_id)
+                    {
                         ws.selected_deck_id = ws.decks.first().map(|deck| deck.id);
                     }
                     cx.notify();
@@ -952,6 +965,8 @@ impl AnalysisWorkspace {
         });
         self.current_game_no = Some(game_no);
         self.position_epoch = self.position_epoch.wrapping_add(1);
+        self.position_load_task = None;
+        self.comparison = Default::default();
         self.current_game_id = None;
         self.positions.clear();
         self.source_moves.clear();
@@ -1278,87 +1293,86 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        let Some(pos) = self.active_position().filter(|pos| pos.id == position_id) else {
+        if self
+            .active_position()
+            .is_none_or(|pos| pos.id != position_id)
+        {
             return;
-        };
-        let player = pos.player;
-        let compare_ids = self.effective_compare_ids(pos);
+        }
         self.position_epoch = self.position_epoch.wrapping_add(1);
         let epoch = self.position_epoch;
+        if self
+            .preview
+            .candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.comparison.is_some())
+        {
+            self.preview.reset();
+            self.sync_board(cx);
+        }
         self.position_result_loading = true;
         self.opening_book_loading = true;
+        self.opening_book = None;
+        self.bookmarked = false;
 
         let analysis_id = self.catalog_selected_id.clone();
         let active_engine = self.active_engine(cx);
         self.compare_slots = Default::default();
         self.position_result = None;
 
-        let read = TokioBridge::spawn_read(cx, async move {
+        self.comparison = Default::default();
+        let primary_facade = facade.clone();
+        let requested_analysis = analysis_id.clone();
+        let primary = TokioBridge::spawn_read(cx, async move {
             run_facade(move || async move {
-                let (result, bookmark, book, jobs) = tokio::join!(
-                    facade.get_position_analysis_result(position_id, analysis_id.as_deref()),
+                primary_facade
+                    .get_position_analysis_result(position_id, requested_analysis.as_deref())
+                    .await
+            })
+            .await
+        });
+        let details = TokioBridge::spawn_read(cx, async move {
+            run_facade(move || async move {
+                let (bookmark, book, jobs) = tokio::join!(
                     facade.get_position_bookmark(position_id),
                     facade.lookup_opening_book_position(position_id),
                     facade.list_position_jobs(position_id, Some(active_engine)),
                 );
-                let result = result.ok().flatten();
-                let bookmarked = bookmark.is_ok_and(|b| b.saved);
-                let book = book.ok();
-                let pos_jobs = jobs.unwrap_or_default();
-
-                // Load 3-engine compare candidates if slot ids exist
-                let mut slot_cands: [Vec<CheckerCandidate>; 3] =
-                    [Vec::new(), Vec::new(), Vec::new()];
-                for (si, cid) in compare_ids.iter().enumerate() {
-                    let Some(id) = cid.as_deref() else {
-                        continue;
-                    };
-                    let other;
-                    let selected =
-                        if let Some(res) = result.as_ref().filter(|r| r.analysis_id == id) {
-                            res
-                        } else {
-                            other = facade
-                                .get_position_analysis_result(position_id, Some(id))
-                                .await
-                                .ok()
-                                .flatten();
-                            let Some(res) = other.as_ref() else {
-                                continue;
-                            };
-                            res
-                        };
-                    slot_cands[si] =
-                        extract_candidates(selected, player, Some(CompareEngineSlot::ALL[si]));
-                }
-                Ok((result, bookmarked, book, pos_jobs, slot_cands))
+                Ok((
+                    bookmark.is_ok_and(|b| b.saved),
+                    book.ok(),
+                    jobs.unwrap_or_default(),
+                ))
             })
             .await
         });
-
-        self.position_load_task = Some(TokioBridge::spawn_read(cx, async move {}));
-
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok((result, bookmarked, book, pos_jobs, slot_cands))) = read.await else {
-                let _ = this.update(cx, |ws, cx| {
-                    if ws.position_epoch == epoch {
-                        ws.position_result_loading = false;
-                        ws.opening_book_loading = false;
-                        cx.notify();
-                    }
-                });
-                return;
-            };
-            let _ = this.update_in(cx, |ws, _window, cx| {
-                if ws.position_epoch != epoch {
-                    return;
+        self.position_load_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = primary.await.ok().and_then(Result::ok).flatten();
+            let published = this.update_in(cx, |ws, window, cx| {
+                if !ws.accepts_position_result(epoch, position_id, analysis_id.as_deref()) {
+                    return false;
                 }
                 ws.position_result = result;
                 ws.position_result_loading = false;
+                ws.load_visible_comparison(window, cx);
+                cx.notify();
+                true
+            });
+            if !matches!(published, Ok(true)) {
+                return;
+            }
+            let details = details.await;
+            let _ = this.update(cx, |ws, cx| {
+                if !ws.accepts_position_result(epoch, position_id, analysis_id.as_deref()) {
+                    return;
+                }
+                ws.opening_book_loading = false;
+                let Ok(Ok((bookmarked, book, pos_jobs))) = details else {
+                    cx.notify();
+                    return;
+                };
                 ws.bookmarked = bookmarked;
                 ws.opening_book = book;
-                ws.opening_book_loading = false;
-                ws.compare_slots = slot_cands;
 
                 // Synchronize DiceTabState with any stored/running dice job for active_engine
                 if let Some(dice_job) = pos_jobs.iter().find(|j| j.kind == "dice") {
@@ -1388,8 +1402,18 @@ impl AnalysisWorkspace {
 
                 cx.notify();
             });
-        })
-        .detach();
+        }));
+    }
+
+    fn accepts_position_result(
+        &self,
+        epoch: u64,
+        position_id: Uuid,
+        analysis_id: Option<&str>,
+    ) -> bool {
+        self.position_epoch == epoch
+            && self.active_checker_position_id() == Some(position_id)
+            && self.catalog_selected_id.as_deref() == analysis_id
     }
 
     fn begin_catalog_read(&mut self, cursor: Option<String>) -> (u64, AnalysisCatalogQuery) {
@@ -1452,6 +1476,8 @@ impl AnalysisWorkspace {
                             && let Some(id) = ws.active_checker_position_id()
                         {
                             ws.load_position_details(id, window, cx);
+                        } else {
+                            ws.load_visible_comparison(window, cx);
                         }
                         cx.notify();
                     }
@@ -1459,26 +1485,23 @@ impl AnalysisWorkspace {
                 return;
             };
             let _ = this.update_in(cx, |ws, window, cx| {
-                let previous = ws
-                    .active_position()
-                    .map(|pos| ws.effective_compare_ids(pos));
                 let first_page = !ws.catalog_initialized;
                 let previous_revision = ws.catalog_source_revision;
+                let previous_requested_id = ws.catalog_selected_id.clone();
                 let previous_selection = ws.catalog_selected.as_ref().map(|entry| entry.id.clone());
                 if !ws.apply_catalog_page(epoch, page, append) {
                     return;
                 }
                 if (first_page
-                    || previous
-                        != ws
-                            .active_position()
-                            .map(|pos| ws.effective_compare_ids(pos))
                     || previous_revision != ws.catalog_source_revision
+                    || previous_requested_id != ws.catalog_selected_id
                     || previous_selection.as_deref()
                         != ws.catalog_selected.as_ref().map(|entry| entry.id.as_str()))
                     && let Some(id) = ws.active_checker_position_id()
                 {
                     ws.load_position_details(id, window, cx);
+                } else {
+                    ws.load_visible_comparison(window, cx);
                 }
                 cx.notify();
             });
@@ -2068,12 +2091,18 @@ impl AnalysisWorkspace {
         cx.spawn(async move |this, cx| {
             let Ok(Ok(suggestions)) = read.await else {
                 let _ = this.update(cx, |ws, cx| {
+                    if ws.match_id != Some(match_id) || ws.selected_deck_id != Some(deck_id) {
+                        return;
+                    }
                     ws.card_suggestions_loading = false;
                     cx.notify();
                 });
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.match_id != Some(match_id) || ws.selected_deck_id != Some(deck_id) {
+                    return;
+                }
                 ws.card_suggestions_loading = false;
                 let atlas = cx
                     .try_global::<DesktopAppContext>()
@@ -2163,7 +2192,51 @@ impl AnalysisWorkspace {
         .detach();
     }
 
+    fn selected_checker_decision(&self) -> Option<Uuid> {
+        match self.active_target {
+            Some(ActiveBoardTarget::Checker { position_id }) => Some(position_id),
+            _ => None,
+        }
+    }
+
+    fn checker_card_feedback(&self) -> Option<&str> {
+        let (position_id, message) = self.checker_card_feedback.as_ref()?;
+        (Some(*position_id) == self.selected_checker_decision()).then_some(message.as_str())
+    }
+
+    fn checker_card_request(&self) -> Option<AddCards> {
+        let position_id = self.selected_checker_decision()?;
+        Some(AddCards {
+            analysis_id: self
+                .position_result
+                .as_ref()
+                .filter(|result| result.position_id == position_id)
+                .map(|result| result.analysis_id.clone())
+                .or_else(|| self.catalog_selected_id.clone()),
+            match_id: self.match_id,
+            game_no: self.current_game_no,
+            position_id: Some(position_id),
+            job_id: None,
+            min_loss: None,
+            player: None,
+            tags: Vec::new(),
+        })
+    }
+
+    fn select_card_deck(&mut self, deck_id: Uuid) {
+        if self.selected_deck_id != Some(deck_id) {
+            self.selected_deck_id = Some(deck_id);
+            self.card_suggestions = None;
+            self.card_suggestions_loading = false;
+            self.selected_suggestions.clear();
+            self.suggestion_boards.clear();
+        }
+    }
+
     fn add_cards_to_selected_deck(&mut self, current_position_only: bool, cx: &mut Context<Self>) {
+        if self.cards_busy {
+            return;
+        }
         let Some(deck_id) = self.selected_deck_id else {
             return;
         };
@@ -2174,19 +2247,10 @@ impl AnalysisWorkspace {
             return;
         };
         let req = if current_position_only {
-            let Some(pid) = self.active_checker_position_id() else {
+            let Some(request) = self.checker_card_request() else {
                 return;
             };
-            AddCards {
-                analysis_id: self.catalog_selected_id.clone(),
-                match_id: self.match_id,
-                game_no: self.current_game_no,
-                position_id: Some(pid),
-                job_id: None,
-                min_loss: None,
-                player: None,
-                tags: Vec::new(),
-            }
+            request
         } else {
             AddCards {
                 analysis_id: self.catalog_selected_id.clone(),
@@ -2200,6 +2264,15 @@ impl AnalysisWorkspace {
             }
         };
 
+        let checker_id = req.position_id;
+        let deck_name = self
+            .decks
+            .iter()
+            .find(|d| d.id == deck_id)
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
+        self.cards_status = None;
+        self.checker_card_feedback = None;
         self.cards_busy = true;
         cx.notify();
         let write = TokioBridge::spawn_write(cx, async move {
@@ -2210,17 +2283,36 @@ impl AnalysisWorkspace {
             let res = write.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.cards_busy = false;
-                match res {
+                let message = match res {
                     Ok(Ok(r)) => {
-                        ws.cards_status = Some(format!(
-                            "Added {} cards ({} updated, {} total)",
-                            r.added, r.updated, r.total
-                        ));
+                        if let Some(deck) = ws.decks.iter_mut().find(|d| d.id == deck_id) {
+                            deck.card_count = r.total;
+                        }
+                        if checker_id.is_some() {
+                            neondojo_i18n::I18n::format(
+                                crate::i18n::current_locale(cx),
+                                "candidate",
+                                if r.added > 0 {
+                                    "addedToDeck"
+                                } else {
+                                    "alreadyInDeck"
+                                },
+                                &[("name", deck_name.as_str().into())],
+                            )
+                        } else {
+                            format!(
+                                "Added {} cards ({} updated, {} total)",
+                                r.added, r.updated, r.total
+                            )
+                        }
                     }
-                    Ok(Err(err)) => {
-                        ws.cards_status = Some(err.to_string());
-                    }
-                    Err(_) => {}
+                    Ok(Err(err)) => err.to_string(),
+                    Err(err) => err.to_string(),
+                };
+                if let Some(position_id) = checker_id {
+                    ws.checker_card_feedback = Some((position_id, message));
+                } else {
+                    ws.cards_status = Some(message);
                 }
                 cx.notify();
             });
@@ -2376,17 +2468,29 @@ impl AnalysisWorkspace {
         if cands.is_empty() {
             return;
         }
-        let cur_idx = self.preview.candidate_notation.as_deref().and_then(|n| {
-            cands
-                .iter()
-                .position(|c| c.preview().eq_ignore_ascii_case(n))
-        });
+        let cur_idx = self
+            .preview
+            .candidate
+            .as_ref()
+            .map(|c| c.route.as_str())
+            .and_then(|n| {
+                cands
+                    .iter()
+                    .position(|c| c.preview().eq_ignore_ascii_case(n))
+            });
         let next_idx = match cur_idx {
             Some(i) => (i as isize + delta).clamp(0, (cands.len() - 1) as isize) as usize,
             None => 0,
         };
+        self.preview_candidate(
+            CandidatePreview::move_only(cands[next_idx].preview().to_owned()),
+            cx,
+        );
+    }
+
+    fn preview_candidate(&mut self, candidate: CandidatePreview, cx: &mut Context<Self>) {
         self.preview.hypothetical_dice = None;
-        self.preview.candidate_notation = Some(cands[next_idx].preview().to_owned());
+        self.preview.candidate = Some(candidate);
         if self.preview.mode == BoardViewMode::Before {
             self.preview.mode = BoardViewMode::Arrows;
         }
@@ -2583,7 +2687,7 @@ impl AnalysisWorkspace {
                     self.refresh_card_suggestions(cx);
                 }
             }
-            AnalysisDetailTab::Overview => {}
+            AnalysisDetailTab::Overview => self.load_visible_comparison(window, cx),
         }
         cx.notify();
     }
@@ -3162,7 +3266,7 @@ impl Render for AnalysisWorkspace {
                 preview: &self.preview,
                 players: players.clone(),
                 bookmarked: self.bookmarked,
-                bookmark_busy: self.bookmark_busy,
+                bookmark_busy: self.bookmark_busy || self.opening_book_loading,
                 can_prev_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
                 can_next_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
                 error_index,
@@ -3223,10 +3327,13 @@ impl Render for AnalysisWorkspace {
                 let checker_callbacks = CheckerCallbacks {
                     on_select_subtab: {
                         let e = ent.clone();
-                        Rc::new(move |st, _, cx| {
+                        Rc::new(move |st, window, cx| {
                             e.update(cx, |ws, cx| {
                                 ws.checker_subtab = st;
                                 match st {
+                                    CheckerSubTab::Compare => {
+                                        ws.load_visible_comparison(window, cx)
+                                    }
                                     CheckerSubTab::Dice => ws.handle_dice_tab_selected(cx),
                                     CheckerSubTab::Observed => {
                                         if let Some(mid) = ws.match_id {
@@ -3243,14 +3350,14 @@ impl Render for AnalysisWorkspace {
                         let e = ent.clone();
                         Rc::new(move |notation, _, cx| {
                             e.update(cx, |ws, cx| {
-                                ws.preview.hypothetical_dice = None;
-                                ws.preview.candidate_notation = Some(notation);
-                                if ws.preview.mode == BoardViewMode::Before {
-                                    ws.preview.mode = BoardViewMode::Arrows;
-                                }
-                                ws.sync_board(cx);
-                                cx.notify();
+                                ws.preview_candidate(CandidatePreview::move_only(notation), cx)
                             })
+                        })
+                    },
+                    on_compare_preview: {
+                        let e = ent.clone();
+                        Rc::new(move |preview, _, cx| {
+                            e.update(cx, |ws, cx| ws.preview_candidate(preview, cx))
                         })
                     },
                     on_recalculate_position: {
@@ -3291,6 +3398,12 @@ impl Render for AnalysisWorkspace {
                             })
                         })
                     },
+                    on_retry_comparison: {
+                        let e = ent.clone();
+                        Rc::new(move |_, w, cx| {
+                            e.update(cx, |ws, cx| ws.load_visible_comparison(w, cx))
+                        })
+                    },
                     on_pick_compare_slot: {
                         let e = ent.clone();
                         Rc::new(move |slot, id, w, cx| {
@@ -3298,9 +3411,7 @@ impl Render for AnalysisWorkspace {
                                 ws.compare_slot_ids[slot as usize] = id;
                                 ws.preview.reset();
                                 ws.sync_board(cx);
-                                if let Some(pid) = ws.active_checker_position_id() {
-                                    ws.load_position_details(pid, w, cx);
-                                }
+                                ws.load_visible_comparison(w, cx);
                                 cx.notify();
                             })
                         })
@@ -3310,7 +3421,7 @@ impl Render for AnalysisWorkspace {
                         Rc::new(move |dice, best_notation, _, cx| {
                             e.update(cx, |ws, cx| {
                                 ws.selected_dice_cell = Some(dice);
-                                ws.preview.candidate_notation = None;
+                                ws.preview.candidate = None;
                                 if let Some(best_notation) = best_notation {
                                     ws.preview.hypothetical_dice = Some(HypotheticalDicePreview {
                                         dice,
@@ -3405,10 +3516,12 @@ impl Render for AnalysisWorkspace {
                 render_checker_inspector(
                     CheckerViewProps {
                         active_subtab: self.checker_subtab,
+                        card_action: self.candidate_card_action(cx),
+                        card_feedback: self.checker_card_feedback(),
                         position: current_pos,
                         position_result: self.position_result.as_ref(),
                         position_result_loading: self.position_result_loading,
-                        previewed_notation: self.preview.candidate_notation.as_deref(),
+                        preview: self.preview.candidate.as_ref(),
                         active_engine: self.active_engine(cx),
                         opening_book: self.opening_book.as_ref(),
                         opening_book_expanded: self.opening_book_expanded,
@@ -3426,6 +3539,10 @@ impl Render for AnalysisWorkspace {
                         catalog_items: &self.catalog_items,
                         catalog_selected: self.catalog_selected.as_ref(),
                         compare_sort_delta: self.compare_sort_delta,
+                        comparison_loading: self.position_result_loading
+                            || self.catalog_loading
+                            || self.comparison.task.is_some(),
+                        comparison_error: self.comparison.error.as_deref(),
                         dice_state: &self.dice_state,
                         selected_dice_cell: self.selected_dice_cell,
                         observed_rolls: self.observed_rolls.as_ref(),
@@ -3748,7 +3865,7 @@ impl Render for AnalysisWorkspace {
                         let e = ent.clone();
                         Rc::new(move |did, _, cx| {
                             e.update(cx, |ws, cx| {
-                                ws.selected_deck_id = Some(did);
+                                ws.select_card_deck(did);
                                 ws.refresh_card_suggestions(cx);
                                 cx.notify();
                             })
@@ -3800,10 +3917,13 @@ impl Render for AnalysisWorkspace {
                         decks: &self.decks,
                         selected_deck_id: self.selected_deck_id,
                         new_deck_input: &self.new_deck_input,
-                        has_position: self.active_checker_position_id().is_some(),
+                        has_position: self.selected_checker_decision().is_some(),
                         source_available,
                         busy: self.cards_busy,
-                        status_message: self.cards_status.as_deref(),
+                        status_message: self
+                            .cards_status
+                            .as_deref()
+                            .or_else(|| self.checker_card_feedback()),
                         suggestions: self.card_suggestions.as_ref(),
                         suggestions_loading: self.card_suggestions_loading,
                         selected_suggestions: &self.selected_suggestions,

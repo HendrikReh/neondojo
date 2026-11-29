@@ -5,6 +5,7 @@
 //! Search-this-position, Copy Position ID, `CubeDecisionComparison` banner, and
 //! synchronous `GamePlanPanel` (`facade.classify_game_plans` / `game_plan::classify`).
 
+use super::candidate_data::CandidatePreview;
 use super::state::{ActionCb, ActiveBoardTarget, ClickCb};
 use crate::i18n::current_locale;
 use crate::review::preview_controls::PreviewBoardControls;
@@ -37,7 +38,7 @@ pub struct HypotheticalDicePreview {
 pub struct BoardPreviewState {
     pub mode: BoardViewMode,
     /// Candidate notation currently previewed (defaults to played notation when `None`).
-    pub candidate_notation: Option<String>,
+    pub candidate: Option<CandidatePreview>,
     /// Optional hypothetical roll preview from the 6×6 Dice Equity matrix.
     pub hypothetical_dice: Option<HypotheticalDicePreview>,
 }
@@ -46,7 +47,7 @@ impl Default for BoardPreviewState {
     fn default() -> Self {
         Self {
             mode: BoardViewMode::Before,
-            candidate_notation: None,
+            candidate: None,
             hypothetical_dice: None,
         }
     }
@@ -54,11 +55,11 @@ impl Default for BoardPreviewState {
 
 impl BoardPreviewState {
     pub fn is_custom_preview(&self) -> bool {
-        self.candidate_notation.is_some() || self.hypothetical_dice.is_some()
+        self.candidate.is_some() || self.hypothetical_dice.is_some()
     }
 
     pub fn reset(&mut self) {
-        self.candidate_notation = None;
+        self.candidate = None;
         self.hypothetical_dice = None;
         self.mode = BoardViewMode::Before;
     }
@@ -129,8 +130,9 @@ pub fn sync_board_view(
             .filter_map(|&v| u8::try_from(v).ok())
             .collect();
         let active_notation = preview_state
-            .candidate_notation
-            .as_deref()
+            .candidate
+            .as_ref()
+            .map(|c| c.route.as_str())
             .unwrap_or(pos.notation.as_str());
         let projected = if !active_notation.trim().is_empty() && d.len() == 2 {
             Some(project_move(&board_arr, player_u8, &d, active_notation))
@@ -217,8 +219,8 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
             "{}–{}: {}",
             hyp.dice[0], hyp.dice[1], hyp.best_notation
         ))
-    } else if let Some(cand) = &props.preview.candidate_notation {
-        Some(cand.clone())
+    } else if let Some(cand) = &props.preview.candidate {
+        Some(cand.caption())
     } else {
         effective_pos
             .filter(|_| props.cube_decision.is_none())
@@ -516,7 +518,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     // Validate projection errors subtly if any
     if let Some(pos) = effective_pos
         && props.cube_decision.is_none()
-        && let Some(cand) = props.preview.candidate_notation.as_deref()
+        && let Some(cand) = props.preview.candidate.as_ref().map(|c| c.route.as_str())
         && let Ok(board_arr) = <&[i32; 26]>::try_from(pos.board.as_slice())
     {
         let d: Vec<u8> = pos

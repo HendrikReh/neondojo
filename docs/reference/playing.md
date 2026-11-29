@@ -18,7 +18,7 @@ alternatives and close cube decisions. When the selected match length is 5
 points, the preset group shows **5-point PR** estimates of about **20.3**,
 **15.8**, **9.3**, and **1.0 PR**, respectively. All four presets were scored
 on the same 6,912 decisions against the same rollout reference.
-[Five-point preset PR benchmark](../open-sage-local.md#five-point-preset-pr-benchmark)
+[Five-point preset PR benchmark](../open-sage-local.md#five-point-preset-pr-benchmark) The native **New match** dialog explains unavailable presets beside the strength choices, including the checker depth that needs verification.
 
 In new matches, **Full Strength** plays Stage 11 at **3-ply for checker moves**
 and **2-ply for cube decisions**, following the engine's recommendation for

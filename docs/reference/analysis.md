@@ -113,12 +113,21 @@ candidate depth. NeonGammon 2-ply analyses contain only the candidates its
 move filter searched at full depth, plus the played move. Use the column selector to choose another saved analysis.
 Select a row to show each step on the board in **Arrows** view. The preview
 uses the recorded XG path when that candidate is available, followed by the
-first local source otherwise.
-Select an engine's rank, equity or depth cell to use that engine's move. If
-the source stores only the endpoints, the preview reconstructs a legal route.
+first local source otherwise. If the source stores only the endpoints, the
+preview reconstructs a legal route.
 New GNU Backgammon analyses retain each original route available in the native
 SGF output alongside the display notation. NeonGammon's current checker API
 returns candidate end boards, so its move notation is derived from those boards.
+
+The native app loads additional engine results when you open **Compare moves**.
+Click an engine cell, or focus it with Tab and press Enter or Space. Its outline
+and **Preview** label follow the move when the table is sorted. The board
+caption names the engine, the rank when available, and the route being shown.
+
+In the native **Candidate moves** tab, **Add to “[deck]”** saves the original
+checker decision with its displayed analysis. The adjacent menu offers other
+decks. You can keep inspecting an alternative while saving. Adding the
+decision again preserves the card’s review history and due date.
 
 Each engine column starts with the latest, deepest saved analysis of that
 engine for the selected game or match scope. A dash marks a move that the

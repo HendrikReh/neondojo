@@ -15,7 +15,7 @@ use neondojo::databases::{
 use neondojo::duplicate_matches::DuplicateMatchGroup;
 use neondojo::model::{ImportWarning, ImportWarningKind, Job};
 use neondojo::play::{BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID, PlayMode};
-use neondojo_i18n::{I18n, Locale, Param};
+use neondojo_i18n::{I18n, Locale, Param, format_datetime_medium_local};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{
@@ -1153,6 +1153,33 @@ impl BatchActionSummary {
     }
 }
 
+/// Identifies a batch target and retains the details shown before deletion.
+pub(super) struct BatchMatch {
+    pub id: Uuid,
+    pub filename: SharedString,
+    match_no: i64,
+    database: String,
+    imported_at: DateTime<Utc>,
+}
+
+impl BatchMatch {
+    pub fn details(&self, locale: Locale) -> String {
+        I18n::format(
+            locale,
+            "library",
+            "deleteMatchDetails",
+            &[
+                ("id", Param::from(self.match_no.to_string())),
+                ("database", Param::from(self.database.as_str())),
+                (
+                    "date",
+                    Param::from(format_datetime_medium_local(locale, self.imported_at)),
+                ),
+            ],
+        )
+    }
+}
+
 /// Cross-page deduplicated match selection enforcing the 100-match cap,
 /// 50-match export cap, paused-match restrictions, and partial-failure retention.
 #[derive(Debug, Default)]
@@ -1181,8 +1208,25 @@ impl LibrarySelectionState {
         self.items.iter().any(|m| m.id == id)
     }
 
-    pub fn ids(&self) -> Vec<Uuid> {
-        self.items.iter().map(|m| m.id).collect()
+    pub(super) fn batch_matches(&self, databases: &[Database], locale: Locale) -> Vec<BatchMatch> {
+        self.items
+            .iter()
+            .map(|m| {
+                let database = databases
+                    .iter()
+                    .find(|db| db.id == m.database_id)
+                    .map(|db| database_display_name(db, locale))
+                    .or_else(|| m.occurrence.as_ref().map(|o| o.database_name.clone()))
+                    .unwrap_or_else(|| m.database_id.to_string());
+                BatchMatch {
+                    id: m.id,
+                    filename: m.filename.clone().into(),
+                    match_no: m.match_no,
+                    database,
+                    imported_at: m.created_at,
+                }
+            })
+            .collect()
     }
 
     pub fn single(&self) -> Option<&DatabaseMatch> {
