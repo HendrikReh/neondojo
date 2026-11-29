@@ -1375,7 +1375,7 @@ impl Render for LibraryWorkspace {
                     .h_full()
                     .p(px(14.0))
                     .gap(px(10.0))
-                    .child(self.render_import_header(p, locale, cx))
+                    .child(self.render_import_header(p, locale, window, cx))
                     .child(self.render_search_section(p, locale, window, cx))
                     .child(self.render_toolbar_and_batch_bar(p, locale, cx))
                     .child(self.render_match_table_section(p, locale, cx)),

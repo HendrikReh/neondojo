@@ -990,6 +990,108 @@ async fn new_match_picker_opens_the_paused_database_and_resumes_either_row(
 }
 
 #[gpui_kit::test]
+async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_databases(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let [unsorted, league, practice, finals, archive] = std::array::from_fn(|_| Uuid::new_v4());
+    let picker = "library-import-destination-select";
+    let league_shortcut = SharedString::from(format!("library-import-dest-{league}"));
+
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.seed_test_data(
+                vec![
+                    sample_database(unsorted, "Unsorted", true, true, 0),
+                    sample_database(league, "League", false, false, 0),
+                    sample_database(practice, "Practice", false, false, 0),
+                    sample_database(finals, "Finals", false, false, 0),
+                    sample_database(PAUSED_MATCHES_DATABASE_ID, "Paused Matches", true, false, 0),
+                ],
+                vec![],
+            );
+            ws.select_database(Some(practice), cx);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find(picker).is_none());
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(practice)
+        );
+        window.click(league_shortcut.clone(), cx);
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(league)
+        );
+
+        workspace.update(cx, |ws, cx| {
+            ws.databases
+                .push(sample_database(archive, "Club Archive", false, false, 0));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find(league_shortcut.clone()).is_none());
+        assert_eq!(window.find(picker).value(), Some("League"));
+        window.click(picker, cx);
+        window.input("arch", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    cx.update_window(window, |_, window, cx| {
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(league)
+        );
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).value(), Some("Club Archive"));
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(archive)
+        );
+        assert_eq!(workspace.read(cx).selected_database_id, Some(practice));
+        workspace.update(cx, |ws, cx| {
+            ws.databases
+                .iter_mut()
+                .find(|db| db.id == archive)
+                .unwrap()
+                .name = "Archive 2026".into();
+            ws.import_run = Some(ImportRunState::start(1, 0, 0, "Club Archive"));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).value(), Some("Archive 2026"));
+        assert_eq!(window.find(picker).disabled(), Some(true));
+        workspace.update(cx, |ws, cx| {
+            ws.import_run = None;
+            ws.databases.retain(|db| db.id != archive);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find(picker).is_none());
+        assert!(window.find(league_shortcut).visible());
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(practice)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn table_checkboxes_reflect_page_selection_and_the_cross_page_cap(
     cx: &mut gpui_kit::TestAppContext,
 ) {

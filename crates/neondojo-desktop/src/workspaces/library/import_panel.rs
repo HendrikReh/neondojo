@@ -14,31 +14,59 @@ use crate::workspaces::library::state::{
 };
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    base::StyledExt,
+    component::{
+        searchable_list::SearchableListItem,
+        select::{SearchableVec, Select, SelectEvent, SelectState},
+    },
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use neondojo::model::ImportWarning;
 use neondojo_i18n::{I18n, Locale, Param};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use uuid::Uuid;
+
+#[derive(Clone, Hash)]
+struct ImportDestination {
+    id: Uuid,
+    name: SharedString,
+}
+
+impl SearchableListItem for ImportDestination {
+    type Value = Uuid;
+
+    fn title(&self) -> SharedString {
+        self.name.clone()
+    }
+
+    fn value(&self) -> &Uuid {
+        &self.id
+    }
+}
 
 impl LibraryWorkspace {
     pub(super) fn render_import_header(
         &self,
         p: NeonPalette,
         locale: Locale,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
         let running = self.import_run.as_ref().is_some_and(|r| r.running);
-        let target_dbs: Vec<_> = self
+        let destinations: Vec<_> = self
             .databases
             .iter()
             .filter(|db| accepts_library_matches(db.id))
+            .map(|db| ImportDestination {
+                id: db.id,
+                name: database_display_name(db, locale).into(),
+            })
             .collect();
         let active_target_id = self.effective_import_database_id();
-        let active_target_name = active_target_id
-            .and_then(|id| self.databases.iter().find(|d| d.id == id))
-            .map(|db| database_display_name(db, locale))
-            .unwrap_or_else(|| "Unsorted".to_string());
 
         let mut dest_strip = div()
             .h_flex()
@@ -51,11 +79,9 @@ impl LibraryWorkspace {
                 "importInto",
             )));
 
-        if target_dbs.len() <= 4 {
-            for db in target_dbs {
-                let db_id = db.id;
+        if destinations.len() <= 4 {
+            for ImportDestination { id: db_id, name } in destinations {
                 let selected = active_target_id == Some(db_id);
-                let name = database_display_name(db, locale);
                 let ent = entity.clone();
                 dest_strip = dest_strip.child(
                     div()
@@ -85,27 +111,39 @@ impl LibraryWorkspace {
                 );
             }
         } else {
-            let ent = entity.clone();
-            let ids: Vec<_> = target_dbs.iter().map(|d| d.id).collect();
+            // Preserve the search across renders; rebuild only when the menu entries change.
+            let mut hasher = DefaultHasher::new();
+            destinations.hash(&mut hasher);
+            let workspace = cx.weak_entity();
+            let select = window.use_keyed_state(
+                ("import-destinations", hasher.finish()),
+                cx,
+                |window, cx| {
+                    cx.subscribe_self(move |_, event, cx| {
+                        if let SelectEvent::Confirm(Some(id)) = event {
+                            let _ = workspace.update(cx, |ws, cx| {
+                                ws.import_database_id = Some(*id);
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .detach();
+                    SelectState::new(SearchableVec::new(destinations), None, window, cx)
+                        .searchable(true)
+                },
+            );
+            if let Some(id) = active_target_id
+                && select.read(cx).selected_value() != Some(&id)
+            {
+                select.update(cx, |state, cx| state.set_selected_value(&id, window, cx));
+            }
             dest_strip = dest_strip.child(
-                ActionButton::new("library-import-dest-cycle")
-                    .icon(ActionIconName::Database)
-                    .label(active_target_name)
-                    .tooltip(I18n::t(locale, "library", "importDestination"))
-                    .palette(p)
-                    .disabled(running)
-                    .on_click(move |_, _, cx| {
-                        let ids = ids.clone();
-                        ent.update(cx, |this, cx| {
-                            let cur = this.effective_import_database_id();
-                            let next = cur
-                                .and_then(|id| ids.iter().position(|&x| x == id))
-                                .map(|idx| ids[(idx + 1) % ids.len()])
-                                .or_else(|| ids.first().copied());
-                            this.import_database_id = next;
-                            cx.notify();
-                        });
-                    }),
+                div().w(px(220.)).max_w_full().h_8().child(
+                    Select::new(&select)
+                        .id("library-import-destination-select")
+                        .accessibility_label(I18n::t(locale, "library", "importIntoName"))
+                        .disabled(running),
+                ),
             );
         }
 
