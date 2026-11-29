@@ -798,7 +798,7 @@ pub fn open_mistake_practice_modal(
                         controls = controls.child(
                             ActionButton::new("mistake-practice-undo")
                                 .icon(ActionIconName::Undo)
-                                .label(I18n::t(locale, "app", "play.undo"))
+                                .label(I18n::t(locale, "play", "undo"))
                                 .shortcut("Z")
                                 .disabled(!can_undo || st.busy)
                                 .palette(p)

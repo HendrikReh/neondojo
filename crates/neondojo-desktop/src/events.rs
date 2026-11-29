@@ -8,6 +8,8 @@ use uuid::Uuid;
 /// Events emitted by workspaces (`EventEmitter<WorkspaceEvent>`) and routed by [`crate::shell::AppShell`].
 #[derive(Debug, Clone)]
 pub enum WorkspaceEvent {
+    /// Import a Finder selection through the shared Library import workflow.
+    ImportMatchFiles(crate::ui::drop_zone::DroppedMatchBatch),
     /// Open a match (and optional game/position/cube decision) in the Analysis workspace.
     OpenMatchInAnalysis {
         match_id: Uuid,

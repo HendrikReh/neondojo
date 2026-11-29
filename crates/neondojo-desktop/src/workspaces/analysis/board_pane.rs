@@ -180,7 +180,7 @@ pub struct BoardPaneProps<'a> {
     pub can_prev_move: bool,
     pub can_next_move: bool,
     pub error_index: Option<usize>,
-    pub error_total: usize,
+    pub error_total: Option<usize>,
     pub copied_feedback: bool,
     pub game_plans: Option<GamePlans>,
     pub callbacks: BoardPaneCallbacks,
@@ -318,13 +318,10 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     let on_search = props.callbacks.on_search_position.clone();
     let on_copy = props.callbacks.on_copy_position_id.clone();
 
-    let error_caption = if props.error_total > 0 {
-        match props.error_index {
-            Some(idx) => format!("Error {}/{}", idx + 1, props.error_total),
-            None => format!("{} errors", props.error_total),
-        }
-    } else {
-        "0 errors".to_string()
+    let error_caption = match (props.error_total, props.error_index) {
+        (Some(total), Some(idx)) => format!("Error {}/{}", idx + 1, total),
+        (Some(total), None) => format!("{total} errors"),
+        (None, _) => "—".to_string(),
     };
 
     let nav_row = div()
@@ -367,7 +364,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                         .dense_nav()
                         .tooltip(I18n::t(locale, "board-review", "previousError"))
                         .shortcut("Shift+E")
-                        .disabled(props.error_total == 0)
+                        .disabled(props.error_total.unwrap_or_default() == 0)
                         .palette(p)
                         .on_click(move |ev, w, cx| on_prev_err(ev, w, cx)),
                 )
@@ -387,7 +384,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                         .dense_nav()
                         .tooltip(I18n::t(locale, "workspace", "nextError"))
                         .shortcut("E")
-                        .disabled(props.error_total == 0)
+                        .disabled(props.error_total.unwrap_or_default() == 0)
                         .palette(p)
                         .on_click(move |ev, w, cx| on_next_err(ev, w, cx)),
                 ),

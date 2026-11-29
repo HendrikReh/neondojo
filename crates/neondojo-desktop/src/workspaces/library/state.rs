@@ -1584,6 +1584,7 @@ pub struct ImportFileRow {
 
 #[derive(Debug, Clone)]
 pub struct ImportRunState {
+    pub open_single_match: bool,
     pub running: bool,
     pub stopping: bool,
     pub stopped: bool,
@@ -1608,6 +1609,7 @@ impl ImportRunState {
         destination_name: impl Into<SharedString>,
     ) -> Self {
         Self {
+            open_single_match: false,
             running: total > 0,
             stopping: false,
             stopped: false,
@@ -1640,6 +1642,25 @@ impl ImportRunState {
             ImportFileStatus::Failed(_) => self.failed += 1,
         }
         self.rows.push(row);
+    }
+
+    /// Match to open after this batch, provided the user still wants the result.
+    pub fn completed_match_to_open(&self) -> Option<Uuid> {
+        if !self.open_single_match
+            || self.running
+            || self.stopped
+            || self.cancel_flag.load(Ordering::SeqCst)
+        {
+            return None;
+        }
+        let [row] = self.rows.as_slice() else {
+            return None;
+        };
+        match row.status {
+            ImportFileStatus::Imported { match_id, .. }
+            | ImportFileStatus::Duplicate { match_id, .. } => Some(match_id),
+            ImportFileStatus::Failed(_) => None,
+        }
     }
 
     pub fn finish(&mut self, was_stopped: bool) {

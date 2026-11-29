@@ -35,7 +35,7 @@ pub fn render_move_history_pane(
     filter: MoveHistoryFilter,
     current_game: Option<&MatchGame>,
     players: [SharedString; 2],
-    loading: bool,
+    empty_status: Option<&'static str>,
     scroll_handle: &UniformListScrollHandle,
     callbacks: MoveHistoryCallbacks,
     p: NeonPalette,
@@ -96,7 +96,7 @@ pub fn render_move_history_pane(
         .map(|g| format!("Game {} · {} moves", g.game_no, total_rows))
         .unwrap_or_else(|| format!("Moves ({total_rows})"));
 
-    let list_body = if loading && total_rows == 0 {
+    let list_body = if let Some(status) = empty_status.filter(|_| total_rows == 0) {
         div()
             .id("analysis-move-list-loading")
             .test_support()
@@ -104,7 +104,7 @@ pub fn render_move_history_pane(
             .p(px(12.0))
             .text_meta()
             .text_color(p.muted)
-            .child(I18n::t(locale, "workspace", "loading"))
+            .child(status)
             .into_any_element()
     } else if total_rows == 0 {
         let empty_msg = if current_game.is_some_and(|g| g.position_count == 0) {

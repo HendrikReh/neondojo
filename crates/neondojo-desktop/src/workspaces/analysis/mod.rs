@@ -60,8 +60,8 @@ use crate::review::preview_controls::step_preview_mode;
 use crate::shell::AppNotice;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::ui::banners::BannerKind;
-use crate::ui::drop_zone::{DroppedMatchBatch, MatchDropZone};
+use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::drop_zone::MatchDropZone;
 use gpui_kit::{
     App, AppContext, BorrowAppContext, ClipboardItem, Context, CursorStyle, Entity, EventEmitter,
     FocusHandle, InteractiveElement, IntoElement, KeyContext, KeyDownEvent, MouseButton,
@@ -94,6 +94,22 @@ use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use uuid::Uuid;
+
+/// A game selection is committed only after its data arrives. Keep the requested
+/// deep link available for retry while the previous confirmed selection stays on disk.
+#[derive(Clone, Copy)]
+struct GameNavigation {
+    game_no: i32,
+    position: Option<Uuid>,
+    decision: Option<i32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AssessmentStatus {
+    Loading,
+    Ready,
+    Unavailable,
+}
 
 /// Top-level native GPUI Analysis workspace entity.
 pub struct AnalysisWorkspace {
@@ -138,6 +154,8 @@ pub struct AnalysisWorkspace {
     pub(crate) move_filter: MoveHistoryFilter,
     pub(crate) error_positions: Vec<Uuid>,
     pub(crate) loading_game: bool,
+    assessment_status: AssessmentStatus,
+    game_navigation: Option<GameNavigation>,
 
     // Layout & 5-tab persisted board widths
     pub(crate) active_tab: AnalysisDetailTab,
@@ -158,6 +176,7 @@ pub struct AnalysisWorkspace {
     pub(crate) catalog_next_cursor: Option<String>,
     pub(crate) catalog_loading: bool,
     catalog_epoch: u64,
+    catalog_initialized: bool,
 
     // Overview / Checker sub-tabs
     pub(crate) checker_subtab: CheckerSubTab,
@@ -210,15 +229,12 @@ pub struct AnalysisWorkspace {
     pub(crate) selected_suggestions: BTreeSet<SuggestionReference>,
     pub(crate) suggestion_boards: HashMap<SuggestionReference, Entity<BoardView>>,
 
-    // Welcome import busy flag
-    pub(crate) welcome_importing: bool,
-
     // Epoch & abortable read task guards (protect against stale out-of-order responses)
     match_epoch: u64,
     game_epoch: u64,
     position_epoch: u64,
-    match_load_task: Option<ReadTask<()>>,
-    game_load_task: Option<ReadTask<()>>,
+    match_load_task: Option<gpui_kit::Task<()>>,
+    game_load_task: Option<gpui_kit::Task<()>>,
     position_load_task: Option<gpui_kit::Task<()>>,
     comparison: comparison_load::ComparisonLoad,
     stats_load_task: Option<ReadTask<()>>,
@@ -332,6 +348,8 @@ impl AnalysisWorkspace {
             move_filter: MoveHistoryFilter::All,
             error_positions: Vec::new(),
             loading_game: false,
+            assessment_status: AssessmentStatus::Unavailable,
+            game_navigation: None,
             active_tab: AnalysisDetailTab::Overview,
             board_widths: BoardWidthController::from_persisted(persisted_widths),
             dragging_splitter: false,
@@ -348,6 +366,7 @@ impl AnalysisWorkspace {
             catalog_next_cursor: None,
             catalog_loading: false,
             catalog_epoch: 0,
+            catalog_initialized: false,
             checker_subtab: CheckerSubTab::Candidates,
             position_result: None,
             position_result_loading: false,
@@ -389,7 +408,6 @@ impl AnalysisWorkspace {
             card_suggestions_loading: false,
             selected_suggestions: BTreeSet::new(),
             suggestion_boards: HashMap::new(),
-            welcome_importing: false,
             match_epoch: 0,
             game_epoch: 0,
             position_epoch: 0,
@@ -459,12 +477,16 @@ impl AnalysisWorkspace {
             self.position_epoch = self.position_epoch.wrapping_add(1);
             self.match_load_task = None;
             self.game_load_task = None;
+            self.game_navigation = None;
+            self.loading_game = false;
             self.position_load_task = None;
             self.comparison = Default::default();
             self.stats_load_task = None;
             self.cube_load_task = None;
             self.rolls_load_task = None;
 
+            self.assessment_status = AssessmentStatus::Unavailable;
+            self.error_positions.clear();
             self.match_id = Some(match_id);
             self.match_summary = None;
             self.match_meta = None;
@@ -480,6 +502,7 @@ impl AnalysisWorkspace {
             self.preview.reset();
             self.catalog_items.clear();
             self.catalog_selected = None;
+            self.catalog_initialized = false;
             self.catalog_selected_id = None;
             self.catalog_next_cursor = None;
             self.catalog_loading = false;
@@ -511,7 +534,7 @@ impl AnalysisWorkspace {
             self.load_match_initial(match_id, game_no, position_id, decision_no, window, cx);
         } else {
             if let Some(gno) = game_no
-                && self.current_game_no != Some(gno)
+                && (self.current_game_no != Some(gno) || self.game_navigation.is_some())
             {
                 self.select_game(gno, position_id, decision_no, window, cx);
             } else if let Some(pid) = position_id {
@@ -536,6 +559,8 @@ impl AnalysisWorkspace {
         self.position_epoch = self.position_epoch.wrapping_add(1);
         self.match_load_task = None;
         self.game_load_task = None;
+        self.game_navigation = None;
+        self.loading_game = false;
         self.position_load_task = None;
         self.comparison = Default::default();
         self.stats_load_task = None;
@@ -556,6 +581,7 @@ impl AnalysisWorkspace {
         self.preview.reset();
         self.catalog_items.clear();
         self.catalog_selected = None;
+        self.catalog_initialized = false;
         self.catalog_selected_id = None;
         self.position_result = None;
         self.opening_book = None;
@@ -767,6 +793,9 @@ impl AnalysisWorkspace {
     }
 
     fn persist_workspace_selection(&self, cx: &mut App) {
+        if self.game_navigation.is_some() {
+            return;
+        }
         let Some(match_id) = self.match_id else {
             return;
         };
@@ -805,31 +834,33 @@ impl AnalysisWorkspace {
             return;
         };
         let epoch = self.match_epoch;
-        let (catalog_epoch, catalog_query) = self.begin_catalog_read(None);
+        let details_facade = facade.clone();
         let read = TokioBridge::spawn_read(cx, async move {
             run_facade(move || async move {
-                let summary = facade.get_match(match_id).await?;
-                let meta = facade.get_match_metadata(match_id).await.ok();
-                let games = facade.match_games(match_id).await.unwrap_or_default();
-                let warnings = facade
-                    .match_import_warnings(match_id)
-                    .await
-                    .unwrap_or_default();
-                let catalog = facade
-                    .list_analysis_catalog(match_id, catalog_query)
-                    .await
-                    .ok();
-                let decks = facade.list_decks().await.unwrap_or_default();
-                Ok((summary, meta, games, warnings, catalog, decks))
+                let (summary, games) =
+                    tokio::join!(facade.get_match(match_id), facade.match_games(match_id));
+                Ok((summary?, games.unwrap_or_default()))
             })
             .await
         });
 
-        let task = TokioBridge::spawn_read(cx, async move {});
-        self.match_load_task = Some(task);
-
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok((summary, meta, games, warnings, catalog, decks))) = read.await else {
+        let details = TokioBridge::spawn_read(cx, async move {
+            run_facade(move || async move {
+                let (meta, warnings, decks) = tokio::join!(
+                    details_facade.get_match_metadata(match_id),
+                    details_facade.match_import_warnings(match_id),
+                    details_facade.list_decks(),
+                );
+                Ok((
+                    meta.ok(),
+                    warnings.unwrap_or_default(),
+                    decks.unwrap_or_default(),
+                ))
+            })
+            .await
+        });
+        self.match_load_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok((summary, games))) = read.await else {
                 return;
             };
             let _ = this.update_in(cx, |ws, window, cx| {
@@ -838,19 +869,6 @@ impl AnalysisWorkspace {
                 }
                 let retained = !summary.source_available;
                 ws.match_summary = Some(summary);
-                ws.match_meta = meta;
-                ws.import_warnings = warnings;
-                ws.decks = decks;
-                if !ws
-                    .decks
-                    .iter()
-                    .any(|deck| Some(deck.id) == ws.selected_deck_id)
-                {
-                    ws.selected_deck_id = ws.decks.first().map(|d| d.id);
-                }
-                if let Some(cat) = catalog {
-                    ws.apply_catalog_page(catalog_epoch, cat, false);
-                }
                 if retained && !ws.active_tab.available_when_retained() {
                     ws.active_tab = AnalysisDetailTab::Overview;
                 }
@@ -862,8 +880,11 @@ impl AnalysisWorkspace {
 
                 if let Some(gno) = target_game {
                     ws.select_game(gno, requested_position, requested_decision, window, cx);
-                } else if let Some(pid) = requested_position {
-                    ws.load_single_retained_position(pid, window, cx);
+                } else {
+                    ws.refresh_catalog(match_id, None, window, cx);
+                    if let Some(pid) = requested_position {
+                        ws.load_single_retained_position(pid, window, cx);
+                    }
                 }
                 ws.load_cube_decisions(match_id, window, cx);
                 if ws.active_tab == AnalysisDetailTab::Statistics {
@@ -874,8 +895,25 @@ impl AnalysisWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+            if let Ok(Ok((meta, warnings, decks))) = details.await {
+                let _ = this.update(cx, |ws, cx| {
+                    if ws.match_epoch != epoch {
+                        return;
+                    }
+                    ws.match_meta = meta;
+                    ws.import_warnings = warnings;
+                    ws.decks = decks;
+                    if !ws
+                        .decks
+                        .iter()
+                        .any(|deck| Some(deck.id) == ws.selected_deck_id)
+                    {
+                        ws.selected_deck_id = ws.decks.first().map(|deck| deck.id);
+                    }
+                    cx.notify();
+                });
+            }
+        }));
     }
 
     fn load_single_retained_position(
@@ -920,9 +958,39 @@ impl AnalysisWorkspace {
         let Some(match_id) = self.match_id else {
             return;
         };
+        self.game_navigation = Some(GameNavigation {
+            game_no,
+            position: requested_position,
+            decision: requested_decision,
+        });
         self.current_game_no = Some(game_no);
+        self.position_epoch = self.position_epoch.wrapping_add(1);
+        self.position_load_task = None;
+        self.comparison = Default::default();
+        self.current_game_id = None;
+        self.positions.clear();
+        self.source_moves.clear();
+        self.assessments.clear();
+        self.error_positions.clear();
+        self.assessment_status = AssessmentStatus::Loading;
+        self.active_target = None;
+        self.position_result = None;
+        self.position_result_loading = false;
+        self.opening_book = None;
+        self.opening_book_loading = false;
+        self.compare_slots = Default::default();
+        self.dice_state = DiceTabState::Idle;
+        self.selected_dice_cell = None;
+        self.observed_rolls = None;
+        self.observed_rolls_error = None;
+        self.bookmarked = false;
+        self.catalog_epoch = self.catalog_epoch.wrapping_add(1);
+        self.catalog_items.clear();
+        self.catalog_next_cursor = None;
+        self.catalog_loading = false;
         self.game_menu_open = false;
         self.preview.reset();
+        self.sync_board(cx);
         self.load_game_data(
             match_id,
             game_no,
@@ -934,7 +1002,6 @@ impl AnalysisWorkspace {
         if self.checker_subtab == CheckerSubTab::Observed {
             self.load_observed_rolls(match_id, cx);
         }
-        self.persist_workspace_selection(cx);
         cx.notify();
     }
 
@@ -947,40 +1014,58 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.game_epoch = self.game_epoch.wrapping_add(1);
+        let epoch = self.game_epoch;
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
         else {
+            self.loading_game = false;
             return;
         };
-        self.game_epoch = self.game_epoch.wrapping_add(1);
-        let epoch = self.game_epoch;
+        // A catalog/job refresh can restart an in-flight navigation read.
+        let (requested_position, requested_decision) = self
+            .game_navigation
+            .map(|nav| (nav.position, nav.decision))
+            .unwrap_or((requested_position, requested_decision));
         self.loading_game = true;
         let analysis_id = self.catalog_selected_id.clone();
 
+        let assessment_facade = facade.clone();
         let read = TokioBridge::spawn_read(cx, async move {
             run_facade(move || async move {
-                let mut all_positions = Vec::new();
-                let mut cursor: Option<Uuid> = None;
-                loop {
-                    let page = facade
-                        .list_positions(PositionQuery {
-                            database_id: None,
-                            match_id: Some(match_id),
-                            game_no: Some(game_no),
-                            position_id: None,
-                            after: cursor,
-                            limit: Some(100),
-                        })
-                        .await?;
-                    all_positions.extend(page.items);
-                    match page.next_cursor {
-                        Some(next) => cursor = Some(next),
-                        None => break,
+                let positions = async {
+                    let mut all_positions = Vec::new();
+                    let mut cursor: Option<Uuid> = None;
+                    loop {
+                        let page = facade
+                            .list_positions(PositionQuery {
+                                database_id: None,
+                                match_id: Some(match_id),
+                                game_no: Some(game_no),
+                                position_id: None,
+                                after: cursor,
+                                limit: Some(100),
+                            })
+                            .await?;
+                        all_positions.extend(page.items);
+                        match page.next_cursor {
+                            Some(next) => cursor = Some(next),
+                            None => break,
+                        }
                     }
-                }
-                let catalog_moves = facade.get_move_catalog(match_id, game_no).await.ok();
-                let assessments = facade
+                    Ok::<_, neondojo::domain_error::DomainError>(all_positions)
+                };
+                let (positions, moves) =
+                    tokio::join!(positions, facade.get_move_catalog(match_id, game_no));
+                Ok((positions?, moves.ok()))
+            })
+            .await
+        });
+
+        let assessments = TokioBridge::spawn_read(cx, async move {
+            run_facade(move || async move {
+                assessment_facade
                     .get_move_assessments(
                         match_id,
                         MoveAssessmentQuery {
@@ -990,19 +1075,17 @@ impl AnalysisWorkspace {
                         },
                     )
                     .await
-                    .ok();
-                Ok((all_positions, catalog_moves, assessments))
             })
             .await
         });
-
-        self.game_load_task = Some(TokioBridge::spawn_read(cx, async move {}));
-
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok((positions, catalog_moves, assessments))) = read.await else {
+        self.game_load_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok((positions, catalog_moves))) = read.await else {
                 let _ = this.update(cx, |ws, cx| {
                     if ws.game_epoch == epoch {
                         ws.loading_game = false;
+                        if ws.assessment_status == AssessmentStatus::Loading {
+                            ws.assessment_status = AssessmentStatus::Unavailable;
+                        }
                         cx.notify();
                     }
                 });
@@ -1013,6 +1096,7 @@ impl AnalysisWorkspace {
                     return;
                 }
                 ws.loading_game = false;
+                ws.game_navigation = None;
                 ws.positions = positions;
                 if let Some(gd) = catalog_moves {
                     ws.current_game_id = Some(gd.game_id);
@@ -1024,21 +1108,7 @@ impl AnalysisWorkspace {
 
                 ws.assessments.clear();
                 ws.error_positions.clear();
-                if let Some(ga) = assessments {
-                    for item in &ga.items {
-                        let snap = MoveAssessmentSnapshot::from(item);
-                        if matches!(
-                            snap.severity,
-                            MoveSeverity::Doubtful
-                                | MoveSeverity::Bad
-                                | MoveSeverity::Blunder
-                                | MoveSeverity::VeryBad
-                        ) {
-                            ws.error_positions.push(item.position_id);
-                        }
-                        ws.assessments.insert(item.position_id, snap);
-                    }
-                }
+                ws.assessment_status = AssessmentStatus::Loading;
 
                 if let Some(dno) = requested_decision {
                     ws.select_cube_by_decision_no(dno, window, cx);
@@ -1061,13 +1131,51 @@ impl AnalysisWorkspace {
                         ws.sync_board(cx);
                     }
                 }
+                if ws.active_checker_position_id().is_none() {
+                    ws.refresh_catalog(match_id, None, window, cx);
+                    ws.persist_workspace_selection(cx);
+                }
                 if ws.active_tab == AnalysisDetailTab::Notes {
                     ws.load_current_note(window, cx);
                 }
                 cx.notify();
             });
-        })
-        .detach();
+            let result = assessments.await.ok().and_then(Result::ok);
+            let _ = this.update(cx, |ws, cx| {
+                if ws.apply_game_assessments(epoch, result) {
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn apply_game_assessments(
+        &mut self,
+        epoch: u64,
+        assessments: Option<neondojo::move_assessments::GameMoveAssessments>,
+    ) -> bool {
+        if self.game_epoch != epoch {
+            return false;
+        }
+        if let Some(ga) = assessments {
+            self.assessment_status = AssessmentStatus::Ready;
+            for item in &ga.items {
+                let snap = MoveAssessmentSnapshot::from(item);
+                if matches!(
+                    snap.severity,
+                    MoveSeverity::Doubtful
+                        | MoveSeverity::Bad
+                        | MoveSeverity::Blunder
+                        | MoveSeverity::VeryBad
+                ) {
+                    self.error_positions.push(item.position_id);
+                }
+                self.assessments.insert(item.position_id, snap);
+            }
+        } else {
+            self.assessment_status = AssessmentStatus::Unavailable;
+        }
+        true
     }
 
     pub(crate) fn select_checker_position(
@@ -1173,6 +1281,12 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Dice jobs and comparisons use the match's displayed engine. On first open
+        // wait for the position-scoped catalog before starting engine-specific reads.
+        if !self.catalog_initialized && self.catalog_loading {
+            self.position_result_loading = true;
+            return;
+        }
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -1219,17 +1333,16 @@ impl AnalysisWorkspace {
         });
         let details = TokioBridge::spawn_read(cx, async move {
             run_facade(move || async move {
-                let bookmarked = facade
-                    .get_position_bookmark(position_id)
-                    .await
-                    .map(|b| b.saved)
-                    .unwrap_or(false);
-                let book = facade.lookup_opening_book_position(position_id).await.ok();
-                let jobs = facade
-                    .list_position_jobs(position_id, Some(active_engine))
-                    .await
-                    .unwrap_or_default();
-                Ok((bookmarked, book, jobs))
+                let (bookmark, book, jobs) = tokio::join!(
+                    facade.get_position_bookmark(position_id),
+                    facade.lookup_opening_book_position(position_id),
+                    facade.list_position_jobs(position_id, Some(active_engine)),
+                );
+                Ok((
+                    bookmark.is_ok_and(|b| b.saved),
+                    book.ok(),
+                    jobs.unwrap_or_default(),
+                ))
             })
             .await
         });
@@ -1271,7 +1384,8 @@ impl AnalysisWorkspace {
                             jc.track_dice_job(position_id, active_engine, job_clone, cx);
                         });
                     }
-                } else if ws.active_tab == AnalysisDetailTab::Overview
+                } else if ws.catalog_initialized
+                    && ws.active_tab == AnalysisDetailTab::Overview
                     && ws.checker_subtab == CheckerSubTab::Dice
                 {
                     // Auto-start dice calculation when missing (respecting DeletedAwaitingExplicitRequest & Failed!)
@@ -1323,6 +1437,7 @@ impl AnalysisWorkspace {
         } else {
             self.catalog_items = page.items;
         }
+        self.catalog_initialized = true;
         self.catalog_selected = page.selected;
         self.catalog_selected_id = page.selected_id;
         self.catalog_source_revision = page.source_revision;
@@ -1357,20 +1472,28 @@ impl AnalysisWorkspace {
                 let _ = this.update_in(cx, |ws, window, cx| {
                     if ws.match_id == Some(match_id) && ws.catalog_epoch == epoch {
                         ws.catalog_loading = false;
-                        ws.load_visible_comparison(window, cx);
+                        if !ws.catalog_initialized
+                            && let Some(id) = ws.active_checker_position_id()
+                        {
+                            ws.load_position_details(id, window, cx);
+                        } else {
+                            ws.load_visible_comparison(window, cx);
+                        }
                         cx.notify();
                     }
                 });
                 return;
             };
             let _ = this.update_in(cx, |ws, window, cx| {
+                let first_page = !ws.catalog_initialized;
                 let previous_revision = ws.catalog_source_revision;
                 let previous_requested_id = ws.catalog_selected_id.clone();
                 let previous_selection = ws.catalog_selected.as_ref().map(|entry| entry.id.clone());
                 if !ws.apply_catalog_page(epoch, page, append) {
                     return;
                 }
-                if (previous_revision != ws.catalog_source_revision
+                if (first_page
+                    || previous_revision != ws.catalog_source_revision
                     || previous_requested_id != ws.catalog_selected_id
                     || previous_selection.as_deref()
                         != ws.catalog_selected.as_ref().map(|entry| entry.id.as_str()))
@@ -1594,7 +1717,24 @@ impl AnalysisWorkspace {
                     cx.notify();
                     return;
                 }
-                if ws.active_tab == AnalysisDetailTab::Cube {
+                if ws.game_navigation.is_none()
+                    && ws.active_target.is_none()
+                    && ws.positions.is_empty()
+                    && let Some(game) = ws.current_game().filter(|game| game.position_count == 0)
+                    && let Some(cube) = ws
+                        .cube_decisions
+                        .iter()
+                        .find(|row| row.game_no == game.game_no)
+                {
+                    ws.select_cube_decision(
+                        cube.id.clone(),
+                        cube.decision.decision_no,
+                        None,
+                        window,
+                        cx,
+                    );
+                }
+                if ws.game_navigation.is_none() && ws.active_tab == AnalysisDetailTab::Cube {
                     let current_sel = match &ws.active_target {
                         Some(ActiveBoardTarget::Cube { review_id, .. }) => Some(review_id.as_str()),
                         _ => None,
@@ -1727,7 +1867,9 @@ impl AnalysisWorkspace {
         cx.spawn(async move |this, cx| {
             let res = read.await;
             let _ = this.update(cx, |ws, cx| {
-                if ws.match_id != Some(match_id) {
+                if ws.match_id != Some(match_id)
+                    || ws.current_game_no.filter(|_| ws.observed_rolls_game_only) != game_no
+                {
                     return;
                 }
                 match res {
@@ -2504,57 +2646,6 @@ impl AnalysisWorkspace {
         );
     }
 
-    fn handle_welcome_drop(
-        &mut self,
-        batch: DroppedMatchBatch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(first_path) = batch.accepted.into_iter().next() else {
-            cx.emit(WorkspaceEvent::ShowNotice(make_notice(
-                "welcome-drop-empty",
-                BannerKind::Warning,
-                "No supported backgammon match files found in drop.",
-            )));
-            return;
-        };
-        let Some(facade) = cx
-            .try_global::<DesktopAppContext>()
-            .and_then(|ctx| ctx.facade())
-        else {
-            return;
-        };
-        self.welcome_importing = true;
-        cx.notify();
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move { facade.import_match_path(&first_path, None).await })
-                .await
-        });
-
-        cx.spawn_in(window, async move |this, cx| {
-            let res = write.await;
-            let _ = this.update_in(cx, |ws, window, cx| {
-                ws.welcome_importing = false;
-                match res {
-                    Ok(Ok(imported)) => {
-                        cx.emit(WorkspaceEvent::LibraryMutated);
-                        ws.open_match(imported.r#match.id, Some(1), None, None, window, cx);
-                    }
-                    Ok(Err(err)) => {
-                        cx.emit(WorkspaceEvent::ShowNotice(make_notice(
-                            "welcome-import-err",
-                            BannerKind::Error,
-                            err.to_string(),
-                        )));
-                    }
-                    Err(_) => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(crate) fn select_detail_tab(
         &mut self,
         tab: AnalysisDetailTab,
@@ -2795,11 +2886,10 @@ impl Render for AnalysisWorkspace {
                 .child(
                     div().w_full().max_w(px(640.0)).child(
                         MatchDropZone::new("analysis-welcome-dropzone")
-                            .busy(self.welcome_importing)
                             .palette(p)
-                            .on_drop_batch(move |batch, w, cx| {
-                                entity.update(cx, |ws, cx| {
-                                    ws.handle_welcome_drop(batch, w, cx);
+                            .on_drop_batch(move |batch, _, cx| {
+                                entity.update(cx, |_, cx| {
+                                    cx.emit(WorkspaceEvent::ImportMatchFiles(batch))
                                 });
                             }),
                     ),
@@ -2969,6 +3059,44 @@ impl Render for AnalysisWorkspace {
             cx,
         );
 
+        if let Some(nav) = self.game_navigation {
+            let locale = crate::i18n::current_locale(cx);
+            let content = if self.loading_game {
+                div()
+                    .id("analysis-game-loading")
+                    .test_support()
+                    .child(neondojo_i18n::I18n::t(
+                        locale,
+                        "analysis-match-header",
+                        "loadingGame",
+                    ))
+                    .into_any_element()
+            } else {
+                StatusBanner::new(
+                    "analysis-game-error",
+                    BannerKind::Error,
+                    neondojo_i18n::I18n::t(locale, "analysis-match-header", "gameLoadError"),
+                )
+                .palette(p)
+                .on_retry(
+                    neondojo_i18n::I18n::t(locale, "analysis-match-header", "retry"),
+                    move |_, window, cx| {
+                        ent.update(cx, |ws, cx| {
+                            ws.select_game(nav.game_no, nav.position, nav.decision, window, cx)
+                        });
+                    },
+                )
+                .into_any_element()
+            };
+            return div()
+                .v_flex()
+                .size_full()
+                .bg(p.bg)
+                .child(header_el)
+                .child(div().p(px(12.)).child(content))
+                .into_any_element();
+        }
+
         // 2. Left pane: MoveHistoryView
         let move_callbacks = MoveHistoryCallbacks {
             on_select_filter: {
@@ -3001,13 +3129,28 @@ impl Render for AnalysisWorkspace {
             },
         };
 
+        let locale = crate::i18n::current_locale(cx);
+        let filtered = self.move_filter != MoveHistoryFilter::All;
+        let empty_status = if self.loading_game
+            || (filtered && self.assessment_status == AssessmentStatus::Loading)
+        {
+            Some(neondojo_i18n::I18n::t(locale, "workspace", "loading"))
+        } else if filtered && self.assessment_status == AssessmentStatus::Unavailable {
+            Some(neondojo_i18n::I18n::t(
+                locale,
+                "analysis-catalog",
+                "unavailable",
+            ))
+        } else {
+            None
+        };
         let left_pane = render_move_history_pane(
             rows,
             self.active_target.as_ref(),
             self.move_filter,
             self.current_game(),
             players.clone(),
-            self.loading_game,
+            empty_status,
             &self.move_scroll,
             move_callbacks,
             p,
@@ -3127,7 +3270,8 @@ impl Render for AnalysisWorkspace {
                 can_prev_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
                 can_next_move: !self.positions.is_empty() || !self.source_moves.is_empty(),
                 error_index,
-                error_total: self.error_positions.len(),
+                error_total: (self.assessment_status == AssessmentStatus::Ready)
+                    .then_some(self.error_positions.len()),
                 copied_feedback: self.copied_feedback,
                 game_plans,
                 callbacks: board_callbacks,

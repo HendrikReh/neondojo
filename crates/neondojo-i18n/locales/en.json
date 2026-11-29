@@ -196,6 +196,8 @@
     "hours": "{n}h"
   },
   "analysis-match-header": {
+    "loadingGame": "Loading game…",
+    "gameLoadError": "Could not load this game.",
     "id": "ID",
     "length": "Length",
     "result": "Result",

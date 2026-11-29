@@ -24,7 +24,9 @@ NeonDojo is a local backgammon study app for Apple Silicon Macs. Import your mat
 
 We chose “Neon” as a nod to Arm’s Neon SIMD (single instruction, multiple data) instructions on Apple Silicon. They let the CPU apply the same operation to several values at once.
 
-NeonDojo’s headless Rust backend uses Tokio, Axum, PostgreSQL, and SQLx. The native macOS desktop client (`crates/neondojo-desktop`) runs on GPUI directly against the backend in-process via `BackendFacade` (`CoreRuntime`). The React and TypeScript web client (`web/`) runs in a desktop browser over REST and server-sent events (SSE). Smartphones and tablets are outside the supported platforms for both NeonDojo and NeonGammon.
+NeonDojo’s headless Rust backend uses Tokio, Axum, PostgreSQL, and SQLx. GPUI is the actively maintained client for macOS. It runs directly against the backend in-process through `BackendFacade` (`CoreRuntime`). The React and TypeScript client in `web/` is retained as a browser reference over REST and server-sent events. New macOS interface work goes into `crates/neondojo-desktop`. [Client comparison and maintenance decision](docs/reviews/gpui-client-retirement.md)
+
+Smartphones and tablets are outside the supported platforms for both NeonDojo and NeonGammon.
 
 ## Features
 
@@ -76,7 +78,7 @@ The backend reads these settings from its environment or from `.env` in its work
 | `NEONDOJO_DB_MAX_CONNECTIONS` | `32` | Largest number of PostgreSQL connections the backend opens (`1–1000`). Keep the sum over all backends on one server below its `max_connections` (PostgreSQL default `100`). A query waits up to 15 seconds for a free connection. |
 | `GNUBG_BIN` | `gnubg` | GNUbg executable until a path is saved in **Settings** |
 | `RUST_LOG` | `neondojo=info,tower_http=info` | Log filter |
-| `NEONDOJO_ANKI_PYTHON` | `python3` | Python with the Anki package for importing third-party Anki decks. See [Flashcards and Anki](docs/reference/study.md#flashcards-and-anki). |
+| `NEONDOJO_ANKI_PYTHON` | Anki Desktop’s Python on macOS when available, otherwise `python3` | Python with the Anki package for importing third-party Anki decks. See [Flashcards and Anki](docs/reference/study.md#flashcards-and-anki). |
 | `NEONDOJO_ANKI_CONNECT_KEY` | unset | API key for a local AnkiConnect add-on that requires one |
 | `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL` | unset, `gpt-6.1-terra` | Optional AI assessment of saved reports. See [AI assessment](docs/reference/study.md#ai-assessment). |
 

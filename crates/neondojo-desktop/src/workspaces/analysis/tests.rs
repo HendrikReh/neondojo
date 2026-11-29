@@ -1265,10 +1265,6 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             cx.notify();
         });
         window.render_frame(cx);
-        window.click("stats-open-game-2", cx);
-        assert_eq!(entity.read(cx).current_game_no, Some(2));
-        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Overview);
-
         // Seed a 409 conflict draft on Notes and verify banner renders cleanly.
         entity.update(cx, |ws, cx| {
             let key = NoteTargetKey {
@@ -1343,6 +1339,16 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-workspace").visible());
         let jc_id_after = entity.read(cx).job_controller.entity_id();
         assert_eq!(jc_id_before, jc_id_after);
+
+        // Exercise the Statistics drill-down last. This test has no database connection.
+        window.click("analysis-tab-statistics", cx);
+        window.render_frame(cx);
+        window.click("stats-open-game-2", cx);
+        assert_eq!(entity.read(cx).current_game_no, Some(2));
+        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Overview);
+
+        window.render_frame(cx);
+        assert!(window.find("analysis-game-error").visible());
 
         // invalidate_match clears cached match state and returns to Welcome drop screen.
         entity.update(cx, |ws, cx| ws.invalidate_match(match_id, cx));
@@ -1753,6 +1759,99 @@ async fn over_limit_note_survives_match_switch_and_delayed_conflict_resolution(
             assert_eq!(update.comment, "Corrected");
             ws.apply_note_conflict_resolution(key, &original, &latest, false, window, cx);
             assert_eq!(drafts.read(cx).get(key).unwrap().comment, "Corrected");
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn failed_game_switch_hides_previous_board_and_keeps_confirmed_selection(
+    cx: &mut TestAppContext,
+) {
+    init_headless_test_env(cx);
+    let (win, entity) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    cx.update_window(win, |_, window, cx| {
+        let mid = Uuid::new_v4();
+        let pos = sample_position(mid, 1, 4);
+        let pid = pos.id;
+        entity.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(mid);
+            ws.current_game_no = Some(1);
+            ws.positions.push(pos);
+            ws.select_checker_position(pid, window, cx);
+            ws.comparison.error = Some("Previous game comparison failed".into());
+            ws.select_game(8, None, None, window, cx);
+            assert!(ws.active_target.is_none());
+            assert!(ws.positions.is_empty());
+            assert!(ws.comparison.error.is_none());
+            let saved = cx.global::<LocalUiState>().workspace_selection.unwrap();
+            assert_eq!((saved.game_no, saved.position_id), (1, Some(pid)));
+        });
+        window.render_frame(cx);
+        assert!(
+            !window
+                .try_find("board-next-move")
+                .is_some_and(|el| el.visible())
+        );
+        assert!(window.find("banner-retry").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestAppContext) {
+    use super::AssessmentStatus;
+    use neondojo::move_assessments::{GameMoveAssessments, MoveAssessment};
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let mid = Uuid::new_v4();
+            let first = sample_position(mid, 8, 1);
+            let pid = first.id;
+            ws.match_id = Some(mid);
+            ws.current_game_no = Some(8);
+            ws.positions = vec![first];
+            ws.select_checker_position(pid, window, cx);
+            ws.assessment_status = AssessmentStatus::Loading;
+            let epoch = ws.game_epoch;
+            assert!(!ws.apply_game_assessments(epoch.wrapping_sub(1), None));
+            assert!(ws.assessment_status == AssessmentStatus::Loading);
+            let assessed = GameMoveAssessments {
+                match_id: mid,
+                game_no: 8,
+                analysis_id: None,
+                job_id: None,
+                items: vec![MoveAssessment {
+                    position_id: pid,
+                    severity: MoveSeverity::Blunder,
+                    equity_loss: 0.15,
+                    best_move: None,
+                    source: AssessmentSource::Imported,
+                    engine: "XG".into(),
+                    depth: None,
+                    depth_plies: None,
+                    job_id: None,
+                }],
+            };
+            assert!(ws.apply_game_assessments(epoch, Some(assessed)));
+            assert!(!ws.apply_game_assessments(epoch.wrapping_sub(1), None));
+            assert!(ws.assessment_status == AssessmentStatus::Ready);
+            assert_eq!(ws.error_positions, vec![pid]);
+            assert_eq!(ws.active_checker_position_id(), Some(pid));
         });
     })
     .unwrap();

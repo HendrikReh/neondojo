@@ -427,6 +427,9 @@ impl LibraryWorkspace {
             return;
         }
         self.visible = visible;
+        if !visible && let Some(run) = &mut self.import_run {
+            run.open_single_match = false;
+        }
         self.refresh_facade_from_global(cx);
         if visible {
             if self.facade.is_some() {
@@ -1123,7 +1126,7 @@ impl LibraryWorkspace {
         .detach();
     }
 
-    pub(super) fn start_import_batch(&mut self, batch: DroppedMatchBatch, cx: &mut Context<Self>) {
+    pub(crate) fn start_import_batch(&mut self, batch: DroppedMatchBatch, cx: &mut Context<Self>) {
         let locale = current_locale(cx);
         let target_db_id = self.effective_import_database_id();
         let dest_name = target_db_id
@@ -1158,12 +1161,14 @@ impl LibraryWorkspace {
             return;
         };
 
-        let run = ImportRunState::start(
+        let mut run = ImportRunState::start(
             batch.accepted.len(),
             batch.skipped_unsupported,
             batch.ignored_hidden,
             dest_name,
         );
+        run.open_single_match = batch.single_file && self.visible;
+        let run_id = Arc::clone(&run.cancel_flag);
         let cancel_flag = Arc::clone(&run.cancel_flag);
         self.import_run = Some(run);
         cx.notify();
@@ -1223,27 +1228,36 @@ impl LibraryWorkspace {
         cx.spawn(async move |this, cx| {
             while let Some((maybe_row, stopped)) = rx.recv().await {
                 let alive = this
-                    .update(cx, |ws, cx| match maybe_row {
-                        Some(row) => {
-                            if let Some(run) = &mut ws.import_run {
-                                run.record_row(row);
-                            }
-                            cx.notify();
-                        }
-                        None => {
-                            let imported_any = ws
-                                .import_run
-                                .as_ref()
-                                .is_some_and(|r| r.imported > 0 || r.duplicates > 0);
-                            if let Some(run) = &mut ws.import_run {
-                                run.finish(stopped);
-                            }
-                            if imported_any {
+                    .update(cx, |ws, cx| {
+                        let Some(run) = ws
+                            .import_run
+                            .as_mut()
+                            .filter(|r| Arc::ptr_eq(&r.cancel_flag, &run_id))
+                        else {
+                            // A newer import owns the panel. Refresh the library when this run finishes.
+                            if maybe_row.is_none() {
                                 ws.on_library_mutation_completed(cx);
-                            } else {
-                                cx.notify();
+                            }
+                            return;
+                        };
+                        if let Some(row) = maybe_row {
+                            run.record_row(row);
+                        } else {
+                            run.finish(stopped);
+                            let open = run.completed_match_to_open();
+                            if run.imported > 0 || run.duplicates > 0 {
+                                ws.on_library_mutation_completed(cx);
+                            }
+                            if let Some(match_id) = open {
+                                cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                    match_id,
+                                    game_no: None,
+                                    position_id: None,
+                                    decision_no: None,
+                                });
                             }
                         }
+                        cx.notify();
                     })
                     .is_ok();
                 if !alive {

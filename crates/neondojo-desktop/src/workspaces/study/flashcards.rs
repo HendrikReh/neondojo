@@ -1222,7 +1222,7 @@ pub fn render_flashcards_browser(
                 let on_all = cb.on_select_all_page.clone();
                 ActionButton::new("cards-select-page")
                     .icon(ActionIconName::SelectAll)
-                    .label(I18n::t(locale, "app", "common.selectAll"))
+                    .label(I18n::t(locale, "position-browser", "selectPage"))
                     .variant(ActionButtonVariant::Ghost)
                     .palette(palette)
                     .on_click(move |_, window, cx| on_all(window, cx))
