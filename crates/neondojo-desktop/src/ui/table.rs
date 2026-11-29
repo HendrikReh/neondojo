@@ -8,6 +8,22 @@ use gpui_kit::{
     px,
 };
 
+/// Apply the same width to a column's heading and each of its cells.
+#[derive(Clone, Copy)]
+pub enum ColumnWidth {
+    Fixed(f32),
+    Fill(f32),
+}
+
+impl ColumnWidth {
+    pub fn apply<T: Styled>(self, element: T) -> T {
+        match self {
+            Self::Fixed(width) => element.w(px(width)).flex_shrink_0(),
+            Self::Fill(min) => element.flex_1().min_w(px(min)),
+        }
+    }
+}
+
 pub fn root(id: impl Into<ElementId>, p: NeonPalette) -> Table {
     Table::new(id)
         .v_flex()
