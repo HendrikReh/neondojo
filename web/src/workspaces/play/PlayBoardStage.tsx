@@ -10,6 +10,7 @@ import type { Theme } from '../../shared/board/themes';
 import type { PlayAction, PlaySession } from './play-api';
 import { isMoneyGameFinished, playFeedback } from './play-interruption';
 import { usePlayText } from './play-messages';
+import { usePlayModeText } from './play-mode-messages';
 import { usePlayFrame, useRollingFaces } from './usePlayAnimation';
 import type { PlayFrames } from './usePlayAnimation';
 import type { usePlayReview } from './usePlayReview';
@@ -112,6 +113,7 @@ export default function PlayBoardStage({
   } = turn;
   const { onRoll, onDouble, onConfirm, onPass, onContinue } = callbacks;
   const t = usePlayText();
+  const modeT = usePlayModeText();
   const frame = usePlayFrame(frames);
   const waitingFaces = useRollingFaces(pendingRoll !== null);
   const { competition, mode, pending, routineRoll } = playFeedback(session);
@@ -155,6 +157,15 @@ export default function PlayBoardStage({
       : historical.before.board
     : liveBoard;
   const mayDouble = session.can_double && !routineRoll;
+  const diceLabel = previousRoll
+    ? t('roll')
+    : pendingRoll
+      ? t('rolling')
+      : draft.forcedPass || (mode === 'coach' && pending?.action === 'pass')
+        ? t('pass')
+        : canConfirm && mode === 'coach' && pending?.action === 'move'
+          ? modeT('continue')
+          : t(canConfirm ? 'confirm' : 'swapDice');
   return (
     <div
       className="play-board play-live-board"
@@ -237,21 +248,7 @@ export default function PlayBoardStage({
               pendingRoll === 'opening_roll',
             ),
             swap: draft.swap,
-            label:
-              t(
-                previousRoll
-                  ? 'roll'
-                  : pendingRoll
-                    ? 'rolling'
-                    : draft.forcedPass ||
-                        (mode === 'coach' && pending?.action === 'pass')
-                      ? 'pass'
-                      : canConfirm
-                        ? 'confirm'
-                        : 'swapDice',
-              ) +
-              ' · ' +
-              (previousRoll?.dice ?? dice).join(', '),
+            label: diceLabel + ' · ' + (previousRoll?.dice ?? dice).join(', '),
             used:
               review.active || frame || pendingRoll
                 ? [false, false]

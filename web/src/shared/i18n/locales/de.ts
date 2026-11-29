@@ -1635,6 +1635,8 @@ export default {
     anyway: 'Trotzdem spielen',
     continue: 'Weiter',
     details: 'Details',
+    coachMoveHelp:
+      'Mit „Weiter“ oder einem Klick auf die Würfel spielst du diesen Zug. Ändern kannst du ihn über „Details“ → „Noch einmal versuchen“.',
     warning:
       'Diese Entscheidung überschreitet deine Warnschwelle. Möchtest du sie noch einmal prüfen?',
     feedback: 'Rückmeldung zur Entscheidung',

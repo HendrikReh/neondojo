@@ -43,7 +43,8 @@ export default function PlayCoachFeedback({
   const panel = useRef<HTMLElement>(null);
   const detailsTrigger = useRef<HTMLButtonElement>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const checkerTurn = decision.action === 'move' || decision.action === 'pass';
+  const isPass = decision.action === 'pass';
+  const checkerTurn = decision.action === 'move' || isPass;
   const severity =
     decision.revealed && decision.loss != null
       ? playSeverity(decision.severity)
@@ -71,34 +72,19 @@ export default function PlayCoachFeedback({
             <p className="play-coach-choice">{choice}</p>
             {decision.revealed && <DecisionEvaluation decision={decision} />}
           </div>
-          {/* Enter confirms here as in the regular turn toolbar; the dice
-              pair remains a second way to continue a checker turn. */}
-          {checkerTurn ? (
-            <>
-              <ActionButton
-                className="primary play-main-action"
-                data-play-action={
-                  decision.action === 'pass' ? 'pass' : 'confirm'
-                }
-                disabled={busy}
-                onClick={onContinue}
-                icon={decision.action === 'pass' ? 'pass' : 'confirm'}
-                label={playT(
-                  decision.action === 'pass' ? 'passTurn' : 'confirm',
-                )}
-                shortcut="Enter"
-              />
-              <p>{playT(decision.action === 'pass' ? 'passReady' : 'ready')}</p>
-            </>
-          ) : (
-            <ActionButton
-              className="primary play-main-action"
-              disabled={busy}
-              onClick={onContinue}
-              icon="confirm"
-              label={t('continue')}
-              shortcut="Enter"
-            />
+          <ActionButton
+            className="primary play-main-action"
+            data-play-action={
+              checkerTurn ? (isPass ? 'pass' : 'confirm') : undefined
+            }
+            disabled={busy}
+            onClick={onContinue}
+            icon={isPass ? 'pass' : 'confirm'}
+            label={isPass ? playT('passTurn') : t('continue')}
+            shortcut="Enter"
+          />
+          {checkerTurn && (
+            <p>{isPass ? playT('passReady') : t('coachMoveHelp')}</p>
           )}
           <ActionButton
             ref={detailsTrigger}

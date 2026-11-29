@@ -137,6 +137,44 @@ for (const config of [
       { version: 7, action: 'move', move: 0, decision_id: decisionId },
     ]);
   });
+test('Coach Details lets the player retry a move without playing it', async ({
+  page,
+}) => {
+  const { saved, writes } = await fixture(page);
+  await page.route(`**/api/play/sessions/${id}/feedback`, (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      version: saved.version,
+      operation: 'retry',
+      decision_id: decisionId,
+    });
+    return fulfillPlaySession(route, {
+      ...saved,
+      version: saved.version + 1,
+      pending_decision: {
+        ...saved.pending_decision!,
+        action: null,
+        move_index: null,
+        retry_count: 1,
+      },
+    });
+  });
+  await page
+    .getByTestId('play-feedback')
+    .getByRole('button', { name: 'Details' })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Details', exact: true });
+  await expect(
+    dialog.getByRole('button', { name: 'Continue', exact: true }),
+  ).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('[data-play-point="13"]')).toHaveAttribute(
+    'data-enabled',
+    'true',
+  );
+  expect(writes).toEqual([]);
+});
+
 test('Tutor preview is hidden until Show solution and retry returns to the board', async ({
   page,
 }) => {

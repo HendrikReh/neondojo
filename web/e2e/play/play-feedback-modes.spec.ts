@@ -155,6 +155,10 @@ for (const [grade, token, loss, width, height] of [
       saved('coach', { ...decision, revealed: true, loss, severity: grade }),
     );
     const panel = page.getByTestId('play-feedback');
+    await expect(panel).toContainText('Details → Try again');
+    await expect(
+      page.locator('[data-dice-action="confirm"]'),
+    ).toHaveAccessibleName(/^Continue · /);
     const choice = panel.getByText('8/5 6/5', { exact: true });
     const color = await choice.evaluate((element, property) => {
       const sample = document.createElement('span');
@@ -462,7 +466,8 @@ for (const mode of ['coach', 'tutor'] as const) {
     await expect(feedback).toBeVisible();
     await expect(
       feedback.getByRole('button', {
-        name: mode === 'coach' ? /^Confirm turn/ : /^Play anyway/,
+        name: mode === 'coach' ? 'Continue' : 'Play anyway',
+        exact: true,
       }),
     ).toBeVisible();
     // `resume` opens the mode details in Tutor; a newly opened dialog

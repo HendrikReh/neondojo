@@ -195,3 +195,106 @@ async fn painted_sources_complete_a_checker_turn_across_a_resize(cx: &mut TestAp
     .unwrap();
     assert_eq!(confirmed.get(), Some(0));
 }
+
+#[gpui_kit::test]
+async fn coach_dice_continue_the_pending_move_and_details_allow_a_retry(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let mut session = super::tests::make_session(PlayPhase::Move, PlayMode::Coach);
+    let mut decision = super::tests::make_pending_decision("move", false, "very_bad");
+    decision.loss = Some(0.3);
+    decision.first_loss = decision.loss;
+    session.pending_decision = Some(decision.clone());
+
+    let enter_presses = Rc::new(Cell::new(0));
+    cx.update(|cx| {
+        let observed = enter_presses.clone();
+        cx.observe_keystrokes(move |event, _, _| {
+            if event
+                .action
+                .as_ref()
+                .is_some_and(|a| a.partial_eq(&PrimaryPlayStep))
+            {
+                observed.set(observed.get() + 1);
+            }
+        })
+        .detach();
+    });
+    let continuations = Rc::new(Cell::new(0));
+    let (board, sessions) = cx.update(|cx| {
+        let stage = play.read(cx).board_stage.clone();
+        let observed = continuations.clone();
+        cx.subscribe(&stage, move |_, event, _| {
+            if matches!(event, PlayStageEvent::ContinueDecision) {
+                observed.set(observed.get() + 1);
+            }
+        })
+        .detach();
+        let sessions = play.read(cx).session_entity().clone();
+        sessions.update(cx, |se, cx| {
+            se.set_session_for_test(session.clone(), false, cx)
+        });
+        (stage.read(cx).board_view().clone(), sessions)
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("play-coach-continue").label(), Some("Continue"));
+        window.press("enter", cx);
+        let hits = board.read(cx).last_hitboxes();
+        let origin = window.find("play-live-board").bounds().origin;
+        window.click_at(
+            "play-live-board",
+            hits.dice_pair_bounds.unwrap().center() - origin,
+            cx,
+        );
+    })
+    .unwrap();
+    assert_eq!(continuations.get(), 1);
+    assert_eq!(
+        enter_presses.get(),
+        1,
+        "Enter continues inline Coach feedback"
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.click("play-coach-details", cx);
+        window.render_frame(cx);
+        assert!(window.find("play-coach-details-dialog").visible());
+        assert!(window.try_find("play-feedback-continue").is_none());
+        window.press("enter", cx);
+        assert_eq!(
+            window.find("play-feedback-retry").label(),
+            Some("Try again")
+        );
+        window.click("play-feedback-retry", cx);
+        // The test has no backend. Details stays open until a retry response arrives.
+        assert!(window.find("play-coach-details-dialog").visible());
+    })
+    .unwrap();
+    assert_eq!(
+        enter_presses.get(),
+        1,
+        "Enter in Details must not submit the move"
+    );
+    decision.action = None;
+    decision.move_index = None;
+    decision.retry_count = 1;
+    session.pending_decision = Some(decision);
+    session.version += 1;
+    cx.update(|cx| sessions.update(cx, |se, cx| se.set_session_for_test(session, false, cx)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("play-coach-details-dialog").is_none());
+        assert!(window.try_find("play-coach-toolbar").is_none());
+        assert_eq!(
+            window.find("play-action-confirm").label(),
+            Some("Confirm turn")
+        );
+        assert!(
+            !board
+                .read(cx)
+                .last_hitboxes()
+                .source_hover_targets
+                .is_empty()
+        );
+    })
+    .unwrap();
+}

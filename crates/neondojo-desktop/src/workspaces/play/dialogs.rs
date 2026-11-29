@@ -699,6 +699,7 @@ pub fn render_feedback_body(
     };
     let tutor_warning = session.play_mode == PlayMode::Tutor && decision.warning;
 
+    let can_continue = decision.action.is_some() && session.play_mode != PlayMode::Coach;
     let build_actions = || {
         let on_retry = cb.on_retry.clone();
         let on_reveal = cb.on_reveal.clone();
@@ -727,7 +728,7 @@ pub fn render_feedback_body(
                         .on_click(move |_: &ClickEvent, window, cx| on_reveal(window, cx)),
                 )
             })
-            .when(decision.action.is_some(), |this| {
+            .when(can_continue, |this| {
                 let continue_key = if !quiet && decision.warning {
                     "anyway"
                 } else {
@@ -829,8 +830,8 @@ pub fn render_coach_toolbar(
     } else {
         ActionIconName::Confirm
     };
-    let main_label = if is_checker {
-        I18n::t(locale, "play", if is_pass { "passTurn" } else { "confirm" })
+    let main_label = if is_pass {
+        I18n::t(locale, "play", "passTurn")
     } else {
         I18n::t(locale, "play-mode", "continue")
     };
@@ -903,11 +904,12 @@ pub fn render_coach_toolbar(
                         .on_click(move |_: &ClickEvent, window, cx| on_open_details(window, cx)),
                 )
                 .when(is_checker, |this| {
-                    this.child(div().text_meta().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "play",
-                        if is_pass { "passReady" } else { "ready" },
-                    )))
+                    let help = if is_pass {
+                        I18n::t(locale, "play", "passReady")
+                    } else {
+                        I18n::t(locale, "play-mode", "coachMoveHelp")
+                    };
+                    this.child(div().text_meta().text_color(p.muted).child(help))
                 }),
         )
         .when_some(error_banner, |this, err| this.child(err))
