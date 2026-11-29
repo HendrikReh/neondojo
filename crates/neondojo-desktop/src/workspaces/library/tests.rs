@@ -989,7 +989,7 @@ async fn new_match_picker_opens_the_paused_database_and_resumes_either_row(
     }
 }
 
-fn open_library_for_batch_action(
+pub(super) fn open_library_for_batch_action(
     cx: &mut gpui_kit::TestAppContext,
     databases: Vec<Database>,
     source: Uuid,

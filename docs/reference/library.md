@@ -48,6 +48,8 @@ Select matches with the checkboxes and choose an action in the toolbar above the
 
 **Analyze selected matches …** uses one engine and depth for the entire selection and submits one background job per available match. The dialog counts matches that cannot be analyzed and reports rejected submissions by match. **Try again** resubmits the rejected matches. **Bulk analysis** above the list counts completed analyses out of the accepted jobs for the selected database and shows failures separately, including after the dialog closes. **All databases** shows the combined progress, including older jobs tracked without a database assignment. The match list refreshes as tracked analyses complete. Reloading the Match database during a bulk analysis restores the list and resumes progress tracking in the same browser tab.
 
+In the native dialog, click an engine to see its supported analysis depths. Switching engines keeps the selected depth when both support it. Otherwise, the dialog selects the first supported depth.
+
 With a single available match, the dialog shows the time estimate before you confirm. If the dialog stays open until the analysis completes, Analysis opens on **Statistics** for that match. **Show results** does the same.
 
 - In the native app, **Move** and **Copy** show one-click choices for up to four eligible destination databases. With five or more, type part of the database name in the dropdown and select a result. Confirm with **Move** or **Copy** to apply the action.

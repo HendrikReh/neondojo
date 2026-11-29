@@ -25,7 +25,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
-    component::radio::RadioGroup,
+    component::radio::{Radio, RadioGroup},
     div,
     prelude::FluentBuilder,
     px,
@@ -1154,12 +1154,10 @@ impl BulkAnalysisModalView {
 
     fn available_depths(&self) -> Vec<i32> {
         let id = self.selected_engine_id();
-        if let Some(info) = self.engines.iter().find(|e| e.id == id)
-            && !info.plies.is_empty()
-        {
-            return info.plies.clone();
-        }
-        engine_depths(id, "analysis").to_vec()
+        self.engines
+            .iter()
+            .find(|e| e.id == id)
+            .map_or_else(|| engine_depths(id, "analysis"), |info| info.plies.clone())
     }
 
     fn selected_engine_available(&self) -> bool {
@@ -1185,12 +1183,15 @@ impl BulkAnalysisModalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_busy() || targets.is_empty() {
+        if self.busy.is_busy() || targets.is_empty() || self.loading_engines {
             return;
         }
         if !self.selected_engine_available() {
             self.error = Some("Selected analysis engine is unavailable.".into());
             cx.notify();
+            return;
+        }
+        if !self.available_depths().contains(&self.selected_plies) {
             return;
         }
         let facade = self.facade.clone();
@@ -1264,63 +1265,54 @@ impl Render for BulkAnalysisModalView {
         let busy = self.busy.is_busy();
         let ent = cx.entity();
         let depths = self.available_depths();
-        let engine_available = self.selected_engine_available();
+        let selected_depth = depths
+            .iter()
+            .position(|&depth| depth == self.selected_plies);
+        let can_submit = !busy
+            && !self.loading_engines
+            && self.selected_engine_available()
+            && selected_depth.is_some();
 
         let engine_options = [
             (MatchAnalysisEngine::Gnubg, "gnubg", "GNUbg"),
             (MatchAnalysisEngine::Bgsage, "bgsage", "NeonGammon"),
         ];
-        let mut engine_row = div().h_flex().gap(px(6.0));
-        for (eng, id, fallback_name) in engine_options {
-            let info = self.engines.iter().find(|e| e.id == id);
-            let available = info.is_none_or(|e| e.available);
-            let label = info
-                .map(|e| {
-                    if e.available {
-                        e.name.clone()
-                    } else {
-                        format!(
-                            "{} ({})",
-                            e.name,
-                            I18n::t(locale, "app", "versions.unavailable")
-                        )
-                    }
-                })
-                .unwrap_or_else(|| fallback_name.to_string());
-            let ent_eng = ent.clone();
-            engine_row = engine_row.child(
-                ActionButton::new(SharedString::from(format!("library-bulk-engine-{id}")))
-                    .label(label)
-                    .active(self.selected_engine == eng)
-                    .disabled(busy || !available)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_eng.update(cx, |v, cx| {
-                            v.selected_engine = eng;
-                            v.clamp_depth_for_engine();
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
-
-        let mut depth_row = div().h_flex().gap(px(6.0));
-        for depth in depths {
-            let ent_d = ent.clone();
-            depth_row = depth_row.child(
-                ActionButton::new(SharedString::from(format!("library-bulk-depth-{depth}")))
-                    .label(format!("{depth}-ply"))
-                    .active(self.selected_plies == depth)
-                    .disabled(busy)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_d.update(cx, |v, cx| {
-                            v.selected_plies = depth;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let engine_group = RadioGroup::horizontal("library-bulk-engine-group")
+            .flex_none()
+            .disabled(busy)
+            .selected_index(
+                engine_options
+                    .iter()
+                    .position(|(engine, _, _)| *engine == self.selected_engine),
+            )
+            .children(engine_options.map(|(_, id, fallback_name)| {
+                let info = self.engines.iter().find(|engine| engine.id == id);
+                let name = info.map_or(fallback_name, |engine| engine.name.as_str());
+                let available = info.is_none_or(|engine| engine.available);
+                let label = if available {
+                    name.to_owned()
+                } else {
+                    format!(
+                        "{name} ({})",
+                        I18n::t(locale, "app", "versions.unavailable")
+                    )
+                };
+                Radio::new(id).label(label).disabled(!available)
+            }))
+            .on_change(cx.listener(move |view, index: &usize, _, cx| {
+                view.selected_engine = engine_options[*index].0;
+                view.clamp_depth_for_engine();
+                cx.notify();
+            }));
+        let depth_group = RadioGroup::horizontal("library-bulk-depth-group")
+            .flex_none()
+            .disabled(busy)
+            .selected_index(selected_depth)
+            .children(depths.iter().map(|depth| format!("{depth}-ply")))
+            .on_change(cx.listener(move |view, index: &usize, _, cx| {
+                view.selected_plies = depths[*index];
+                cx.notify();
+            }));
 
         let matches_heading = I18n::format(
             locale,
@@ -1357,7 +1349,7 @@ impl Render for BulkAnalysisModalView {
                     .v_flex()
                     .gap(px(4.0))
                     .child(div().text_label().text_color(p.muted).child("Engine"))
-                    .child(engine_row),
+                    .child(engine_group),
             )
             .child(
                 div()
@@ -1368,7 +1360,7 @@ impl Render for BulkAnalysisModalView {
                         "app",
                         "matchAnalysis.depth",
                     )))
-                    .child(depth_row),
+                    .child(depth_group),
             )
             .child(
                 div()
@@ -1449,7 +1441,7 @@ impl Render for BulkAnalysisModalView {
                                 .icon(ActionIconName::Refresh)
                                 .label(I18n::t(locale, "library", "retryAnalysis"))
                                 .primary()
-                                .disabled(busy)
+                                .disabled(!can_submit)
                                 .palette(p)
                                 .on_click(move |_, window, cx| {
                                     let targets: Vec<_> =
@@ -1473,11 +1465,7 @@ impl Render for BulkAnalysisModalView {
                                     I18n::t(locale, "library", "analyzeSelection")
                                 })
                                 .primary()
-                                .disabled(
-                                    busy || self.loading_engines
-                                        || !engine_available
-                                        || all_matches.is_empty(),
-                                )
+                                .disabled(!can_submit || all_matches.is_empty())
                                 .palette(p)
                                 .on_click(move |_, window, cx| {
                                     let targets: Vec<_> =
@@ -1764,5 +1752,115 @@ impl LibraryWorkspace {
             None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
             None,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::library::tests::open_library_for_batch_action;
+    use gpui_kit::{
+        Role,
+        test::{TestQueryExt, TestWindowExt},
+    };
+
+    #[gpui_kit::test]
+    fn bulk_analysis_radios_follow_the_selected_engines_reported_depths(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, workspace) = open_library_for_batch_action(cx, vec![], Uuid::new_v4());
+        let engine_info = |id: &str, name: &str, plies: Vec<i32>| EngineInfo {
+            id: id.into(),
+            name: name.into(),
+            available: true,
+            plies,
+            version: None,
+            fork: None,
+            difficulty_presets: None,
+            max_parallel_threads: None,
+        };
+        cx.update_window(window, |_, window, cx| {
+            let facade = workspace.read(cx).facade.clone().unwrap();
+            let matches = workspace
+                .read(cx)
+                .matches
+                .iter()
+                .map(clone_database_match)
+                .collect();
+            let modal = cx.new(|_| BulkAnalysisModalView {
+                workspace,
+                facade,
+                matches,
+                unavailable_count: 0,
+                engines: vec![
+                    engine_info("gnubg", "GNUbg", vec![1, 2, 3, 4, 5]),
+                    engine_info("bgsage", "NeonGammon", vec![2, 4]),
+                ],
+                selected_engine: MatchAnalysisEngine::Gnubg,
+                selected_plies: 3,
+                accepted_count: 0,
+                failures: vec![],
+                busy: ModalBusyLock::new(false),
+                loading_engines: false,
+                error: None,
+            });
+            let body = modal.clone();
+            window.open_dialog(cx, move |dialog, _, _| dialog.child(body.clone()));
+            window.render_frame(cx);
+
+            let engines = "library-bulk-engine-group";
+            let depths = "library-bulk-depth-group";
+            let assert_radios =
+                |window: &mut Window, group: &'static str, labels: &[&str], checked: usize| {
+                    let radios = window.within(group).find_all_by_role(Role::RadioButton);
+                    assert_eq!(radios.len(), labels.len());
+                    for (index, (radio, label)) in radios.iter().zip(labels).enumerate() {
+                        assert_eq!(radio.label(), Some(*label));
+                        assert_eq!(radio.checked(), Some(index == checked));
+                    }
+                };
+            let gnubg_depths = ["1-ply", "2-ply", "3-ply", "4-ply", "5-ply"];
+            assert_radios(window, engines, &["GNUbg", "NeonGammon"], 0);
+            assert_radios(window, depths, &gnubg_depths, 2);
+            window.within(depths).click(4usize, cx);
+            assert_eq!(modal.read(cx).selected_plies, 5);
+            window.within(engines).click(1usize, cx);
+            window.render_frame(cx);
+            assert_radios(window, engines, &["GNUbg", "NeonGammon"], 1);
+            assert_radios(window, depths, &["2-ply", "4-ply"], 0);
+            assert_eq!(modal.read(cx).selected_plies, 2);
+            window.within(depths).click(1usize, cx);
+            assert_eq!(modal.read(cx).selected_plies, 4);
+            window.within(engines).click(0usize, cx);
+            window.render_frame(cx);
+            assert_radios(window, depths, &gnubg_depths, 3);
+
+            modal.update(cx, |view, cx| {
+                view.engines[1].available = false;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(window.within(engines).find(1usize).disabled(), Some(true));
+            window.within(engines).click(1usize, cx);
+            assert_eq!(modal.read(cx).selected_engine, MatchAnalysisEngine::Gnubg);
+            modal.update(cx, |view, cx| {
+                view.busy.set_busy(true);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            for radio in window.find_all_by_role(Role::RadioButton) {
+                assert_eq!(radio.disabled(), Some(true));
+            }
+            modal.update(cx, |view, cx| {
+                view.busy.set_busy(false);
+                view.engines[0].plies.clear();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 2);
+            window.click("library-bulk-start", cx);
+            assert!(!modal.read(cx).busy.is_busy());
+        })
+        .unwrap();
     }
 }
