@@ -2,7 +2,7 @@
 
 Measured on 29 November 2026 against **20d155ec87f87984a2dd525b43ce39526a6d5cb8**, the same source baseline for React and GPUI. This is an executed, qualified Track A run, not evidence for changing the [current client decision](gpui-client-retirement.md). [Evaluation checklist](desktop-client-evaluation.md).
 
-Later runs verified [A2 history navigation](#a2-follow-up-on-29-november-2026), [A4 Library column resizing](#a4-library-column-resizing) and the [A6 Analysis board splitter](#a6-analysis-board-splitter). The original measurements below describe the baseline.
+Later runs verified [A2 history navigation](#a2-follow-up-on-29-november-2026), [A4 Library column resizing](#a4-library-column-resizing), [A5 practice history](#a5-practice-history-hover-comparison) and the [A6 Analysis board splitter](#a6-analysis-board-splitter). The original measurements below describe the baseline.
 
 ## Result and limits
 
@@ -105,7 +105,7 @@ Build verification: native release bundle, optimized release probe, release back
 1. **P1 (resolved in the [A2 follow-up](#a2-follow-up-on-29-november-2026)):** Keep next-decision navigation inside Analysis for imported/unrated cube events; regression must traverse the recorded game-8 checker/cube sequence without opening a notes modal.
 2. **P2 (resolved in the [A4 follow-up](#a4-library-column-resizing)):** Implement continuous Library column dragging using the existing column-width state, and retain keyboard/click access.
 3. **P2 (resolved in the [A6 splitter follow-up](#a6-analysis-board-splitter)):** Preserve inspector and candidate access when enlarging the native Analysis board at the default window size.
-4. **P2:** Align practice-chart point limits and hover detail before comparing equivalent A5 workloads.
+4. **P2 (resolved in the [A5 hover comparison](#a5-practice-history-hover-comparison)):** Align the loaded practice rounds and their hover values with React.
 5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. Complete paired wide-window timing with a reliable native observer and run a ≥250-row single-game history case. Do not use this run alone to reopen the client choice.
 
 
@@ -178,3 +178,34 @@ Before the fix, the same native drag grew the board from 320 to 1160 px. The ins
 The focused regression failed on the old saved-width path and passed with the fix. A headless GPUI regression also drags to the window edge and checks that the inspector contains both corners of the second move label. All 156 desktop library tests, desktop Clippy, workspace formatting, the React production build and the macOS app bundle build passed. The live GPUI check measured the painted panes in a frontmost window and confirmed the candidate click through the board’s preview caption. Chrome confirmed the same move through its selected row. The clients retain their existing keyboard increments and layout. Additional outcome columns extend beyond the visible part of each table at maximum board width. These checks cover geometry and interaction. The paired wide-window timing remains open.
 
 Local evidence is in `local-data/reviews/desktop-a6-13c5794f/`, including the pre-fix capture, paired peak and selected-candidate screenshots, measured bounds, native observer and tested source patch.
+
+## A5 practice history hover comparison
+
+Both clients showed **25 rounds initially and all 30 after loading older rounds**. We hovered every marker on each page, in chronological order, at 1440 × 900 logical pixels. Each of the 55 native selections matched the browser round’s UUID, local completion time, practice or retry type, and average equity loss. Both showed the same five-round rolling average on initial attempts and omitted it on retries. There were four retries on the first page and five in the complete history.
+
+The release GPUI AppShell and production React reference used base `03a06a10`, with the Study chart change applied in the native worktree. Both read the same isolated database, `neondojo_e2e_eval_20d155ec_tracka`. In **Study → Practice history**, the active profile was **Standard** (`20e7108c-7ec9-4847-8eb8-3d73d3e3122f`), English, Europe/Berlin. All 30 synthetic similar-position rounds were eligible. There was no player filter or selected match decision. The starting selection was the newest round, `ffa99713-c033-4c8f-87c4-baee1ba37264`.
+
+| Marker | Round ID | Local completion | Kind | Average loss | Rolling average |
+| --- | --- | --- | --- | ---: | ---: |
+| Oldest on first page | `f7f5d27c-84f8-4b8f-b304-74311bea17a4` | Nov 4, 5:25:32 PM | Practice | 0.018 | 0.018 |
+| Oldest after loading more | `d291789d-0525-4b71-9d75-ce0ad8d2da35` | Oct 30, 5:25:32 PM | Retry | 0.038 | — |
+| Newest on both pages | `ffa99713-c033-4c8f-87c4-baee1ba37264` | Nov 28, 5:25:32 PM | Practice | 0.010 | 0.018 |
+
+React’s `GET /api/study/similar-practice` and GPUI’s `BackendFacade::list_similar_practice_history` use the same service and `SimilarPracticeSummary`. It pages newest first by completion time and ID. The old Study canvas discarded every round after the twentieth and had no hover target. Study now passes the loaded summaries to the interactive chart already used by Positions. The chart reverses the loaded pages for display.
+
+The first interactive native replay showed all 55 timestamps one hour early in Berlin. It formatted UTC directly. Converting the completion instant to local time corrected both the callout and the sub-minute axis labels. The GPUI callout also shows scored moves, here 20/20. React displays that count in the adjacent table. The native sweep checked the selected UUID and visible callout text after pointer dispatch. The Chrome sweep checked each displayed tooltip against its marker and corresponding history response.
+
+The A5 frame times in the original table still describe the original workload. This comparison verified round identity and interaction. The paired screenshots, both page responses with their hover texts, native selections before and after the time fix, and replay scripts are in `local-data/reviews/desktop-a5-hover-03a06a10/`.
+
+### Native A5 timing before the timestamp correction
+
+The native replay compared local main at `616e7edc` with the Study chart change. Both optimized GPUI probes used the same disposable Track A database, with the 100-point Atlas Track A rating series and 30 synthetic practice rounds. For each chart and revision, the probe excluded one warm-up and retained three foreground runs of 240 resize-and-pointer callbacks from 1440 × 900 to 1760 × 900 and back. The Players run took about 4.0 seconds and the Study run about 3.0 seconds at both revisions. The Mac mini used macOS 27.0.1, with the same 60 Hz display and scale 1.
+
+| Native A5 scenario | Callback p50 before → after | Callback p95 before → after | Main-thread CPU before → after | Gaps ≥25 ms before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Players rating trend at 100 points | 16.66 → 16.67 ms | 16.80 → 16.80 ms | 38.13% → 40.59% | 0 → 0 |
+| Study practice history at 20 → 25 points | 12.29 → 12.15 ms | 16.76 → 16.75 ms | 32.97% → 29.95% | 0 → 0 |
+
+Frame percentiles and CPU are medians of three runs. Gaps are totals across retained runs. The one-minute host-load readings ranged from 15.5 to 26.8 before and 27.5 to 32.3 after, which limits comparison of CPU values. These measurements describe GPUI callback intervals and main-thread CPU. The earlier browser measurements remain the browser reference. The native replay did not measure compositor presentation or GPU attribution.
+
+Local evidence in `local-data/reviews/desktop-a5-practice-parity/` contains the two sets of raw samples, the replay driver and screenshots of the baseline, older-round hover and appended page.

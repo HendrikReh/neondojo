@@ -212,7 +212,7 @@ impl StudyWorkspace {
         let practice_round = PracticeRoundState::new(round_board, window, cx);
         let reports = StudyReportsState::new(report_board);
         let mistakes = RecurringMistakesState::new(window, cx);
-        let history = PracticeHistoryState::new();
+        let history = PracticeHistoryState::new(cx);
 
         let mut ws = Self {
             visible: true,
@@ -3030,8 +3030,7 @@ impl StudyWorkspace {
                     Err(err) => ws.history.error = Some(format_domain_error(locale, &err)),
                 }
                 if let Ok(sim) = similar {
-                    ws.history.similar_rounds = sim.items;
-                    ws.history.similar_next_cursor = sim.next_cursor;
+                    ws.history.apply_similar_page(sim, false, cx);
                 }
                 if let Ok(tr) = transfer {
                     ws.history.transfer_rounds = tr;
@@ -3057,8 +3056,7 @@ impl StudyWorkspace {
             if let Ok(Ok(page)) = read.await {
                 let _ = this.update(cx, |ws, cx| {
                     ws.history.loading_more_similar = false;
-                    ws.history.similar_rounds.extend(page.items);
-                    ws.history.similar_next_cursor = page.next_cursor;
+                    ws.history.apply_similar_page(page, true, cx);
                     cx.notify();
                 });
             }
@@ -4727,6 +4725,94 @@ mod tests {
                 study.read(cx).mistakes.database_id,
                 Some(Uuid::from_u128(16))
             );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    async fn study_history_charts_the_full_page_and_updates_details_on_hover(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::workspaces::positions::practice_chart::{inner_plot_bounds, map_norm_point};
+        use gpui_kit::{InputEvent, MouseMoveEvent};
+        use neondojo::similar_positions::{SimilarPracticeHistory, SimilarPracticeSummary};
+
+        let round = |n: u128| {
+            let loss = n as f64 / 1000.0;
+            SimilarPracticeSummary {
+                id: Uuid::from_u128(n),
+                completed_at: chrono::DateTime::from_timestamp(1_700_000_000 + n as i64 * 60, 0)
+                    .unwrap(),
+                total_positions: 1,
+                scored_moves: 1,
+                missed_moves: 0,
+                total_equity_loss: loss,
+                average_equity_loss: loss,
+                is_retry: n.is_multiple_of(2),
+            }
+        };
+        let (window, study) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                configure_app(LocalUiState::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| StudyWorkspace::new(window, cx))
+                })
+            })
+            .unwrap();
+
+        cx.update_window(window, |_, window, cx| {
+            study.update(cx, |ws, cx| {
+                ws.active_tab = StudyTab::History;
+                ws.history.apply_similar_page(
+                    SimilarPracticeHistory {
+                        items: (6..=30).rev().map(round).collect(),
+                        next_cursor: Some(Uuid::from_u128(6)),
+                    },
+                    false,
+                    cx,
+                );
+                cx.notify();
+            });
+            window.render_frame(cx);
+
+            let chart = study.read(cx).history.similar_chart.clone();
+            let layout = chart.read(cx).layout().unwrap();
+            assert_eq!(layout.points.len(), 25);
+            assert_eq!(
+                chart.read(cx).selected_round_id(),
+                Some(Uuid::from_u128(30))
+            );
+            assert!(window.find("similar-practice-chart-callout").visible());
+
+            let first = &layout.points[0];
+            let bounds = window.find("similar-practice-chart-canvas").bounds();
+            let position = map_norm_point(inner_plot_bounds(bounds), first.norm_x, first.norm_y);
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position,
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(chart.read(cx).selected_round_id(), Some(Uuid::from_u128(6)));
+
+            study.update(cx, |ws, cx| {
+                ws.history.apply_similar_page(
+                    SimilarPracticeHistory {
+                        items: (1..=5).rev().map(round).collect(),
+                        next_cursor: None,
+                    },
+                    true,
+                    cx,
+                );
+            });
+            let layout = chart.read(cx).layout().unwrap();
+            assert_eq!(layout.points.len(), 30);
+            assert_eq!(layout.points[0].id, Uuid::from_u128(1));
+            assert_eq!(layout.points[29].id, Uuid::from_u128(30));
         })
         .unwrap();
     }

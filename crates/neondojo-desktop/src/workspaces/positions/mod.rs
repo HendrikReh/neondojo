@@ -948,6 +948,22 @@ mod tests {
     }
 
     #[test]
+    fn practice_chart_single_round_tick_shows_local_time_with_seconds() {
+        let round = sample_practice_summary(Uuid::new_v4(), 0, 0.018, false);
+        let completed = round.completed_at.with_timezone(&chrono::Local);
+        let chart = ChartLayout::compute(&[round], 5).unwrap();
+        for locale in [Locale::En, Locale::De] {
+            assert_eq!(
+                chart.date_ticks(locale),
+                vec![(
+                    0.5,
+                    neondojo_i18n::format_datetime_medium_with_seconds(locale, completed)
+                )]
+            );
+        }
+    }
+
+    #[test]
     fn similar_practice_chart_geometry_rolling_windows_and_hit_test() {
         // Input arrives newest first; layout reverses chronologically.
         let r3 = sample_practice_summary(Uuid::new_v4(), 60, 0.030, false);
