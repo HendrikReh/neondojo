@@ -108,10 +108,20 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     assert_eq!(other, 202, "{second}");
     assert_eq!(first["id"], second["id"]);
     let job: Uuid = serde_json::from_value(first["id"].clone()).unwrap();
+    // Reproduce a queued checker job saved before the 2-ply rollout default.
+    sqlx::query("UPDATE jobs SET plies=1, engine_snapshot=jsonb_set(engine_snapshot,'{open_sage,plies}','1'), result=result || $2 WHERE id=$1")
+        .bind(job)
+        .bind(json!({"checker_plies":1,"cube_plies":1,"bearoff_db":false}))
+        .execute(&pool)
+        .await
+        .unwrap();
     jobs::run_one(&state).await.unwrap();
     let completed = store::get_job(&pool, job).await.unwrap().unwrap();
     assert_eq!(completed.status, "completed", "{:?}", completed.error);
     let result = completed.result.unwrap();
+    assert_eq!(result["checker_plies"], 1);
+    assert_eq!(result["cube_plies"], 1);
+    assert_eq!(result["bearoff_db"], false);
     assert_eq!(result["lines"].as_array().unwrap().len(), 2);
     assert_ne!(result["stream_seeds"][0], result["stream_seeds"][1]);
     assert!(result["gap_interval"].is_array());
@@ -246,4 +256,112 @@ async fn history_filters_the_requested_subject_before_limiting_a_shared_occurren
         assert_eq!(jobs.len(), count, "{query}");
         assert!(jobs.iter().all(|job| job["result"]["subject"] == subject));
     }
+}
+
+/// End-to-end reference for neongammon#54. New jobs use 4.0.0 and NeonDojo's
+/// independent dice streams, so compare equity gaps with the published 3.2.2
+/// reference intervals rather than requiring identical Monte Carlo estimates.
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON and full 20,736-trial rollouts"]
+async fn checker_comparison_issue_54(pool: PgPool) {
+    let sgf = include_str!("fixtures/rollout-54.sgf");
+    let imported = store::import_match(
+        &pool,
+        "rollout-54.sgf",
+        "sgf",
+        sgf.as_bytes(),
+        sgf,
+        &import::parse_sgf(sgf).unwrap(),
+    )
+    .await
+    .unwrap();
+    let match_id = imported.r#match.id;
+    neondojo::move_catalog::ensure_catalog(&pool, match_id)
+        .await
+        .unwrap();
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 AND position_id='xs7BgCGY88gDQA' AND gnubg_match_id='cAmvAAAAAAAE'")
+        .bind(match_id).fetch_one(&pool).await.unwrap();
+    let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
+    let app = api::router(state.clone());
+    let (code, install) = send(
+        &app,
+        "PUT",
+        "/api/engines/bgsage",
+        json!({"version":0,"path":std::env::var("NEONDOJO_SAGE_PYTHON").unwrap()}),
+    )
+    .await;
+    assert_eq!(code, 200, "{install}");
+    let path = format!("/api/rollouts?position_id={id}");
+    let (code, target) = send(&app, "GET", &path, Value::Null).await;
+    assert_eq!(code, 200, "{target}");
+    let choices = serde_json::from_value::<neondojo::position_rollouts::RolloutTargetView>(target)
+        .unwrap()
+        .choices;
+    assert_eq!(choices.len(), 3);
+    let find = |step: &str| {
+        &choices
+            .iter()
+            .find(|c| c.notation.contains(step))
+            .unwrap()
+            .board
+    };
+    let played = &choices.iter().find(|c| c.played).unwrap().board;
+    let middle = find("13/7");
+    let last = find("8/2");
+    for trials in [1296, 20736] {
+        for (a, b, reference) in [
+            (played, middle, [0.3439, 0.3673]),
+            (middle, last, [0.0133, 0.0395]),
+        ] {
+            let (code, queued) = send(
+                &app,
+                "POST",
+                "/api/rollouts",
+                json!({
+                    "position_id":id, "subject":"checker", "boards":[a,b],
+                    "trials":trials, "truncation_plies":null, "seed":1
+                }),
+            )
+            .await;
+            assert_eq!(code, 202, "{queued}");
+            let job_id: Uuid = serde_json::from_value(queued["id"].clone()).unwrap();
+            jobs::run_one(&state).await.unwrap();
+            let job = store::get_job(&pool, job_id).await.unwrap().unwrap();
+            assert_eq!(job.status, "completed", "{:?}", job.error);
+            let result: neondojo::position_rollouts::LocalRolloutResult =
+                serde_json::from_value(job.result.unwrap()).unwrap();
+            assert_eq!((result.checker_plies, result.cube_plies), (2, 2));
+            assert!(result.bearoff_db && result.cube_enabled);
+            assert_eq!(result.truncation_plies, None);
+            assert_eq!(result.lines.len(), 2);
+            assert!(result.lines.iter().all(|l| l.trials == trials));
+            assert!(result.lines.iter().any(|l| l.board.as_ref() == Some(a)));
+            assert!(result.lines.iter().any(|l| l.board.as_ref() == Some(b)));
+            assert_ne!(result.stream_seeds[0], result.stream_seeds[1]);
+            let sign = if result.lines[0].board.as_ref() == Some(a) {
+                1.0
+            } else {
+                -1.0
+            };
+            let gap = sign * result.gap.unwrap();
+            let [lo, hi] = result.gap_interval.unwrap();
+            let [lo, hi] = if sign > 0.0 { [lo, hi] } else { [-hi, -lo] };
+            eprintln!(
+                "NG54 {trials} trials, first candidate {}, gap {gap:.5}, 95% [{lo:.5}, {hi:.5}], seeds {:?}",
+                if a == played { "bar/16" } else { "bar/22 13/7" },
+                result.stream_seeds
+            );
+            assert!(
+                hi >= reference[0] && lo <= reference[1],
+                "gap {gap}, interval [{lo}, {hi}] vs {reference:?}"
+            );
+            if a == played || trials == 20736 {
+                assert!(lo > 0.0);
+            } else {
+                assert!(lo <= 0.0 && hi >= 0.0);
+            }
+        }
+    }
+    let (_, history) = send(&app, "GET", &path, Value::Null).await;
+    assert_eq!(history["jobs"].as_array().unwrap().len(), 4);
 }

@@ -16401,7 +16401,8 @@
           "trials": {
             "type": "integer",
             "format": "int32",
-            "maximum": 1296,
+            "description": "Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.",
+            "maximum": 20736,
             "minimum": 36
           },
           "truncation_plies": {

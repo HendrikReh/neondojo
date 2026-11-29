@@ -7,7 +7,7 @@
     "loading": "Loading rollout details…",
     "offline": "The library is unavailable.",
     "refresh": "Retry",
-    "invalid": "Enter 36–1,296 trials, a seed from 0 to 4,294,967,295 and 1–24 half-moves for a truncated run.",
+    "invalid": "Enter 36–{max} trials, a seed from 0 to 4,294,967,295 and 1–24 half-moves for a truncated run.",
     "forced": "This roll has fewer than two distinct legal end positions.",
     "choose": "Select a legal move",
     "trials": "Trials per line",

@@ -72,6 +72,13 @@ def checker_dice(request):
     return dice
 
 
+def take_or_beaver_error(result):
+    # In 4.0.0 a beaver doubles the sampled take equity, but the exposed
+    # standard error is still in ordinary double/take units.
+    error = result.equity_dt_se
+    return 2 * error if result.is_beaver and error is not None else error
+
+
 class Runtime:
     def __init__(self, profile, integrity):
         validate_profile(profile['plies'], profile['threads'])
@@ -399,15 +406,21 @@ class Runtime:
         trials = request['trials']
         depth = request['truncation_plies']
         seed = request['seed']
-        if (type(trials) is not int or not 36 <= trials <= 1296
+        checker = request['operation'] == 'rollout_checker'
+        plies = request['decision_plies']
+        bearoff = request['bearoff_db']
+        settings = self.integrity['ROLLOUT_SETTINGS']['checker' if checker else 'cube']
+        if (type(plies) is not int or not 1 <= plies <= settings['decision_plies']
+                or type(bearoff) is not bool
+                or type(trials) is not int or not 36 <= trials <= settings['max_trials']
                 or type(depth) is not int or not 0 <= depth <= 24
                 or type(seed) is not int or not 0 <= seed <= 2147483647):
             raise ValueError('Invalid fixed rollout settings')
         cubeful = request.get('cube_enabled', True)
         analyzer = self.sage.BgBotAnalyzer(
             eval_level='rollout', n_trials=trials, truncation_depth=depth,
-            decision_ply=1, truncation_ply=1, late_ply=1, target_se=0.0,
-            parallel_threads=self.profile['threads'], seed=seed, bearoff_db=False,
+            decision_ply=plies, truncation_ply=plies, late_ply=plies, target_se=0.0,
+            parallel_threads=self.profile['threads'], seed=seed, bearoff_db=bearoff,
             cubeful=cubeful, cubeful_trial_moves=cubeful)
         last = 0
         emitted_at = 0.0
@@ -427,20 +440,25 @@ class Runtime:
                       progress_callback=callback)
         may_beaver = (kwargs['beaver'] and kwargs['away1'] == 0
                       and 4 * kwargs['cube_value'] <= kwargs['max_cube_value'])
-        terminal = False
         before = board(request['board'])
-        if request['operation'] == 'rollout_checker':
+        terminal = checker and not any(x > 0 for x in before[1:])
+        # post_move_analytics rolls out the opponent's optimal cube action but
+        # does not identify it. In beaver-eligible money games request the same
+        # pre-roll decision directly so its SE uses the selected action's scale.
+        opponent_cube = (checker and not terminal and cubeful and may_beaver
+                         and kwargs['cube_owner'] != 'player')
+        if opponent_cube:
+            kwargs['cube_owner'] = 'player' if kwargs['cube_owner'] == 'opponent' else 'centered'
+            result = analyzer.cube_action(self.sage.flip_board(before), **kwargs)
+            equities = [-result.optimal_equity]
+            error = result.equity_nd_se
+            if result.should_double:
+                error = take_or_beaver_error(result) if result.should_take else 0.0
+            errors = [error]
+        elif checker:
             result = analyzer.post_move_analytics(before, **kwargs)
             equities = [result.cubeful_equity if cubeful else result.cubeless_equity]
             errors = [result.cubeful_se if cubeful else result.cubeless_se]
-            terminal = not any(x > 0 for x in before[1:])
-            # In 4.0.0 post_move_analytics flips to the opponent, chooses their best
-            # cube action, then negates equity. Its DT SE stays on the ordinary
-            # take scale even if that optimum was a beaver. The selected action is
-            # not exported. A beaver is possible only for negative opponent equity.
-            if (may_beaver and not terminal and kwargs['cube_owner'] != 'player'
-                    and result.cubeful_equity > 0):
-                errors = [None]
         else:
             result = analyzer.cube_action(before, **kwargs)
             equities = [result.equity_nd, result.equity_dt, result.equity_dp]
@@ -448,18 +466,18 @@ class Runtime:
             if result.is_beaver:
                 if not may_beaver or kwargs['cube_owner'] == 'opponent' or result.equity_dt >= 0:
                     raise ValueError('Unexpected NeonGammon beaver context')
-                # 4.0.0 cubeful_rollout_to_dict returns DB = 2 * the sampled
-                # ordinary DT but leaves equity_dt_se in the original DT units.
                 equities[1] = result.equity_dt / 2
                 equities.append(result.equity_dt)
-                errors.append(None if result.equity_dt_se is None else 2 * result.equity_dt_se)
+                errors.append(take_or_beaver_error(result))
         if (last != trials and not (terminal and last == 0)) or result.eval_level != 'Rollout':
             raise ValueError('NeonGammon did not complete the requested rollout')
         if not all(math.isfinite(x) for x in equities) or not all(
                 x is None or math.isfinite(x) and x >= 0 for x in errors):
             raise ValueError('Invalid rollout equity or standard error')
-        return {'equities': equities, 'errors': errors, 'trials': last,
-                'probabilities': probabilities(result.probs.to_list())}
+        outcomes = probabilities(result.probs.to_list())
+        if opponent_cube:
+            outcomes = outcomes[3:] + outcomes[:3]
+        return {'equities': equities, 'errors': errors, 'trials': last, 'probabilities': outcomes}
 
     def probe_rollouts(self):
         start = list(self.sage.STARTING_BOARD)
@@ -470,7 +488,10 @@ class Runtime:
         for subject in ('checker', 'cube'):
             try:
                 before = list(self.sage.possible_moves(start, 3, 1)[0]) if subject == 'checker' else start
-                output = self.rollout(dict(check, operation='rollout_' + subject, board=before),
+                settings = self.integrity['ROLLOUT_SETTINGS'][subject]
+                output = self.rollout(dict(check, operation='rollout_' + subject, board=before,
+                                           decision_plies=settings['decision_plies'],
+                                           bearoff_db=settings['bearoff_db']),
                                       lambda *_: None)
                 capabilities[subject] = output['errors'][0] is not None
             except Exception:
