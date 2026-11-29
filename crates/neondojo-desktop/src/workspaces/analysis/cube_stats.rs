@@ -60,7 +60,7 @@ pub struct CubeCallbacks {
 
 pub struct CubeViewProps<'a> {
     pub decisions: &'a [ReviewDecision],
-    pub selected_id: Option<&'a str>,
+    pub selected: Option<&'a ReviewDecision>,
     pub filter: &'a CubeFilterState,
     pub game_filter: Div,
     pub players: [SharedString; 2],
@@ -241,11 +241,7 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
             )
         });
 
-    let selected_decision = props
-        .selected_id
-        .and_then(|sid| props.decisions.iter().find(|d| d.id == sid));
-
-    let details_panel = if let Some(dec) = selected_decision {
+    let details_panel = if let Some(dec) = props.selected {
         let response = matches!(dec.decision.played.as_str(), "take" | "drop");
         let player_idx = usize::try_from(dec.decision.player).unwrap_or(0).min(1);
         let override_probs = props.override_chances.as_ref().map(|(probs, _, _)| *probs);
@@ -335,7 +331,7 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
             .v_flex()
             .gap(px(4.0))
             .children(props.decisions.iter().enumerate().map(|(ix, dec)| {
-                let is_sel = props.selected_id == Some(dec.id.as_str());
+                let is_sel = props.selected.is_some_and(|selected| selected.id == dec.id);
                 let pidx = usize::try_from(dec.decision.player).unwrap_or(0).min(1);
                 let sev = parse_severity(&dec.decision.severity).unwrap_or(MoveSeverity::None);
                 let st = SeverityStyle::resolve(sev, &p);

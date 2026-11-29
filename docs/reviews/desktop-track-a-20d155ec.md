@@ -2,6 +2,8 @@
 
 Measured on 29 November 2026 against **20d155ec87f87984a2dd525b43ce39526a6d5cb8**, the same source baseline for React and GPUI. This is an executed, qualified Track A run, not evidence for changing the [current client decision](gpui-client-retirement.md). [Evaluation checklist](desktop-client-evaluation.md).
 
+The [A2 follow-up](#a2-follow-up-on-29-november-2026) records the navigation fix and the paired replay. The original measurements below describe the baseline.
+
 ## Result and limits
 
 Both clients' measured scrolling, chart resizing and archived-board splitter interactions generally stayed near the 60 Hz refresh interval. No accepted active sample recorded a callback gap of 25 ms or more. The run found functional differences that prevent a complete performance comparison: native next-decision navigation opens Move notes at the first unrated cube event, native Library columns support click-to-widen rather than drag, and the native practice chart has fewer plotted points and no hover details.
@@ -100,8 +102,39 @@ Build verification: native release bundle, optimized release probe, release back
 
 ## Follow-up backlog from this run
 
-1. **P1:** Keep next-decision navigation inside Analysis for imported/unrated cube events; regression must traverse the recorded game-8 checker/cube sequence without opening a notes modal.
+1. **P1 (resolved in the [A2 follow-up](#a2-follow-up-on-29-november-2026)):** Keep next-decision navigation inside Analysis for imported/unrated cube events; regression must traverse the recorded game-8 checker/cube sequence without opening a notes modal.
 2. **P2:** Implement continuous Library column dragging using the existing column-width state, and retain keyboard/click access.
 3. **P2:** Clamp native Analysis enlargement to preserve inspector access at the default window size; the recorded maximum hides candidates.
 4. **P2:** Align practice-chart point limits and hover detail before comparing equivalent A5 workloads.
 5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. Complete paired wide-window timing with a reliable native observer and run a ≥250-row single-game history case. Do not use this run alone to reopen the client choice.
+
+
+## A2 follow-up on 29 November 2026
+
+Both clients completed all 50 history actions at `f249e6fa66b437b64ff6e58eb280d90c9af6c0bb`. The failure reproduced on the preceding main revision `c604c24a`. Pressing Down after checker ply 23 opened Move notes for event 24 and left the history cursor on ply 23.
+
+**Cause and fix.** All four played cube events have imported 4-ply eXtreme Gammon reviews with zero equity loss. The original report called the first Double unrated because GPUI’s default errors-only page omitted it. React’s `openCubeAction` looks up the recorded move ID through the review-decisions endpoint. GPUI now keeps the recorded move ID selected while `BackendFacade::list_review_decisions` looks for the same move in the selected analysis and game, across both players and all severities. Both interfaces reach `review_decisions::load_review`. The recorded identity comes from `move_catalog::StoredMove`. The saved `ReviewDecision.review_position` drives the existing board. An unavailable review leaves the history row navigable, and a late response cannot move the cursor back to an earlier action.
+
+**Replay.** The isolated Track A database, WC2014 match UUID, Standard profile, English locale and 1440 × 900 logical viewport are as recorded above. Library search was `WC2014`, with no player or date restriction. Game 8 started at 5–5, checker ply 1, UUID `411d0c93-f6e4-419d-86ca-0f0ab6692411`. Both clients used all history rows and the automatic imported analysis. Source events 2–51 comprise checker plies 2–47 and these four interleaved cube actions.
+
+| Source event | Player | Action | Recorded move UUID |
+| --- | --- | --- | --- |
+| 24 | Akiko Yazawa | Double | `09a6a640-a440-496d-8404-e756f2076db1` |
+| 25 | Douglas Mayfield | Take | `8ff5e178-1e01-421d-9fd4-5f01e55a7b0b` |
+| 47 | Douglas Mayfield | Double | `7740be36-6030-4732-acf8-88e157d830d3` |
+| 48 | Akiko Yazawa | Take | `a067f0f7-10f4-4709-bc3c-8fa8ca2e34f7` |
+
+On the final revision the native Next move button visited all 50 expected occurrence IDs in source order. The four cube actions each opened their matching saved review. Clicking the first Double after returning to checker ply 23 reopened the same review with the list filters intact. In Chrome the paced replay checked the current-row attribute after every click. Both ended on Douglas Mayfield’s checker ply 47, `13/12* 12/9`, UUID `bba125ab-22a9-4970-a183-994a06148b50`. The first Double and the settled ply-47 board and candidates were captured in both clients. A desktop regression also covers an actual missing review, moving forward and backward without opening a dialog.
+
+The table pairs the foreground GPUI rerun with the previously recorded Chrome runs on the same revision, `f249e6fa`, and isolated database. Both clients used a 1440 × 900 logical viewport at 60 Hz. Each row excludes one warm-up and reports the median of three per-run statistics.
+
+| Client | Frame p50 | Frame p95 | Main-thread CPU | Callback gaps ≥25 ms across three runs | Elapsed per run |
+| --- | ---: | ---: | ---: | ---: | --- |
+| GPUI | 16.67 ms | 16.69 ms | 16.3% | 0 | 1013 / 1010 / 1000 ms |
+| React | 16.70 ms | 17.60 ms | 58.5% | 0 | 1710 / 1705 / 1688 ms |
+
+macOS confirmed the GPUI probe was frontmost before each accepted run. GPUI reported an active window at all 61 callbacks per run. Each run visited the 50 expected checker and cube occurrence IDs in order and ended at checker ply 47 with candidates loaded. The longest of the 180 measured callback intervals was 21.31 ms. An earlier replay had an inactive window throughout and was excluded.
+
+Chrome used row clicks with a 16 ms pause and waited for final candidates inside its timer. GPUI dispatched one Down per callback for 50 callbacks, observed 10 more intervals, then verified final candidates outside its timer. One-minute host load ranged from 38.8 to 41.8 for Chrome and 4.0 to 4.7 for GPUI. These differences limit direct comparison of elapsed time and CPU. The gap counts describe display callbacks. Compositor drops were unmeasured.
+
+Both clients kept the Cube list scoped to inaccuracies across all games and both players while showing each selected zero-loss review. GPUI now shows “Not evaluated” only after a history lookup confirms a missing review. The desktop library suite passed all 150 tests. Desktop Clippy, workspace formatting, the production web build and the macOS app bundle build passed. The final checker board used GPUI’s Initial view and React’s Arrows view, as in the original baseline. The final evidence is in `local-data/reviews/desktop-a2-f249e6fa/`. It includes `foreground-gpui.json`, `fixed-a2-react.json`, `timing-summary.json`, source-move mappings, screenshots and the observer patch.

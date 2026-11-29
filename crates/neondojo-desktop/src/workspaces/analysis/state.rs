@@ -28,7 +28,6 @@ use uuid::Uuid;
 pub type ClickCb = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type ActionCb<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
 pub type Action2Cb<A, B> = Rc<dyn Fn(A, B, &mut Window, &mut App)>;
-pub type Action3Cb<A, B, C> = Rc<dyn Fn(A, B, C, &mut Window, &mut App)>;
 
 /// Maximum tags per annotation enforced by backend (`annotations::MAX_TAGS`).
 pub const MAX_ANNOTATION_TAGS: usize = 30;
@@ -178,6 +177,11 @@ pub enum ActiveBoardTarget {
     Checker {
         position_id: Uuid,
     },
+    RecordedCube {
+        move_id: Uuid,
+        unavailable: bool,
+        return_position_id: Option<Uuid>,
+    },
     Cube {
         review_id: String,
         decision_no: i32,
@@ -206,6 +210,52 @@ pub enum InterleavedMoveRow {
         evaluated: bool,
         return_position_id: Option<Uuid>,
     },
+}
+
+impl InterleavedMoveRow {
+    pub(super) fn board_target(&self) -> Option<ActiveBoardTarget> {
+        match self {
+            Self::Checker { position, .. } => Some(ActiveBoardTarget::Checker {
+                position_id: position.id,
+            }),
+            Self::CubeAction {
+                review_id: Some(id),
+                decision_no: Some(no),
+                return_position_id,
+                ..
+            } => Some(ActiveBoardTarget::Cube {
+                review_id: id.clone(),
+                decision_no: *no,
+                return_position_id: *return_position_id,
+            }),
+            Self::CubeAction {
+                move_id,
+                return_position_id,
+                ..
+            } => move_id.map(|id| ActiveBoardTarget::RecordedCube {
+                move_id: id,
+                unavailable: false,
+                return_position_id: *return_position_id,
+            }),
+        }
+    }
+
+    pub(super) fn is_selected(&self, target: Option<&ActiveBoardTarget>) -> bool {
+        match (self, target) {
+            (Self::Checker { position, .. }, Some(ActiveBoardTarget::Checker { position_id })) => {
+                position.id == *position_id
+            }
+            (
+                Self::CubeAction { review_id, .. },
+                Some(ActiveBoardTarget::Cube { review_id: id, .. }),
+            ) => review_id.as_ref() == Some(id),
+            (
+                Self::CubeAction { move_id, .. },
+                Some(ActiveBoardTarget::RecordedCube { move_id: id, .. }),
+            ) => move_id.as_ref() == Some(id),
+            _ => false,
+        }
+    }
 }
 
 /// Lightweight cloneable assessment snapshot for `MoveHistoryRow`.
@@ -248,16 +298,22 @@ pub fn build_interleaved_move_rows(
     let pos_by_id: HashMap<Uuid, &Position> = positions.iter().map(|p| (p.id, p)).collect();
 
     let match_cube_review = |mv: &StoredMove| -> Option<&ReviewDecision> {
-        cube_reviews.iter().copied().find(|r| {
-            r.move_id == Some(mv.id)
-                || (r.game_no == mv.game_no
-                    && r.decision.kind == "cube"
-                    && r.decision.player == mv.player
-                    && r.decision.played.eq_ignore_ascii_case(&mv.notation)
-                    && r.review_position
-                        .as_ref()
-                        .is_some_and(|rp| rp.position_id == mv.position_id))
-        })
+        cube_reviews
+            .iter()
+            .copied()
+            .find(|r| r.move_id == Some(mv.id))
+            .or_else(|| {
+                cube_reviews.iter().copied().find(|r| {
+                    r.move_id.is_none()
+                        && r.game_no == mv.game_no
+                        && r.decision.kind == "cube"
+                        && r.decision.player == mv.player
+                        && r.decision.played.eq_ignore_ascii_case(&mv.notation)
+                        && r.review_position
+                            .as_ref()
+                            .is_some_and(|rp| rp.position_id == mv.position_id)
+                })
+            })
     };
 
     if !source_moves.is_empty() {
@@ -278,7 +334,7 @@ pub fn build_interleaved_move_rows(
                     }
                 }
             } else if mv.kind == "cube" {
-                let review = match_cube_review(mv);
+                let review = match_cube_review(mv).filter(|r| r.review_position.is_some());
                 let sev = review.and_then(|r| parse_severity(&r.decision.severity));
                 if filter.matches_severity(sev) {
                     rows.push(InterleavedMoveRow::CubeAction {

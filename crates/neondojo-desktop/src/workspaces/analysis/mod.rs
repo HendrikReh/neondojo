@@ -106,6 +106,21 @@ struct GameNavigation {
     decision: Option<i32>,
 }
 
+#[derive(Clone, Copy)]
+enum CubeLookup {
+    Decision(i32),
+    Move(Uuid),
+}
+
+impl CubeLookup {
+    fn matches(self, row: &ReviewDecision) -> bool {
+        match self {
+            Self::Decision(no) => row.decision.decision_no == no,
+            Self::Move(id) => row.move_id == Some(id) && row.review_position.is_some(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AssessmentStatus {
     Loading,
@@ -199,6 +214,8 @@ pub struct AnalysisWorkspace {
     // Cube tab
     pub(crate) cube_filter: CubeFilterState,
     pub(crate) cube_decisions: Vec<ReviewDecision>,
+    // History can select a saved review outside the Cube inspector’s list filters.
+    history_cube_review: Option<ReviewDecision>,
     pub(crate) cube_loading: bool,
     pub(crate) cube_auto_select: CubeAutoSelectState,
     pub(crate) calculating_chances_for: Option<String>,
@@ -377,6 +394,7 @@ impl AnalysisWorkspace {
             observed_rolls_error: None,
             cube_filter: CubeFilterState::default(),
             cube_decisions: Vec::new(),
+            history_cube_review: None,
             cube_loading: false,
             cube_auto_select: CubeAutoSelectState::default(),
             calculating_chances_for: None,
@@ -514,6 +532,7 @@ impl AnalysisWorkspace {
             self.observed_rolls = None;
             self.observed_rolls_error = None;
             self.cube_decisions.clear();
+            self.history_cube_review = None;
             self.calculated_chances.clear();
             self.statistics = None;
             self.stats_drilldown = None;
@@ -589,6 +608,7 @@ impl AnalysisWorkspace {
         self.selected_dice_cell = None;
         self.observed_rolls = None;
         self.cube_decisions.clear();
+        self.history_cube_review = None;
         self.statistics = None;
         self.notes_drafts.as_mut(cx).retain_unsaved();
         self.welcome_mode = true;
@@ -721,9 +741,14 @@ impl AnalysisWorkspace {
     pub(crate) fn active_checker_position_id(&self) -> Option<Uuid> {
         match &self.active_target {
             Some(ActiveBoardTarget::Checker { position_id }) => Some(*position_id),
-            Some(ActiveBoardTarget::Cube {
-                return_position_id, ..
-            }) => *return_position_id,
+            Some(
+                ActiveBoardTarget::Cube {
+                    return_position_id, ..
+                }
+                | ActiveBoardTarget::RecordedCube {
+                    return_position_id, ..
+                },
+            ) => *return_position_id,
             None => None,
         }
     }
@@ -737,7 +762,10 @@ impl AnalysisWorkspace {
         let ActiveBoardTarget::Cube { review_id, .. } = self.active_target.as_ref()? else {
             return None;
         };
-        self.cube_decisions.iter().find(|d| &d.id == review_id)
+        self.history_cube_review
+            .iter()
+            .chain(&self.cube_decisions)
+            .find(|d| &d.id == review_id)
     }
 
     pub(crate) fn current_game(&self) -> Option<&MatchGame> {
@@ -765,11 +793,16 @@ impl AnalysisWorkspace {
     }
 
     pub(crate) fn interleaved_rows(&self) -> Vec<InterleavedMoveRow> {
-        let current_game_cubes: Vec<&ReviewDecision> = self
+        let mut current_game_cubes: Vec<&ReviewDecision> = self
             .cube_decisions
             .iter()
             .filter(|c| self.current_game_no.is_none_or(|g| c.game_no == g))
             .collect();
+        if let Some(row) = &self.history_cube_review
+            && !current_game_cubes.iter().any(|d| d.id == row.id)
+        {
+            current_game_cubes.push(row);
+        }
         build_interleaved_move_rows(
             &self.positions,
             &self.source_moves,
@@ -1031,6 +1064,7 @@ impl AnalysisWorkspace {
         cx: &mut Context<Self>,
     ) {
         self.game_epoch = self.game_epoch.wrapping_add(1);
+        self.history_cube_review = None;
         let epoch = self.game_epoch;
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
@@ -1248,7 +1282,12 @@ impl AnalysisWorkspace {
         self.active_tab = AnalysisDetailTab::Cube;
         self.set_board_target(None, window, cx);
         self.preview.reset();
-        self.load_cube_page(match_id, Some(decision_no), window, cx);
+        self.load_cube_page(
+            match_id,
+            Some(CubeLookup::Decision(decision_no)),
+            window,
+            cx,
+        );
     }
 
     fn set_board_target(
@@ -1258,6 +1297,10 @@ impl AnalysisWorkspace {
         cx: &mut Context<Self>,
     ) {
         let previous_position = self.active_checker_position_id();
+        if !matches!(&target, Some(ActiveBoardTarget::Cube { review_id, .. }) if self.history_cube_review.as_ref().is_some_and(|d| &d.id == review_id))
+        {
+            self.history_cube_review = None;
+        }
         self.active_target = target;
         if previous_position != self.active_checker_position_id() {
             // The selection belongs to the match. Only entries and the cursor are position-scoped.
@@ -1628,7 +1671,7 @@ impl AnalysisWorkspace {
     fn load_cube_page(
         &mut self,
         match_id: Uuid,
-        target: Option<i32>,
+        target: Option<CubeLookup>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1651,14 +1694,20 @@ impl AnalysisWorkspace {
             after: None,
             page: target.is_none().then_some(1),
         };
+        if matches!(target, Some(CubeLookup::Move(_))) {
+            query.game_no = self.current_game_no;
+            query.player = None;
+            query.severity = None;
+            query.errors_only = false;
+        }
+        let starting_tab = self.active_tab;
         let epoch = self.game_epoch;
         let read = TokioBridge::read(cx, move || async move {
             loop {
                 let mut page = facade
                     .list_review_decisions(match_id, query.clone())
                     .await?;
-                if target
-                    .is_none_or(|dno| page.items.iter().any(|row| row.decision.decision_no == dno))
+                if target.is_none_or(|lookup| page.items.iter().any(|row| lookup.matches(row)))
                     || page.next_cursor.is_none()
                 {
                     return Ok(page);
@@ -1672,11 +1721,14 @@ impl AnalysisWorkspace {
                 ws.cube_loading = false;
                 if ws.match_id != Some(match_id)
                     || (target.is_some()
-                        && (ws.game_epoch != epoch || ws.active_tab != AnalysisDetailTab::Cube))
+                        && (ws.game_epoch != epoch || ws.active_tab != starting_tab))
                 {
                     return;
                 }
-                let page = match result {
+                if let Some(CubeLookup::Move(id)) = target
+                    && !matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == id)
+                { return; }
+                let mut page = match result {
                     Ok(Ok(page)) => page,
                     Ok(Err(err)) => {
                         if target.is_some() || ws.active_tab == AnalysisDetailTab::Cube {
@@ -1698,16 +1750,21 @@ impl AnalysisWorkspace {
                         return;
                     }
                 };
-                ws.cube_decisions = page.items;
-                if let Some(dno) = target {
-                    if let Some(id) = ws
-                        .cube_decisions
-                        .iter()
-                        .find(|row| row.decision.decision_no == dno)
-                        .map(|row| row.id.clone())
-                    {
+                if let Some(lookup) = target {
+                    if let Some(index) = page.items.iter().position(|row| lookup.matches(row)) {
+                        let id = page.items[index].id.clone();
+                        let dno = page.items[index].decision.decision_no;
+                        if matches!(lookup, CubeLookup::Move(_)) {
+                            ws.history_cube_review = Some(page.items.swap_remove(index));
+                            ws.active_tab = AnalysisDetailTab::Cube;
+                        } else {
+                            ws.cube_decisions = page.items;
+                        }
                         ws.select_cube_decision(id, dno, None, window, cx);
-                    } else {
+                        if matches!(lookup, CubeLookup::Move(_)) {
+                            ws.load_cube_decisions(match_id, window, cx);
+                        }
+                    } else if matches!(lookup, CubeLookup::Decision(_)) {
                         let message = neondojo_i18n::I18n::t(
                             crate::i18n::current_locale(cx),
                             "app",
@@ -1718,10 +1775,13 @@ impl AnalysisWorkspace {
                             BannerKind::Error,
                             message,
                         )));
+                    } else if let Some(ActiveBoardTarget::RecordedCube { unavailable, .. }) = &mut ws.active_target {
+                        *unavailable = true;
                     }
                     cx.notify();
                     return;
                 }
+                ws.cube_decisions = page.items;
                 if ws.game_navigation.is_none()
                     && ws.active_target.is_none()
                     && ws.positions.is_empty()
@@ -1739,7 +1799,7 @@ impl AnalysisWorkspace {
                         cx,
                     );
                 }
-                if ws.game_navigation.is_none() && ws.active_tab == AnalysisDetailTab::Cube {
+                if ws.game_navigation.is_none() && ws.history_cube_review.is_none() && ws.active_tab == AnalysisDetailTab::Cube {
                     let current_sel = match &ws.active_target {
                         Some(ActiveBoardTarget::Cube { review_id, .. }) => Some(review_id.as_str()),
                         _ => None,
@@ -2383,21 +2443,7 @@ impl AnalysisWorkspace {
         }
         let current_idx = rows
             .iter()
-            .position(|row| match (row, &self.active_target) {
-                (
-                    InterleavedMoveRow::Checker { position, .. },
-                    Some(ActiveBoardTarget::Checker { position_id }),
-                ) => position.id == *position_id,
-                (
-                    InterleavedMoveRow::CubeAction {
-                        review_id: Some(rid),
-                        ..
-                    },
-                    Some(ActiveBoardTarget::Cube { review_id, .. }),
-                ) => rid == review_id,
-                _ => false,
-            });
-
+            .position(|row| row.is_selected(self.active_target.as_ref()));
         let next_idx = match current_idx {
             Some(idx) => {
                 let target = idx as isize + delta;
@@ -2412,20 +2458,52 @@ impl AnalysisWorkspace {
         self.move_scroll
             .scroll_to_item(next_idx, gpui_kit::ScrollStrategy::Nearest);
 
-        match &rows[next_idx] {
-            InterleavedMoveRow::Checker { position, .. } => {
-                self.select_checker_position(position.id, window, cx);
+        if let Some(target) = rows[next_idx].board_target() {
+            self.select_history_target(target, window, cx);
+        }
+    }
+
+    fn select_history_target(
+        &mut self,
+        target: ActiveBoardTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            ActiveBoardTarget::Checker { position_id } => {
+                if self.active_tab == AnalysisDetailTab::Cube {
+                    self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+                }
+                self.select_checker_position(position_id, window, cx);
             }
-            InterleavedMoveRow::CubeAction {
-                review_id: Some(rid),
-                decision_no: Some(dno),
+            ActiveBoardTarget::Cube {
+                review_id,
+                decision_no,
                 return_position_id,
-                ..
             } => {
-                self.select_cube_decision(rid.clone(), *dno, *return_position_id, window, cx);
+                self.active_tab = AnalysisDetailTab::Cube;
+                self.select_cube_decision(review_id, decision_no, return_position_id, window, cx);
             }
-            InterleavedMoveRow::CubeAction { move_id, .. } => {
-                self.open_move_notes_for(*move_id, window, cx);
+            ActiveBoardTarget::RecordedCube { move_id, .. } => {
+                if self.active_tab == AnalysisDetailTab::Cube {
+                    self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
+                }
+                // Anchor navigation immediately, including while the saved review is loading.
+                let return_position_id = self.active_checker_position_id();
+                self.set_board_target(
+                    Some(ActiveBoardTarget::RecordedCube {
+                        move_id,
+                        unavailable: false,
+                        return_position_id,
+                    }),
+                    window,
+                    cx,
+                );
+                if let Some(match_id) = self.match_id {
+                    self.load_cube_page(match_id, Some(CubeLookup::Move(move_id)), window, cx);
+                }
+                self.sync_board(cx);
+                cx.notify();
             }
         }
     }
@@ -2576,7 +2654,7 @@ impl AnalysisWorkspace {
     }
 
     fn calculate_cube_chances(&mut self, review_id: String, cx: &mut Context<Self>) {
-        let Some(dec) = self.cube_decisions.iter().find(|d| d.id == review_id) else {
+        let Some(dec) = self.active_cube_decision().filter(|d| d.id == review_id) else {
             return;
         };
         let Some(pos) = dec.review_position.clone() else {
@@ -3106,24 +3184,11 @@ impl Render for AnalysisWorkspace {
                     })
                 })
             },
-            on_select_checker: {
+            on_select_row: {
                 let e = ent.clone();
-                Rc::new(move |pid, w, cx| {
-                    e.update(cx, |ws, cx| ws.select_checker_position(pid, w, cx))
+                Rc::new(move |target, w, cx| {
+                    e.update(cx, |ws, cx| ws.select_history_target(target, w, cx))
                 })
-            },
-            on_select_cube: {
-                let e = ent.clone();
-                Rc::new(move |rid, dno, ret, w, cx| {
-                    e.update(cx, |ws, cx| {
-                        ws.active_tab = AnalysisDetailTab::Cube;
-                        ws.select_cube_decision(rid, dno, ret, w, cx);
-                    })
-                })
-            },
-            on_open_move_notes: {
-                let e = ent.clone();
-                Rc::new(move |mid, w, cx| e.update(cx, |ws, cx| ws.open_move_notes_for(mid, w, cx)))
             },
         };
 
@@ -3248,7 +3313,10 @@ impl Render for AnalysisWorkspace {
                 let e = ent.clone();
                 Rc::new(move |_, w, cx| {
                     e.update(cx, |ws, cx| {
-                        let mid = ws.active_cube_decision().and_then(|c| c.move_id);
+                        let mid = match ws.active_target {
+                            Some(ActiveBoardTarget::RecordedCube { move_id, .. }) => Some(move_id),
+                            _ => ws.active_cube_decision().and_then(|c| c.move_id),
+                        };
                         ws.open_move_notes_for(mid, w, cx);
                     })
                 })
@@ -3639,7 +3707,7 @@ impl Render for AnalysisWorkspace {
                 render_cube_inspector(
                     CubeViewProps {
                         decisions: &self.cube_decisions,
-                        selected_id: selected_cube_id,
+                        selected: self.active_cube_decision(),
                         filter: &self.cube_filter,
                         game_filter: self.render_cube_game_filter(window, cx),
                         players: players.clone(),
