@@ -619,8 +619,15 @@ impl PlayWorkspace {
         self.forfeit_open = false;
         self.pause_warning_open = false;
         self.more_menu_open = false;
-        if !accepted.preserve_steps {
+        let coach_id = |state| self.coach_decision(state, cx).map(|d| d.id);
+        let pending_coach = coach_id(Some(session));
+        if pending_coach != coach_id(accepted.previous.as_ref()) {
             self.coach_details_open = false;
+            if pending_coach.is_some() {
+                self.focus_handle.focus(window, cx);
+            }
+        }
+        if !accepted.preserve_steps {
             self.selected_candidate = None;
         }
         if !accepted.same_session || !accepted.same_game {
@@ -1827,7 +1834,6 @@ impl PlayWorkspace {
         PlayFeedbackCallbacks {
             on_retry: Rc::new(move |window, cx| {
                 let _ = weak_retry.update(cx, |ws, cx| {
-                    ws.coach_details_open = false;
                     ws.request_feedback(FeedbackOperation::Retry, window, cx);
                 });
             }),
@@ -1838,7 +1844,6 @@ impl PlayWorkspace {
             }),
             on_continue: Rc::new(move |window, cx| {
                 let _ = weak_cont.update(cx, |ws, cx| {
-                    ws.coach_details_open = false;
                     ws.continue_pending_decision(window, cx);
                 });
             }),
@@ -3082,7 +3087,11 @@ mod tests {
         }
     }
 
-    fn make_pending_decision(action: &str, warning: bool, severity: &str) -> PlayDecision {
+    pub(super) fn make_pending_decision(
+        action: &str,
+        warning: bool,
+        severity: &str,
+    ) -> PlayDecision {
         PlayDecision {
             first_rating_decisions: None,
             rating_decisions: None,

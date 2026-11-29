@@ -1483,6 +1483,8 @@ export default {
     anyway: 'Play anyway',
     continue: 'Continue',
     details: 'Details',
+    coachMoveHelp:
+      'Choose Continue or click the dice to play this move. To change it, choose Details → Try again.',
     warning:
       'This decision exceeds your warning threshold. Would you like to reconsider?',
     feedback: 'Decision feedback',
