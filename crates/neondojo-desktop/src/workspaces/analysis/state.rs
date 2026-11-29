@@ -39,6 +39,9 @@ pub const MAX_COMMENT_CHARS: usize = 20_000;
 pub const STATS_TWO_COLUMN_MIN_WIDTH: f32 = 1050.0;
 /// Left move-history pane fixed width in pixels.
 pub const MOVE_LIST_PANE_WIDTH: f32 = 272.0;
+pub const BOARD_SPLITTER_WIDTH: f32 = 6.0;
+// React's Analysis grid also reserves 400 logical pixels for the inspector.
+const INSPECTOR_RESERVED_WIDTH: f32 = 400.0;
 
 /// Top-level right-pane inspector tabs matching NeonDojo's 5 Analysis sub-tabs.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -743,14 +746,11 @@ impl BoardWidthController {
         }
     }
 
-    pub fn bounds() -> (u32, u32) {
-        let (min_w, max_w) = analysis_board_width_bounds();
-        (min_w.max(0) as u32, max_w.max(min_w) as u32)
-    }
-
-    pub fn clamp(width: i32) -> u32 {
-        let (min_w, max_w) = Self::bounds();
-        width.clamp(min_w as i32, max_w as i32) as u32
+    fn bounds(viewport_width: f32) -> (i32, i32) {
+        let (min, max) = analysis_board_width_bounds();
+        let available =
+            viewport_width - MOVE_LIST_PANE_WIDTH - BOARD_SPLITTER_WIDTH - INSPECTOR_RESERVED_WIDTH;
+        (min, (available.floor() as i32).clamp(min, max))
     }
 
     pub fn stored_for_tab(&self, tab: AnalysisDetailTab) -> Option<u32> {
@@ -776,17 +776,17 @@ impl BoardWidthController {
     /// Resolves the concrete board width in pixels for `tab`, using the stored
     /// per-tab override or falling back to NeonDojo's responsive default formula.
     pub fn effective_width(&self, tab: AnalysisDetailTab, viewport_width: f32) -> f32 {
-        let (min_w, max_w) = Self::bounds();
-        let max_avail = (viewport_width - MOVE_LIST_PANE_WIDTH - 340.0).max(min_w as f32);
+        let (min_w, max_w) = Self::bounds(viewport_width);
         if let Some(saved) = self.stored_for_tab(tab) {
             (saved as f32).clamp(min_w as f32, max_w as f32)
         } else {
-            default_analysis_board_width(viewport_width, max_avail)
+            default_analysis_board_width(viewport_width, max_w as f32)
         }
     }
 
-    pub fn set_width(&mut self, tab: AnalysisDetailTab, width: i32) -> u32 {
-        let clamped = Self::clamp(width);
+    pub fn set_width(&mut self, tab: AnalysisDetailTab, width: i32, viewport_width: f32) -> u32 {
+        let (min, max) = Self::bounds(viewport_width);
+        let clamped = width.clamp(min, max) as u32;
         *self.slot_mut(tab) = Some(clamped);
         clamped
     }
@@ -796,23 +796,23 @@ impl BoardWidthController {
             self.pre_edit_width = Some(self.stored_for_tab(tab));
         }
         let current = self.effective_width(tab, viewport_width).round() as i32;
-        self.set_width(tab, current + delta)
+        self.set_width(tab, current + delta, viewport_width)
     }
 
-    pub fn set_min(&mut self, tab: AnalysisDetailTab) -> u32 {
+    pub fn set_min(&mut self, tab: AnalysisDetailTab, viewport_width: f32) -> u32 {
         if self.pre_edit_width.is_none() {
             self.pre_edit_width = Some(self.stored_for_tab(tab));
         }
-        let (min_w, _) = Self::bounds();
-        self.set_width(tab, min_w as i32)
+        let (min_w, _) = Self::bounds(viewport_width);
+        self.set_width(tab, min_w, viewport_width)
     }
 
-    pub fn set_max(&mut self, tab: AnalysisDetailTab) -> u32 {
+    pub fn set_max(&mut self, tab: AnalysisDetailTab, viewport_width: f32) -> u32 {
         if self.pre_edit_width.is_none() {
             self.pre_edit_width = Some(self.stored_for_tab(tab));
         }
-        let (_, max_w) = Self::bounds();
-        self.set_width(tab, max_w as i32)
+        let (_, max_w) = Self::bounds(viewport_width);
+        self.set_width(tab, max_w, viewport_width)
     }
 
     pub fn reset_tab(&mut self, tab: AnalysisDetailTab) {
