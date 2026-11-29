@@ -2,7 +2,7 @@
 
 Measured on 29 November 2026 against **20d155ec87f87984a2dd525b43ce39526a6d5cb8**, the same source baseline for React and GPUI. This is an executed, qualified Track A run, not evidence for changing the [current client decision](gpui-client-retirement.md). [Evaluation checklist](desktop-client-evaluation.md).
 
-Later runs verified [A2 history navigation](#a2-follow-up-on-29-november-2026) and [A4 Library column resizing](#a4-library-column-resizing). The original measurements below describe the baseline.
+Later runs verified [A2 history navigation](#a2-follow-up-on-29-november-2026), [A4 Library column resizing](#a4-library-column-resizing) and the [A6 Analysis board splitter](#a6-analysis-board-splitter). The original measurements below describe the baseline.
 
 ## Result and limits
 
@@ -104,7 +104,7 @@ Build verification: native release bundle, optimized release probe, release back
 
 1. **P1 (resolved in the [A2 follow-up](#a2-follow-up-on-29-november-2026)):** Keep next-decision navigation inside Analysis for imported/unrated cube events; regression must traverse the recorded game-8 checker/cube sequence without opening a notes modal.
 2. **P2 (resolved in the [A4 follow-up](#a4-library-column-resizing)):** Implement continuous Library column dragging using the existing column-width state, and retain keyboard/click access.
-3. **P2:** Clamp native Analysis enlargement to preserve inspector access at the default window size; the recorded maximum hides candidates.
+3. **P2 (resolved in the [A6 splitter follow-up](#a6-analysis-board-splitter)):** Preserve inspector and candidate access when enlarging the native Analysis board at the default window size.
 4. **P2:** Align practice-chart point limits and hover detail before comparing equivalent A5 workloads.
 5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. Complete paired wide-window timing with a reliable native observer and run a ≥250-row single-game history case. Do not use this run alone to reopen the client choice.
 
@@ -159,3 +159,22 @@ One warm-up was excluded per client. Callback and CPU values are medians of thre
 After resizing, both clients returned Akiko Yazawa first in ascending order and Atlas Track A first in descending order. The first click on a newly selected White sort is descending in GPUI and ascending in React. For keyboard resizing, React’s focused divider changed width in 10 px steps with the arrow keys. GPUI’s picker changed width in 20 px steps with Enter or Space. Sort and filter latency figures in the checklist still refer to the original baseline.
 
 Local evidence is in `local-data/reviews/desktop-a4-287850ee/`. It includes the three retained runs and warm-up for each client, sampled geometry, screenshots, the timing calculation and the temporary native observer.
+
+## A6 Analysis board splitter
+
+At 1440 × 900, dragging the board to its limit now leaves **400 logical pixels** for the inspector in both clients. The first two move labels fit inside the window. Clicking candidate 2, `13/11 13/8`, selected its row and drew its two arrows on Douglas Mayfield’s board in both clients.
+
+The comparison used the production React build and the release GPUI AppShell on macOS from base `13c5794f`, with the local splitter fix applied to GPUI. Both read the isolated Track A database `neondojo_e2e_eval_20d155ec_tracka` with English selected, the active **Standard** profile marked modified (`20e7108c-7ec9-4847-8eb8-3d73d3e3122f`) and BG Quantum board artwork for the paired check. From all databases, search `WC2014` with no player or date filter, open Akiko Yazawa vs. Douglas Mayfield and select game 8. The starting decision was checker ply 1, `411d0c93-f6e4-419d-86ca-0f0ab6692411`, at 5–5 with Douglas to play 5–2. The imported XG result lists `24/22 13/8` first at +0.005 and the selected candidate second at −0.004.
+
+| Check, in logical pixels | GPUI | React |
+| --- | ---: | ---: |
+| Home, then drag 840 px to the right at 1440 × 900 | 320 → 762 | 320 → 750 |
+| Inspector x range after drag | 1040–1440 | 1022–1422 |
+| End, then one Left key | 762 → 746 | 750 → 740 |
+| Set a 1200 px board at 2560 × 900, narrow to 1440, then widen again | 1200 → 762 → 1200 | 1200 → 750 → 1200 |
+
+Before the fix, the same native drag grew the board from 320 to 1160 px. The inspector began at x=1438 and both candidate labels began at x=1483. The board-width controller applied its space allowance only to the automatic default. Dragging, keyboard edits and restored preferences could use the full configured maximum of 1680 px. React’s `useAnalysisBoardResize` reserves inspector space when measuring the grid. GPUI now subtracts its 272 px move history, 6 px splitter and 400 px inspector allowance when resolving or editing a width. Window resizing leaves the saved per-tab preference intact.
+
+The focused regression failed on the old saved-width path and passed with the fix. A headless GPUI regression also drags to the window edge and checks that the inspector contains both corners of the second move label. All 156 desktop library tests, desktop Clippy, workspace formatting, the React production build and the macOS app bundle build passed. The live GPUI check measured the painted panes in a frontmost window and confirmed the candidate click through the board’s preview caption. Chrome confirmed the same move through its selected row. The clients retain their existing keyboard increments and layout. Additional outcome columns extend beyond the visible part of each table at maximum board width. These checks cover geometry and interaction. The paired wide-window timing remains open.
+
+Local evidence is in `local-data/reviews/desktop-a6-13c5794f/`, including the pre-fix capture, paired peak and selected-candidate screenshots, measured bounds, native observer and tested source patch.

@@ -214,15 +214,37 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
 // ── 2. 5-Tab Board Width Clamping & Persistence ──────────────────────────────
 
 #[test]
+fn board_splitter_reserves_the_inspector_and_restores_a_wide_preference() {
+    let tab = AnalysisDetailTab::Overview;
+    let mut ctrl = BoardWidthController::from_persisted(crate::local_state::AnalysisBoardWidths {
+        overview: Some(1200),
+        ..Default::default()
+    });
+    assert_eq!(ctrl.effective_width(tab, 2560.0), 1200.0);
+    assert_eq!(ctrl.effective_width(tab, 1440.0), 762.0);
+    assert_eq!(ctrl.effective_width(tab, 2560.0), 1200.0);
+    assert_eq!(ctrl.adjust(tab, -16, 1440.0), 746);
+    assert_eq!(ctrl.adjust(tab, 64, 1440.0), 762);
+    assert!(ctrl.cancel_edit(tab));
+    assert_eq!(ctrl.stored_for_tab(tab), Some(1200));
+}
+
+#[test]
 fn five_tab_board_widths_clamp_independently_undo_on_escape_and_persist() {
     let mut ctrl = BoardWidthController::default();
 
     // Clamp below 320 and above 1680 independently per tab.
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Overview, 120), 320);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cube, 2500), 1680);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Statistics, 740), 740);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Notes, 620), 620);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cards, 510), 510);
+    assert_eq!(
+        ctrl.set_width(AnalysisDetailTab::Overview, 120, 2560.0),
+        320
+    );
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cube, 2500, 2560.0), 1680);
+    assert_eq!(
+        ctrl.set_width(AnalysisDetailTab::Statistics, 740, 2560.0),
+        740
+    );
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Notes, 620, 2560.0), 620);
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cards, 510, 2560.0), 510);
 
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Overview), Some(320));
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cube), Some(1680));
@@ -240,8 +262,8 @@ fn five_tab_board_widths_clamp_independently_undo_on_escape_and_persist() {
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Notes), Some(620));
 
     // Min / Max / Reset per tab without affecting sibling tabs.
-    assert_eq!(ctrl.set_min(AnalysisDetailTab::Statistics), 320);
-    assert_eq!(ctrl.set_max(AnalysisDetailTab::Statistics), 1680);
+    assert_eq!(ctrl.set_min(AnalysisDetailTab::Statistics, 2560.0), 320);
+    assert_eq!(ctrl.set_max(AnalysisDetailTab::Statistics, 2560.0), 1680);
     ctrl.reset_tab(AnalysisDetailTab::Statistics);
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Statistics), None);
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cards), Some(510));
@@ -1345,11 +1367,20 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
 async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection_notes_and_invalidation(
     cx: &mut TestAppContext,
 ) {
+    use gpui_kit::{Bounds, WindowBounds, px, size};
+
     init_headless_test_env(cx);
 
     let (window, entity) = cx
         .update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1440.), px(900.)),
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| AnalysisWorkspace::new(window, cx))
             })
         })
@@ -1546,10 +1577,10 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         });
 
         use gpui_kit::{
-            InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point, px,
+            InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point,
         };
         let start = window.find("analysis-board-splitter").bounds().center();
-        let finish = start + point(px(60.), px(0.));
+        let finish = point(window.viewport_size().width - px(1.), start.y);
         let before = cx.global::<LocalUiState>().analysis_board_widths.overview;
         window.dispatch_event(
             MouseDownEvent {
@@ -1562,11 +1593,11 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             .to_platform_input(),
             cx,
         );
-        for x in [20., 40., 60.] {
+        for x in [start.x + px(20.), start.x + px(40.), finish.x] {
             window.dispatch_event(
                 MouseMoveEvent {
                     pressed_button: Some(MouseButton::Left),
-                    position: start + point(px(x), px(0.)),
+                    position: point(x, start.y),
                     modifiers: Default::default(),
                 }
                 .to_platform_input(),
@@ -1579,7 +1610,14 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             );
         }
         let resized = entity.read(cx).board_widths.widths.overview;
-        assert_ne!(resized, before);
+        assert_eq!(resized, Some(762));
+        let inspector = window.find("analysis-inspector-pane").bounds();
+        assert_eq!(inspector.size.width, px(400.));
+        assert_eq!(inspector.right(), window.viewport_size().width);
+        let candidate = window.find("candidate-move-1").bounds();
+        assert!(
+            inspector.contains(&candidate.origin) && inspector.contains(&candidate.bottom_right())
+        );
         window.dispatch_event(
             MouseUpEvent {
                 button: MouseButton::Left,
@@ -2214,9 +2252,12 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
 
         // Adjust board width on Overview tab and verify LocalUiState persistence.
         entity.update(cx, |ws, cx| {
-            ws.board_widths.set_width(AnalysisDetailTab::Overview, 780);
-            ws.board_widths.set_width(AnalysisDetailTab::Notes, 540);
-            ws.board_widths.set_width(AnalysisDetailTab::Cards, 440);
+            ws.board_widths
+                .set_width(AnalysisDetailTab::Overview, 780, 2560.0);
+            ws.board_widths
+                .set_width(AnalysisDetailTab::Notes, 540, 2560.0);
+            ws.board_widths
+                .set_width(AnalysisDetailTab::Cards, 440, 2560.0);
             if cx.has_global::<LocalUiState>() {
                 let w = ws.board_widths.widths;
                 gpui_kit::BorrowAppContext::update_global::<LocalUiState, _>(cx, |s, _| {
