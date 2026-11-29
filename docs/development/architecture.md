@@ -31,7 +31,7 @@ Stored snapshots, settings and HTTP contracts keep the engine ID strings `gnubg`
 
 ### Native desktop tables
 
-The Match Library uses GPUI Kit’s virtualized DataTable. Its delegate renders the visible match rows and forwards sorting to the existing server query. Bounded reports and settings previews use the stateless Table. Interactive comparisons and reports use the same semantic table primitives with NeonDojo’s row styling, shared column widths and per-cell actions. In Compare Moves, populated engine columns expand to fill the inspector and the table scrolls horizontally at its minimum width. [Shared renderer](../../crates/neondojo-desktop/src/ui/table.rs) · [GPUI Kit Table](https://gpui-kit.com/component/table/) · [GPUI Kit DataTable](https://gpui-kit.com/component/data-table/)
+The Match Library uses GPUI Kit’s virtualized DataTable. Its delegate renders the visible match rows and forwards sorting to the existing server query. Bounded reports and settings previews use the stateless Table. Interactive comparisons and reports use the same semantic table primitives with NeonDojo’s row styling, shared column widths and per-cell actions. In Compare Moves, populated engine columns expand to fill the inspector and the table scrolls horizontally at its minimum width. [Shared renderer](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/ui/table.rs) · [GPUI Kit Table](https://gpui-kit.com/component/table/) · [GPUI Kit DataTable](https://gpui-kit.com/component/data-table/)
 
 ### Web client layout
 
