@@ -101,7 +101,7 @@ pub struct ReviewQuery {
     /// One-based result page. Mutually exclusive with `after`.
     pub page: Option<i64>,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ReviewDecision {
     /// Retained XG analysis identity when this cube decision has an attached rollout.
     #[serde(skip_serializing_if = "Option::is_none")]
