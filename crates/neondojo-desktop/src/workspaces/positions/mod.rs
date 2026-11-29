@@ -1318,14 +1318,36 @@ mod tests {
             );
             assert!(window.find("similar-pending-retry-btn").visible());
 
-            // Click all 4 pip-distance toggles
-            window.click("similar-toggle-same-dice", cx);
-            window.click("similar-toggle-same-score", cx);
-            window.click("similar-toggle-same-cube", cx);
-            window.click("similar-toggle-current-match", cx);
-            window.render_frame(cx);
-            let f = ws.read(cx).similar_view().read(cx).filters();
-            assert!(f.same_dice && f.same_score && f.same_cube && f.include_current_match);
+            let filter_ids = [
+                "similar-toggle-same-dice",
+                "similar-toggle-same-score",
+                "similar-toggle-same-cube",
+                "similar-toggle-current-match",
+            ];
+            let mut expected = [false; 4];
+            for id in filter_ids {
+                assert_eq!(window.find(id).checked(), Some(false));
+            }
+            for checked in [true, false] {
+                for (i, id) in filter_ids.iter().enumerate() {
+                    window.click(*id, cx);
+                    window.render_frame(cx);
+                    expected[i] = checked;
+                    let query = ws.read(cx).similar_view().read(cx).filters().to_query();
+                    assert_eq!(
+                        [
+                            query.same_dice,
+                            query.same_score,
+                            query.same_cube,
+                            query.include_current_match
+                        ],
+                        expected
+                    );
+                    for (id, state) in filter_ids.iter().zip(expected) {
+                        assert_eq!(window.find(*id).checked(), Some(state));
+                    }
+                }
+            }
 
             // Click chart rolling-window 20 rounds button
             window.click("similar-chart-window-20", cx);
