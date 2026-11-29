@@ -5619,6 +5619,16 @@ export interface components {
             virtual_profile?: null | components["schemas"]["VirtualPlayerRef"];
         };
         PlayerRating: {
+            /**
+             * Format: double
+             * @description Saved checker losses over the contributing unforced checker plays.
+             */
+            checker_value?: number | null;
+            /**
+             * Format: double
+             * @description Remaining losses over the contributing close cube decisions.
+             */
+            cube_value?: number | null;
             /** Format: int64 */
             match_count: number;
             profile: string;

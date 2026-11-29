@@ -35,7 +35,8 @@ use gpui_kit::{
 };
 use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
 use neondojo::databases::{
-    Database, DatabaseMatch, DatabaseWrite, ExportFormat, LibraryAction, MetadataWrite,
+    Database, DatabaseMatch, DatabaseWrite, ExportFormat, LibraryAction, METADATA_RESULT_STATES,
+    MetadataWrite, export_basename,
 };
 use neondojo::facade::BackendFacade;
 use neondojo::settings::EngineInfo;
@@ -520,15 +521,9 @@ impl Render for EditMatchMetadataView {
                 .child(Input::new(input).id(id))
         };
 
-        let states = [
-            ("unknown", I18n::t(locale, "library", "unknown")),
-            ("ongoing", I18n::t(locale, "library", "ongoing")),
-            ("white_won", I18n::t(locale, "library", "whiteWon")),
-            ("black_won", I18n::t(locale, "library", "blackWon")),
-            ("draw", I18n::t(locale, "library", "draw")),
-        ];
         let mut state_row = div().h_flex().flex_wrap().gap(px(4.0));
-        for (val, label) in states {
+        for val in METADATA_RESULT_STATES {
+            let label = I18n::t(locale, "library", val);
             let ent = ent.clone();
             let val_s = val.to_string();
             state_row = state_row.child(
@@ -667,6 +662,15 @@ struct BatchActionModalView {
     error: Option<SharedString>,
 }
 
+pub(super) fn suggested_export_name(matches: &[BatchMatch], format: ExportFormat) -> String {
+    match (matches, format) {
+        ([m], ExportFormat::Original) => export_basename(&m.filename),
+        ([_], ExportFormat::Sgf) => "match.sgf".into(),
+        ([_], ExportFormat::Xg) => "match.xg".into(),
+        _ => "neondojo-matches.zip".into(),
+    }
+}
+
 impl BatchActionModalView {
     fn execute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_busy() {
@@ -763,17 +767,8 @@ impl BatchActionModalView {
             .or_else(dirs::desktop_dir)
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        let suggested = if self.matches.len() > 1 {
-            "neondojo-matches.zip"
-        } else {
-            match self.export_format {
-                ExportFormat::Original => "match.sgf",
-                ExportFormat::Sgf => "match.sgf",
-                ExportFormat::Xg => "match.xg",
-            }
-        };
-
-        let rx = cx.prompt_for_new_path(&default_dir, Some(suggested));
+        let suggested = suggested_export_name(&self.matches, self.export_format);
+        let rx = cx.prompt_for_new_path(&default_dir, Some(&suggested));
         let facade = self.facade.clone();
         let match_ids = self.matches.iter().map(|m| m.id).collect();
         let format = self.export_format;

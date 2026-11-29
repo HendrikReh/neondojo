@@ -1126,6 +1126,51 @@ pub(super) fn open_library_for_batch_action(
 }
 
 #[gpui_kit::test]
+fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_kit::TestAppContext) {
+    let db = Uuid::new_v4();
+    let (window, workspace) =
+        open_library_for_batch_action(cx, vec![sample_database(db, "Club", false, false, 2)], db);
+    cx.update_window(window, |_, window, cx| {
+        let match_id = workspace.read(cx).matches[0].id;
+        let job = sample_job(Uuid::new_v4(), match_id, "running", 40);
+        let progress_row = SharedString::from(format!("library-row-{match_id}-job-{}", job.id));
+        workspace.update(cx, |ws, cx| {
+            ws.matches.push(sample_match(Uuid::new_v4(), 2, db));
+            ws.selection.clear();
+            ws.bulk_tracker.track_jobs(&[(job.clone(), db)], false);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("library-batch-bar").is_none());
+        assert_eq!(
+            window.find(progress_row.clone()).label(),
+            Some("Batch · Running · 40%")
+        );
+        window.click(
+            SharedString::from(format!("library-row-check-{match_id}")),
+            cx,
+        );
+        window.render_frame(cx);
+        window.find("library-batch-open-btn");
+        window.find("library-batch-edit-btn");
+        assert!(window.try_find("library-batch-resume-btn").is_none());
+        window.click("library-select-all-checkbox", cx);
+        workspace.update(cx, |ws, cx| {
+            let mut finished = neondojo::databases::LibraryBulkJobStatus::from(&job);
+            finished.status = "failed".into();
+            ws.bulk_tracker.apply_batch(vec![finished]);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("library-batch-open-btn").is_none());
+        assert!(window.try_find("library-batch-edit-btn").is_none());
+        window.find("library-batch-export-btn");
+        assert_eq!(window.find(progress_row).label(), Some("Batch · Failed"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
     cx: &mut gpui_kit::TestAppContext,
 ) {
@@ -1199,6 +1244,32 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
         })
         .unwrap();
     }
+}
+
+#[test]
+fn original_export_suggests_the_imported_filename_and_multiple_matches_get_a_zip() {
+    use neondojo::databases::ExportFormat;
+    let db = Uuid::new_v4();
+    let mut selection = LibrarySelectionState::default();
+    let mut first = sample_match(Uuid::new_v4(), 1, db);
+    let name = format!("Club finals – {}.xg", "A".repeat(190));
+    first.filename = format!("archive/{name}");
+    selection.set_many(&[first], true);
+    let single = selection.batch_matches(&[], Locale::En);
+    assert_eq!(
+        dialogs::suggested_export_name(&single, ExportFormat::Original),
+        name
+    );
+    assert_eq!(
+        dialogs::suggested_export_name(&single, ExportFormat::Sgf),
+        "match.sgf"
+    );
+    selection.set_many(&[sample_match(Uuid::new_v4(), 2, db)], true);
+    let multiple = selection.batch_matches(&[], Locale::En);
+    assert_eq!(
+        dialogs::suggested_export_name(&multiple, ExportFormat::Original),
+        "neondojo-matches.zip"
+    );
 }
 
 #[gpui_kit::test]

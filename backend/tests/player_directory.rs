@@ -8,6 +8,7 @@ use neondojo::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
+use uuid::Uuid;
 
 async fn call(app: &axum::Router, method: &str, uri: &str, data: Value, status: u16) -> Value {
     let request = Request::builder()
@@ -267,7 +268,12 @@ async fn ratings_weight_decisions_and_keep_analysis_profiles_separate(pool: PgPo
         PlayerPerformanceRating,
     };
     let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
-    for (length, plies, decisions, loss) in [(7, 1, 10, 0.02), (5, 1, 30, 0.14), (3, 3, 20, 0.12)] {
+    for (length, plies, checker, cube, loss, saved_checker_loss) in [
+        (7, 1, 99, 1, 0.02, Some(0.0_f64)),
+        (5, 1, 1, 99, 0.20, Some(0.20)),
+        (9, 1, 25, 25, 0.08, None),
+        (3, 3, 20, 0, 0.12, None),
+    ] {
         let sgf = format!("(;GM[6]PW[Anna]PB[Bob]MI[length:{length}];W[31hefe])");
         let parsed = import::parse_sgf(&sgf).unwrap();
         let match_id =
@@ -296,9 +302,10 @@ async fn ratings_weight_decisions_and_keep_analysis_profiles_separate(pool: PgPo
                 games: 1,
                 players: [
                     PlayerPerformanceRating {
-                        value: Some(500.0 * loss / f64::from(decisions)),
+                        value: Some(500.0 * loss / f64::from(checker + cube)),
                         normalized_equity_loss: loss,
-                        unforced_checker_moves: decisions,
+                        unforced_checker_moves: checker,
+                        close_cube_decisions: cube,
                         ..Default::default()
                     },
                     PlayerPerformanceRating {
@@ -308,25 +315,46 @@ async fn ratings_weight_decisions_and_keep_analysis_profiles_separate(pool: PgPo
                 ],
             }),
         };
-        sqlx::query(
+        let job: Uuid = sqlx::query_scalar(
             "INSERT INTO jobs(id,match_uuid,kind,plies,status,total_games,completed_games,result)
-                     VALUES(gen_random_uuid(),$1,'match',$2,'completed',1,1,$3)",
+                     VALUES(gen_random_uuid(),$1,'match',$2,'completed',1,1,$3) RETURNING id",
         )
         .bind(match_id)
         .bind(plies)
         .bind(serde_json::to_value(result).unwrap())
-        .execute(&pool)
+        .fetch_one(&pool)
         .await
         .unwrap();
+        if let Some(checker_loss) = saved_checker_loss {
+            sqlx::query(
+                "INSERT INTO move_analyses(job_id,game_no,decision_no,player,kind,equity_loss,data)
+                VALUES($1,1,1,0,'checker',$2,'{}')",
+            )
+            .bind(job)
+            .bind(checker_loss)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
     }
     let page = call(&app, "GET", "/api/players?q=Anna", Value::Null, 200).await;
     let id = page["items"][0]["id"].as_str().unwrap();
     let profile = call(&app, "GET", &format!("/api/players/{id}"), Value::Null, 200).await;
+    let ratings = profile["ratings"].as_array().unwrap();
+    assert_eq!(ratings.len(), 2);
+    assert_eq!(ratings[0]["profile"], "GNUbg; 1-ply cubeful deterministic");
+    assert_eq!(ratings[0]["match_count"], 3);
+    // The legacy match contributes to overall PR but has no recorded split.
+    for (field, expected) in [("value", 0.6), ("checker_value", 1.0), ("cube_value", 0.1)] {
+        assert!(
+            (ratings[0][field].as_f64().unwrap() - expected).abs() < 1e-9,
+            "{field}"
+        );
+    }
     assert_eq!(
-        profile["ratings"],
-        json!([
-            {"profile":"GNUbg; 1-ply cubeful deterministic","value":2.0,"match_count":2},
-            {"profile":"GNUbg; 3-ply cubeful deterministic","value":3.0,"match_count":1}
-        ])
+        ratings[1],
+        json!({
+            "profile":"GNUbg; 3-ply cubeful deterministic", "value":3.0, "match_count":1
+        })
     );
 }

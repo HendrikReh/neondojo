@@ -22180,6 +22180,22 @@
           "match_count"
         ],
         "properties": {
+          "checker_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Saved checker losses over the contributing unforced checker plays."
+          },
+          "cube_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Remaining losses over the contributing close cube decisions."
+          },
           "match_count": {
             "type": "integer",
             "format": "int64"

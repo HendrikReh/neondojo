@@ -1386,6 +1386,7 @@ impl BulkAnalysisTracker {
                     database_id,
                     job: LibraryBulkJobStatus {
                         id: job_id,
+                        match_id: None,
                         status: "loading".into(),
                         progress: 0,
                         completed_games: 0,
@@ -1418,6 +1419,13 @@ impl BulkAnalysisTracker {
                 },
             );
         }
+    }
+
+    pub fn jobs_for_match(&self, match_id: Uuid) -> impl Iterator<Item = &LibraryBulkJobStatus> {
+        self.jobs
+            .values()
+            .map(|tracked| &tracked.job)
+            .filter(move |job| job.match_id == Some(match_id))
     }
 
     pub fn active_job_ids(&self) -> Vec<Uuid> {

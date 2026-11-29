@@ -67,6 +67,12 @@ pub struct PlayerSearchHit {
 pub struct PlayerRating {
     pub profile: String,
     pub value: f64,
+    /// Saved checker losses over the contributing unforced checker plays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checker_value: Option<f64>,
+    /// Remaining losses over the contributing close cube decisions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cube_value: Option<f64>,
     pub match_count: i64,
 }
 
@@ -364,6 +370,34 @@ async fn details(pool: &PgPool, id: Uuid) -> ApiResult<PlayerDetails> {
     })
 }
 
+#[derive(Default)]
+struct RatingTotals {
+    overall: RatingLoss,
+    checker: RatingLoss,
+    cube: RatingLoss,
+    matches: i64,
+    last_match: Option<Uuid>,
+}
+
+#[derive(Default)]
+struct RatingLoss {
+    loss: f64,
+    decisions: i64,
+}
+
+impl RatingLoss {
+    fn include(&mut self, loss: f64, decisions: i64) {
+        if decisions > 0 {
+            self.loss += loss;
+            self.decisions += decisions;
+        }
+    }
+
+    fn value(&self) -> Option<f64> {
+        performance_rating_value(self.loss, self.decisions)
+    }
+}
+
 /// Ratings of a real profile, or of a virtual profile when `virtual_profile`.
 async fn ratings(
     pool: &PgPool,
@@ -397,52 +431,58 @@ async fn ratings(
         sqlx::query_as::<_, (Uuid, i16, serde_json::Value, chrono::NaiveDate, Option<f64>)>(&sql)
             .bind(id)
             .fetch(pool);
-    let mut totals = BTreeMap::<String, (f64, i64, i64, Option<Uuid>)>::new();
+    let mut totals = BTreeMap::<String, RatingTotals>::new();
     let mut history = Vec::new();
     while let Some((match_id, side, result, date, checker_loss)) = rows.try_next().await? {
         if let Some(rating) = match_performance_rating(&result) {
             let player = &rating.players[side as usize];
             if let Some(value) = player.value {
+                let checker_count = i64::from(player.unforced_checker_moves);
+                let cube_count = i64::from(player.close_cube_decisions);
+                let decisions = checker_count + cube_count;
+                let total = totals.entry(rating.profile.clone()).or_default();
+                total
+                    .overall
+                    .include(player.normalized_equity_loss, decisions);
+                if total.last_match != Some(match_id) {
+                    total.matches += 1;
+                    total.last_match = Some(match_id);
+                }
+                let (checker_value, cube_value) = match checker_loss {
+                    Some(saved_loss) => {
+                        let checker = saved_loss.min(player.normalized_equity_loss);
+                        let cube = player.normalized_equity_loss - checker;
+                        total.checker.include(checker, checker_count);
+                        total.cube.include(cube, cube_count);
+                        (
+                            performance_rating_value(checker, checker_count),
+                            performance_rating_value(cube, cube_count),
+                        )
+                    }
+                    None => (None, None),
+                };
                 history.push(PlayerRatingPoint {
                     match_id,
                     date,
-                    profile: rating.profile.clone(),
+                    profile: rating.profile,
                     value,
-                    decisions: i64::from(player.unforced_checker_moves)
-                        + i64::from(player.close_cube_decisions),
-                    checker_value: checker_loss.and_then(|loss| {
-                        performance_rating_value(
-                            loss.min(player.normalized_equity_loss),
-                            i64::from(player.unforced_checker_moves),
-                        )
-                    }),
-                    cube_value: checker_loss.and_then(|loss| {
-                        performance_rating_value(
-                            (player.normalized_equity_loss - loss).max(0.0),
-                            i64::from(player.close_cube_decisions),
-                        )
-                    }),
+                    decisions,
+                    checker_value,
+                    cube_value,
                 });
-                let (loss, decisions, count, last_match) =
-                    totals.entry(rating.profile).or_default();
-                *loss += player.normalized_equity_loss;
-                *decisions += i64::from(player.unforced_checker_moves)
-                    + i64::from(player.close_cube_decisions);
-                if *last_match != Some(match_id) {
-                    *count += 1;
-                    *last_match = Some(match_id);
-                }
             }
         }
     }
     history.sort_by(|a, b| a.date.cmp(&b.date).then(a.match_id.cmp(&b.match_id)));
     let ratings = totals
         .into_iter()
-        .filter_map(|(profile, (loss, decisions, match_count, _))| {
-            performance_rating_value(loss, decisions).map(|value| PlayerRating {
+        .filter_map(|(profile, total)| {
+            total.overall.value().map(|value| PlayerRating {
                 profile,
                 value,
-                match_count,
+                match_count: total.matches,
+                checker_value: total.checker.value(),
+                cube_value: total.cube.value(),
             })
         })
         .collect();
