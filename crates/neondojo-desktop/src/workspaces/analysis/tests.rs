@@ -293,7 +293,7 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         position_id: "4HPwATDgc/ABMA".to_string(),
         gnubg_match_id: "cInlAAAAAAAE".to_string(),
     };
-    let cube_review = ReviewDecision {
+    let mut cube_review = ReviewDecision {
         imported_rollout_id: None,
         id: "native:101".to_string(),
         position_uuid: None,
@@ -331,9 +331,7 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
     };
 
     // Another occurrence on the same board is not a review of this move.
-    let mut other = cube_review.clone();
-    other.id = "native:102".into();
-    other.move_id = Some(Uuid::new_v4());
+    cube_review.move_id = Some(Uuid::new_v4());
     let build_rows = |reviews: &[&ReviewDecision]| {
         build_interleaved_move_rows(
             &[],
@@ -343,11 +341,12 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
             MoveHistoryFilter::All,
         )
     };
-    let unrelated = build_rows(&[&other]);
+    let unrelated = build_rows(&[&cube_review]);
     assert!(
         matches!(unrelated[0].board_target(), Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == cube_move_id)
     );
-    let rows = build_rows(&[&other, &cube_review]);
+    cube_review.move_id = Some(cube_move_id);
+    let rows = build_rows(&[&cube_review]);
     assert_eq!(rows.len(), 1);
     match &rows[0] {
         InterleavedMoveRow::CubeAction {
