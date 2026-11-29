@@ -121,7 +121,7 @@ Export the maintenance `DATABASE_URL` and set `NEONDOJO_SAGE_PYTHON` to the veri
 cargo test -p neondojo --test integration position_rollouts::checker_comparison_issue_54 -- --ignored --nocapture
 ```
 
-The [SGF fixture](../../backend/tests/fixtures/rollout-54.sgf) reproduces `xs7BgCGY88gDQA:cAmvAAAAAAAE`. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.
+The [SGF fixture](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/rollout-54.sgf) reproduces `xs7BgCGY88gDQA:cAmvAAAAAAAE`. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.
 
 | First move minus second move | 1,296 games per candidate | 20,736 games per candidate |
 | --- | --- | --- |
