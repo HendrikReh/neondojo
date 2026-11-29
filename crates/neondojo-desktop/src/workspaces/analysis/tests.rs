@@ -214,15 +214,40 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
 // ── 2. 5-Tab Board Width Clamping & Persistence ──────────────────────────────
 
 #[test]
+fn board_width_fits_the_viewport_and_restores_the_wide_preference() {
+    let tab = AnalysisDetailTab::Overview;
+    let widths = crate::local_state::AnalysisBoardWidths {
+        overview: Some(1200),
+        ..Default::default()
+    };
+    let mut controller = BoardWidthController::from_persisted(widths);
+
+    assert_eq!(controller.effective_width(tab, 2560.0), 1200.0);
+    assert_eq!(controller.effective_width(tab, 1440.0), 862.0);
+    assert_eq!(controller.effective_width(tab, 2560.0), 1200.0);
+
+    controller.begin_edit(tab);
+    assert_eq!(controller.adjust(tab, 64, 1440.0), 862);
+    assert!(controller.cancel_edit(tab));
+    assert_eq!(controller.stored_for_tab(tab), Some(1200));
+}
+
+#[test]
 fn five_tab_board_widths_clamp_independently_undo_on_escape_and_persist() {
     let mut ctrl = BoardWidthController::default();
 
     // Clamp below 320 and above 1680 independently per tab.
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Overview, 120), 320);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cube, 2500), 1680);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Statistics, 740), 740);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Notes, 620), 620);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cards, 510), 510);
+    assert_eq!(
+        ctrl.set_width(AnalysisDetailTab::Overview, 120, 2560.0),
+        320
+    );
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cube, 2500, 2560.0), 1680);
+    assert_eq!(
+        ctrl.set_width(AnalysisDetailTab::Statistics, 740, 2560.0),
+        740
+    );
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Notes, 620, 2560.0), 620);
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cards, 510, 2560.0), 510);
 
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Overview), Some(320));
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cube), Some(1680));
@@ -240,8 +265,8 @@ fn five_tab_board_widths_clamp_independently_undo_on_escape_and_persist() {
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Notes), Some(620));
 
     // Min / Max / Reset per tab without affecting sibling tabs.
-    assert_eq!(ctrl.set_min(AnalysisDetailTab::Statistics), 320);
-    assert_eq!(ctrl.set_max(AnalysisDetailTab::Statistics), 1680);
+    assert_eq!(ctrl.set_min(AnalysisDetailTab::Statistics, 2560.0), 320);
+    assert_eq!(ctrl.set_max(AnalysisDetailTab::Statistics, 2560.0), 1680);
     ctrl.reset_tab(AnalysisDetailTab::Statistics);
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Statistics), None);
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cards), Some(510));
@@ -2214,9 +2239,12 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
 
         // Adjust board width on Overview tab and verify LocalUiState persistence.
         entity.update(cx, |ws, cx| {
-            ws.board_widths.set_width(AnalysisDetailTab::Overview, 780);
-            ws.board_widths.set_width(AnalysisDetailTab::Notes, 540);
-            ws.board_widths.set_width(AnalysisDetailTab::Cards, 440);
+            ws.board_widths
+                .set_width(AnalysisDetailTab::Overview, 780, 2560.0);
+            ws.board_widths
+                .set_width(AnalysisDetailTab::Notes, 540, 2560.0);
+            ws.board_widths
+                .set_width(AnalysisDetailTab::Cards, 440, 2560.0);
             if cx.has_global::<LocalUiState>() {
                 let w = ws.board_widths.widths;
                 gpui_kit::BorrowAppContext::update_global::<LocalUiState, _>(cx, |s, _| {

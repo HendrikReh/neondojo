@@ -43,10 +43,11 @@ use self::notes_cards::{
     render_notes_inspector,
 };
 use self::state::{
-    ActiveBoardTarget, AnalysisDetailTab, BoardWidthController, CheckerSubTab, CompareEngineSlot,
-    CubeAutoSelectState, CubeFilterState, DiceTabState, DiceTransitionAction, InterleavedMoveRow,
-    MOVE_LIST_PANE_WIDTH, MoveAssessmentSnapshot, MoveHistoryFilter, NoteDraft, NoteTargetKey,
-    NotesDraftCache, build_interleaved_move_rows,
+    ActiveBoardTarget, AnalysisDetailTab, BOARD_SPLITTER_WIDTH, BoardWidthController,
+    CheckerSubTab, CompareEngineSlot, CubeAutoSelectState, CubeFilterState, DiceTabState,
+    DiceTransitionAction, INSPECTOR_PANE_MIN_WIDTH, InterleavedMoveRow, MOVE_LIST_PANE_WIDTH,
+    MoveAssessmentSnapshot, MoveHistoryFilter, NoteDraft, NoteTargetKey, NotesDraftCache,
+    build_interleaved_move_rows,
 };
 use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
@@ -2946,13 +2947,15 @@ impl AnalysisWorkspace {
     }
 
     fn on_splitter_min(&mut self, _: &SplitterMin, _window: &mut Window, cx: &mut Context<Self>) {
-        self.board_widths.set_min(self.active_tab);
+        self.board_widths
+            .set_min(self.active_tab, self.last_viewport_width);
         self.persist_board_widths(cx);
         cx.notify();
     }
 
     fn on_splitter_max(&mut self, _: &SplitterMax, _window: &mut Window, cx: &mut Context<Self>) {
-        self.board_widths.set_max(self.active_tab);
+        self.board_widths
+            .set_max(self.active_tab, self.last_viewport_width);
         self.persist_board_widths(cx);
         cx.notify();
     }
@@ -2979,7 +2982,7 @@ impl Render for AnalysisWorkspace {
         }
 
         let p = NeonTheme::current_palette(cx);
-        let viewport_w = f32::from(window.viewport_size().width).max(960.0);
+        let viewport_w = f32::from(window.viewport_size().width);
         self.last_viewport_width = viewport_w;
 
         // Welcome drop screen when no match is open or user requested quick import
@@ -3012,7 +3015,9 @@ impl Render for AnalysisWorkspace {
         let board_width = self
             .board_widths
             .effective_width(self.active_tab, viewport_w);
-        let inspector_width = (viewport_w - MOVE_LIST_PANE_WIDTH - board_width - 8.0).max(300.0);
+        let inspector_width =
+            (viewport_w - MOVE_LIST_PANE_WIDTH - board_width - BOARD_SPLITTER_WIDTH)
+                .max(INSPECTOR_PANE_MIN_WIDTH);
         let players = self.player_names();
         let source_available = self
             .match_summary
@@ -3391,7 +3396,7 @@ impl Render for AnalysisWorkspace {
             .test_support()
             .key_context(CTX_SPLITTER)
             .track_focus(&self.splitter_focus)
-            .w(px(6.0))
+            .w(px(BOARD_SPLITTER_WIDTH))
             .h_full()
             .flex_shrink_0()
             .cursor(CursorStyle::ResizeLeftRight)
@@ -4030,7 +4035,7 @@ impl Render for AnalysisWorkspace {
             .id("analysis-inspector-pane")
             .v_flex()
             .flex_1()
-            .min_w(px(300.0))
+            .min_w(px(INSPECTOR_PANE_MIN_WIDTH))
             .h_full()
             .p(px(10.0))
             .bg(p.bg)
@@ -4090,7 +4095,8 @@ impl Render for AnalysisWorkspace {
                 if ws.dragging_splitter {
                     let dx = f32::from(ev.position.x) - ws.drag_start_x;
                     let target = (ws.drag_start_width + dx).round() as i32;
-                    ws.board_widths.set_width(ws.active_tab, target);
+                    ws.board_widths
+                        .set_width(ws.active_tab, target, ws.last_viewport_width);
                     cx.notify();
                 }
             }))
