@@ -170,11 +170,20 @@ pub fn open_modal_dialog<B, F>(
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
         let is_busy = config.busy.is_busy();
-        let busy_cancel = config.busy.clone();
-        let busy_close_btn = config.busy.clone();
-
+        let busy = config.busy.clone();
         let request_close = config.on_request_close.clone();
-        let cancel = request_close.clone();
+        let allow_close = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if busy.is_busy() {
+                return false;
+            }
+            if let Some(request) = &request_close {
+                request(event, window, cx);
+                return false;
+            }
+            true
+        };
+        let close_header = allow_close.clone();
+        let confirm = allow_close.clone();
 
         let header = div()
             .h_flex()
@@ -211,12 +220,7 @@ pub fn open_modal_dialog<B, F>(
                         .palette(palette)
                         .disabled(is_busy)
                         .on_click(move |event, window, cx| {
-                            if busy_close_btn.is_busy() {
-                                return;
-                            }
-                            if let Some(request) = &request_close {
-                                request(event, window, cx);
-                            } else {
+                            if close_header(event, window, cx) {
                                 window.close_dialog(cx);
                             }
                         }),
@@ -237,16 +241,8 @@ pub fn open_modal_dialog<B, F>(
             .entrance(DialogEntrance::None)
             .keyboard(config.keyboard_closable)
             .overlay_closable(config.overlay_closable)
-            .on_cancel(move |event, window, cx| {
-                if busy_cancel.is_busy() {
-                    return false;
-                }
-                if let Some(request) = &cancel {
-                    request(event, window, cx);
-                    return false;
-                }
-                true
-            })
+            .on_ok(confirm)
+            .on_cancel(allow_close)
             .child(
                 div()
                     .v_flex()
