@@ -309,6 +309,9 @@ function LocalRolloutDialog({
             (second ? setOther : setFirst)(Number(e.target.value))
           }
         >
+          <option value={-1} disabled>
+            {l('selectMove')}
+          </option>
           {choices.map((c, i) => (
             <option key={c.board.join(',')} value={i}>
               {formatDecision(c.notation)}
@@ -396,7 +399,8 @@ function LocalRolloutDialog({
               <button
                 type="submit"
                 disabled={
-                  pending || (checker && (choices.length < 2 || a === b))
+                  pending ||
+                  (checker && (!choices[a] || !choices[b] || a === b))
                 }
               >
                 {l('start')}
@@ -451,6 +455,32 @@ function LocalRolloutDialog({
                   {job.engine_snapshot?.engine_version &&
                     ` · NeonGammon ${job.engine_snapshot.engine_version}`}
                 </p>
+                {result.choices.length === 2 && (
+                  <p>
+                    {result.choices
+                      .map((choice) => formatDecision(choice.notation))
+                      .join(' / ')}
+                  </p>
+                )}
+                <details>
+                  <summary>{l('savedSettings')}</summary>
+                  <dl>
+                    <dt>{l('unit')}</dt>
+                    <dd>
+                      {l(result.cube_enabled ? 'cubefulUnit' : 'cubelessUnit')}
+                    </dd>
+                    <dt>{l('streamSeeds')}</dt>
+                    <dd>{result.stream_seeds.join(', ')}</dd>
+                    <dt>{l('checkerPolicy')}</dt>
+                    <dd>{result.checker_plies}-ply</dd>
+                    <dt>{l('cubePolicy')}</dt>
+                    <dd>{result.cube_plies}-ply</dd>
+                    <dt>{l('cubeLimit')}</dt>
+                    <dd>{result.max_cube_value}</dd>
+                    <dt>{l('matchId')}</dt>
+                    <dd>{result.evaluation_match_id}</dd>
+                  </dl>
+                </details>
                 {result.lines.length > 0 && (
                   <ResultView
                     result={result}

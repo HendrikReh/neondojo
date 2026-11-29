@@ -12,5 +12,5 @@ export function startingPair(
     const i = keys.indexOf(key);
     if (i >= 0 && i !== first) return [first, i];
   }
-  return [first, choices.findIndex((_, i) => i !== first)];
+  return [first, -1];
 }

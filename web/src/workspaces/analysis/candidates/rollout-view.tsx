@@ -15,6 +15,7 @@ export const outcomeKeys = [
 
 export function useRolloutLineLabel() {
   const source = useSourceText();
+  const rollout = useRolloutText();
   const { formatDecision } = useI18n();
   return (label: string) => {
     switch (label) {
@@ -24,6 +25,8 @@ export function useRolloutLineLabel() {
         return source('noDouble');
       case 'double_take':
         return source('doubleTake');
+      case 'double_beaver':
+        return rollout('doubleBeaver');
       case 'double_pass':
         return source('doublePass');
       default:

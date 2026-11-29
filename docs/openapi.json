@@ -10105,6 +10105,130 @@
         }
       }
     },
+    "/api/rollouts": {
+      "get": {
+        "tags": [
+          "Analysis"
+        ],
+        "operationId": "read_target",
+        "parameters": [
+          {
+            "name": "position_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "move_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloutTargetView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Analysis"
+        ],
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRolloutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings": {
       "get": {
         "tags": [
@@ -16207,6 +16331,66 @@
         },
         "additionalProperties": false
       },
+      "CreateRolloutRequest": {
+        "type": "object",
+        "required": [
+          "subject",
+          "boards",
+          "trials",
+          "seed"
+        ],
+        "properties": {
+          "boards": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          },
+          "move_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "position_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "subject": {
+            "$ref": "#/components/schemas/RolloutSubject"
+          },
+          "trials": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 1296,
+            "minimum": 36
+          },
+          "truncation_plies": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Null plays through the end of each trial game.",
+            "maximum": 24,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateSeries": {
         "type": "object",
         "required": [
@@ -18678,7 +18862,8 @@
         "enum": [
           "analysis",
           "dice",
-          "match"
+          "match",
+          "rollout"
         ]
       },
       "JobProgress": {
@@ -18776,6 +18961,9 @@
           },
           {
             "$ref": "#/components/schemas/MatchAnalysisSummary"
+          },
+          {
+            "$ref": "#/components/schemas/LocalRolloutResult"
           }
         ]
       },
@@ -19145,6 +19333,168 @@
             "type": "integer",
             "format": "int32",
             "description": "One-based index of the match or money block, counting both legs."
+          }
+        }
+      },
+      "LocalRolloutResult": {
+        "type": "object",
+        "required": [
+          "subject",
+          "occurrence_id",
+          "match_uuid",
+          "source_revision",
+          "game_no",
+          "source_action",
+          "gnubg_match_id",
+          "evaluation_match_id",
+          "before_board",
+          "choices",
+          "player",
+          "responder",
+          "trials",
+          "seed",
+          "stream_seeds",
+          "checker_plies",
+          "cube_plies",
+          "bearoff_db",
+          "cube_enabled",
+          "beaver",
+          "max_cube_value",
+          "equity_unit",
+          "lines"
+        ],
+        "properties": {
+          "bearoff_db": {
+            "type": "boolean"
+          },
+          "beaver": {
+            "type": "boolean"
+          },
+          "before_board": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "checker_plies": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloutChoice"
+            }
+          },
+          "cube_enabled": {
+            "type": "boolean"
+          },
+          "cube_plies": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "equity_unit": {
+            "type": "string"
+          },
+          "evaluation_match_id": {
+            "type": "string"
+          },
+          "game_no": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "gap": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "gap_interval": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "Approximate 95% normal interval for independent checker streams."
+          },
+          "gnubg_match_id": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloutLine"
+            }
+          },
+          "match_uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "max_cube_value": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "occurrence_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "player": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Absolute colour whose equity is displayed. 0 White, 1 Black."
+          },
+          "pre_roll_probabilities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "Cubeless pre-roll probabilities supplied by the cube simulation."
+          },
+          "responder": {
+            "type": "boolean"
+          },
+          "seed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "source_action": {
+            "type": "string"
+          },
+          "source_revision": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stream_seeds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "subject": {
+            "$ref": "#/components/schemas/RolloutSubject"
+          },
+          "trials": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "truncation_plies": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -23267,6 +23617,141 @@
           }
         }
       },
+      "RolloutCapabilities": {
+        "type": "object",
+        "required": [
+          "checker",
+          "cube"
+        ],
+        "properties": {
+          "checker": {
+            "type": "boolean"
+          },
+          "cube": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RolloutChoice": {
+        "type": "object",
+        "required": [
+          "notation",
+          "board",
+          "played"
+        ],
+        "properties": {
+          "board": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "notation": {
+            "type": "string"
+          },
+          "played": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RolloutLine": {
+        "type": "object",
+        "required": [
+          "label",
+          "trials",
+          "equity"
+        ],
+        "properties": {
+          "board": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "equity": {
+            "type": "number",
+            "format": "double"
+          },
+          "label": {
+            "type": "string"
+          },
+          "probabilities": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "[win, win gammon, win backgammon, lose, lose gammon, lose backgammon]."
+          },
+          "standard_error": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "trials": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "RolloutSubject": {
+        "type": "string",
+        "enum": [
+          "checker",
+          "cube"
+        ]
+      },
+      "RolloutTargetQuery": {
+        "type": "object",
+        "properties": {
+          "move_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "position_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RolloutTargetView": {
+        "type": "object",
+        "required": [
+          "choices",
+          "jobs"
+        ],
+        "properties": {
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RolloutChoice"
+            }
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            }
+          }
+        }
+      },
       "RoundAdvance": {
         "type": "object",
         "required": [
@@ -23463,6 +23948,16 @@
           },
           "python": {
             "type": "string"
+          },
+          "rollouts": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RolloutCapabilities"
+              }
+            ]
           },
           "threads": {
             "type": "integer",

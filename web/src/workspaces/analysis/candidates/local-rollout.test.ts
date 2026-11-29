@@ -11,4 +11,5 @@ test('starts with the played end board and the highest ranked different legal bo
     startingPair(choices, 'board:3,1', ['board:3,1', 'board:2,1']),
   ).toEqual([2, 1]);
   expect(startingPair(choices.slice(0, 1), undefined, [])).toEqual([0, -1]);
+  expect(startingPair(choices, 'board:3,1', ['board:3,1'])).toEqual([2, -1]);
 });

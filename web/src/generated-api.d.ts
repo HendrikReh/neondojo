@@ -2208,6 +2208,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/rollouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_target"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -3789,6 +3805,23 @@ export interface components {
             definition: components["schemas"]["PositionFilterDefinition"];
             name: string;
         };
+        CreateRolloutRequest: {
+            boards: number[][];
+            /** Format: uuid */
+            move_id?: string | null;
+            /** Format: uuid */
+            position_id?: string | null;
+            /** Format: int32 */
+            seed: number;
+            subject: components["schemas"]["RolloutSubject"];
+            /** Format: int32 */
+            trials: number;
+            /**
+             * Format: int32
+             * @description Null plays through the end of each trial game.
+             */
+            truncation_plies?: number | null;
+        };
         CreateSeries: {
             a: components["schemas"]["Competitor"];
             b: components["schemas"]["Competitor"];
@@ -4576,7 +4609,7 @@ export interface components {
             job_id: string;
         };
         /** @enum {string} */
-        JobKind: "analysis" | "dice" | "match";
+        JobKind: "analysis" | "dice" | "match" | "rollout";
         /** @description JSON encoded in the `data:` line of each job SSE message. */
         JobProgress: {
             /** Format: int32 */
@@ -4605,7 +4638,7 @@ export interface components {
              */
             position_id: string;
         };
-        JobResult: components["schemas"]["Analysis"] | components["schemas"]["Distribution"] | components["schemas"]["MatchAnalysisSummary"];
+        JobResult: components["schemas"]["Analysis"] | components["schemas"]["Distribution"] | components["schemas"]["MatchAnalysisSummary"] | components["schemas"]["LocalRolloutResult"];
         /** @enum {string} */
         JobStatus: "queued" | "running" | "completed" | "failed";
         JobStatusBatch: {
@@ -4734,6 +4767,52 @@ export interface components {
              * @description One-based index of the match or money block, counting both legs.
              */
             unit_number: number;
+        };
+        LocalRolloutResult: {
+            bearoff_db: boolean;
+            beaver: boolean;
+            before_board: number[];
+            /** Format: int32 */
+            checker_plies: number;
+            choices: components["schemas"]["RolloutChoice"][];
+            cube_enabled: boolean;
+            /** Format: int32 */
+            cube_plies: number;
+            equity_unit: string;
+            evaluation_match_id: string;
+            /** Format: int32 */
+            game_no: number;
+            /** Format: double */
+            gap?: number | null;
+            /** @description Approximate 95% normal interval for independent checker streams. */
+            gap_interval?: number[] | null;
+            gnubg_match_id: string;
+            lines: components["schemas"]["RolloutLine"][];
+            /** Format: uuid */
+            match_uuid: string;
+            /** Format: int32 */
+            max_cube_value: number;
+            /** Format: uuid */
+            occurrence_id: string;
+            /**
+             * Format: int32
+             * @description Absolute colour whose equity is displayed. 0 White, 1 Black.
+             */
+            player: number;
+            /** @description Cubeless pre-roll probabilities supplied by the cube simulation. */
+            pre_roll_probabilities?: number[] | null;
+            responder: boolean;
+            /** Format: int32 */
+            seed: number;
+            source_action: string;
+            /** Format: int64 */
+            source_revision: number;
+            stream_seeds: number[];
+            subject: components["schemas"]["RolloutSubject"];
+            /** Format: int32 */
+            trials: number;
+            /** Format: int32 */
+            truncation_plies?: number | null;
         };
         /** @enum {string} */
         LossDirection: "asc" | "desc";
@@ -5983,6 +6062,39 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        RolloutCapabilities: {
+            checker: boolean;
+            cube: boolean;
+        };
+        RolloutChoice: {
+            board: number[];
+            notation: string;
+            played: boolean;
+        };
+        RolloutLine: {
+            board?: number[] | null;
+            /** Format: double */
+            equity: number;
+            label: string;
+            /** @description [win, win gammon, win backgammon, lose, lose gammon, lose backgammon]. */
+            probabilities?: number[] | null;
+            /** Format: double */
+            standard_error?: number | null;
+            /** Format: int32 */
+            trials: number;
+        };
+        /** @enum {string} */
+        RolloutSubject: "checker" | "cube";
+        RolloutTargetQuery: {
+            /** Format: uuid */
+            move_id?: string | null;
+            /** Format: uuid */
+            position_id?: string | null;
+        };
+        RolloutTargetView: {
+            choices: components["schemas"]["RolloutChoice"][];
+            jobs: components["schemas"]["Job"][];
+        };
         RoundAdvance: {
             diagnosis?: string | null;
             lesson?: string | null;
@@ -6039,6 +6151,7 @@ export interface components {
             /** Format: int32 */
             plies: number;
             python: string;
+            rollouts?: null | components["schemas"]["RolloutCapabilities"];
             /** Format: int32 */
             threads: number;
         };
@@ -13437,6 +13550,91 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    read_target: {
+        parameters: {
+            query?: {
+                position_id?: string | null;
+                move_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolloutTargetView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRolloutRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
