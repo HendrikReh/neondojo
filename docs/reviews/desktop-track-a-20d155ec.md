@@ -2,7 +2,7 @@
 
 Measured on 29 November 2026 against **20d155ec87f87984a2dd525b43ce39526a6d5cb8**, the same source baseline for React and GPUI. This is an executed, qualified Track A run, not evidence for changing the [current client decision](gpui-client-retirement.md). [Evaluation checklist](desktop-client-evaluation.md).
 
-The [A2 follow-up](#a2-follow-up-on-29-november-2026) records the navigation fix and the paired replay. The original measurements below describe the baseline.
+Later runs verified [A2 history navigation](#a2-follow-up-on-29-november-2026) and [A4 Library column resizing](#a4-library-column-resizing). The original measurements below describe the baseline.
 
 ## Result and limits
 
@@ -103,7 +103,7 @@ Build verification: native release bundle, optimized release probe, release back
 ## Follow-up backlog from this run
 
 1. **P1 (resolved in the [A2 follow-up](#a2-follow-up-on-29-november-2026)):** Keep next-decision navigation inside Analysis for imported/unrated cube events; regression must traverse the recorded game-8 checker/cube sequence without opening a notes modal.
-2. **P2:** Implement continuous Library column dragging using the existing column-width state, and retain keyboard/click access.
+2. **P2 (resolved in the [A4 follow-up](#a4-library-column-resizing)):** Implement continuous Library column dragging using the existing column-width state, and retain keyboard/click access.
 3. **P2:** Clamp native Analysis enlargement to preserve inspector access at the default window size; the recorded maximum hides candidates.
 4. **P2:** Align practice-chart point limits and hover detail before comparing equivalent A5 workloads.
 5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. Complete paired wide-window timing with a reliable native observer and run a ≥250-row single-game history case. Do not use this run alone to reopen the client choice.
@@ -138,3 +138,20 @@ macOS confirmed the GPUI probe was frontmost before each accepted run. GPUI repo
 Chrome used row clicks with a 16 ms pause and waited for final candidates inside its timer. GPUI dispatched one Down per callback for 50 callbacks, observed 10 more intervals, then verified final candidates outside its timer. One-minute host load ranged from 38.8 to 41.8 for Chrome and 4.0 to 4.7 for GPUI. These differences limit direct comparison of elapsed time and CPU. The gap counts describe display callbacks. Compositor drops were unmeasured.
 
 Both clients kept the Cube list scoped to inaccuracies across all games and both players while showing each selected zero-loss review. GPUI now shows “Not evaluated” only after a history lookup confirms a missing review. The desktop library suite passed all 150 tests. Desktop Clippy, workspace formatting, the production web build and the macOS app bundle build passed. The final checker board used GPUI’s Initial view and React’s Arrows view, as in the original baseline. The final evidence is in `local-data/reviews/desktop-a2-f249e6fa/`. It includes `foreground-gpui.json`, `fixed-a2-react.json`, `timing-summary.json`, source-move mappings, screenshots and the observer patch.
+
+## A4 Library column resizing
+
+On `287850ee0c381fb500e150f8cbdbf64fbe2d20bb`, both clients resized White continuously without changing the active sort during the drag. The isolated Track A fixture contained 101 matches. Both clients started in English with the Standard profile, all databases, no search or player filter, 50 rows on page one, and a 1440 × 900 logical viewport.
+
+The original baseline had a click-to-widen header. By this revision, the Library used the GPUI DataTable divider introduced in `2c6ca7eb`. Its column-width event updates the existing Library preferences. The remaining keyboard gap was in the **Columns** picker. After widening White by click, Shift-Tab and Space left the width at 200 px. The picker button and its localized width controls now participate in keyboard focus. The same sequence restores 180 px, and Tab followed by Enter widens the column to 200 px. The isolated native settings file retained that final width.
+
+| Client | White width during drag (logical px) | Callback p50 | Callback p95 | Main-thread CPU | Gaps ≥25 ms | Elapsed per run |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| GPUI | 180 → 280 → 180 | 16.67 ms | 16.69 ms | 27.6% | 0 | 2003 / 2014 / 2008 ms |
+| React | 140 → 240 → 140 | 16.70 ms | 17.60 ms | 11.9% | 0 | 4063 / 4048 / 4029 ms |
+
+One warm-up was excluded per client. Callback and CPU values are medians of three per-run statistics. On the 60 Hz display GPUI sent one pointer move per callback. Its window was active for all 121 callbacks per run. The observer saw 60 distinct White widths and checked the header and first-row cell’s left edge and width at each interval. React used 120 Playwright pointer moves with a 16 ms pause and checked the same geometry at the start, peak and end. The alignment tolerance was one logical pixel. The input cadence differed, and one-minute host load ranged from 69.0 to 75.1 for GPUI and 63.5 to 66.8 for React. The callback counts do not measure compositor drops.
+
+After resizing, both clients returned Akiko Yazawa first in ascending order and Atlas Track A first in descending order. The first click on a newly selected White sort is descending in GPUI and ascending in React. For keyboard resizing, React’s focused divider changed width in 10 px steps with the arrow keys. GPUI’s picker changed width in 20 px steps with Enter or Space. Sort and filter latency figures in the checklist still refer to the original baseline.
+
+Local evidence is in `local-data/reviews/desktop-a4-287850ee/`. It includes the three retained runs and warm-up for each client, sampled geometry, screenshots, the timing calculation and the temporary native observer.
