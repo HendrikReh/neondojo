@@ -12,14 +12,20 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::pagination::NumberedSearchPagination;
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
-    NOTES_PAGE_SIZE, SearchPanelKind, clone_database_match, database_display_name,
-    format_naive_date, format_utc_date, is_valid_position_id,
+    LibraryFilterState, MATCH_TYPE_OPTIONS, NOTES_PAGE_SIZE, RESULT_OPTIONS, SearchPanelKind,
+    clone_database_match, database_display_name, format_naive_date, format_utc_date,
+    is_valid_position_id,
 };
 use gpui_kit::{
     Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::input::{Input, InputState},
+    component::{
+        IndexPath,
+        input::{Input, InputState},
+        searchable_list::SearchableListItem,
+        select::{Select, SelectEvent, SelectState},
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -28,11 +34,45 @@ use neondojo::annotations::AnnotationKind;
 use neondojo::duplicate_matches::DuplicateMatchKind;
 use neondojo_i18n::{I18n, Locale, Param};
 
+#[derive(Clone)]
+struct FilterOption {
+    value: &'static str,
+    label: &'static str,
+}
+
+impl SearchableListItem for FilterOption {
+    type Value = &'static str;
+
+    fn title(&self) -> SharedString {
+        self.label.into()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.value
+    }
+}
+
+fn labeled_field(label: &'static str, control: impl IntoElement, p: NeonPalette) -> gpui_kit::Div {
+    div()
+        .v_flex()
+        .min_w_0()
+        .gap(px(4.))
+        .child(
+            div()
+                .text_meta()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.muted)
+                .child(label),
+        )
+        .child(control)
+}
+
 impl LibraryWorkspace {
     pub(super) fn render_search_section(
         &self,
         p: NeonPalette,
         locale: Locale,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
@@ -143,7 +183,7 @@ impl LibraryWorkspace {
 
         match self.active_search_panel {
             Some(SearchPanelKind::Filters) => {
-                section = section.child(self.render_filters_panel(p, locale, cx));
+                section = section.child(self.render_filters_panel(p, locale, window, cx));
             }
             Some(SearchPanelKind::Notes) => {
                 section = section.child(self.render_notes_panel(p, locale, cx));
@@ -160,284 +200,172 @@ impl LibraryWorkspace {
         section
     }
 
-    fn render_labeled_input(
-        label: &str,
-        input_id: &'static str,
-        input: &Entity<InputState>,
-        width_px: f32,
-        p: NeonPalette,
-    ) -> impl IntoElement {
-        div()
-            .v_flex()
-            .gap(px(4.0))
-            .w(px(width_px))
-            .child(
-                div()
-                    .text_meta()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.muted)
-                    .child(label.to_string()),
-            )
-            .child(Input::new(input).id(input_id))
-    }
-
     fn render_filters_panel(
         &self,
         p: NeonPalette,
         locale: Locale,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let entity = cx.entity();
-
-        let date_field_toggle = {
-            let is_imported = self.filters.date_field == "imported";
-            let ent_played = entity.clone();
-            let ent_imported = entity.clone();
-            div()
-                .v_flex()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_meta()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(p.muted)
-                        .child(I18n::t(locale, "library", "dateField")),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .gap(px(4.0))
-                        .child(
-                            ActionButton::new("library-filter-date-played")
-                                .label(I18n::t(locale, "library", "played"))
-                                .active(!is_imported)
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    ent_played.update(cx, |this, cx| {
-                                        this.filters.date_field = "played".to_string();
-                                        this.apply_current_filters(cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            ActionButton::new("library-filter-date-imported")
-                                .label(I18n::t(locale, "library", "imported"))
-                                .active(is_imported)
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    ent_imported.update(cx, |this, cx| {
-                                        this.filters.date_field = "imported".to_string();
-                                        this.apply_current_filters(cx);
-                                    });
-                                }),
-                        ),
-                )
+        let width = window.viewport_size().width;
+        let columns = if width > px(1200.) {
+            4
+        } else if width > px(760.) {
+            3
+        } else {
+            2
         };
-
-        let match_type_options = [
-            ("", I18n::t(locale, "library", "any")),
-            ("match", I18n::t(locale, "library", "match")),
-            ("money", I18n::t(locale, "library", "money")),
-        ];
-        let mut match_type_row = div().h_flex().gap(px(4.0)).flex_wrap();
-        for (val, label) in match_type_options {
-            let active = self.filters.match_type == val;
-            let ent = entity.clone();
-            let val_owned = val.to_string();
-            match_type_row = match_type_row.child(
-                ActionButton::new(SharedString::from(format!("library-filter-type-{val}")))
-                    .label(label)
-                    .active(active)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        let v = val_owned.clone();
-                        ent.update(cx, |this, cx| {
-                            this.filters.match_type = v;
-                            this.apply_current_filters(cx);
+        let input = |key, id: &'static str, state: &Entity<InputState>| {
+            let label = I18n::t(locale, "library", key);
+            labeled_field(label, Input::new(state).id(id).aria_label(label), p)
+        };
+        let mut choice = |key,
+                          id: &'static str,
+                          options: &'static [(&'static str, &'static str)],
+                          selected: &str,
+                          set: fn(&mut LibraryFilterState, String)| {
+            let label = I18n::t(locale, "library", key);
+            let workspace = cx.weak_entity();
+            // Rebuild translated options on a language change. The query owns the selection.
+            let state_key = SharedString::from(format!("{id}-{}", locale.code()));
+            let select = window.use_keyed_state(state_key, cx, |window, cx| {
+                let items = options
+                    .iter()
+                    .map(|&(value, key)| FilterOption {
+                        value,
+                        label: I18n::t(locale, "library", key),
+                    })
+                    .collect::<Vec<_>>();
+                cx.subscribe_self(move |_, event, cx| {
+                    if let SelectEvent::Confirm(Some(value)) = event {
+                        let _ = workspace.update(cx, |ws, cx| {
+                            set(&mut ws.filters, String::from(*value));
+                            ws.apply_current_filters(cx);
                         });
-                    }),
-            );
-        }
-
-        let result_options = [
-            ("", I18n::t(locale, "library", "any")),
-            ("completed", I18n::t(locale, "library", "completed")),
-            ("white_won", I18n::t(locale, "library", "whiteWon")),
-            ("black_won", I18n::t(locale, "library", "blackWon")),
-            ("draw", I18n::t(locale, "library", "draw")),
-            ("ongoing", I18n::t(locale, "library", "ongoing")),
-            ("unknown", I18n::t(locale, "library", "unknown")),
-        ];
-        let mut result_row = div().h_flex().gap(px(4.0)).flex_wrap();
-        for (val, label) in result_options {
-            let active = self.filters.result == val;
-            let ent = entity.clone();
-            let val_owned = val.to_string();
-            result_row = result_row.child(
-                ActionButton::new(SharedString::from(format!("library-filter-result-{val}")))
-                    .label(label)
-                    .active(active)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        let v = val_owned.clone();
-                        ent.update(cx, |this, cx| {
-                            this.filters.result = v;
-                            this.apply_current_filters(cx);
-                        });
-                    }),
-            );
-        }
+                    }
+                })
+                .detach();
+                SelectState::new(items, None, window, cx)
+            });
+            if select.read(cx).selected_value().copied() != Some(selected) {
+                let row = options.iter().position(|&(value, _)| value == selected);
+                select.update(cx, |s, cx| {
+                    s.set_selected_index(row.map(IndexPath::new), window, cx)
+                });
+            }
+            labeled_field(
+                label,
+                div()
+                    .w_full()
+                    .h_8()
+                    .child(Select::new(&select).id(id).accessibility_label(label)),
+                p,
+            )
+        };
 
         div()
             .id("library-panel-filters")
             .test_support()
-            .v_flex()
-            .gap(px(10.0))
-            .p(px(12.0))
-            .rounded(px(8.0))
+            .grid()
+            .grid_cols(columns)
+            .items_start()
+            .gap(px(11.))
+            .p(px(16.))
+            .rounded(px(10.))
             .border_1()
             .border_color(p.border)
-            .bg(p.surface)
+            .bg(p.surface_alt)
+            .child(input(
+                "player",
+                "library-filter-player-input",
+                &self.inputs.player,
+            ))
+            .child(input(
+                "matchName",
+                "library-filter-match-name-input",
+                &self.inputs.match_name,
+            ))
+            .child(input(
+                "tournament",
+                "library-filter-tournament-input",
+                &self.inputs.tournament,
+            ))
+            .child(input(
+                "round",
+                "library-filter-round-input",
+                &self.inputs.round,
+            ))
+            .child(choice(
+                "dateField",
+                "library-filter-date-field",
+                &[("played", "played"), ("imported", "imported")],
+                &self.filters.date_field,
+                |filters, v| filters.date_field = v,
+            ))
+            .child(input(
+                "dateFrom",
+                "library-filter-date-from-input",
+                &self.inputs.date_from,
+            ))
+            .child(input(
+                "dateTo",
+                "library-filter-date-to-input",
+                &self.inputs.date_to,
+            ))
+            .child(input("tag", "library-filter-tag-input", &self.inputs.tag))
+            .child(input(
+                "comment",
+                "library-filter-comment-input",
+                &self.inputs.comment,
+            ))
+            .child(choice(
+                "type",
+                "library-filter-type",
+                MATCH_TYPE_OPTIONS,
+                &self.filters.match_type,
+                |filters, v| filters.match_type = v,
+            ))
+            .child(choice(
+                "result",
+                "library-filter-result",
+                RESULT_OPTIONS,
+                &self.filters.result,
+                |filters, v| filters.result = v,
+            ))
+            .child(input(
+                "minPoints",
+                "library-filter-min-points-input",
+                &self.inputs.match_points_min,
+            ))
+            .child(input(
+                "maxPoints",
+                "library-filter-max-points-input",
+                &self.inputs.match_points_max,
+            ))
             .child(
                 div()
-                    .flex()
-                    .flex_row()
+                    .h_flex()
+                    .col_span(columns - 1)
+                    .self_end()
+                    .justify_end()
                     .flex_wrap()
-                    .gap(px(10.0))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "player"),
-                        "library-filter-player-input",
-                        &self.inputs.player,
-                        170.0,
-                        p,
-                    ))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "matchName"),
-                        "library-filter-match-name-input",
-                        &self.inputs.match_name,
-                        170.0,
-                        p,
-                    ))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "tournament"),
-                        "library-filter-tournament-input",
-                        &self.inputs.tournament,
-                        160.0,
-                        p,
-                    ))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "round"),
-                        "library-filter-round-input",
-                        &self.inputs.round,
-                        120.0,
-                        p,
-                    ))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "tag"),
-                        "library-filter-tag-input",
-                        &self.inputs.tag,
-                        150.0,
-                        p,
-                    ))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "comment"),
-                        "library-filter-comment-input",
-                        &self.inputs.comment,
-                        180.0,
-                        p,
-                    ))
-                    .child(date_field_toggle)
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "dateFrom"),
-                        "library-filter-date-from-input",
-                        &self.inputs.date_from,
-                        130.0,
-                        p,
-                    ))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "dateTo"),
-                        "library-filter-date-to-input",
-                        &self.inputs.date_to,
-                        130.0,
-                        p,
-                    ))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "minPoints"),
-                        "library-filter-min-points-input",
-                        &self.inputs.match_points_min,
-                        120.0,
-                        p,
-                    ))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "library", "maxPoints"),
-                        "library-filter-max-points-input",
-                        &self.inputs.match_points_max,
-                        120.0,
-                        p,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_end()
-                    .justify_between()
-                    .gap(px(12.0))
+                    .gap(px(8.))
                     .child(
-                        div()
-                            .v_flex()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.muted)
-                                    .child(I18n::t(locale, "library", "type")),
-                            )
-                            .child(match_type_row),
+                        ActionButton::new("library-filters-apply-btn")
+                            .icon(ActionIconName::Search)
+                            .label(I18n::t(locale, "app", "app.searchMatches"))
+                            .primary()
+                            .palette(p)
+                            .on_click(cx.listener(|this, _, _, cx| this.apply_current_filters(cx))),
                     )
                     .child(
-                        div()
-                            .v_flex()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.muted)
-                                    .child(I18n::t(locale, "library", "result")),
-                            )
-                            .child(result_row),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child({
-                                let ent = entity.clone();
-                                ActionButton::new("library-filters-apply-btn")
-                                    .icon(ActionIconName::Search)
-                                    .label(I18n::t(locale, "app", "app.searchMatches"))
-                                    .primary()
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
-                                        ent.update(cx, |this, cx| this.apply_current_filters(cx));
-                                    })
-                            })
-                            .child({
-                                let ent = entity.clone();
-                                ActionButton::new("library-filters-clear-btn")
-                                    .icon(ActionIconName::Clear)
-                                    .label(I18n::t(locale, "library", "clearFilters"))
-                                    .palette(p)
-                                    .on_click(move |_, window, cx| {
-                                        ent.update(cx, |this, cx| {
-                                            this.clear_all_filters(Some(window), cx);
-                                        });
-                                    })
-                            }),
+                        ActionButton::new("library-filters-clear-btn")
+                            .icon(ActionIconName::Clear)
+                            .label(I18n::t(locale, "library", "clearFilters"))
+                            .palette(p)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.clear_all_filters(Some(window), cx)
+                            })),
                     ),
             )
     }
@@ -636,20 +564,22 @@ impl LibraryWorkspace {
                     .flex_wrap()
                     .items_end()
                     .gap(px(10.0))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "annotation", "query"),
-                        "library-notes-query-input",
-                        &self.inputs.notes_query,
-                        220.0,
-                        p,
-                    ))
-                    .child(Self::render_labeled_input(
-                        I18n::t(locale, "annotation", "exactTag"),
-                        "library-notes-tag-input",
-                        &self.inputs.notes_tag,
-                        180.0,
-                        p,
-                    ))
+                    .child(
+                        labeled_field(
+                            I18n::t(locale, "annotation", "query"),
+                            Input::new(&self.inputs.notes_query).id("library-notes-query-input"),
+                            p,
+                        )
+                        .w(px(220.)),
+                    )
+                    .child(
+                        labeled_field(
+                            I18n::t(locale, "annotation", "exactTag"),
+                            Input::new(&self.inputs.notes_tag).id("library-notes-tag-input"),
+                            p,
+                        )
+                        .w(px(180.)),
+                    )
                     .child(
                         div()
                             .v_flex()

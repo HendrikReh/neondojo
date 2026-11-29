@@ -536,6 +536,143 @@ fn database_rules_filter_chips_notes_validation_and_bulk_tracker_work() {
 
 // ── Headless GPUI Integration Tests ──────────────────────────────────────────
 
+fn open_match_filters(
+    cx: &mut gpui_kit::TestAppContext,
+) -> (gpui_kit::AnyWindowHandle, Entity<LibraryWorkspace>) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("library-panel-toggle-filters", cx);
+    })
+    .unwrap();
+    (window, workspace)
+}
+
+#[gpui_kit::test]
+async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit::TestAppContext) {
+    let (window, _) = open_match_filters(cx);
+    let controls = [
+        "library-filter-player-input",
+        "library-filter-match-name-input",
+        "library-filter-tournament-input",
+        "library-filter-round-input",
+        "library-filter-date-field",
+        "library-filter-date-from-input",
+        "library-filter-date-to-input",
+        "library-filter-tag-input",
+        "library-filter-comment-input",
+        "library-filter-type",
+        "library-filter-result",
+        "library-filter-min-points-input",
+        "library-filter-max-points-input",
+    ];
+    for (width, columns) in [(1440., 4), (1024., 3), (760., 2)] {
+        cx.simulate_window_resize(window, gpui_kit::size(px(width), px(900.)));
+        cx.update_window(window, |_, window, cx| {
+            for locale in Locale::LANGUAGES {
+                crate::i18n::set_locale(locale, cx);
+                window.render_frame(cx);
+                let panel = window.find("library-panel-filters").bounds();
+                let first = window.find(controls[0]).bounds();
+                for (i, id) in controls.iter().enumerate() {
+                    let control = window.find(*id).bounds();
+                    let column = window.find(controls[i % columns]).bounds();
+                    let row = window.find(controls[i - i % columns]).bounds();
+                    assert!(
+                        (control.size.width - first.size.width).abs() <= px(1.),
+                        "{id} width at {width}"
+                    );
+                    assert!(
+                        (control.left() - column.left()).abs() <= px(1.),
+                        "{id} column at {width}"
+                    );
+                    assert_eq!(control.top(), row.top(), "{id} row at {width}");
+                    assert_eq!(
+                        control.size.height, first.size.height,
+                        "{id} height at {width}"
+                    );
+                    assert!(control.left() >= panel.left() && control.right() <= panel.right());
+                    if i % columns != 0 {
+                        assert!(control.left() > window.find(controls[i - 1]).bounds().right());
+                    }
+                    if i >= columns {
+                        assert!(
+                            control.top() >= window.find(controls[i - columns]).bounds().bottom()
+                        );
+                    }
+                }
+                for action in ["library-filters-apply-btn", "library-filters-clear-btn"] {
+                    let bounds = window.find(action).bounds();
+                    assert!(
+                        panel.contains(&bounds.origin) && panel.contains(&bounds.bottom_right())
+                    );
+                }
+            }
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+async fn match_filter_dropdowns_apply_and_clear_the_selected_values(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = open_match_filters(cx);
+    for (id, steps) in [
+        ("library-filter-date-field", 1),
+        ("library-filter-type", 2),
+        ("library-filter-result", 6),
+    ] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+            assert_eq!(window.find(id).expanded(), Some(true));
+            for _ in 0..steps {
+                window.press("down", cx);
+            }
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(window, |_, window, cx| {
+        let filters = &workspace.read(cx).filters;
+        assert_eq!(filters.date_field, "imported");
+        assert_eq!(filters.match_type, "money");
+        assert_eq!(filters.result, "unknown");
+        for locale in Locale::LANGUAGES {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            for (id, key) in [
+                ("library-filter-date-field", "imported"),
+                ("library-filter-type", "money"),
+                ("library-filter-result", "unknown"),
+            ] {
+                assert_eq!(
+                    window.find(id).value(),
+                    Some(I18n::t(locale, "library", key))
+                );
+            }
+        }
+        window.click("library-filters-clear-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(workspace.read(cx).filters, LibraryFilterState::default());
+        let locale = current_locale(cx);
+        assert_eq!(
+            window.find("library-filter-result").value(),
+            Some(I18n::t(locale, "library", "any"))
+        );
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 async fn headless_offline_render_and_mutually_exclusive_accordion_panels(
     cx: &mut gpui_kit::TestAppContext,

@@ -845,6 +845,18 @@ impl SortDirection {
     }
 }
 
+pub(super) const MATCH_TYPE_OPTIONS: &[(&str, &str)] =
+    &[("", "any"), ("match", "match"), ("money", "money")];
+pub(super) const RESULT_OPTIONS: &[(&str, &str)] = &[
+    ("", "any"),
+    ("completed", "completed"),
+    ("white_won", "whiteWon"),
+    ("black_won", "blackWon"),
+    ("draw", "draw"),
+    ("ongoing", "ongoing"),
+    ("unknown", "unknown"),
+];
+
 /// Complete library search & filter criteria mapped onto [`LibraryQuery`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryFilterState {
@@ -1069,33 +1081,18 @@ impl LibraryFilterState {
             I18n::t(locale, "library", "comment").to_string(),
             &self.comment,
         );
-        if let Some(mt) = non_empty_trimmed(&self.match_type) {
-            let val = match mt.as_str() {
-                "match" => I18n::t(locale, "library", "match"),
-                "money" => I18n::t(locale, "library", "money"),
-                other => other,
-            };
-            push(
-                "match_type",
-                I18n::t(locale, "library", "type").to_string(),
-                val,
-            );
-        }
-        if let Some(res) = non_empty_trimmed(&self.result) {
-            let val = match res.as_str() {
-                "completed" => I18n::t(locale, "library", "completed"),
-                "white_won" => I18n::t(locale, "library", "whiteWon"),
-                "black_won" => I18n::t(locale, "library", "blackWon"),
-                "draw" => I18n::t(locale, "library", "draw"),
-                "ongoing" => I18n::t(locale, "library", "ongoing"),
-                "unknown" => I18n::t(locale, "library", "unknown"),
-                other => other,
-            };
-            push(
-                "result",
-                I18n::t(locale, "library", "result").to_string(),
-                val,
-            );
+        for (id, label, value, options) in [
+            ("match_type", "type", &self.match_type, MATCH_TYPE_OPTIONS),
+            ("result", "result", &self.result, RESULT_OPTIONS),
+        ] {
+            let value = value.trim();
+            if !value.is_empty() {
+                let text = options
+                    .iter()
+                    .find(|&&(v, _)| v == value)
+                    .map_or(value, |&(_, key)| I18n::t(locale, "library", key));
+                push(id, I18n::t(locale, "library", label).to_string(), text);
+            }
         }
         push(
             "match_points_min",
