@@ -1397,7 +1397,18 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-move-history-pane").visible());
         assert!(window.find("analysis-board-pane").visible());
         assert!(window.find("analysis-game-plan-panel").visible());
-        assert!(window.find("analysis-candidate-table").visible());
+        assert_eq!(
+            window.find("analysis-candidate-table").role(),
+            Some(gpui_kit::Role::Table)
+        );
+        assert_eq!(
+            window.find("candidate-row-0").role(),
+            Some(gpui_kit::Role::Row)
+        );
+        assert_eq!(
+            window.find("candidate-equity-0").role(),
+            Some(gpui_kit::Role::Cell)
+        );
         window.click("catalog-dropdown-trigger", cx);
         window.click("catalog-del-job:1", cx);
         for (locale, cancel, delete) in [
@@ -1953,7 +1964,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
     })
     .unwrap();
 
-    for width in [1440.0, 1920.0] {
+    for width in [1024.0, 1440.0, 1920.0, 2560.0] {
         cx.simulate_window_resize(
             window,
             gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.0)),
@@ -1973,6 +1984,34 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 assert!(window.find("rollout-checker").visible());
                 let header = window.find("compare-move-header").bounds();
                 let played = window.find("compare-move-0").bounds();
+                let inspector = window.find("analysis-checker-inspector").bounds();
+                assert_eq!(
+                    window.find("analysis-compare-matrix").role(),
+                    Some(gpui_kit::Role::Table)
+                );
+                assert_eq!(
+                    window.find("compare-move-header").role(),
+                    Some(gpui_kit::Role::ColumnHeader)
+                );
+                assert_eq!(
+                    window.find("compare-cell-0-0").role(),
+                    Some(gpui_kit::Role::Button)
+                );
+                let table = window.find("analysis-compare-matrix").bounds();
+                let xg = window.find("compare-cell-0-0").bounds();
+                let gnu = window.find("compare-cell-0-1").bounds();
+                let empty = window.find("compare-cell-0-2").bounds();
+                if width == 1024.0 {
+                    assert!(table.size.width > inspector.size.width);
+                } else if width >= 1920.0 {
+                    assert!((table.right() - inspector.right()).abs() <= gpui_kit::px(1.0));
+                    assert!((xg.size.width - gnu.size.width).abs() <= gpui_kit::px(1.0));
+                    assert!(xg.size.width > empty.size.width);
+                    let loss = window.find("compare-loss-0-1").bounds();
+                    let depth = window.find("compare-depth-0-1").bounds();
+                    assert_eq!(loss.top(), depth.top());
+                    assert!(depth.left() > loss.right());
+                }
                 assert_eq!(header.left(), played.left());
                 assert_eq!(header.right(), played.right());
                 if dice[0] == dice[1] {
@@ -1981,6 +2020,20 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                     assert!(played.size.width <= gpui_kit::px(130.0));
                     short_width = played.size.width;
                 }
+            }
+            if width == 1024.0 {
+                window.scroll(
+                    "analysis-compare-scroll",
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                        gpui_kit::px(-800.0),
+                        gpui_kit::px(0.0),
+                    )),
+                    cx,
+                );
+                window.render_frame(cx);
+                let last = window.find("compare-cell-0-2").bounds();
+                let viewport = window.find("analysis-compare-scroll").bounds();
+                assert!(last.right() <= viewport.right());
             }
         })
         .unwrap();

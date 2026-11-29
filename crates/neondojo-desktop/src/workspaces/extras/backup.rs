@@ -14,6 +14,10 @@ use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use crate::workspaces::extras::{spawn_facade_read, spawn_facade_write};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::{
@@ -313,79 +317,50 @@ impl Render for RestoreReviewDialog {
             }
             TargetCountsState::Ready(target) => {
                 let rows = compute_backup_diff(&self.contents, target);
-                let mut table = div()
-                    .v_flex()
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface_alt)
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .border_b_1()
-                            .border_color(p.border)
-                            .text_table_heading()
-                            .text_color(p.muted)
-                            .child(div().flex_1())
-                            .child(div().w(px(90.0)).child(I18n::t(
+                let columns = [
+                    (Fill(0.), ""),
+                    (
+                        Fixed(90.),
+                        I18n::t(locale, "database-backup", "backupColumn"),
+                    ),
+                    (
+                        Fixed(120.),
+                        I18n::t(locale, "database-backup", "targetColumn"),
+                    ),
+                    (
+                        Fixed(90.),
+                        I18n::t(locale, "database-backup", "differenceColumn"),
+                    ),
+                ];
+                table::summary(
+                    I18n::t(locale, "database-backup", "differenceColumn"),
+                    p,
+                    columns,
+                    rows.into_iter().map(|row| {
+                        let color = match row.direction {
+                            CountDiffDirection::Increase => p.success_text,
+                            CountDiffDirection::Decrease => p.danger_text,
+                            CountDiffDirection::Unchanged => p.muted,
+                        };
+                        [
+                            div().font_weight(FontWeight::MEDIUM).child(I18n::t(
                                 locale,
                                 "database-backup",
-                                "backupColumn",
-                            )))
-                            .child(div().w(px(120.0)).child(I18n::t(
-                                locale,
-                                "database-backup",
-                                "targetColumn",
-                            )))
-                            .child(div().w(px(90.0)).child(I18n::t(
-                                locale,
-                                "database-backup",
-                                "differenceColumn",
-                            ))),
-                    );
-                for row in rows {
-                    let diff_color = match row.direction {
-                        CountDiffDirection::Increase => p.success_text,
-                        CountDiffDirection::Decrease => p.danger_text,
-                        CountDiffDirection::Unchanged => p.muted,
-                    };
-                    table = table.child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .border_b_1()
-                            .border_color(p.border)
-                            .text_table()
-                            .text_color(p.text)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(I18n::t(locale, "database-backup", row.label_key)),
-                            )
-                            .child(
-                                div()
-                                    .w(px(90.0))
-                                    .child(format_int(locale, row.backup as i64)),
-                            )
-                            .child(div().w(px(120.0)).child(format_int(locale, row.target)))
-                            .child(
-                                div()
-                                    .w(px(90.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(diff_color)
-                                    .child(format_signed_diff(locale, row.diff)),
-                            ),
-                    );
-                }
-                table.into_any_element()
+                                row.label_key,
+                            )),
+                            div()
+                                .tabular_nums()
+                                .child(format_int(locale, row.backup as i64)),
+                            div().tabular_nums().child(format_int(locale, row.target)),
+                            div()
+                                .tabular_nums()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(color)
+                                .child(format_signed_diff(locale, row.diff)),
+                        ]
+                    }),
+                )
+                .into_any_element()
             }
         };
 

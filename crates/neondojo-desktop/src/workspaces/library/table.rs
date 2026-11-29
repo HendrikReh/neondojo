@@ -3,68 +3,30 @@
 //! / resizable columns + 3 dynamic Position-ID occurrence columns), and
 //! [`NumberedSearchPagination`].
 
-use crate::theme::{NeonPalette, NeonTypographyExt, TABLE_CHECKBOX_TARGET_SIZE};
+use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
-use crate::ui::icons::{ActionIconName, action_icon};
+use crate::ui::icons::ActionIconName;
 use crate::ui::pagination::NumberedSearchPagination;
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::dialogs::BatchDialogKind;
 use crate::workspaces::library::state::{
-    ColumnLayoutState, LibraryDataColumn, OccurrenceColumn, PAGE_SIZE, SortDirection,
-    can_show_match_pr, clone_database_match, database_display_name, format_library_analysis_status,
-    format_naive_date, format_play_mode, format_pr, format_utc_date, has_pr_warning,
-    library_row_key, resumable_session_id,
+    ColumnLayoutState, PAGE_SIZE, clone_database_match, database_display_name, resumable_session_id,
 };
 use gpui_kit::{
-    AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt,
     base::StyledExt,
-    component::{Disableable, Sizable, checkbox::Checkbox, tooltip::Tooltip},
+    component::{Sizable, table::DataTable},
     div,
     prelude::FluentBuilder,
     px,
 };
-use neondojo::databases::DatabaseMatch;
 use neondojo_i18n::{I18n, Locale, Param};
 
-const SELECT_COL_WIDTH: f32 = 34.0;
 const RESIZE_STEP_PX: i32 = 20;
 
-fn table_checkbox(id: impl Into<ElementId>) -> Checkbox {
-    Checkbox::new(id)
-        .large()
-        .size(px(TABLE_CHECKBOX_TARGET_SIZE))
-        .items_center()
-        .justify_center()
-}
-
 impl LibraryWorkspace {
-    pub(super) fn match_row_checkbox(
-        &self,
-        id: impl Into<ElementId>,
-        item: &DatabaseMatch,
-        checked: bool,
-        locale: Locale,
-        cx: &Context<Self>,
-    ) -> Checkbox {
-        let item = clone_database_match(item);
-        table_checkbox(id)
-            .accessibility_label(I18n::format(
-                locale,
-                "library",
-                "selectMatch",
-                &[("name", item.display_name.as_str().into())],
-            ))
-            .checked(checked)
-            .disabled(!checked && self.selection.is_at_cap())
-            .on_change(cx.listener(move |this, checked, _, cx| {
-                this.selection
-                    .set_many(std::slice::from_ref(&item), *checked);
-                cx.notify();
-            }))
-    }
-
     pub(super) fn render_toolbar_and_batch_bar(
         &self,
         p: NeonPalette,
@@ -771,340 +733,11 @@ impl LibraryWorkspace {
     ) -> impl IntoElement {
         let entity = cx.entity();
         let has_occurrences = self.filters.has_position_filter();
-        let visible_cols = self.columns.ordered_visible();
-        let show_white = self.columns.is_visible(LibraryDataColumn::White);
-
-        let all_on_page_selected =
-            !self.matches.is_empty() && self.matches.iter().all(|m| self.selection.contains(m.id));
-        let some_on_page_selected = self.matches.iter().any(|m| self.selection.contains(m.id));
-
         let total_pages = self
             .total_matches
             .map(|t| (t.max(0) as usize).div_ceil(PAGE_SIZE))
             .unwrap_or(1)
             .max(1);
-
-        // Compute deterministic total table width for horizontal scrolling.
-        let mut table_width: f32 = SELECT_COL_WIDTH;
-        if has_occurrences {
-            for &occ in OccurrenceColumn::ALL {
-                table_width += self.columns.width_of_occurrence(occ) as f32;
-            }
-        }
-        for &col in &visible_cols {
-            table_width += self.columns.width_of(col) as f32;
-        }
-
-        // Header row
-        let mut header_row = div()
-            .id("library-table-header")
-            .h_flex()
-            .items_center()
-            .w(px(table_width))
-            .min_w_full()
-            .bg(p.surface_alt)
-            .border_b_1()
-            .border_color(p.border_strong);
-
-        if has_occurrences {
-            for &occ in OccurrenceColumn::ALL {
-                let w = self.columns.width_of_occurrence(occ) as f32;
-                let sort_key = occ.sort_key();
-                let is_sorted = self.sort == sort_key;
-                let ent_sort = entity.clone();
-                let ent_grow = entity.clone();
-
-                header_row = header_row.child(
-                    div()
-                        .id(SharedString::from(format!("library-th-{}", occ.id())))
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .w(px(w))
-                        .flex_shrink_0()
-                        .px(px(8.0))
-                        .py(px(7.0))
-                        .border_r_1()
-                        .border_color(p.border)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(p.selected))
-                        .on_click(move |_, _, cx| {
-                            ent_sort.update(cx, |this, cx| {
-                                this.toggle_sort(sort_key, cx);
-                            });
-                        })
-                        .child(
-                            div()
-                                .h_flex()
-                                .items_center()
-                                .gap(px(4.0))
-                                .min_w(px(0.0))
-                                .child(
-                                    div()
-                                        .text_table_heading()
-                                        .text_color(if is_sorted { p.accent } else { p.muted })
-                                        .truncate()
-                                        .child(occ.label(locale)),
-                                )
-                                .when(is_sorted, |el| {
-                                    el.child(action_icon(
-                                        match self.direction {
-                                            SortDirection::Asc => ActionIconName::SortUp,
-                                            SortDirection::Desc => ActionIconName::SortDown,
-                                        },
-                                        12.0,
-                                        p.accent,
-                                    ))
-                                }),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("library-resize-{}", occ.id())))
-                                .w(px(6.0))
-                                .h(px(14.0))
-                                .cursor(gpui_kit::CursorStyle::ResizeLeftRight)
-                                .on_click(move |_, _, cx| {
-                                    ent_grow.update(cx, |this, cx| {
-                                        this.columns.adjust_occurrence_width(occ, RESIZE_STEP_PX);
-                                        this.persist_library_prefs(cx);
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                );
-            }
-        }
-
-        // Select-all header cell
-        header_row = header_row.child(
-            div()
-                .id("library-th-select")
-                .h_flex()
-                .items_center()
-                .justify_center()
-                .w(px(SELECT_COL_WIDTH))
-                .flex_shrink_0()
-                .py(px(2.0))
-                .border_r_1()
-                .border_color(p.border)
-                .child(
-                    table_checkbox("library-select-all-checkbox")
-                        .accessibility_label(I18n::t(locale, "library", "selectAll"))
-                        .checked(all_on_page_selected)
-                        .indeterminate(some_on_page_selected && !all_on_page_selected)
-                        .disabled(self.loading_matches || self.matches.is_empty())
-                        .on_change(cx.listener(|this, checked, _, cx| {
-                            this.selection.set_many(&this.matches, *checked);
-                            cx.notify();
-                        })),
-                ),
-        );
-
-        // Ordered visible data column headers
-        for &col in &visible_cols {
-            let w = self.columns.width_of(col) as f32;
-            let sort_key = col.sort_key();
-            let is_sorted = sort_key.is_some_and(|k| self.sort == k);
-            let label = col.header_label(locale);
-            let tip = col.picker_label(locale);
-            let ent_sort = entity.clone();
-            let ent_resize = entity.clone();
-
-            let mut th = div()
-                .id(SharedString::from(format!("library-th-{}", col.id())))
-                .test_support()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .w(px(w))
-                .flex_shrink_0()
-                .px(px(8.0))
-                .py(px(7.0))
-                .border_r_1()
-                .border_color(p.border)
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
-
-            if let Some(key) = sort_key {
-                th = th
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.selected))
-                    .on_click(move |_, _, cx| {
-                        ent_sort.update(cx, |this, cx| this.toggle_sort(key, cx));
-                    });
-            }
-
-            th = th
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .min_w(px(0.0))
-                        .child(
-                            div()
-                                .text_table_heading()
-                                .text_color(if is_sorted { p.accent } else { p.muted })
-                                .truncate()
-                                .child(label),
-                        )
-                        .when(is_sorted, |el| {
-                            el.child(action_icon(
-                                match self.direction {
-                                    SortDirection::Asc => ActionIconName::SortUp,
-                                    SortDirection::Desc => ActionIconName::SortDown,
-                                },
-                                12.0,
-                                p.accent,
-                            ))
-                        }),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("library-resize-{}", col.id())))
-                        .w(px(6.0))
-                        .h(px(14.0))
-                        .cursor(gpui_kit::CursorStyle::ResizeLeftRight)
-                        .on_click(move |_, _, cx| {
-                            ent_resize.update(cx, |this, cx| {
-                                this.columns.adjust_width(col, RESIZE_STEP_PX);
-                                this.persist_library_prefs(cx);
-                                cx.notify();
-                            });
-                        }),
-                );
-
-            header_row = header_row.child(th);
-        }
-
-        // Body rows
-        let mut body = div().v_flex().w(px(table_width)).min_w_full();
-        for (row_idx, m) in self.matches.iter().enumerate() {
-            let row_key = library_row_key(m);
-            let checked = self.selection.contains(m.id);
-            let row_bg = if checked {
-                p.selected
-            } else if row_idx % 2 == 1 {
-                p.surface_alt
-            } else {
-                p.surface
-            };
-
-            let mut row = div()
-                .id(SharedString::from(format!("library-row-{row_key}")))
-                .test_support()
-                .h_flex()
-                .items_center()
-                .w(px(table_width))
-                .min_w_full()
-                .min_h(px(32.0))
-                .bg(row_bg)
-                .border_b_1()
-                .border_color(p.border)
-                .hover(move |s| s.bg(p.selected));
-
-            if has_occurrences {
-                let db_name = m
-                    .occurrence
-                    .as_ref()
-                    .map(|o| o.database_name.clone())
-                    .or_else(|| {
-                        self.databases
-                            .iter()
-                            .find(|d| d.id == m.database_id)
-                            .map(|d| database_display_name(d, locale))
-                    })
-                    .unwrap_or_else(|| "—".to_string());
-                let game_str = m
-                    .occurrence
-                    .as_ref()
-                    .map(|o| o.game_no.to_string())
-                    .unwrap_or_else(|| "—".to_string());
-                let move_str = m
-                    .occurrence
-                    .as_ref()
-                    .map(|o| o.move_no.to_string())
-                    .unwrap_or_else(|| "—".to_string());
-
-                let match_for_occ = clone_database_match(m);
-                let ent_occ = entity.clone();
-
-                row = row
-                    .child(
-                        div()
-                            .w(px(
-                                self.columns.width_of_occurrence(OccurrenceColumn::Database) as f32,
-                            ))
-                            .flex_shrink_0()
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .text_table()
-                            .text_color(p.text)
-                            .truncate()
-                            .child(db_name),
-                    )
-                    .child(
-                        div()
-                            .w(px(
-                                self.columns.width_of_occurrence(OccurrenceColumn::Game) as f32
-                            ))
-                            .flex_shrink_0()
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .text_table()
-                            .text_color(p.muted)
-                            .child(game_str),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("library-occ-open-{row_key}")))
-                            .w(px(
-                                self.columns.width_of_occurrence(OccurrenceColumn::Move) as f32
-                            ))
-                            .flex_shrink_0()
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .text_table()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.accent)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                let m = clone_database_match(&match_for_occ);
-                                ent_occ.update(cx, |this, cx| {
-                                    this.open_library_match(&m, cx);
-                                });
-                            })
-                            .child(move_str),
-                    );
-            }
-
-            // Selection checkbox cell
-            row = row.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(SELECT_COL_WIDTH))
-                    .flex_shrink_0()
-                    .child(self.match_row_checkbox(
-                        SharedString::from(format!("library-row-check-{row_key}")),
-                        m,
-                        checked,
-                        locale,
-                        cx,
-                    )),
-            );
-
-            // Ordered visible data cells
-            for &col in &visible_cols {
-                let w = self.columns.width_of(col) as f32;
-                row = row.child(
-                    self.render_data_cell(m, &row_key, col, w, show_white, p, locale, &entity),
-                );
-            }
-
-            body = body.child(row);
-        }
 
         let table_content: AnyElement = if let Some(err) = &self.load_error {
             let ent = entity.clone();
@@ -1162,6 +795,7 @@ impl LibraryWorkspace {
             .palette(p)
             .into_any_element()
         } else {
+            self.sync_match_table(locale, cx);
             div()
                 .id("library-table-scroll-container")
                 .test_support()
@@ -1172,9 +806,16 @@ impl LibraryWorkspace {
                 .border_1()
                 .border_color(p.border)
                 .bg(p.surface)
-                .overflow_scroll()
-                .child(header_row)
-                .child(body)
+                .overflow_hidden()
+                .child(
+                    DataTable::new(&self.match_table)
+                        // Keep the last row's checkbox center above the overlay scrollbar.
+                        .with_size(px(36.0))
+                        .header_row_height(px(32.0))
+                        .accessibility_label(I18n::t(locale, "workspace", "database"))
+                        .bordered(false)
+                        .stripe(true),
+                )
                 .into_any_element()
         };
 
@@ -1210,256 +851,5 @@ impl LibraryWorkspace {
                     ),
                 )
             })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn render_data_cell(
-        &self,
-        m: &DatabaseMatch,
-        row_key: &str,
-        col: LibraryDataColumn,
-        width: f32,
-        show_white: bool,
-        p: NeonPalette,
-        locale: Locale,
-        entity: &gpui_kit::Entity<Self>,
-    ) -> AnyElement {
-        let base = || {
-            div()
-                .w(px(width))
-                .flex_shrink_0()
-                .px(px(8.0))
-                .py(px(5.0))
-                .text_table()
-                .text_color(p.text)
-                .overflow_hidden()
-        };
-
-        match col {
-            LibraryDataColumn::Id => base()
-                .text_color(p.muted)
-                .child(m.match_no.to_string())
-                .into_any_element(),
-
-            LibraryDataColumn::White => {
-                self.render_open_player_cell(m, row_key, true, width, p, entity)
-            }
-
-            LibraryDataColumn::Black => {
-                if show_white {
-                    base().truncate().child(m.black.clone()).into_any_element()
-                } else {
-                    self.render_open_player_cell(m, row_key, false, width, p, entity)
-                }
-            }
-
-            LibraryDataColumn::WhitePr => {
-                let value = can_show_match_pr(m).then_some(m.white_pr).flatten();
-                self.render_pr_cell(m, value, width, p, locale)
-            }
-
-            LibraryDataColumn::BlackPr => {
-                let value = can_show_match_pr(m).then_some(m.black_pr).flatten();
-                self.render_pr_cell(m, value, width, p, locale)
-            }
-
-            LibraryDataColumn::PlayMode => {
-                let label = m
-                    .play_mode
-                    .map(|mode| format_play_mode(mode, m.play_assisted, locale))
-                    .unwrap_or_else(|| "—".to_string());
-                base()
-                    .text_color(if m.play_mode.is_some() {
-                        p.text
-                    } else {
-                        p.muted
-                    })
-                    .truncate()
-                    .child(label)
-                    .into_any_element()
-            }
-
-            LibraryDataColumn::MatchLength => {
-                let text = if m.match_length > 0 {
-                    m.match_length.to_string()
-                } else {
-                    "M".to_string()
-                };
-                base().child(text).into_any_element()
-            }
-
-            LibraryDataColumn::Score => {
-                let text = match (m.white_score, m.black_score) {
-                    (Some(w), Some(b)) => format!("{w}–{b}"),
-                    _ => "n/a".to_string(),
-                };
-                base().child(text).into_any_element()
-            }
-
-            LibraryDataColumn::PlayedAt => base()
-                .text_color(p.muted)
-                .truncate()
-                .child(format_naive_date(m.played_on))
-                .into_any_element(),
-
-            LibraryDataColumn::CreatedAt => base()
-                .text_color(p.muted)
-                .truncate()
-                .child(format_utc_date(m.created_at))
-                .into_any_element(),
-
-            LibraryDataColumn::Tournament => base()
-                .text_color(p.muted)
-                .truncate()
-                .child(m.tournament.clone().unwrap_or_else(|| "—".to_string()))
-                .into_any_element(),
-
-            LibraryDataColumn::PositionCount => base()
-                .text_color(p.muted)
-                .child(m.position_count.to_string())
-                .into_any_element(),
-
-            LibraryDataColumn::AnalysisStatus => {
-                let status_str =
-                    format_library_analysis_status(m.analysis_status.as_deref(), locale);
-                let color = match m.analysis_status.as_deref() {
-                    Some("completed") => p.success_text,
-                    Some("running") | Some("queued") => p.accent,
-                    Some("partial") => p.warning_text,
-                    Some("failed") => p.danger_text,
-                    _ => p.muted,
-                };
-                base()
-                    .text_color(color)
-                    .truncate()
-                    .child(status_str)
-                    .into_any_element()
-            }
-
-            LibraryDataColumn::Tags => {
-                let mut container = div().h_flex().items_center().gap(px(4.0)).overflow_hidden();
-                for tag in m.tags.iter().take(4) {
-                    container = container.child(
-                        div()
-                            .px(px(5.0))
-                            .py(px(1.0))
-                            .rounded(px(4.0))
-                            .bg(p.surface_alt)
-                            .border_1()
-                            .border_color(p.border)
-                            .text_micro()
-                            .text_color(p.text)
-                            .child(tag.clone()),
-                    );
-                }
-                if m.tags.len() > 4 {
-                    container = container.child(
-                        div()
-                            .text_micro()
-                            .text_color(p.muted)
-                            .child(format!("+{}", m.tags.len() - 4)),
-                    );
-                }
-                base().child(container).into_any_element()
-            }
-
-            LibraryDataColumn::Comment => base()
-                .text_color(p.muted)
-                .truncate()
-                .child(m.comment.clone())
-                .into_any_element(),
-        }
-    }
-
-    fn render_open_player_cell(
-        &self,
-        m: &DatabaseMatch,
-        row_key: &str,
-        is_white: bool,
-        width: f32,
-        p: NeonPalette,
-        entity: &gpui_kit::Entity<Self>,
-    ) -> AnyElement {
-        let player = if is_white { &m.white } else { &m.black };
-        let show_title = !m.display_name.trim().is_empty() && m.display_name != m.filename;
-        let label = if show_title {
-            format!("{player} · {}", m.display_name)
-        } else {
-            player.clone()
-        };
-        let match_clone = clone_database_match(m);
-        let ent = entity.clone();
-
-        div()
-            .id(SharedString::from(format!("library-row-open-{row_key}")))
-            .test_support()
-            .h_flex()
-            .items_center()
-            .gap(px(4.0))
-            .w(px(width))
-            .flex_shrink_0()
-            .px(px(8.0))
-            .py(px(5.0))
-            .text_table()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.accent)
-            .cursor_pointer()
-            .hover(move |s| s.text_color(p.accent_hover))
-            .on_click(move |_, _, cx| {
-                let m = clone_database_match(&match_clone);
-                ent.update(cx, |this, cx| this.open_library_match(&m, cx));
-            })
-            .child(div().flex_1().min_w(px(0.0)).truncate().child(label))
-            .into_any_element()
-    }
-
-    fn render_pr_cell(
-        &self,
-        m: &DatabaseMatch,
-        value: Option<f64>,
-        width: f32,
-        p: NeonPalette,
-        locale: Locale,
-    ) -> AnyElement {
-        let formatted = format_pr(value, locale);
-        let warn = has_pr_warning(m);
-        let warning_tip = if m.import_warning_count > 0 {
-            Some(I18n::format(
-                locale,
-                "library",
-                "importNotesCount",
-                &[("count", Param::from(m.import_warning_count as i64))],
-            ))
-        } else if m.analysis_status.as_deref() == Some("partial") {
-            Some(I18n::t(locale, "library", "partial").to_string())
-        } else {
-            None
-        };
-
-        div()
-            .h_flex()
-            .items_center()
-            .gap(px(4.0))
-            .w(px(width))
-            .flex_shrink_0()
-            .px(px(8.0))
-            .py(px(5.0))
-            .text_table()
-            .text_color(if value.is_some() { p.text } else { p.muted })
-            .child(formatted)
-            .when(warn, |el| {
-                let icon = action_icon(ActionIconName::Warning, 12.0, p.warning_text);
-                if let Some(tip) = warning_tip {
-                    el.child(
-                        div()
-                            .id(SharedString::from(format!("library-pr-warn-{}", m.id)))
-                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                            .child(icon),
-                    )
-                } else {
-                    el.child(icon)
-                }
-            })
-            .into_any_element()
     }
 }

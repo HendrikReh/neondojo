@@ -5195,6 +5195,14 @@ mod tests {
             window.click("report-tab-decisions", cx);
             window.render_frame(cx);
             assert!(window.find("study-play-learning-review").visible());
+            assert_eq!(
+                window.find("play-learning-review-decisions").role(),
+                Some(gpui_kit::accesskit::Role::Table),
+            );
+            assert_eq!(
+                window.find("learning-review-row-0").role(),
+                Some(gpui_kit::accesskit::Role::Row),
+            );
 
             // 5. Switch to Recurring Mistakes tab
             window.click("study-tab-mistakes", cx);

@@ -16,6 +16,7 @@ mod destination_picker;
 mod dialogs;
 mod import_panel;
 mod job_watch;
+mod match_grid;
 mod search_panels;
 mod sidebar;
 pub mod state;
@@ -35,7 +36,10 @@ use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
     PathPromptOptions, Render, SharedString, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
-    component::input::{InputEvent, InputState},
+    component::{
+        input::{InputEvent, InputState},
+        table::TableState,
+    },
     div, px,
 };
 use neondojo::annotations::{AnnotationHit, AnnotationKind};
@@ -109,6 +113,8 @@ pub struct LibraryWorkspace {
     pub(super) direction: SortDirection,
     pub(super) loading_matches: bool,
     pub(super) load_error: Option<SharedString>,
+
+    match_table: Entity<TableState<match_grid::MatchGrid>>,
 
     // Column preferences & picker popover
     pub(super) columns: ColumnLayoutState,
@@ -209,7 +215,8 @@ impl LibraryWorkspace {
             }),
         };
 
-        let mut subscriptions = Vec::new();
+        let match_table = match_grid::MatchGrid::new_table(window, cx);
+        let mut subscriptions = vec![cx.subscribe(&match_table, Self::on_match_table_event)];
         Self::subscribe_filter_input(
             &mut subscriptions,
             &inputs.q,
@@ -361,6 +368,7 @@ impl LibraryWorkspace {
             loading_matches: false,
             load_error: None,
             columns,
+            match_table,
             show_column_picker: false,
             active_search_panel: None,
             filters: LibraryFilterState::default(),

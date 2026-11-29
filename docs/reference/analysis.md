@@ -127,6 +127,9 @@ SGF output alongside the display notation. NeonGammon's current checker API
 returns candidate end boards, so its move notation is derived from those boards.
 
 The native app loads additional engine results when you open **Compare moves**.
+Widen the inspection pane to see more figures on one line. Engine columns with
+results share the extra width. In a narrow pane, the figures wrap and you can
+scroll the table horizontally to reach the remaining engines.
 Click an engine cell, or focus it with Tab and press Enter or Space. Its outline
 and **Preview** label follow the move when the table is sorted. The board
 caption names the engine, the rank when available, and the route being shown.
