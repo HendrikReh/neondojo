@@ -178,14 +178,97 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn new_match_color_radios_open_with_the_saved_checker_color(cx: &mut TestAppContext) {
+    use crate::shell::{AppShell, WorkspaceId};
+    let (window, shell) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AppShell::new(None, window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_settings_modal_at(SettingsCategory::Play, window, cx)
+        });
+        window.render_frame(cx);
+        window.click("settings-play-color-black", cx);
+        window.click("settings-modal-apply", cx);
+        window.click("settings-modal-done", cx);
+        shell.update(cx, |shell, cx| {
+            shell.select_workspace(WorkspaceId::Play, window, cx)
+        });
+        let play = shell.read(cx).play_workspace().unwrap();
+        let colors = "play-setup-color-group";
+        let assert_color = |window: &mut Window, cx: &mut App, side: i32| {
+            window.render_frame(cx);
+            let radios = window
+                .within(colors)
+                .find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), 2);
+            for (radio, (value, label)) in radios.iter().zip([(0, "White"), (1, "Black")]) {
+                assert!(radio.visible());
+                assert_eq!(radio.label(), Some(label));
+                assert_eq!(radio.checked(), Some(side == value));
+            }
+            let ws = play.read(cx);
+            assert_eq!(
+                ws.setup_choices
+                    .to_create_request(&ws.engines)
+                    .unwrap()
+                    .human_player,
+                side
+            );
+        };
+        assert_color(window, cx, 1);
+        window.within(colors).click(0usize, cx);
+        assert_color(window, cx, 0);
+        window.within(colors).click(1usize, cx);
+        assert_color(window, cx, 1);
+        window.within(colors).click(0usize, cx);
+        play.update(cx, |ws, cx| {
+            let saved = ws.setup_choices.saved.unwrap();
+            ws.set_play_defaults(
+                SavedPlayDefaults {
+                    revision: saved.revision + 1,
+                    ..saved
+                },
+                cx,
+            );
+        });
+        assert_color(window, cx, 0);
+        window.click("play-setup-dialog-close", cx);
+        window.render_frame(cx);
+        window.click("play-empty-new-match", cx);
+        assert_color(window, cx, 1);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn new_match_uses_the_applied_play_mode_until_the_player_selects_one(cx: &mut TestAppContext) {
     let (window, play) = open_play(cx);
     cx.update_window(window, |_, window, cx| {
         let group = "play-setup-mode-group";
         play.update(cx, |ws, cx| {
-            ws.set_default_play_mode(PlayMode::Training, 2, cx);
+            ws.set_play_defaults(
+                SavedPlayDefaults {
+                    mode: PlayMode::Training,
+                    revision: 2,
+                    ..SavedPlayDefaults::default()
+                },
+                cx,
+            );
             // A setup metadata read started before Apply can finish afterwards.
-            ws.set_default_play_mode(PlayMode::Coach, 1, cx);
+            ws.set_play_defaults(
+                SavedPlayDefaults {
+                    mode: PlayMode::Coach,
+                    revision: 1,
+                    ..SavedPlayDefaults::default()
+                },
+                cx,
+            );
         });
         window.render_frame(cx);
         assert_eq!(
@@ -203,7 +286,14 @@ fn new_match_uses_the_applied_play_mode_until_the_player_selects_one(cx: &mut Te
 
         window.within(group).click("tutorHelp", cx);
         play.update(cx, |ws, cx| {
-            ws.set_default_play_mode(PlayMode::Competition, 3, cx)
+            ws.set_play_defaults(
+                SavedPlayDefaults {
+                    mode: PlayMode::Competition,
+                    revision: 3,
+                    ..SavedPlayDefaults::default()
+                },
+                cx,
+            )
         });
         window.render_frame(cx);
         assert_eq!(

@@ -59,11 +59,12 @@ use gpui_kit::{
     px,
 };
 use neondojo::configuration::{
-    ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection,
+    ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection, ConfigurationPlay,
     ConfigurationProfile, RestoreConfiguration, UpdateConfiguration, differences,
 };
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
+use neondojo::play::PlayMode;
 use neondojo::player_directory::VirtualPlayerProfile;
 use neondojo::profiles::{
     ActivateConfigurationProfile, CreateConfigurationProfile, DeleteConfigurationProfile,
@@ -79,6 +80,34 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+/// Confirmed checker color and mode used when opening New Match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedPlayDefaults {
+    pub revision: i64,
+    pub human_player: i32,
+    pub mode: PlayMode,
+}
+
+impl Default for SavedPlayDefaults {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            human_player: 0,
+            mode: PlayMode::Coach,
+        }
+    }
+}
+
+impl SavedPlayDefaults {
+    pub(crate) fn from_profile(play: &ConfigurationPlay, revision: i64) -> Self {
+        Self {
+            revision,
+            human_player: play.human_player.clamp(0, 1),
+            mode: play.default_mode,
+        }
+    }
+}
+
 /// Payload emitted to `AppShell` whenever Settings successfully applies changes.
 #[derive(Debug, Clone)]
 pub struct AppliedSettingsEvent {
@@ -87,8 +116,7 @@ pub struct AppliedSettingsEvent {
     pub mode: ThemeMode,
     pub board_theme: String,
     pub board_config: BoardThemeConfig,
-    pub default_play_mode: neondojo::play::PlayMode,
-    pub config_revision: i64,
+    pub play_defaults: SavedPlayDefaults,
     pub active_profile_name: SharedString,
     pub profile_modified: bool,
 }
@@ -795,8 +823,10 @@ impl SettingsDialogView {
                     mode,
                     board_theme,
                     board_config,
-                    default_play_mode: self.draft.saved_config.play.default_mode,
-                    config_revision: self.draft.config_revision,
+                    play_defaults: SavedPlayDefaults::from_profile(
+                        &self.draft.saved_config.play,
+                        self.draft.config_revision,
+                    ),
                     active_profile_name: self.active_profile_name.clone(),
                     profile_modified: !self.profile_differences.is_empty(),
                 },

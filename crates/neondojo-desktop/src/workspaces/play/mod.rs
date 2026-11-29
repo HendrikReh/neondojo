@@ -40,7 +40,7 @@ use crate::keybindings::{
     ReturnToLiveGame, ShowFinalBoard, ShowInitialBoard, StartPlayMatch, UndoCheckerStep,
 };
 use crate::local_state::LocalUiState;
-use crate::settings::draft_guard::SettingsCategory;
+use crate::settings::{SavedPlayDefaults, draft_guard::SettingsCategory};
 use crate::shell::{AppNotice, AppNoticeText};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::{ReadTask, TokioBridge};
@@ -116,7 +116,6 @@ pub struct PlayWorkspace {
     setup_open: bool,
     setup_focus_on_open: bool,
     setup_choices: PlaySetupChoices,
-    setup_config_revision: i64,
     setup_name_input: Entity<InputState>,
     engines: Vec<EngineInfo>,
     _engines_read: Option<ReadTask<()>>,
@@ -230,7 +229,13 @@ impl PlayWorkspace {
             bv
         });
 
-        let setup_choices = PlaySetupChoices::default();
+        let setup_choices = PlaySetupChoices {
+            saved: cx
+                .try_global::<DesktopAppContext>()
+                .is_none()
+                .then_some(SavedPlayDefaults::default()),
+            ..PlaySetupChoices::default()
+        };
         let setup_name_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(I18n::t(locale, "play", "you"))
@@ -315,7 +320,6 @@ impl PlayWorkspace {
             // CRITICAL: automatic empty-state setup MUST NOT steal focus!
             setup_focus_on_open: false,
             setup_choices,
-            setup_config_revision: 0,
             setup_name_input,
             engines: Vec::new(),
             _engines_read: None,
@@ -404,11 +408,7 @@ impl PlayWorkspace {
         if self.is_ui_busy(cx) {
             return;
         }
-        if !self.setup_open {
-            self.setup_choices.mode_override = None;
-        }
-        self.setup_focus_on_open = true;
-        self.setup_open = true;
+        self.show_setup(true);
         self.pause_warning_open = false;
         self.forfeit_open = false;
         self.more_menu_open = false;
@@ -416,6 +416,15 @@ impl PlayWorkspace {
         self.load_setup_metadata(window, cx);
         self.push_stage_snapshot(cx);
         cx.notify();
+    }
+
+    fn show_setup(&mut self, focus_on_open: bool) {
+        if !self.setup_open {
+            self.setup_choices.mode_override = None;
+            self.setup_choices.human_player_override = None;
+        }
+        self.setup_focus_on_open = focus_on_open;
+        self.setup_open = true;
     }
 
     pub fn is_setup_open(&self) -> bool {
@@ -471,15 +480,18 @@ impl PlayWorkspace {
         self.render_count
     }
 
-    pub(crate) fn set_default_play_mode(
+    pub(crate) fn set_play_defaults(
         &mut self,
-        mode: PlayMode,
-        revision: i64,
+        defaults: SavedPlayDefaults,
         cx: &mut Context<Self>,
     ) {
-        if revision >= self.setup_config_revision {
-            self.setup_config_revision = revision;
-            self.setup_choices.default_mode = mode;
+        if self
+            .setup_choices
+            .saved
+            .is_none_or(|saved| defaults.revision >= saved.revision)
+        {
+            self.setup_choices.saved = Some(defaults);
+            self.push_stage_snapshot(cx);
             cx.notify();
         }
     }
@@ -557,23 +569,19 @@ impl PlayWorkspace {
             let _ = this.update_in(cx, |ws, window, cx| {
                 ws.engines = engines;
                 if let Some(cfg) = cfg_state {
-                    let next_choices =
-                        PlaySetupChoices::from_configuration(&cfg.current_configuration);
-                    ws.set_default_play_mode(next_choices.default_mode, cfg.revision, cx);
+                    ws.set_play_defaults(
+                        SavedPlayDefaults::from_profile(
+                            &cfg.current_configuration.play,
+                            cfg.revision,
+                        ),
+                        cx,
+                    );
+                    ws.setup_choices.refresh_profile(&cfg.current_configuration);
                     if !ws.setup_choices.name_edited {
-                        ws.setup_choices.player_name = next_choices.player_name.clone();
                         ws.setup_name_input.update(cx, |inp, cx| {
-                            inp.set_value(next_choices.player_name.clone(), window, cx);
+                            inp.set_value(ws.setup_choices.player_name.clone(), window, cx);
                         });
                     }
-                    if !ws.setup_choices.bot_edited {
-                        ws.setup_choices.bot_engine = next_choices.bot_engine;
-                        ws.setup_choices.strength = next_choices.strength;
-                    }
-                    ws.setup_choices.analysis_engine = next_choices.analysis_engine;
-                    ws.setup_choices.analysis_plies = next_choices.analysis_plies;
-                    ws.setup_choices.tutor_threshold = next_choices.tutor_threshold;
-                    ws.setup_choices.bearoff_direction = next_choices.bearoff_direction;
                     ws.theme_config = BoardThemeConfig {
                         board_theme: cfg.current_configuration.appearance.board_theme.clone(),
                         checker_theme: cfg.current_configuration.appearance.checker_theme.clone(),
@@ -603,8 +611,7 @@ impl PlayWorkspace {
                 cx.notify();
             }
             PlaySessionEvent::StoredSessionMissing => {
-                self.setup_open = true;
-                self.setup_focus_on_open = false;
+                self.show_setup(false);
                 self.push_stage_snapshot(cx);
                 cx.notify();
             }
@@ -1303,9 +1310,7 @@ impl PlayWorkspace {
 
         let snapshot = PlayStageSnapshot {
             session,
-            idle_human: u8::try_from(self.setup_choices.human_player)
-                .unwrap_or(0)
-                .min(1),
+            idle_human: self.setup_choices.human_player().unwrap_or(0) as u8,
             idle_direction,
             theme_config: self.theme_config.clone(),
             paused,
@@ -1965,7 +1970,7 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |human, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.human_player = human;
+                            ws.setup_choices.human_player_override = Some(human);
                             ws.push_stage_snapshot(cx);
                             cx.notify();
                         });

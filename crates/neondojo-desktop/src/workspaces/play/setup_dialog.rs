@@ -11,6 +11,7 @@
 //!   auto-analysis toggle + jump-to-Settings button (`SettingsCategory::Playing`).
 
 use crate::i18n::current_locale;
+use crate::settings::SavedPlayDefaults;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::engine_choices::{
@@ -26,6 +27,7 @@ use gpui_kit::{
     SharedString, Styled, TestSupportExt,
     base::StyledExt,
     component::input::{Input, InputState},
+    component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
     px,
@@ -103,9 +105,9 @@ impl MatchStrength {
 /// Local form choices for starting a new match (mutually exclusive presets vs top-2).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaySetupChoices {
-    pub human_player: i32,
+    pub(super) saved: Option<SavedPlayDefaults>,
+    pub(super) human_player_override: Option<i32>,
     pub match_length: i32,
-    pub(super) default_mode: PlayMode,
     pub(super) mode_override: Option<PlayMode>,
     pub tutor_threshold: f64,
     pub training_auto_analysis: bool,
@@ -122,9 +124,9 @@ pub struct PlaySetupChoices {
 impl Default for PlaySetupChoices {
     fn default() -> Self {
         Self {
-            human_player: 0,
+            saved: Some(SavedPlayDefaults::default()),
+            human_player_override: None,
             match_length: 5,
-            default_mode: PlayMode::Coach,
             mode_override: None,
             tutor_threshold: 0.04,
             training_auto_analysis: true,
@@ -141,38 +143,40 @@ impl Default for PlaySetupChoices {
 }
 
 impl PlaySetupChoices {
-    /// Seeds defaults from the confirmed [`ProfileConfiguration`].
-    pub fn from_configuration(cfg: &ProfileConfiguration) -> Self {
-        let bot_engine = analysis_engine(&cfg.play.engine);
-        let strength =
-            if cfg.play.top_two && supports_top_two(engine_id(bot_engine), cfg.play.plies) {
+    pub(super) fn refresh_profile(&mut self, cfg: &ProfileConfiguration) {
+        if !self.name_edited {
+            self.player_name.clone_from(&cfg.general.player_name);
+        }
+        if !self.bot_edited {
+            self.bot_engine = analysis_engine(&cfg.play.engine);
+            let strength = if cfg.play.top_two
+                && supports_top_two(engine_id(self.bot_engine), cfg.play.plies)
+            {
                 PlyStrength::TopTwo
             } else {
                 PlyStrength::Ply(cfg.play.plies)
             };
-        Self {
-            human_player: cfg.play.human_player.clamp(0, 1),
-            match_length: cfg.play.match_length.clamp(0, 25),
-            default_mode: cfg.play.default_mode,
-            mode_override: None,
-            tutor_threshold: cfg.analysis.error_thresholds.error,
-            training_auto_analysis: cfg.play.training_auto_analysis,
-            player_name: cfg.general.player_name.clone(),
-            name_edited: false,
-            bot_engine,
-            strength: MatchStrength::Depth(strength),
-            bot_edited: false,
-            analysis_engine: engine_id(analysis_engine(&cfg.analysis.engine)).to_owned(),
-            analysis_plies: cfg.analysis.plies,
-            bearoff_direction: match cfg.appearance.bearoff_direction {
-                neondojo::configuration::ConfigurationDirection::Left => "left".to_string(),
-                neondojo::configuration::ConfigurationDirection::Right => "right".to_string(),
-            },
+            self.strength = MatchStrength::Depth(strength);
         }
+        self.tutor_threshold = cfg.analysis.error_thresholds.error;
+        self.analysis_engine = engine_id(analysis_engine(&cfg.analysis.engine)).to_owned();
+        self.analysis_plies = cfg.analysis.plies;
+        self.bearoff_direction = match cfg.appearance.bearoff_direction {
+            neondojo::configuration::ConfigurationDirection::Left => "left",
+            neondojo::configuration::ConfigurationDirection::Right => "right",
+        }
+        .to_owned();
     }
 
     pub fn mode(&self) -> PlayMode {
-        self.mode_override.unwrap_or(self.default_mode)
+        self.mode_override
+            .or(self.saved.map(|s| s.mode))
+            .unwrap_or(PlayMode::Coach)
+    }
+
+    pub fn human_player(&self) -> Option<i32> {
+        self.human_player_override
+            .or(self.saved.map(|s| s.human_player))
     }
 
     fn preferred_strength(&self) -> MatchStrength {
@@ -236,7 +240,7 @@ impl PlaySetupChoices {
             play_mode: self.mode_override,
             tutor_threshold: None,
             training_auto_analysis: Some(self.training_auto_analysis),
-            human_player: self.human_player.clamp(0, 1),
+            human_player: self.human_player()?,
             match_length: self.match_length.clamp(0, 25),
             human_name,
             play_engine,
@@ -300,29 +304,17 @@ pub fn render_play_setup_form(
     )
     .disabled(busy);
 
-    let color_row = div()
-        .h_flex()
-        .gap(px(8.0))
-        .child({
-            let on_human = cb.on_human_player.clone();
-            ActionButton::new("play-setup-color-white")
-                .tab_stop()
-                .label(I18n::t(locale, "play", "white"))
-                .active(choices.human_player == 0)
-                .disabled(busy)
-                .palette(p)
-                .on_click(move |_: &ClickEvent, window, cx| on_human(0, window, cx))
-        })
-        .child({
-            let on_human = cb.on_human_player.clone();
-            ActionButton::new("play-setup-color-black")
-                .tab_stop()
-                .label(I18n::t(locale, "play", "black"))
-                .active(choices.human_player == 1)
-                .disabled(busy)
-                .palette(p)
-                .on_click(move |_: &ClickEvent, window, cx| on_human(1, window, cx))
-        });
+    let colors = [(0, "white"), (1, "black")];
+    let color_row = RadioGroup::horizontal("play-setup-color-group")
+        .flex_none()
+        .selected_index(
+            colors
+                .iter()
+                .position(|&(side, _)| Some(side) == choices.human_player()),
+        )
+        .children(colors.map(|(_, key)| I18n::t(locale, "play", key)))
+        .disabled(busy)
+        .on_change(move |&index, window, cx| (cb.on_human_player)(colors[index].0, window, cx));
 
     let mut length_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
     for &len in SETUP_MATCH_LENGTHS {
@@ -546,7 +538,7 @@ pub fn render_play_setup_form(
                 .label(I18n::t(locale, "play", "start"))
                 .primary()
                 .shortcut("Cmd+Enter")
-                .disabled(busy || selected.is_none())
+                .disabled(busy || selected.is_none() || choices.human_player().is_none())
                 .palette(p)
                 .on_click(move |_: &ClickEvent, window, cx| on_submit(window, cx)),
         )

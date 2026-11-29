@@ -27,7 +27,9 @@ use crate::keybindings::{
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
-use crate::settings::{AppliedSettingsEvent, SettingsDialogView, open_settings_dialog};
+use crate::settings::{
+    AppliedSettingsEvent, SavedPlayDefaults, SettingsDialogView, open_settings_dialog,
+};
 use crate::theme::{
     NeonPalette, NeonPaletteId, NeonTheme, NeonTypographyExt, ResolvedMode, ThemeMode,
 };
@@ -464,6 +466,7 @@ pub struct AppShell {
     notices: Vec<AppNotice>,
     benchmark_busy: bool,
     profile: ProfileHeaderSummary,
+    play_defaults: Option<SavedPlayDefaults>,
     engine_status: FooterEngineStatus,
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
@@ -501,6 +504,7 @@ impl AppShell {
             notices: Vec::new(),
             benchmark_busy: false,
             profile: ProfileHeaderSummary::default(),
+            play_defaults: None,
             engine_status: FooterEngineStatus::default(),
             open_popover: None,
             settings_modal_busy: ModalBusyLock::new(false),
@@ -589,6 +593,13 @@ impl AppShell {
                             app_ctx.set_connected(runtime, facade);
                             cx.set_global(app_ctx);
                             if let Some(cfg) = cfg_state {
+                                shell.set_play_defaults(
+                                    SavedPlayDefaults::from_profile(
+                                        &cfg.current_configuration.play,
+                                        cfg.revision,
+                                    ),
+                                    cx,
+                                );
                                 shell.profile = ProfileHeaderSummary {
                                     name: SharedString::from(cfg.active_profile.name),
                                     modified: cfg.dirty,
@@ -868,6 +879,9 @@ impl AppShell {
         let entity_id = match target {
             WorkspaceId::Play => {
                 let entity = cx.new(|cx| PlayWorkspace::new(window, cx));
+                if let Some(defaults) = self.play_defaults {
+                    entity.update(cx, |ws, cx| ws.set_play_defaults(defaults, cx));
+                }
                 Self::subscribe_workspace(&entity, window, cx);
                 let id = entity.entity_id();
                 self.workspaces.play = Some(entity);
@@ -1095,6 +1109,7 @@ impl AppShell {
         let reason = reason.into();
         self.reset_generation += 1;
         self.workspaces.clear_all();
+        self.play_defaults = None;
         self.has_open_match = false;
         self.notices.clear();
         self.open_popover = None;
@@ -1158,6 +1173,7 @@ impl AppShell {
             Some(Rc::new(
                 move |applied: AppliedSettingsEvent, _window, cx| {
                     shell_entity.update(cx, |shell, cx| {
+                        shell.set_play_defaults(applied.play_defaults, cx);
                         shell.profile.name = applied.active_profile_name;
                         shell.profile.modified = applied.profile_modified;
                         if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
@@ -1166,11 +1182,6 @@ impl AppShell {
                         }
                         if let Some(play) = shell.workspaces.play.clone() {
                             play.update(cx, |ws, cx| {
-                                ws.set_default_play_mode(
-                                    applied.default_play_mode,
-                                    applied.config_revision,
-                                    cx,
-                                );
                                 ws.set_theme_config(applied.board_config.clone(), cx);
                             });
                         }
@@ -1192,6 +1203,18 @@ impl AppShell {
         );
         self.active_settings_view = Some(view);
         cx.notify();
+    }
+
+    fn set_play_defaults(&mut self, defaults: SavedPlayDefaults, cx: &mut Context<Self>) {
+        if self
+            .play_defaults
+            .is_none_or(|saved| defaults.revision >= saved.revision)
+        {
+            self.play_defaults = Some(defaults);
+            if let Some(play) = &self.workspaces.play {
+                play.update(cx, |ws, cx| ws.set_play_defaults(defaults, cx));
+            }
+        }
     }
 
     /// Opens the Settings modal at the default `General` category.
