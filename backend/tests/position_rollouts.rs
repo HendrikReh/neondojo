@@ -205,3 +205,45 @@ async fn competition_restricts_target_submission_history_progress_and_cancellati
         422
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn history_filters_the_requested_subject_before_limiting_a_shared_occurrence(pool: PgPool) {
+    let (state, mat, position, _) = fixture(&pool).await;
+    let checker_move: Uuid =
+        sqlx::query_scalar("SELECT id FROM match_moves WHERE position_uuid=$1")
+            .bind(position)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    // The same checker occurrence is a legal target for a rollout of its pre-roll cube.
+    // Every cube job is newer than both checker jobs.
+    sqlx::query(
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result,created_at)
+        SELECT gen_random_uuid(),$1,'rollout',1,'completed',
+            jsonb_build_object('subject',CASE WHEN n<=2 THEN 'checker' ELSE 'cube' END,
+                              'occurrence_id',$2::uuid),
+            now() + n * interval '1 second' FROM generate_series(1,58) AS n",
+    )
+    .bind(mat)
+    .bind(position)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = api::router(state);
+    for (query, subject, count) in [
+        (format!("position_id={position}"), "checker", 2),
+        (format!("move_id={checker_move}"), "cube", 50),
+        (
+            format!("move_id={checker_move}&subject=checker"),
+            "checker",
+            2,
+        ),
+        (format!("position_id={position}&subject=cube"), "cube", 50),
+    ] {
+        let (code, view) = send(&app, "GET", &format!("/api/rollouts?{query}"), Value::Null).await;
+        assert_eq!(code, 200, "{view}");
+        let jobs = view["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), count, "{query}");
+        assert!(jobs.iter().all(|job| job["result"]["subject"] == subject));
+    }
+}

@@ -29,6 +29,8 @@ pub enum RolloutSubject {
 pub struct RolloutTargetQuery {
     pub position_id: Option<Uuid>,
     pub move_id: Option<Uuid>,
+    /// History subject. A position defaults to checker, a source move to its pre-roll cube.
+    pub subject: Option<RolloutSubject>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
@@ -110,9 +112,23 @@ async fn target(
 ) -> Result<RolloutTargetView, DomainError> {
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let source = source::resolve(&mut tx, query).await?;
-    let jobs = sqlx::query_as("SELECT * FROM jobs WHERE kind='rollout' AND match_uuid=$1 AND result->>'occurrence_id'=$2 AND source_revision=$3 ORDER BY created_at DESC,id DESC LIMIT 50")
-        .bind(source.match_uuid).bind(source.occurrence_id.to_string()).bind(source.source_revision)
-        .fetch_all(&mut *tx).await.map_err(anyhow::Error::from)?;
+    let subject = query.subject.unwrap_or(if query.position_id.is_some() {
+        RolloutSubject::Checker
+    } else {
+        RolloutSubject::Cube
+    });
+    let jobs = sqlx::query_as(
+        "SELECT * FROM jobs WHERE kind='rollout' AND match_uuid=$1
+        AND result->>'occurrence_id'=$2 AND source_revision=$3 AND result->'subject'=$4
+        ORDER BY created_at DESC,id DESC LIMIT 50",
+    )
+    .bind(source.match_uuid)
+    .bind(source.occurrence_id.to_string())
+    .bind(source.source_revision)
+    .bind(sqlx::types::Json(subject))
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(anyhow::Error::from)?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(RolloutTargetView {
         choices: tokio::task::spawn_blocking(move || source.choices())
@@ -140,6 +156,7 @@ async fn submit(state: &AppState, request: CreateRolloutRequest) -> Result<Job, 
     let query = RolloutTargetQuery {
         position_id: request.position_id,
         move_id: request.move_id,
+        subject: Some(request.subject),
     };
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let source = source::resolve(&mut tx, query).await?;
