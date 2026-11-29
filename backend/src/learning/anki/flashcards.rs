@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use axum::extract::DefaultBodyLimit;
 use axum::response::Response;
 use sqlx::{PgConnection, Postgres, Transaction};
-use std::{path::Path as FilePath, process::Stdio, time::Duration};
+use std::{ffi::OsString, path::Path as FilePath, process::Stdio, time::Duration};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 const MAX_UPLOAD: usize = 128 * 1024 * 1024;
@@ -66,6 +66,21 @@ pub struct AnkiMediaBlob {
     pub bytes: Vec<u8>,
 }
 
+fn renderer_python(configured: Option<OsString>, home: Option<&FilePath>) -> OsString {
+    if let Some(python) = configured {
+        return python;
+    }
+    if cfg!(target_os = "macos")
+        && let Some(home) = home
+    {
+        let python = home.join("Library/Application Support/AnkiProgramFiles/.venv/bin/python");
+        if python.is_file() {
+            return python.into_os_string();
+        }
+    }
+    "python3".into()
+}
+
 async fn import_package_file_inner(
     state: &AppState,
     directory: crate::async_temp_dir::AsyncTempDir,
@@ -73,9 +88,13 @@ async fn import_package_file_inner(
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
     let inspected = package.clone();
-    let (directory, inspection, _permit) = tokio::task::spawn_blocking(move || {
+    let (directory, inspection, python, _permit) = tokio::task::spawn_blocking(move || {
         let result = inspect_archive(&inspected);
-        (directory, result, permit)
+        let python = renderer_python(
+            std::env::var_os("NEONDOJO_ANKI_PYTHON"),
+            std::env::home_dir().as_deref(),
+        );
+        (directory, result, python, permit)
     })
     .await
     .map_err(anyhow::Error::from)?;
@@ -86,7 +105,6 @@ async fn import_package_file_inner(
     tokio::fs::create_dir(&output)
         .await
         .map_err(anyhow::Error::from)?;
-    let python = std::env::var_os("NEONDOJO_ANKI_PYTHON").unwrap_or_else(|| "python3".into());
     let mut renderer = tokio::process::Command::new(python)
         .arg("-I")
         .arg("-c")
@@ -656,6 +674,24 @@ mod tests {
     use std::io::{Cursor, Write};
 
     const MIB: u64 = 1024 * 1024;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_anki_import_uses_the_installed_renderer_unless_configured() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home
+            .path()
+            .join("Library/Application Support/AnkiProgramFiles/.venv/bin/python");
+        assert_eq!(renderer_python(None, Some(home.path())), "python3");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::File::create(&path).unwrap();
+        assert_eq!(renderer_python(None, Some(home.path())), path.as_os_str());
+        let configured = OsString::from("/custom/anki/bin/python");
+        assert_eq!(
+            renderer_python(Some(configured.clone()), Some(home.path())),
+            configured
+        );
+    }
 
     #[tokio::test]
     async fn media_reads_enforce_individual_and_remaining_package_bytes() {

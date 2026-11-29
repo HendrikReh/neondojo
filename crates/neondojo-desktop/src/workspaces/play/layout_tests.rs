@@ -298,3 +298,37 @@ async fn coach_dice_continue_the_pending_move_and_details_allow_a_retry(cx: &mut
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn training_feedback_keeps_continue_visible_with_many_alternatives(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    cx.update(|cx| {
+        let mut decision = super::tests::make_pending_decision("move", false, "bad");
+        decision.alternatives = (0..24)
+            .map(|index| neondojo::play::PlayAlternative {
+                action: "move".into(),
+                notation: "8/5 6/5".into(),
+                move_index: Some(index),
+                loss: index as f64 * 0.001,
+                equity: None,
+                probabilities: None,
+                rating_decisions: 0,
+            })
+            .collect();
+        let mut session = super::tests::make_session(PlayPhase::Move, PlayMode::Training);
+        session.pending_decision = Some(decision);
+        play.read(cx).session_entity().clone().update(cx, |se, cx| {
+            se.set_session_for_test(session, false, cx);
+        });
+    });
+    for (width, height) in [(1440., 900.), (1024., 720.)] {
+        cx.simulate_window_resize(window, size(px(width), px(height)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let body = window.find("play-feedback-dialog-body").bounds();
+            let button = window.find("play-feedback-continue").bounds();
+            assert!(button.top() >= body.top() && button.bottom() <= body.bottom());
+        })
+        .unwrap();
+    }
+}

@@ -700,7 +700,7 @@ pub fn render_feedback_body(
     let tutor_warning = session.play_mode == PlayMode::Tutor && decision.warning;
 
     let can_continue = decision.action.is_some() && session.play_mode != PlayMode::Coach;
-    let build_actions = || {
+    let actions = {
         let on_retry = cb.on_retry.clone();
         let on_reveal = cb.on_reveal.clone();
         let on_continue = cb.on_continue.clone();
@@ -767,9 +767,8 @@ pub fn render_feedback_body(
         );
     }
 
-    if tutor_warning {
-        panel = panel.child(build_actions());
-    }
+    // A long candidate table can fill the dialog before the primary action.
+    panel = panel.child(actions);
 
     if !quiet && decision.revealed {
         panel = panel.child(render_decision_details(
@@ -784,10 +783,6 @@ pub fn render_feedback_body(
             &cb,
             cx,
         ));
-    }
-
-    if !tutor_warning {
-        panel = panel.child(build_actions());
     }
 
     if !quiet && decision.original_action.is_some() {
