@@ -398,9 +398,9 @@ impl Render for PositionsWorkspace {
 #[cfg(test)]
 mod tests {
     use super::columns::{
-        DEFAULT_SAVED_VISIBLE_COLUMNS, POSITION_SELECTION_LIMIT, SavedDataColumn,
-        SavedPositionColumn, SavedTableLayout, effective_sort_direction, toggle_position_selection,
-        toggled_sort_direction,
+        DEFAULT_SAVED_VISIBLE_COLUMNS, DecisionTableColumn, POSITION_SELECTION_LIMIT,
+        SavedDataColumn, SavedPositionColumn, SavedTableLayout, effective_sort_direction,
+        toggle_position_selection, toggled_sort_direction,
     };
     use super::decision_search::{DecisionFilterDraft, DecisionHitRow};
     use super::practice_board::CheckerPracticeDraft;
@@ -416,7 +416,7 @@ mod tests {
     use super::*;
     use crate::configure_app;
     use chrono::{Duration, TimeZone, Utc};
-    use gpui_kit::{Bounds, WindowBounds, WindowOptions, point, size};
+    use gpui_kit::{Bounds, SharedString, WindowBounds, WindowOptions, point, size};
     use gpui_kit::{component::WindowExt, test::TestWindowExt};
 
     fn desktop_window_options() -> WindowOptions {
@@ -1072,6 +1072,28 @@ mod tests {
             );
             assert!(window.find("decision-search-workspace").visible());
 
+            window.click("ds-column-picker-btn", cx);
+            window.render_frame(cx);
+            for &col in DecisionTableColumn::ALL {
+                if col != DecisionTableColumn::Loss {
+                    let id = SharedString::from(format!("ds-col-opt-{}", col.id()));
+                    assert_eq!(window.find(id.clone()).checked(), Some(true));
+                    window.click(id.clone(), cx);
+                    window.render_frame(cx);
+                    assert_eq!(window.find(id).checked(), Some(false));
+                }
+            }
+            assert_eq!(window.find("ds-col-opt-loss").disabled(), Some(true));
+            window.click("ds-col-opt-loss", cx);
+            window.render_frame(cx);
+            assert!(window.find("ds-sort-loss").visible());
+            window.click("ds-col-show-all", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("ds-col-opt-match").checked(), Some(true));
+            window.click("ds-col-opt-loss", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("ds-col-opt-loss").checked(), Some(false));
+
             // Trigger OpenMatchInAnalysis for both checker and cube hits
             let decisions_ent = ws.read(cx).decisions_view().clone();
             decisions_ent.update(cx, |dv, cx| {
@@ -1194,8 +1216,10 @@ mod tests {
             window.click("saved-column-picker-btn", cx);
             window.render_frame(cx);
             assert!(window.find("saved-column-picker-panel").visible());
+            assert_eq!(window.find("saved-col-opt-decks").checked(), Some(false));
             window.click("saved-col-opt-decks", cx);
             window.render_frame(cx);
+            assert_eq!(window.find("saved-col-opt-decks").checked(), Some(true));
             assert!(
                 ws.read(cx)
                     .saved_view()

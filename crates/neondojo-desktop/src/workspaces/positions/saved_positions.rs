@@ -36,8 +36,8 @@ use gpui_kit::{
     MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
-    component::WindowExt,
     component::input::{Input, InputEvent, InputState},
+    component::{Disableable, WindowExt, checkbox::Checkbox},
     div,
     prelude::FluentBuilder,
     px,
@@ -2141,15 +2141,14 @@ impl SavedPositionsView {
 
             for &dc in SavedDataColumn::ALL {
                 let checked = self.table_layout.visible_columns.contains(&dc);
-                let ent_t = ent.clone();
                 row = row.child(
-                    ActionButton::new(SharedString::from(format!("saved-col-opt-{}", dc.id())))
+                    Checkbox::new(SharedString::from(format!("saved-col-opt-{}", dc.id())))
                         .label(data_column_label(locale, dc))
-                        .active(checked)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_t.update(cx, |v, cx| v.toggle_column_visibility(dc, !checked, cx));
-                        }),
+                        .checked(checked)
+                        .disabled(checked && self.table_layout.visible_columns.len() == 1)
+                        .on_change(cx.listener(move |view, &visible, _, cx| {
+                            view.toggle_column_visibility(dc, visible, cx);
+                        })),
                 );
             }
             row.child({

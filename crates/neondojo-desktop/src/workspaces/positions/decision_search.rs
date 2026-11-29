@@ -43,8 +43,8 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
     TestSupportExt, Window,
     base::StyledExt,
-    component::WindowExt,
     component::input::{Input, InputEvent, InputState},
+    component::{Disableable, WindowExt, checkbox::Checkbox},
     div,
     prelude::FluentBuilder,
     px,
@@ -1394,18 +1394,16 @@ impl DecisionSearchView {
                 .bg(p.surface_alt);
             for &col in DecisionTableColumn::ALL {
                 let shown = self.table_layout.visible_columns.contains(&col);
-                let ent_c = ent.clone();
                 row = row.child(
-                    ActionButton::new(SharedString::from(format!("ds-col-opt-{}", col.id())))
+                    Checkbox::new(SharedString::from(format!("ds-col-opt-{}", col.id())))
                         .label(ds(col.id()))
-                        .active(shown)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_c.update(cx, |v, cx| {
-                                v.table_layout.toggle_column(col, !shown);
+                        .checked(shown)
+                        .disabled(shown && self.table_layout.visible_columns.len() == 1)
+                        .on_change(cx.listener(move |view, &visible, _, cx| {
+                            if view.table_layout.toggle_column(col, visible) {
                                 cx.notify();
-                            });
-                        }),
+                            }
+                        })),
                 );
             }
             row.child({

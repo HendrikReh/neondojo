@@ -1462,8 +1462,16 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
         window.render_frame(cx);
         assert!(window.find("library-columns-popover").visible());
 
+        assert_eq!(
+            window.find("library-col-toggle-created_at").checked(),
+            Some(true)
+        );
         window.click("library-col-toggle-created_at", cx);
         window.render_frame(cx);
+        assert_eq!(
+            window.find("library-col-toggle-created_at").checked(),
+            Some(false)
+        );
         assert!(window.find("library-hidden-sort-badge").visible());
         assert!(
             !cx.global::<LocalUiState>()
