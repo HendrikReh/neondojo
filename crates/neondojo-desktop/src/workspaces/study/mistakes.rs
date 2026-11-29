@@ -114,7 +114,7 @@ pub struct MistakesCallbacks {
 /// Renders Study → Recurring Mistakes (filters, unanalyzed matches drawer, group table).
 pub fn render_recurring_mistakes(
     state: &RecurringMistakesState,
-    player_picker: impl IntoElement,
+    scope_pickers: impl IntoElement,
     selected_player: &str,
     independent_only: bool,
     palette: NeonPalette,
@@ -122,31 +122,6 @@ pub fn render_recurring_mistakes(
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
-    let mut db_row = div()
-        .h_flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.0))
-        .child({
-            let on_db = cb.on_select_database.clone();
-            ActionButton::new("mistakes-db-all")
-                .label(I18n::t(locale, "recurring-mistakes", "allDatabases"))
-                .active(state.database_id.is_none())
-                .palette(palette)
-                .on_click(move |_, window, cx| on_db(None, window, cx))
-        });
-    for db in state.databases.iter().take(8) {
-        let db_id = db.id;
-        let on_db = cb.on_select_database.clone();
-        db_row = db_row.child(
-            ActionButton::new(SharedString::from(format!("mistakes-db-{db_id}")))
-                .label(db.name.clone())
-                .active(state.database_id == Some(db_id))
-                .palette(palette)
-                .on_click(move |_, window, cx| on_db(Some(db_id), window, cx)),
-        );
-    }
-
     let mut plan_row = div()
         .h_flex()
         .flex_wrap()
@@ -241,8 +216,7 @@ pub fn render_recurring_mistakes(
                         .on_click(move |_, window, cx| on_ref(window, cx)),
                 ),
         )
-        .child(player_picker)
-        .child(db_row)
+        .child(scope_pickers)
         .child(plan_row)
         .child(
             div()

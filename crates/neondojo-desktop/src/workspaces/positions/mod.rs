@@ -717,10 +717,13 @@ mod tests {
 
     #[gpui_kit::test]
     fn shell_activates_positions_on_first_visit(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_context::DesktopAppContext;
         use crate::shell::{AppShell, WorkspaceId};
+        use gpui_kit::SharedString;
         cx.update(|cx| {
             gpui_kit::init(cx);
             configure_app(LocalUiState::default(), false, cx);
+            cx.global_mut::<DesktopAppContext>().set_connecting();
             let (window, shell) =
                 gpui_kit::open_window(desktop_window_options(), cx, |window, cx| {
                     cx.new(|cx| AppShell::new(None, window, cx))
@@ -730,6 +733,45 @@ mod tests {
                 shell.update(cx, |s, cx| {
                     s.select_workspace(WorkspaceId::Positions, window, cx)
                 });
+                window.render_frame(cx);
+                assert!(window.try_find("saved-positions-empty").is_none());
+                let positions = shell.read(cx).positions_workspace().unwrap().clone();
+                let saved = positions.read(cx).saved_view().clone();
+                // Complete the first read with an empty collection, then reload
+                // two bookmarks and verify the preview persists through navigation.
+                cx.global_mut::<DesktopAppContext>().connection =
+                    crate::app_context::BackendConnectionState::Idle;
+                saved.update(cx, |saved, cx| saved.set_items_for_test(vec![], cx));
+                window.render_frame(cx);
+                assert!(window.find("saved-positions-empty").visible());
+                let first = Uuid::new_v4();
+                let second = Uuid::new_v4();
+                let match_id = Uuid::new_v4();
+                saved.update(cx, |saved, cx| {
+                    saved.set_items_for_test(
+                        vec![
+                            sample_saved_hit(first, match_id, false),
+                            sample_saved_hit(second, match_id, false),
+                        ],
+                        cx,
+                    )
+                });
+                window.render_frame(cx);
+                assert!(window.find("saved-positions-preview-pane").visible());
+                assert_eq!(
+                    saved.read(cx).active_preview().map(|h| h.position.id),
+                    Some(first)
+                );
+                window.click(SharedString::from(format!("saved-row-{second}")), cx);
+                shell.update(cx, |s, cx| {
+                    s.select_workspace(WorkspaceId::Analysis, window, cx);
+                    s.select_workspace(WorkspaceId::Positions, window, cx);
+                });
+                window.render_frame(cx);
+                assert_eq!(
+                    saved.read(cx).active_preview().map(|h| h.position.id),
+                    Some(second)
+                );
                 assert!(
                     shell
                         .read(cx)
@@ -1076,11 +1118,26 @@ mod tests {
             ] {
                 decisions_ent.update(cx, |view, cx| {
                     view.set_items_for_test(vec![checker_decision.clone()], cx);
-                    view.apply_search_page(failed_page, cx);
+                    let previous = view.begin_search();
+                    let current = view.begin_search();
+                    view.apply_search_page(current, failed_page, cx);
+                    // The earlier page completes after the current failure. It must
+                    // preserve the current error and its empty results.
+                    view.apply_search_page(
+                        previous,
+                        Ok(neondojo::recurring_mistakes::DecisionSearchPage {
+                            items: vec![],
+                            total: 0,
+                            page: 1,
+                            limit: 50,
+                        }),
+                        cx,
+                    );
                     assert!(view.items().is_empty());
                     assert!(view.practicable_page_items().is_empty());
                 });
                 window.render_frame(cx);
+                assert!(window.find("ds-load-error").visible());
                 assert!(window.try_find("ds-preview-open-analysis").is_none());
                 window.click("ds-add-page-deck-btn", cx);
                 assert!(!window.has_active_dialog(cx));
@@ -1324,7 +1381,20 @@ mod tests {
                     .rolling_window(),
                 20
             );
+            window.click("similar-empty-next", cx);
+            window.render_frame(cx);
+            let filters = ws.read(cx).similar_view().read(cx).filters();
+            assert!(filters.include_current_match);
+            assert!(!filters.same_cube && !filters.same_dice && !filters.same_score);
+            window.click("similar-empty-next", cx);
         })
         .expect("update window");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                ws.read(cx).active_sub_view(),
+                PositionsSubView::SavedPositions
+            )
+        });
     }
 }

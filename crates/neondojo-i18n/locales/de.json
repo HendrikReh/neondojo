@@ -920,6 +920,7 @@
     "cardUnavailable": "Als Karte nicht verfügbar"
   },
   "deck-library": {
+    "deckActions": "Deckaktionen",
     "decks": "Decks verwalten",
     "find": "Decks nach Namen suchen",
     "open": "Deck öffnen",
@@ -1619,6 +1620,8 @@
     "retry": "Erneut versuchen"
   },
   "position-browser": {
+    "chooseAnotherPosition": "Andere Stellung auswählen",
+    "broadenSearch": "Suche erweitern",
     "similar": "Ähnliche Stellungen",
     "findSimilar": "Ähnliche Stellungen finden",
     "practiceResults": "Ergebnisse üben",
@@ -1981,6 +1984,7 @@
     "notes": "Notizen"
   },
   "recurring-mistakes": {
+    "searchDatabases": "Datenbanken durchsuchen",
     "title": "Meine wiederkehrenden Fehler",
     "refresh": "Fehler aktualisieren",
     "coverage": "Pro Spiel haben abgeschlossene lokale Analysen Vorrang; sonst zählen vergleichbare importierte XG- und BGBlitz-Analysen. Jede Entscheidung zählt einmal.",
@@ -2182,6 +2186,7 @@
     "invalidResponse": "Das Backend hat unvollständige Einstellungen zurückgegeben."
   },
   "study": {
+    "refreshHistory": "Übungsverlauf aktualisieren",
     "moneySession": "Money-Game-Sitzung",
     "totalScore": "Gesamtpunktestand",
     "ended": "Beendet",
@@ -2220,7 +2225,7 @@
     "tab": "Übersicht",
     "next": "Nächster Schritt",
     "dueCards": "Fällige Lernkarten",
-    "studyDue": "Fällige Karten lernen",
+    "studyDue": "Fällige Karten wiederholen",
     "deck": "Beginnt im Deck „{name}“, in dem die am längsten fällige Karte liegt.",
     "openCards": "Lernkarten & Anki öffnen",
     "openMistakes": "Fehlerübersicht öffnen",

@@ -108,10 +108,7 @@ impl StudyTab {
             Self::Flashcards => I18n::t(locale, "study", "cards"),
             Self::Reports => I18n::t(locale, "study", "reports"),
             Self::Mistakes => I18n::t(locale, "study", "mistakes"),
-            Self::History => match locale {
-                Locale::De => "Übungsverlauf",
-                Locale::En => "Practice History",
-            },
+            Self::History => I18n::t(locale, "position-browser", "practiceHistory"),
         }
     }
 }
