@@ -506,8 +506,8 @@ impl BenchmarkWorkspace {
         let Some(read_task) = spawn_facade_read(cx, move |facade| async move {
             let engines = facade.list_engines().await;
             let history = facade.list_benchmarks().await;
-            let cfg = facade.get_configuration().await.ok();
-            (engines, history, cfg)
+            let settings = facade.get_settings().await.ok();
+            (engines, history, settings)
         }) else {
             return;
         };
@@ -517,14 +517,14 @@ impl BenchmarkWorkspace {
         cx.notify();
 
         self._load_task = Some(cx.spawn(async move |this, cx| {
-            let Ok((engines_res, history_res, cfg)) = read_task.await else {
+            let Ok((engines_res, history_res, settings)) = read_task.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
                 ws.loading = false;
-                if let Some(cfg) = cfg {
-                    ws.default_analysis_plies = cfg.active_profile.configuration.analysis.plies;
-                    ws.default_play_plies = Some(cfg.active_profile.configuration.play.plies);
+                if let Some(settings) = settings {
+                    ws.default_analysis_plies = settings.analysis_plies;
+                    ws.default_play_plies = Some(settings.play_plies);
                 }
                 match engines_res {
                     Ok(catalog) => {
@@ -1790,11 +1790,11 @@ impl BenchmarkWorkspace {
                 let gib = mem as f64 / (1024.0 * 1024.0 * 1024.0);
                 hardware_parts.push(format!("{} GiB", format_decimal(locale, gib, 0, 1)));
             }
-            let sha = run
+            let reference = run
                 .play_reference
                 .as_ref()
-                .map(|r| r.sha256.as_str())
-                .or_else(|| run.reference.as_ref().map(|r| r.sha256.as_str()));
+                .map(|r| (&r.id, &r.sha256))
+                .or_else(|| run.reference.as_ref().map(|r| (&r.id, &r.sha256)));
             let protocol = run
                 .play_reference
                 .as_ref()
@@ -1846,18 +1846,29 @@ impl BenchmarkWorkspace {
                                         format_benchmark_ms(locale, ms)
                                     ))
                                 })
-                                .child(
-                                    div()
-                                        .mono_font()
-                                        .child(format!("Path: {}", run.engine_path)),
-                                )
+                                .child(div().mono_font().child(run.engine_path.clone()))
+                                .when_some(reference, |d, (id, _)| {
+                                    let id = SharedString::from(id.clone());
+                                    d.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "bench-reference-{run_id}"
+                                            )))
+                                            .test_support()
+                                            .role(gpui_kit::Role::Label)
+                                            .aria_label(I18n::t(locale, "benchmark", "reference"))
+                                            .aria_value(id.clone())
+                                            .mono_font()
+                                            .child(id),
+                                    )
+                                })
                                 .when_some(protocol, |d, proto| {
                                     d.child(div().mono_font().child(format!(
                                         "{}: {proto}",
                                         I18n::t(locale, "benchmark", "protocol")
                                     )))
                                 })
-                                .when_some(sha, |d, hash| {
+                                .when_some(reference, |d, (_, hash)| {
                                     d.child(div().mono_font().child(format!("SHA-256: {hash}")))
                                 }),
                         )
@@ -2072,6 +2083,47 @@ mod tests {
         assert!((cmp[0].median - 15.0).abs() < 1e-9);
         assert!((cmp[0].maximum - 18.0).abs() < 1e-9);
         assert_eq!(cmp[0].run.id, Uuid::from_u128(4));
+    }
+
+    #[gpui_kit::test]
+    async fn play_history_details_show_the_recorded_reference(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext, WindowOptions, test::TestWindowExt};
+        let mut run = sample_run(1, "completed", 1, None, 10);
+        let details = SharedString::from(format!("bench-details-{}", run.id));
+        let reference = SharedString::from(format!("bench-reference-{}", run.id));
+        let saved_id = "recorded-checker-turns-v1";
+        run.play_reference = Some(
+            serde_json::from_value(serde_json::json!({
+                "id": saved_id,
+                "sha256": "ab".repeat(32),
+                "total_turns": 11,
+                "protocol_id": "gnubg-checker-turn-v2"
+            }))
+            .unwrap(),
+        );
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(crate::local_state::LocalUiState::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        let mut ws = BenchmarkWorkspace::new(window, cx);
+                        ws.mode = BenchmarkMode::Play;
+                        ws.runs.push(run);
+                        ws
+                    })
+                })
+            })
+            .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(reference.clone()).is_none());
+            window.click(details.clone(), cx);
+            assert_eq!(window.find(reference.clone()).value(), Some(saved_id));
+            window.click(details, cx);
+            assert!(window.try_find(reference).is_none());
+        })
+        .unwrap();
     }
 
     #[test]
