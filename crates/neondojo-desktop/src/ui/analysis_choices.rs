@@ -1,14 +1,23 @@
-//! Engine capabilities and one-click choices for single-match and bulk analysis.
+//! Engine capabilities and one-click choices for analysis jobs and profile defaults.
 
 use gpui_kit::{
     App, Styled, Window,
     component::radio::{Radio, RadioGroup},
 };
-use neondojo::{api::MatchAnalysisEngine, settings::EngineInfo};
+use neondojo::{
+    api::MatchAnalysisEngine, configuration::ConfigurationEngine, settings::EngineInfo,
+};
 use neondojo_i18n::{I18n, Locale};
 use neondojo_rules::options::engine_depths;
 
-pub(super) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
+pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngine {
+    match engine {
+        ConfigurationEngine::Gnubg => MatchAnalysisEngine::Gnubg,
+        ConfigurationEngine::OpenSage => MatchAnalysisEngine::Bgsage,
+    }
+}
+
+pub(crate) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
     match engine {
         MatchAnalysisEngine::Gnubg => "gnubg",
         MatchAnalysisEngine::Bgsage => "bgsage",
@@ -19,18 +28,26 @@ fn engine_info(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> Option<&E
     engines.iter().find(|info| info.id == engine_id(engine))
 }
 
-pub(super) fn supported_depths(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> Vec<i32> {
+pub(crate) fn supported_depths(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> Vec<i32> {
     engine_info(engines, engine).map_or_else(
         || engine_depths(engine_id(engine), "analysis"),
         |info| info.plies.clone(),
     )
 }
 
-pub(super) fn engine_available(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> bool {
-    engine_info(engines, engine).is_none_or(|info| info.available)
+pub(crate) fn supported_depth_or_first(depths: &[i32], selected: i32) -> Option<i32> {
+    if depths.contains(&selected) {
+        Some(selected)
+    } else {
+        depths.first().copied()
+    }
 }
 
-pub(super) fn engine_radios(
+pub(crate) fn engine_available(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> bool {
+    engine_info(engines, engine).is_none_or(|info| info.available && !info.plies.is_empty())
+}
+
+pub(crate) fn engine_radios(
     id: &'static str,
     engines: &[EngineInfo],
     selected: MatchAnalysisEngine,
@@ -47,7 +64,7 @@ pub(super) fn engine_radios(
         .children(options.map(|(engine, default_name)| {
             let info = engine_info(engines, engine);
             let name = info.map_or(default_name, |info| info.name.as_str());
-            let available = info.is_none_or(|info| info.available);
+            let available = engine_available(engines, engine);
             let label = if available {
                 name.to_owned()
             } else {
@@ -63,7 +80,7 @@ pub(super) fn engine_radios(
         .on_change(move |index, window, cx| on_change(&options[*index].0, window, cx))
 }
 
-pub(super) fn depth_radios(
+pub(crate) fn depth_radios(
     id: &'static str,
     depths: Vec<i32>,
     selected: i32,

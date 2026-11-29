@@ -5,13 +5,14 @@ use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
+use crate::ui::analysis_choices::{
+    analysis_engine, depth_radios, engine_available, engine_radios, supported_depth_or_first,
+    supported_depths,
+};
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
-};
-use crate::workspaces::analysis_choices::{
-    depth_radios, engine_available, engine_radios, supported_depths,
 };
 use crate::workspaces::library::destination_picker::{
     MAX_ONE_CLICK_DESTINATIONS, destination_select,
@@ -1117,17 +1118,9 @@ impl BulkAnalysisModalView {
                 match res {
                     Ok(Ok((engines, cfg))) => {
                         if let Some(cfg) = cfg {
-                            let default_eng = match cfg.active_profile.configuration.analysis.engine
-                            {
-                                neondojo::configuration::ConfigurationEngine::OpenSage => {
-                                    MatchAnalysisEngine::Bgsage
-                                }
-                                neondojo::configuration::ConfigurationEngine::Gnubg => {
-                                    MatchAnalysisEngine::Gnubg
-                                }
-                            };
-                            view.selected_engine = default_eng;
-                            view.selected_plies = cfg.active_profile.configuration.analysis.plies;
+                            let defaults = &cfg.active_profile.configuration.analysis;
+                            view.selected_engine = analysis_engine(&defaults.engine);
+                            view.selected_plies = defaults.plies;
                         }
                         view.engines = engines;
                         view.clamp_depth_for_engine();
@@ -1149,10 +1142,8 @@ impl BulkAnalysisModalView {
 
     fn clamp_depth_for_engine(&mut self) {
         let depths = supported_depths(&self.engines, self.selected_engine);
-        if !depths.contains(&self.selected_plies)
-            && let Some(&fallback) = depths.first()
-        {
-            self.selected_plies = fallback;
+        if let Some(depth) = supported_depth_or_first(&depths, self.selected_plies) {
+            self.selected_plies = depth;
         }
     }
 

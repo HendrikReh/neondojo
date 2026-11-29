@@ -8,7 +8,7 @@
 use super::state::{MonotonicRemainingTimer, TimerPhase, format_eta_ms, run_facade};
 use crate::app_context::DesktopAppContext;
 use crate::tokio_bridge::TokioBridge;
-use crate::workspaces::analysis_choices::{
+use crate::ui::analysis_choices::{
     depth_radios, engine_available, engine_id, engine_radios, supported_depths,
 };
 use futures_util::StreamExt;

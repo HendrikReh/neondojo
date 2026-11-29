@@ -13,6 +13,8 @@ pub mod engines;
 pub mod general;
 pub mod playing;
 pub mod profiles;
+#[cfg(test)]
+mod tests;
 
 use crate::app_context::DesktopAppContext;
 use crate::i18n::{current_locale, format_domain_error, set_locale};
@@ -40,6 +42,7 @@ use crate::settings::profiles::{ProfileSectionCallbacks, render_profiles_section
 use crate::theme::{NeonPaletteId, NeonTheme, NeonTypographyExt, ResolvedMode, ThemeMode};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
+use crate::ui::analysis_choices::{supported_depth_or_first, supported_depths};
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::icons::ActionIconName;
@@ -55,6 +58,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
+use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::{
     ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection,
     ConfigurationEngine, ConfigurationProfile, RestoreConfiguration, UpdateConfiguration,
@@ -1178,18 +1182,16 @@ impl Render for SettingsDialogView {
                     let ent = entity.clone();
                     move |engine, _, cx| {
                         ent.update(cx, |v, cx| {
-                            let id = match engine {
-                                ConfigurationEngine::Gnubg => "gnubg",
-                                ConfigurationEngine::OpenSage => "bgsage",
-                            };
-                            let allowed = engine_depths(id, "analysis");
-                            if !allowed.contains(&v.draft.draft_config.analysis.plies)
-                                && let Some(&first) = allowed.first()
-                            {
-                                v.draft.draft_config.analysis.plies = first;
+                            let depths = supported_depths(&v.engines, engine);
+                            let defaults = &mut v.draft.draft_config.analysis;
+                            if let Some(depth) = supported_depth_or_first(&depths, defaults.plies) {
+                                defaults.engine = match engine {
+                                    MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
+                                    MatchAnalysisEngine::Bgsage => ConfigurationEngine::OpenSage,
+                                };
+                                defaults.plies = depth;
+                                cx.notify();
                             }
-                            v.draft.draft_config.analysis.engine = engine;
-                            cx.notify();
                         });
                     }
                 }),

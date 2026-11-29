@@ -15,10 +15,10 @@ use super::state::{
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::analysis_choices::{depth_radios, engine_radios};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
-use crate::workspaces::analysis_choices::{depth_radios, engine_radios};
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     TestSupportExt, Window, base::StyledExt, component::WindowExt, div, prelude::FluentBuilder, px,

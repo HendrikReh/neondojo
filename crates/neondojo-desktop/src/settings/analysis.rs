@@ -6,6 +6,7 @@ use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
+use crate::ui::analysis_choices::{analysis_engine, depth_radios, engine_radios, supported_depths};
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::decimal_input::DecimalInput;
 use crate::ui::icons::ActionIconName;
@@ -20,18 +21,18 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::configuration::{ConfigurationBookProvider, ConfigurationEngine, ConfigurationScope};
+use neondojo::api::MatchAnalysisEngine;
+use neondojo::configuration::{ConfigurationBookProvider, ConfigurationScope};
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
 use neondojo::opening_book::{BookConfigWrite, BookStatus};
 use neondojo::settings::EngineInfo;
 use neondojo::xg_book::XgBookStatus;
-use neondojo_i18n::{I18n, Param, format_ply};
-use neondojo_rules::options::engine_depths;
+use neondojo_i18n::{I18n, Param};
 use std::rc::Rc;
 
 pub type SelectAnalysisEngineHandler =
-    Rc<dyn Fn(ConfigurationEngine, &mut Window, &mut App) + 'static>;
+    Rc<dyn Fn(MatchAnalysisEngine, &mut Window, &mut App) + 'static>;
 pub type SelectPlyHandler = Rc<dyn Fn(i32, &mut Window, &mut App) + 'static>;
 pub type SelectScopeHandler = Rc<dyn Fn(ConfigurationScope, &mut Window, &mut App) + 'static>;
 pub type OpenBooksHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -61,67 +62,23 @@ pub fn render_analysis_section(
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
-    let selected_engine = &draft.draft_config.analysis.engine;
-    let engine_id_str = match selected_engine {
-        ConfigurationEngine::Gnubg => "gnubg",
-        ConfigurationEngine::OpenSage => "bgsage",
-    };
-
-    let engine_available = |id: &str| {
-        engines
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.available)
-            .unwrap_or(true)
-    };
-
-    let engine_row = div()
-        .h_flex()
-        .gap(px(8.0))
-        .child({
-            let on_engine = on_engine.clone();
-            let avail = engine_available("gnubg");
-            ActionButton::new("settings-analysis-engine-gnubg")
-                .label(if avail {
-                    "GNUbg".to_string()
-                } else {
-                    format!("GNUbg — {}", I18n::t(locale, "settings", "unavailable"))
-                })
-                .active(*selected_engine == ConfigurationEngine::Gnubg)
-                .disabled(disabled || !avail)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_engine(ConfigurationEngine::Gnubg, window, cx))
-        })
-        .child({
-            let avail = engine_available("bgsage");
-            ActionButton::new("settings-analysis-engine-bgsage")
-                .label(if avail {
-                    "NeonGammon".to_string()
-                } else {
-                    format!(
-                        "NeonGammon — {}",
-                        I18n::t(locale, "settings", "unavailable")
-                    )
-                })
-                .active(*selected_engine == ConfigurationEngine::OpenSage)
-                .disabled(disabled || !avail)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_engine(ConfigurationEngine::OpenSage, window, cx))
-        });
-
-    let depths = engine_depths(engine_id_str, "analysis");
-    let mut depth_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
-    for ply in depths {
-        let on_ply = on_ply.clone();
-        depth_row = depth_row.child(
-            ActionButton::new(SharedString::from(format!("settings-analysis-ply-{ply}")))
-                .label(format_ply(locale, ply.max(0) as u32))
-                .active(draft.draft_config.analysis.plies == ply)
-                .disabled(disabled)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_ply(ply, window, cx)),
-        );
-    }
+    let defaults = &draft.draft_config.analysis;
+    let selected_engine = analysis_engine(&defaults.engine);
+    let engine_row = engine_radios(
+        "settings-analysis-engine-group",
+        engines,
+        selected_engine,
+        locale,
+        move |&engine, window, cx| on_engine(engine, window, cx),
+    )
+    .disabled(disabled);
+    let depth_row = depth_radios(
+        "settings-analysis-depth-group",
+        supported_depths(engines, selected_engine),
+        defaults.plies,
+        move |&ply, window, cx| on_ply(ply, window, cx),
+    )
+    .disabled(disabled);
 
     let scope_row = div()
         .h_flex()
