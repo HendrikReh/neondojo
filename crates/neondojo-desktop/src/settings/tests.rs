@@ -27,6 +27,60 @@ fn open_settings(
 }
 
 #[gpui_kit::test]
+fn bearoff_radios_follow_the_saved_direction_and_apply(cx: &mut TestAppContext) {
+    use ConfigurationDirection::{Left, Right};
+    let (window, settings) = open_settings(cx, SettingsCategory::Play);
+    cx.update_window(window, |_, window, cx| {
+        let group = "settings-bearoff-direction-group";
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Right").checked(),
+            Some(true)
+        );
+        settings.update(cx, |view, cx| {
+            let mut profile = view.draft.saved_config.clone();
+            profile.appearance.bearoff_direction = Left;
+            view.draft.rebase_profile(profile, 2);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let radios = window.within(group).find_all_by_role(Role::RadioButton);
+        assert_eq!(radios.len(), 2);
+        for (radio, (label, checked)) in radios.iter().zip([("Left", true), ("Right", false)]) {
+            assert!(radio.visible());
+            assert_eq!(radio.label(), Some(label));
+            assert_eq!(radio.checked(), Some(checked));
+        }
+        window.within(group).click(1usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Right").checked(),
+            Some(true)
+        );
+        let draft = &settings.read(cx).draft;
+        assert_eq!(draft.draft_config.appearance.bearoff_direction, Right);
+        assert_eq!(draft.saved_config.appearance.bearoff_direction, Left);
+        window.click("settings-modal-apply", cx);
+        assert_eq!(
+            settings
+                .read(cx)
+                .draft
+                .saved_config
+                .appearance
+                .bearoff_direction,
+            Right
+        );
+        window.within(group).click(0usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Left").checked(),
+            Some(true)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestAppContext) {
     let (window, settings) = open_settings(cx, SettingsCategory::Analysis);
     cx.update_window(window, |_, window, cx| {

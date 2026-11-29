@@ -18,7 +18,7 @@ use crate::ui::match_length::match_length_radios;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use gpui_kit::{
     App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, base::StyledExt,
-    div, px,
+    component::radio::RadioGroup, div, px,
 };
 use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::ConfigurationDirection;
@@ -106,6 +106,25 @@ pub fn render_playing_section(
         move |length, window, cx| (cb.on_match_length)(length, window, cx),
     )
     .disabled(disabled);
+
+    let directions = [
+        (ConfigurationDirection::Left, "left"),
+        (ConfigurationDirection::Right, "right"),
+    ];
+    let direction_row = RadioGroup::horizontal("settings-bearoff-direction-group")
+        .flex_none()
+        .selected_index(directions.iter().position(|(direction, _)| {
+            *direction == draft.draft_config.appearance.bearoff_direction
+        }))
+        .children(
+            directions
+                .iter()
+                .map(|(_, key)| I18n::t(locale, "profile", key)),
+        )
+        .disabled(disabled)
+        .on_change(move |&index, window, cx| {
+            (cb.on_direction)(directions[index].0.clone(), window, cx)
+        });
 
     div()
         .id("settings-section-play")
@@ -217,33 +236,7 @@ pub fn render_playing_section(
                             "profile",
                             "bearoff_direction",
                         )))
-                        .child({
-                            let on_dir = cb.on_direction.clone();
-                            ActionButton::new("settings-bearoff-left")
-                                .label("← Left")
-                                .active(
-                                    draft.draft_config.appearance.bearoff_direction
-                                        == ConfigurationDirection::Left,
-                                )
-                                .disabled(disabled)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_dir(ConfigurationDirection::Left, window, cx);
-                                })
-                        })
-                        .child(
-                            ActionButton::new("settings-bearoff-right")
-                                .label("Right →")
-                                .active(
-                                    draft.draft_config.appearance.bearoff_direction
-                                        == ConfigurationDirection::Right,
-                                )
-                                .disabled(disabled)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    (cb.on_direction)(ConfigurationDirection::Right, window, cx);
-                                }),
-                        ),
+                        .child(direction_row),
                 ),
         )
 }
