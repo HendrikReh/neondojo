@@ -1172,6 +1172,74 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn saved_position_filter_radios_apply_on_search(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(desktop_window_options(), cx, |window, cx| {
+                cx.new(|cx| PositionsWorkspace::new_with_persist_path(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("saved-filter-toggle-more", cx);
+            window.render_frame(cx);
+            let choices = [
+                (
+                    "sf-plan-group",
+                    6usize,
+                    "Anchoring",
+                    "filter-chip-remove-game_plan",
+                ),
+                ("sf-crawford-group", 2, "No", "filter-chip-remove-crawford"),
+                (
+                    "sf-analysis-group",
+                    2,
+                    "Missing",
+                    "filter-chip-remove-analysis_state",
+                ),
+            ];
+            for (group, index, label, _) in choices {
+                assert_eq!(window.within(group).find(0usize).checked(), Some(true));
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(group).find_by_label(label).checked(),
+                    Some(true)
+                );
+            }
+            for (_, _, _, chip) in choices {
+                assert!(window.try_find(chip).is_none());
+            }
+            window.click("saved-filter-search-btn", cx);
+            window.render_frame(cx);
+            for (_, _, _, chip) in choices {
+                assert!(window.find(chip).visible());
+            }
+            window.click("filter-chip-remove-crawford", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within("sf-crawford-group").find(0usize).checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window
+                    .within("sf-plan-group")
+                    .find_by_label("Anchoring")
+                    .checked(),
+                Some(true)
+            );
+            window.click("saved-filter-clear-btn", cx);
+            window.render_frame(cx);
+            for (group, _, _, chip) in choices {
+                assert_eq!(window.within(group).find(0usize).checked(), Some(true));
+                assert!(window.try_find(chip).is_none());
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn saved_position_checkboxes_respect_page_selection_limit_and_preview(
         cx: &mut gpui_kit::TestAppContext,
     ) {

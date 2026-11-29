@@ -38,7 +38,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
-    component::{Disableable, WindowExt, checkbox::Checkbox, switch::Switch},
+    component::{Disableable, WindowExt, checkbox::Checkbox, radio::RadioGroup, switch::Switch},
     div,
     prelude::FluentBuilder,
     px,
@@ -1696,51 +1696,33 @@ impl SavedPositionsView {
             );
 
             // Group 2: Position (board/match context)
-            let mut plan_row = div().h_flex().flex_wrap().gap(px(4.0)).child({
-                let ent_p = ent.clone();
-                ActionButton::new("sf-plan-any")
-                    .label(pb("any"))
-                    .active(self.draft.game_plan.is_none())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_p.update(cx, |v, cx| {
-                            v.draft.game_plan = None;
-                            cx.notify();
-                        });
-                    })
-            });
-            for &plan in ALL_GAME_PLANS {
-                let ent_p = ent.clone();
-                plan_row = plan_row.child(
-                    ActionButton::new(SharedString::from(format!("sf-plan-{plan:?}")))
-                        .label(game_plan_label(locale, plan))
-                        .active(self.draft.game_plan == Some(plan))
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_p.update(cx, |v, cx| {
-                                v.draft.game_plan = Some(plan);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+            let plans: Vec<_> = std::iter::once(None)
+                .chain(ALL_GAME_PLANS.iter().copied().map(Some))
+                .collect();
+            let plan_row = RadioGroup::horizontal("sf-plan-group")
+                .flex_none()
+                .selected_index(plans.iter().position(|&plan| plan == self.draft.game_plan))
+                .children(plans.iter().map(|plan| {
+                    plan.map_or_else(|| pb("any"), |plan| game_plan_label(locale, plan))
+                }))
+                .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                    view.draft.game_plan = plans[index];
+                    cx.notify();
+                }));
 
-            let mut crawford_row = div().h_flex().gap(px(4.0));
-            for (opt, key) in [(None, "any"), (Some(true), "yes"), (Some(false), "no")] {
-                let ent_c = ent.clone();
-                crawford_row = crawford_row.child(
-                    ActionButton::new(SharedString::from(format!("sf-crawford-{key}")))
-                        .label(pb(key))
-                        .active(self.draft.crawford == opt)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_c.update(cx, |v, cx| {
-                                v.draft.crawford = opt;
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+            let crawford_choices = [(None, "any"), (Some(true), "yes"), (Some(false), "no")];
+            let crawford_row = RadioGroup::horizontal("sf-crawford-group")
+                .flex_none()
+                .selected_index(
+                    crawford_choices
+                        .iter()
+                        .position(|&(value, _)| value == self.draft.crawford),
+                )
+                .children(crawford_choices.iter().map(|&(_, key)| pb(key)))
+                .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                    view.draft.crawford = crawford_choices[index].0;
+                    cx.notify();
+                }));
 
             let g_position = group_card("saved-filter-group-position", pb("groupPosition"))
                 .child(field_box(
@@ -1798,26 +1780,23 @@ impl SavedPositionsView {
                 );
 
             // Group 3: Analysis (severity/loss + local analysis readiness)
-            let mut analysis_row = div().h_flex().gap(px(4.0));
-            for (opt, key) in [
+            let analysis_choices = [
                 (None, "any"),
                 (Some(PositionAnalysisState::Ready), "ready"),
                 (Some(PositionAnalysisState::Missing), "missing"),
-            ] {
-                let ent_a = ent.clone();
-                analysis_row = analysis_row.child(
-                    ActionButton::new(SharedString::from(format!("sf-analysis-{key}")))
-                        .label(pb(key))
-                        .active(self.draft.analysis_state == opt)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_a.update(cx, |v, cx| {
-                                v.draft.analysis_state = opt;
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+            ];
+            let analysis_row = RadioGroup::horizontal("sf-analysis-group")
+                .flex_none()
+                .selected_index(
+                    analysis_choices
+                        .iter()
+                        .position(|&(state, _)| state == self.draft.analysis_state),
+                )
+                .children(analysis_choices.iter().map(|&(_, key)| pb(key)))
+                .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                    view.draft.analysis_state = analysis_choices[index].0;
+                    cx.notify();
+                }));
 
             let g_analysis = group_card("saved-filter-group-analysis", pb("groupAnalysis")).child(
                 div()
