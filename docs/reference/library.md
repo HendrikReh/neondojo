@@ -50,6 +50,7 @@ Select matches with the checkboxes and choose an action in the toolbar above the
 
 With a single available match, the dialog shows the time estimate before you confirm. If the dialog stays open until the analysis completes, Analysis opens on **Statistics** for that match. **Show results** does the same.
 
+- In the native app, **Move** and **Copy** show one-click choices for up to four eligible destination databases. With five or more, type part of the database name in the dropdown and select a result. Confirm with **Move** or **Copy** to apply the action.
 - Copies get independent match, position, game and move IDs, with copied tags, comments and all completed analyses with their original scopes and the selected analysis. Review history and active jobs belong to their original records.
 - Moves preserve IDs. NeonDojo detects duplicates within a database by original-file hash. If the destination already contains that file, it retains both the existing destination record and the source match, including their notes.
 - Deletion requires confirmation and skips matches with queued or running analyses. Saved positions and flashcards can still be used after their source is deleted.

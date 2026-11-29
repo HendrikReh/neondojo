@@ -990,6 +990,106 @@ async fn new_match_picker_opens_the_paused_database_and_resumes_either_row(
 }
 
 #[gpui_kit::test]
+async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use neondojo::{api::AppState, engine::Engine};
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let facade = runtime.block_on(async {
+        let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
+        BackendFacade::new(AppState::new(pool, Engine::new("unused-gnubg".into())))
+    });
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let [source, league, finals, club, archive] = std::array::from_fn(|_| Uuid::new_v4());
+    let shortcut = |id| SharedString::from(format!("library-batch-target-{id}"));
+    let picker = "library-batch-destination-select";
+    let actions = ["library-batch-move-btn", "library-batch-copy-btn"];
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.seed_test_data(
+                vec![
+                    sample_database(source, "Source", false, false, 1),
+                    sample_database(PAUSED_MATCHES_DATABASE_ID, "Paused Matches", true, false, 0),
+                    sample_database(league, "League", false, false, 0),
+                    sample_database(finals, "Finals", false, false, 0),
+                    sample_database(club, "Club", false, false, 0),
+                ],
+                vec![sample_match(Uuid::new_v4(), 1, source)],
+            );
+            ws.selected_database_id = Some(source);
+            ws.selection.set_many(&ws.matches, true);
+            ws.facade = Some(facade);
+            cx.notify();
+        });
+        for action in actions {
+            window.render_frame(cx);
+            window.click(action, cx);
+            window.render_frame(cx);
+            assert!(window.try_find(picker).is_none());
+            assert!(
+                window
+                    .try_find(shortcut(PAUSED_MATCHES_DATABASE_ID))
+                    .is_none()
+            );
+            for id in [source, league, finals, club] {
+                window.find(shortcut(id));
+            }
+            window.click(shortcut(club), cx);
+            window.click("library-batch-modal-cancel", cx);
+        }
+        workspace.update(cx, |ws, cx| {
+            ws.databases
+                .push(sample_database(archive, "Club Archive", false, false, 0));
+            cx.notify();
+        });
+    })
+    .unwrap();
+
+    for action in actions {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(action, cx);
+            window.render_frame(cx);
+            assert!(window.try_find(shortcut(club)).is_none());
+            assert_eq!(window.find(picker).value(), Some("League"));
+            window.click(picker, cx);
+            window.input("arch", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(picker).value(), Some("Club Archive"));
+            window.click("library-batch-modal-cancel", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                workspace.read(cx).effective_import_database_id(),
+                Some(source)
+            );
+            assert_eq!(workspace.read(cx).selection.len(), 1);
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_databases(
     cx: &mut gpui_kit::TestAppContext,
 ) {

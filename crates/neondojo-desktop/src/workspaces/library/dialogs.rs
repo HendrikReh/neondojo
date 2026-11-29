@@ -10,6 +10,9 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
 };
+use crate::workspaces::library::destination_picker::{
+    MAX_ONE_CLICK_DESTINATIONS, destination_select,
+};
 use crate::workspaces::library::state::{
     accepts_library_matches, clone_database, clone_database_match, database_display_name,
     parse_tag_csv,
@@ -852,7 +855,7 @@ impl BatchActionModalView {
 }
 
 impl Render for BatchActionModalView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let busy = self.busy.is_busy();
@@ -861,41 +864,53 @@ impl Render for BatchActionModalView {
 
         let body: gpui_kit::AnyElement = match self.kind {
             BatchDialogKind::Copy | BatchDialogKind::Move => {
-                let mut db_row = div().h_flex().flex_wrap().gap(px(6.0));
-                for db in &self.target_databases {
-                    let db_id = db.id;
-                    let ent_pick = ent.clone();
-                    db_row = db_row.child(
-                        ActionButton::new(SharedString::from(format!(
-                            "library-batch-target-{db_id}"
-                        )))
-                        .icon(if db.is_system {
-                            ActionIconName::SystemDatabase
-                        } else {
-                            ActionIconName::Database
-                        })
-                        .label(database_display_name(db, locale))
-                        .active(self.selected_target_db == Some(db_id))
-                        .disabled(busy)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_pick.update(cx, |view, cx| {
-                                view.selected_target_db = Some(db_id);
-                                cx.notify();
-                            });
-                        }),
-                    );
-                }
+                let label = I18n::t(locale, "library", "target");
+                let picker = if self.target_databases.len() > MAX_ONE_CLICK_DESTINATIONS {
+                    destination_select(
+                        "library-batch-destination-select",
+                        &self.target_databases,
+                        locale,
+                        self.selected_target_db,
+                        |view, id| view.selected_target_db = Some(id),
+                        window,
+                        cx,
+                    )
+                    .accessibility_label(label)
+                    .disabled(busy)
+                    .into_any_element()
+                } else {
+                    let mut db_row = div().h_flex().flex_wrap().gap(px(6.0));
+                    for db in &self.target_databases {
+                        let db_id = db.id;
+                        let ent_pick = ent.clone();
+                        db_row = db_row.child(
+                            ActionButton::new(SharedString::from(format!(
+                                "library-batch-target-{db_id}"
+                            )))
+                            .icon(if db.is_system {
+                                ActionIconName::SystemDatabase
+                            } else {
+                                ActionIconName::Database
+                            })
+                            .label(database_display_name(db, locale))
+                            .active(self.selected_target_db == Some(db_id))
+                            .disabled(busy)
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                ent_pick.update(cx, |view, cx| {
+                                    view.selected_target_db = Some(db_id);
+                                    cx.notify();
+                                });
+                            }),
+                        );
+                    }
+                    db_row.into_any_element()
+                };
                 div()
                     .v_flex()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_label()
-                            .text_color(p.muted)
-                            .child(I18n::t(locale, "library", "target")),
-                    )
-                    .child(db_row)
+                    .child(div().text_label().text_color(p.muted).child(label))
+                    .child(picker)
                     .when(self.kind == BatchDialogKind::Copy, |el| {
                         el.child(
                             div()
