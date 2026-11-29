@@ -1,6 +1,6 @@
 use super::*;
 use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
-use neondojo::configuration::ConfigurationEngine;
+use neondojo::configuration::{ConfigurationEngine, ConfigurationScope};
 
 fn open_settings(
     cx: &mut TestAppContext,
@@ -150,6 +150,24 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
             window.within(depths).find_by_label("3-ply").checked(),
             Some(true)
         );
+        let scope = "settings-analysis-scope-group";
+        assert_eq!(
+            window.within(scope).find_by_label("Entire match").checked(),
+            Some(true)
+        );
+        window.within(scope).click(0usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within(scope)
+                .find_by_label("Game analysis")
+                .checked(),
+            Some(true)
+        );
+        assert_eq!(
+            settings.read(cx).draft.saved_config.analysis.scope,
+            ConfigurationScope::Match
+        );
         window.within(depths).click(4usize, cx);
         assert_eq!(settings.read(cx).draft.draft_config.analysis.plies, 5);
         window.within(engines).click(1usize, cx);
@@ -188,6 +206,7 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
             ConfigurationEngine::OpenSage
         );
         assert_eq!(draft.saved_config.analysis.plies, 4);
+        assert_eq!(draft.saved_config.analysis.scope, ConfigurationScope::Game);
         assert!(!draft.is_dirty());
 
         settings.update(cx, |view, cx| {
@@ -196,12 +215,12 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         });
         window.render_frame(cx);
         assert_eq!(window.within(engines).find(1usize).disabled(), Some(true));
-        assert_eq!(
+        assert!(
             window
                 .within("settings-modal-body")
                 .find_all_by_role(Role::RadioButton)
-                .len(),
-            2
+                .iter()
+                .all(|radio| !radio.label().is_some_and(|label| label.ends_with("-ply")))
         );
         window.within(engines).click(0usize, cx);
         window.render_frame(cx);

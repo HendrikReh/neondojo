@@ -17,6 +17,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
+    component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
     px,
@@ -81,26 +82,20 @@ pub fn render_analysis_section(
     )
     .disabled(disabled);
 
-    let scope_row = div()
-        .h_flex()
-        .gap(px(8.0))
-        .child({
-            let on_scope = on_scope.clone();
-            ActionButton::new("settings-analysis-scope-game")
-                .label(I18n::t(locale, "app", "gameAnalysis.label"))
-                .active(draft.draft_config.analysis.scope == ConfigurationScope::Game)
-                .disabled(disabled)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_scope(ConfigurationScope::Game, window, cx))
-        })
-        .child(
-            ActionButton::new("settings-analysis-scope-match")
-                .label(I18n::t(locale, "app", "gameAnalysis.scopeMatch"))
-                .active(draft.draft_config.analysis.scope == ConfigurationScope::Match)
-                .disabled(disabled)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_scope(ConfigurationScope::Match, window, cx)),
-        );
+    let scopes = [
+        (ConfigurationScope::Game, "gameAnalysis.label"),
+        (ConfigurationScope::Match, "gameAnalysis.scopeMatch"),
+    ];
+    let scope_row = RadioGroup::horizontal("settings-analysis-scope-group")
+        .flex_none()
+        .selected_index(
+            scopes
+                .iter()
+                .position(|(scope, _)| *scope == defaults.scope),
+        )
+        .children(scopes.iter().map(|(_, key)| I18n::t(locale, "app", key)))
+        .disabled(disabled)
+        .on_change(move |&index, window, cx| on_scope(scopes[index].0.clone(), window, cx));
 
     let threshold_grid = div()
         .flex()

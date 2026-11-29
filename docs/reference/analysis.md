@@ -267,6 +267,8 @@ Use **Search tags & comments** to combine free text (3–200 characters), an exa
 
 ### Before analysis
 
+In the native app, **Settings → Analysis** offers radio buttons for the default analysis scope. Select **Apply** to save it. In an open match, **Analysis options** offers **Whole match** and the current game number for the next analysis.
+
 Before you start a game or match analysis, **Estimated analysis time: approx. …** appears below the scope and depth selectors. It multiplies the number of checker moves in scope by the average time per move from the most recent matching, fully completed benchmark. The UI shows the benchmark date, engine version, ply depth, and checker move count. Changing the match, game, scope, depth, applied profile, or engine installation invalidates an outstanding estimate. The estimate is hidden during submission and execution.
 
 A matching benchmark uses the same local machine and hardware, engine installation and version, ply depth, and move filter, with compatible reference and analysis parameters. With a matching filter, completed GNUbg runs using the former 600-second per-game limit remain eligible. Calibration requires a successful, complete local run.
