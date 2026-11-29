@@ -1,4 +1,4 @@
-//! Engine capabilities and one-click choices for analysis jobs and profile defaults.
+//! Engine capabilities and one-click choices for analysis and playing.
 
 use gpui_kit::{
     App, Styled, Window,
@@ -28,27 +28,56 @@ fn engine_info(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> Option<&E
     engines.iter().find(|info| info.id == engine_id(engine))
 }
 
-pub(crate) fn supported_depths(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> Vec<i32> {
-    engine_info(engines, engine).map_or_else(
-        || engine_depths(engine_id(engine), "analysis"),
-        |info| info.plies.clone(),
-    )
-}
-
-pub(crate) fn supported_depth_or_first(depths: &[i32], selected: i32) -> Option<i32> {
-    if depths.contains(&selected) {
-        Some(selected)
-    } else {
-        depths.first().copied()
+pub(crate) fn configuration_engine(engine: MatchAnalysisEngine) -> ConfigurationEngine {
+    match engine {
+        MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
+        MatchAnalysisEngine::Bgsage => ConfigurationEngine::OpenSage,
     }
 }
 
-pub(crate) fn engine_available(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> bool {
-    engine_info(engines, engine).is_none_or(|info| info.available && !info.plies.is_empty())
+#[derive(Clone, Copy)]
+pub(crate) enum EnginePurpose {
+    Analysis,
+    Play,
+}
+
+impl EnginePurpose {
+    pub(crate) fn supported_depths(
+        self,
+        engines: &[EngineInfo],
+        engine: MatchAnalysisEngine,
+    ) -> Vec<i32> {
+        let info = engine_info(engines, engine);
+        match self {
+            Self::Analysis => info.map_or_else(
+                || engine_depths(engine_id(engine), "analysis"),
+                |info| info.plies.clone(),
+            ),
+            Self::Play => info.map_or_else(
+                || engine_depths(engine_id(engine), "play"),
+                EngineInfo::play_depths,
+            ),
+        }
+    }
+
+    pub(crate) fn engine_available(
+        self,
+        engines: &[EngineInfo],
+        engine: MatchAnalysisEngine,
+    ) -> bool {
+        engine_info(engines, engine).is_none_or(|info| {
+            info.available
+                && match self {
+                    Self::Analysis => !info.plies.is_empty(),
+                    Self::Play => !info.play_depths().is_empty(),
+                }
+        })
+    }
 }
 
 pub(crate) fn engine_radios(
     id: &'static str,
+    purpose: EnginePurpose,
     engines: &[EngineInfo],
     selected: MatchAnalysisEngine,
     locale: Locale,
@@ -64,7 +93,7 @@ pub(crate) fn engine_radios(
         .children(options.map(|(engine, default_name)| {
             let info = engine_info(engines, engine);
             let name = info.map_or(default_name, |info| info.name.as_str());
-            let available = engine_available(engines, engine);
+            let available = purpose.engine_available(engines, engine);
             let label = if available {
                 name.to_owned()
             } else {
@@ -78,6 +107,14 @@ pub(crate) fn engine_radios(
                 .disabled(!available)
         }))
         .on_change(move |index, window, cx| on_change(&options[*index].0, window, cx))
+}
+
+pub(crate) fn supported_depth_or_first(depths: &[i32], selected: i32) -> Option<i32> {
+    if depths.contains(&selected) {
+        Some(selected)
+    } else {
+        depths.first().copied()
+    }
 }
 
 pub(crate) fn depth_radios(

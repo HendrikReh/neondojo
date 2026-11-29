@@ -5,11 +5,10 @@ use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
-use crate::ui::analysis_choices::{
-    analysis_engine, depth_radios, engine_available, engine_radios, supported_depth_or_first,
-    supported_depths,
-};
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::engine_choices::{
+    EnginePurpose, analysis_engine, depth_radios, engine_radios, supported_depth_or_first,
+};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
@@ -1141,7 +1140,7 @@ impl BulkAnalysisModalView {
     }
 
     fn clamp_depth_for_engine(&mut self) {
-        let depths = supported_depths(&self.engines, self.selected_engine);
+        let depths = EnginePurpose::Analysis.supported_depths(&self.engines, self.selected_engine);
         if let Some(depth) = supported_depth_or_first(&depths, self.selected_plies) {
             self.selected_plies = depth;
         }
@@ -1156,12 +1155,15 @@ impl BulkAnalysisModalView {
         if self.busy.is_busy() || targets.is_empty() || self.loading_engines {
             return;
         }
-        if !engine_available(&self.engines, self.selected_engine) {
+        if !EnginePurpose::Analysis.engine_available(&self.engines, self.selected_engine) {
             self.error = Some("Selected analysis engine is unavailable.".into());
             cx.notify();
             return;
         }
-        if !supported_depths(&self.engines, self.selected_engine).contains(&self.selected_plies) {
+        if !EnginePurpose::Analysis
+            .supported_depths(&self.engines, self.selected_engine)
+            .contains(&self.selected_plies)
+        {
             return;
         }
         let facade = self.facade.clone();
@@ -1234,13 +1236,14 @@ impl Render for BulkAnalysisModalView {
         let locale = current_locale(cx);
         let busy = self.busy.is_busy();
         let ent = cx.entity();
-        let depths = supported_depths(&self.engines, self.selected_engine);
+        let depths = EnginePurpose::Analysis.supported_depths(&self.engines, self.selected_engine);
         let can_submit = !busy
             && !self.loading_engines
-            && engine_available(&self.engines, self.selected_engine)
+            && EnginePurpose::Analysis.engine_available(&self.engines, self.selected_engine)
             && depths.contains(&self.selected_plies);
         let engine_group = engine_radios(
             "library-bulk-engine-group",
+            EnginePurpose::Analysis,
             &self.engines,
             self.selected_engine,
             locale,

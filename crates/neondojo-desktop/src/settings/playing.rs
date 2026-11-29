@@ -10,18 +10,20 @@ use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::decimal_input::DecimalInput;
+use crate::ui::engine_choices::{EnginePurpose, analysis_engine, engine_id, engine_radios};
 use gpui_kit::{
     App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window,
-    base::StyledExt, div, prelude::FluentBuilder, px,
+    base::StyledExt, component::radio::RadioGroup, div, px,
 };
-use neondojo::configuration::{ConfigurationDirection, ConfigurationEngine};
+use neondojo::api::MatchAnalysisEngine;
+use neondojo::configuration::ConfigurationDirection;
 use neondojo::play::PlayMode;
-use neondojo::settings::EngineInfo;
+use neondojo::settings::{EngineInfo, supports_top_two};
 use neondojo_i18n::{I18n, format_ply};
-use neondojo_rules::options::engine_depths;
 use std::rc::Rc;
 
-pub type PlayEngineHandler = Rc<dyn Fn(ConfigurationEngine, &mut Window, &mut App) + 'static>;
+pub type PlayEngineHandler = Rc<dyn Fn(MatchAnalysisEngine, &mut Window, &mut App) + 'static>;
+pub type PlayStrengthHandler = Rc<dyn Fn(i32, bool, &mut Window, &mut App) + 'static>;
 pub type PlayIntHandler = Rc<dyn Fn(i32, &mut Window, &mut App) + 'static>;
 pub type PlayBoolHandler = Rc<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 pub type PlayModeHandler = Rc<dyn Fn(PlayMode, &mut Window, &mut App) + 'static>;
@@ -31,8 +33,7 @@ pub type PlayDirectionHandler = Rc<dyn Fn(ConfigurationDirection, &mut Window, &
 #[derive(Clone)]
 pub struct PlaySectionCallbacks {
     pub on_engine: PlayEngineHandler,
-    pub on_ply: PlayIntHandler,
-    pub on_top_two: PlayBoolHandler,
+    pub on_strength: PlayStrengthHandler,
     pub on_mode: PlayModeHandler,
     pub on_auto_analysis: PlayBoolHandler,
     pub on_human_player: PlayIntHandler,
@@ -54,68 +55,45 @@ pub fn render_playing_section(
 ) -> impl IntoElement {
     let locale = current_locale(cx);
     let play = &draft.draft_config.play;
-    let engine_id = match play.engine {
-        ConfigurationEngine::Gnubg => "gnubg",
-        ConfigurationEngine::OpenSage => "bgsage",
-    };
+    let engine = analysis_engine(&play.engine);
+    let engine_row = engine_radios(
+        "settings-play-engine-group",
+        EnginePurpose::Play,
+        engines,
+        engine,
+        locale,
+        move |&engine, window, cx| (cb.on_engine)(engine, window, cx),
+    )
+    .disabled(disabled);
 
-    let engine_available = |id: &str| {
-        engines
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.available)
-            .unwrap_or(true)
-    };
-
-    let engine_row = div()
-        .h_flex()
-        .gap(px(8.0))
-        .child({
-            let on_engine = cb.on_engine.clone();
-            let avail = engine_available("gnubg");
-            ActionButton::new("settings-play-engine-gnubg")
-                .label(if avail {
-                    "GNUbg".to_string()
-                } else {
-                    format!("GNUbg — {}", I18n::t(locale, "settings", "unavailable"))
-                })
-                .active(play.engine == ConfigurationEngine::Gnubg)
-                .disabled(disabled || !avail)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_engine(ConfigurationEngine::Gnubg, window, cx))
-        })
-        .child({
-            let on_engine = cb.on_engine.clone();
-            let avail = engine_available("bgsage");
-            ActionButton::new("settings-play-engine-bgsage")
-                .label(if avail {
-                    "NeonGammon".to_string()
-                } else {
-                    format!(
-                        "NeonGammon — {}",
-                        I18n::t(locale, "settings", "unavailable")
-                    )
-                })
-                .active(play.engine == ConfigurationEngine::OpenSage)
-                .disabled(disabled || !avail)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_engine(ConfigurationEngine::OpenSage, window, cx))
+    let mut strengths = Vec::new();
+    for ply in EnginePurpose::Play.supported_depths(engines, engine) {
+        strengths.push((ply, false));
+        if supports_top_two(engine_id(engine), ply) {
+            strengths.push((ply, true));
+        }
+    }
+    let strength_row = RadioGroup::horizontal("settings-play-strength-group")
+        .flex_none()
+        .selected_index(
+            strengths
+                .iter()
+                .position(|&strength| strength == (play.plies, play.top_two)),
+        )
+        .children(strengths.iter().map(|&(ply, top_two)| {
+            let label = format_ply(locale, ply as u32);
+            if top_two {
+                format!("{label} + {}", I18n::t(locale, "profile", "top_two"))
+            } else {
+                label
+            }
+        }))
+        .disabled(disabled || !EnginePurpose::Play.engine_available(engines, engine))
+        .on_change(move |&index, window, cx| {
+            let (plies, top_two) = strengths[index];
+            (cb.on_strength)(plies, top_two, window, cx);
         });
 
-    let mut depth_row = div().h_flex().gap(px(6.0));
-    for ply in engine_depths(engine_id, "play") {
-        let on_ply = cb.on_ply.clone();
-        depth_row = depth_row.child(
-            ActionButton::new(SharedString::from(format!("settings-play-ply-{ply}")))
-                .label(format_ply(locale, ply.max(0) as u32))
-                .active(play.plies == ply)
-                .disabled(disabled)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_ply(ply, window, cx)),
-        );
-    }
-
-    let show_top_two = play.engine == ConfigurationEngine::OpenSage && play.plies == 2;
     let modes = [
         (PlayMode::Competition, "competition", "competitionHelp"),
         (PlayMode::Training, "training", "trainingHelp"),
@@ -179,19 +157,7 @@ pub fn render_playing_section(
                     "settings",
                     "playStrength",
                 )))
-                .child(depth_row)
-                .when(show_top_two, |this| {
-                    let on_top_two = cb.on_top_two.clone();
-                    let next = !play.top_two;
-                    this.child(
-                        ActionButton::new("settings-play-top-two")
-                            .label(I18n::t(locale, "profile", "top_two"))
-                            .active(play.top_two)
-                            .disabled(disabled)
-                            .palette(palette)
-                            .on_click(move |_, window, cx| on_top_two(next, window, cx)),
-                    )
-                }),
+                .child(strength_row),
         )
         .child(
             div()

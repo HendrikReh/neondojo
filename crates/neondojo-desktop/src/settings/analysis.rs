@@ -6,9 +6,9 @@ use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
-use crate::ui::analysis_choices::{analysis_engine, depth_radios, engine_radios, supported_depths};
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::decimal_input::DecimalInput;
+use crate::ui::engine_choices::{EnginePurpose, analysis_engine, depth_radios, engine_radios};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use gpui_kit::{
@@ -66,6 +66,7 @@ pub fn render_analysis_section(
     let selected_engine = analysis_engine(&defaults.engine);
     let engine_row = engine_radios(
         "settings-analysis-engine-group",
+        EnginePurpose::Analysis,
         engines,
         selected_engine,
         locale,
@@ -74,7 +75,7 @@ pub fn render_analysis_section(
     .disabled(disabled);
     let depth_row = depth_radios(
         "settings-analysis-depth-group",
-        supported_depths(engines, selected_engine),
+        EnginePurpose::Analysis.supported_depths(engines, selected_engine),
         defaults.plies,
         move |&ply, window, cx| on_ply(ply, window, cx),
     )

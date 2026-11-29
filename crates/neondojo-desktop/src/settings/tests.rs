@@ -1,15 +1,18 @@
 use super::*;
 use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
+use neondojo::configuration::ConfigurationEngine;
 
-#[gpui_kit::test]
-fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestAppContext) {
-    let (window, settings) = cx.update(|cx| {
+fn open_settings(
+    cx: &mut TestAppContext,
+    category: SettingsCategory,
+) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         crate::configure_app(LocalUiState::default(), false, cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| {
                 SettingsDialogView::new(
-                    SettingsCategory::Analysis,
+                    category,
                     None,
                     None,
                     ModalBusyLock::new(false),
@@ -20,7 +23,12 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
             })
         })
         .unwrap()
-    });
+    })
+}
+
+#[gpui_kit::test]
+fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Analysis);
     cx.update_window(window, |_, window, cx| {
         let engines = "settings-analysis-engine-group";
         let depths = "settings-analysis-depth-group";
@@ -104,6 +112,94 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         window.within(engines).click(1usize, cx);
         assert_eq!(
             settings.read(cx).draft.draft_config.analysis.engine,
+            ConfigurationEngine::Gnubg
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Play);
+    cx.update_window(window, |_, window, cx| {
+        let engines = "settings-play-engine-group";
+        let strengths = "settings-play-strength-group";
+        let top_two = "2-ply + Top-2 re-evaluation (10 mEq)";
+        let assert_strengths = |window: &mut Window, expected: &[&str], selected: &str| {
+            let radios = window.within(strengths).find_all_by_role(Role::RadioButton);
+            assert_eq!(radios.len(), expected.len());
+            for (radio, &label) in radios.iter().zip(expected) {
+                assert_eq!(radio.label(), Some(label));
+                assert_eq!(radio.checked(), Some(label == selected));
+            }
+        };
+
+        settings.update(cx, |view, cx| {
+            view.engines.push(EngineInfo {
+                id: "bgsage".into(),
+                name: "NeonGammon".into(),
+                available: true,
+                version: None,
+                fork: None,
+                plies: vec![1, 2, 3, 4],
+                difficulty_presets: Some(false),
+                max_parallel_threads: None,
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "2-ply");
+        window.within(strengths).click(0usize, cx);
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", top_two], "1-ply");
+        window.within(strengths).click(2usize, cx);
+        window.render_frame(cx);
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", top_two], top_two);
+        assert_eq!(
+            settings.read(cx).draft.saved_config.play.engine,
+            ConfigurationEngine::Gnubg
+        );
+        window.click("settings-modal-apply", cx);
+        let saved = &settings.read(cx).draft.saved_config.play;
+        assert_eq!(saved.engine, ConfigurationEngine::OpenSage);
+        assert_eq!((saved.plies, saved.top_two), (2, true));
+
+        window.within(strengths).click(1usize, cx);
+        let play = &settings.read(cx).draft.draft_config.play;
+        assert_eq!((play.plies, play.top_two), (2, false));
+        window.within(strengths).click(2usize, cx);
+        window.within(engines).click(0usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "2-ply");
+
+        settings.update(cx, |view, cx| {
+            view.engines[0].plies = vec![2, 3, 4];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.within(strengths).click(2usize, cx);
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &["2-ply", top_two], "2-ply");
+        settings.update(cx, |view, cx| {
+            view.engines[0].plies = vec![1, 4];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply"], "");
+        window.within(engines).click(0usize, cx);
+        settings.update(cx, |view, cx| {
+            view.engines[0].plies = vec![4];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.within(engines).find(1usize).disabled(), Some(true));
+        window.within(engines).click(1usize, cx);
+        assert_eq!(
+            settings.read(cx).draft.draft_config.play.engine,
             ConfigurationEngine::Gnubg
         );
     })

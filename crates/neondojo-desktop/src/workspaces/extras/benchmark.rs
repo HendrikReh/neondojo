@@ -629,14 +629,9 @@ impl BenchmarkWorkspace {
     }
 
     fn supported_play_depths(&self) -> Vec<i32> {
-        let available = self
-            .active_engine()
-            .map(|e| e.plies.as_slice())
-            .unwrap_or(&[]);
-        engine_depths(&self.engine_id, "play")
-            .into_iter()
-            .filter(|ply| available.contains(ply))
-            .collect()
+        self.active_engine()
+            .map(EngineInfo::play_depths)
+            .unwrap_or_default()
     }
 
     fn selected_play_depth(&self) -> (Option<i32>, Option<i32>) {

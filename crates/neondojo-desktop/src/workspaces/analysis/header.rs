@@ -15,7 +15,7 @@ use super::state::{
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
-use crate::ui::analysis_choices::{depth_radios, engine_radios};
+use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_radios};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
@@ -789,6 +789,7 @@ fn render_options_popover(
                 .child(
                     engine_radios(
                         "analysis-match-engine-group",
+                        EnginePurpose::Analysis,
                         &jobs.engines,
                         cur_engine,
                         locale,

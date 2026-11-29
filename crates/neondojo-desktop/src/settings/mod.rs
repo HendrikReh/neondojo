@@ -42,9 +42,9 @@ use crate::settings::profiles::{ProfileSectionCallbacks, render_profiles_section
 use crate::theme::{NeonPaletteId, NeonTheme, NeonTypographyExt, ResolvedMode, ThemeMode};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
-use crate::ui::analysis_choices::{supported_depth_or_first, supported_depths};
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
+use crate::ui::engine_choices::{EnginePurpose, configuration_engine, supported_depth_or_first};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
@@ -58,11 +58,9 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::{
     ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection,
-    ConfigurationEngine, ConfigurationProfile, RestoreConfiguration, UpdateConfiguration,
-    differences,
+    ConfigurationProfile, RestoreConfiguration, UpdateConfiguration, differences,
 };
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
@@ -76,7 +74,6 @@ use neondojo_board::{
     BgBlitzThemeEntry, BoardThemeConfig, BoardView, ThemeAtlasCache, discover_bgblitz_themes,
 };
 use neondojo_i18n::{I18n, Locale};
-use neondojo_rules::options::engine_depths;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -1182,13 +1179,11 @@ impl Render for SettingsDialogView {
                     let ent = entity.clone();
                     move |engine, _, cx| {
                         ent.update(cx, |v, cx| {
-                            let depths = supported_depths(&v.engines, engine);
+                            let depths =
+                                EnginePurpose::Analysis.supported_depths(&v.engines, engine);
                             let defaults = &mut v.draft.draft_config.analysis;
                             if let Some(depth) = supported_depth_or_first(&depths, defaults.plies) {
-                                defaults.engine = match engine {
-                                    MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
-                                    MatchAnalysisEngine::Bgsage => ConfigurationEngine::OpenSage,
-                                };
+                                defaults.engine = configuration_engine(engine);
                                 defaults.plies = depth;
                                 cx.notify();
                             }
@@ -1236,36 +1231,29 @@ impl Render for SettingsDialogView {
                         let ent = entity.clone();
                         move |engine, _, cx| {
                             ent.update(cx, |v, cx| {
-                                let id = match engine {
-                                    ConfigurationEngine::Gnubg => "gnubg",
-                                    ConfigurationEngine::OpenSage => "bgsage",
-                                };
-                                let allowed = engine_depths(id, "play");
-                                if !allowed.contains(&v.draft.draft_config.play.plies)
-                                    && let Some(&first) = allowed.first()
+                                let play = &mut v.draft.draft_config.play;
+                                let selected = configuration_engine(engine);
+                                if play.engine != selected
+                                    && let Some(depth) = supported_depth_or_first(
+                                        &EnginePurpose::Play.supported_depths(&v.engines, engine),
+                                        play.plies,
+                                    )
                                 {
-                                    v.draft.draft_config.play.plies = first;
+                                    play.engine = selected;
+                                    play.plies = depth;
+                                    play.top_two = false;
+                                    cx.notify();
                                 }
-                                v.draft.draft_config.play.engine = engine;
-                                v.draft.draft_config.play.top_two = false;
-                                cx.notify();
                             });
                         }
                     }),
-                    on_ply: Rc::new({
+                    on_strength: Rc::new({
                         let ent = entity.clone();
-                        move |ply, _, cx| {
+                        move |plies, top_two, _, cx| {
                             ent.update(cx, |v, cx| {
-                                v.draft.draft_config.play.plies = ply;
-                                cx.notify();
-                            });
-                        }
-                    }),
-                    on_top_two: Rc::new({
-                        let ent = entity.clone();
-                        move |top_two, _, cx| {
-                            ent.update(cx, |v, cx| {
-                                v.draft.draft_config.play.top_two = top_two;
+                                let play = &mut v.draft.draft_config.play;
+                                play.plies = plies;
+                                play.top_two = top_two;
                                 cx.notify();
                             });
                         }
