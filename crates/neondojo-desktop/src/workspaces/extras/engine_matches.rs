@@ -21,6 +21,10 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
 };
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use crate::workspaces::extras::{engine_display_name, spawn_facade_read, spawn_facade_write};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
@@ -1954,57 +1958,49 @@ impl EngineMatchWorkspace {
                     "noMatches",
                 )));
             } else {
-                let mut table = div()
-                    .v_flex()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .bg(p.surface_alt)
-                            .border_b_1()
-                            .border_color(p.border)
-                            .text_table_heading()
-                            .text_color(p.muted)
-                            .child(div().w(px(120.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                series_unit_key(money_duel, paired),
-                            )))
-                            .child(div().w(px(55.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                "white",
-                            )))
-                            .child(div().w(px(90.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                if money_duel { "points" } else { "score" },
-                            )))
-                            .child(div().w(px(65.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                "games",
-                            )))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(I18n::t(locale, "engine-match", "seed")),
-                            )
-                            .child(div().w(px(180.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                "actions",
-                            ))),
-                    );
+                let widths = [
+                    Fixed(120.),
+                    Fixed(55.),
+                    Fixed(90.),
+                    Fixed(65.),
+                    Fill(110.),
+                    Fixed(180.),
+                ];
+                let mut table = table::sized("engine-match-results", p, widths, 6.).child(
+                    table::header("headings", p)
+                        .child(widths[0].apply(table::head(1)).child(I18n::t(
+                            locale,
+                            "engine-match",
+                            series_unit_key(money_duel, paired),
+                        )))
+                        .child(widths[1].apply(table::head(2)).child(I18n::t(
+                            locale,
+                            "engine-match",
+                            "white",
+                        )))
+                        .child(widths[2].apply(table::head(3)).child(I18n::t(
+                            locale,
+                            "engine-match",
+                            if money_duel { "points" } else { "score" },
+                        )))
+                        .child(widths[3].apply(table::head(4)).child(I18n::t(
+                            locale,
+                            "engine-match",
+                            "games",
+                        )))
+                        .child(widths[4].apply(table::head(5)).child(I18n::t(
+                            locale,
+                            "engine-match",
+                            "seed",
+                        )))
+                        .child(widths[5].apply(table::head(6)).child(I18n::t(
+                            locale,
+                            "engine-match",
+                            "actions",
+                        ))),
+                );
 
-                for m in &det.matches {
+                for (row_index, m) in det.matches.iter().enumerate() {
                     let idx = m.match_index;
                     let is_return = paired && idx % 2 == 1;
                     let incomplete = paired && !is_return && idx + 1 == series.completed_matches;
@@ -2028,42 +2024,38 @@ impl EngineMatchWorkspace {
                     let ent_sgf = entity.clone();
 
                     table = table.child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .border_b_1()
-                            .border_color(p.border)
-                            .text_table()
+                        table::row(("match", row_index), row_index + 2, p)
                             .text_color(p.text)
-                            .child(div().w(px(120.0)).child(unit_label))
-                            .child(div().w(px(55.0)).child(if is_return { "B" } else { "A" }))
-                            .child(div().w(px(90.0)).child(format!(
+                            .child(widths[0].apply(table::cell(1)).child(unit_label))
+                            .child(widths[1].apply(table::cell(2)).child(if is_return {
+                                "B"
+                            } else {
+                                "A"
+                            }))
+                            .child(widths[2].apply(table::cell(3)).child(format!(
                                 "{}–{}",
                                 format_int(locale, i64::from(m.score_a)),
                                 format_int(locale, i64::from(m.score_b))
                             )))
                             .child(
-                                div()
-                                    .w(px(65.0))
+                                widths[3]
+                                    .apply(table::cell(4))
                                     .child(format_int(locale, i64::from(m.games))),
                             )
                             .child(
-                                div()
-                                    .flex_1()
+                                widths[4]
+                                    .apply(table::cell(5))
                                     .mono_font()
                                     .text_meta()
                                     .text_color(p.muted)
                                     .child(m.seed.to_string()),
                             )
                             .child(
-                                div()
+                                widths[5]
+                                    .apply(table::cell(6))
                                     .h_flex()
                                     .items_center()
                                     .gap(px(6.0))
-                                    .w(px(180.0))
                                     .child(
                                         ActionButton::new(SharedString::from(format!(
                                             "duel-open-{idx}"
@@ -2099,7 +2091,7 @@ impl EngineMatchWorkspace {
                             ),
                     );
                 }
-                out = out.child(table);
+                out = out.child(table::scroll("engine-match-scroll", table));
             }
 
             if det.previous_offset.is_some() || det.next_offset.is_some() {

@@ -5,6 +5,10 @@ use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use gpui_kit::{
     App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, Styled, TestSupportExt, Window, base::StyledExt, div,
@@ -334,29 +338,16 @@ impl RenderOnce for CubeDecisionDetailsView {
                 )
             );
 
-            let mut table = div()
-                .v_flex()
-                .gap(px(4.0))
-                .p(px(10.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface)
-                .child(div().text_meta().text_color(p.muted).child(caption));
+            let mut table = table::root("cube-outcomes", p).accessibility_label(caption.clone());
 
-            for &outcome in rows {
+            for (index, &outcome) in rows.iter().enumerate() {
                 let is_best = outcome == best;
                 table = table.child(
-                    div()
-                        .h_flex()
-                        .items_center()
+                    table::row(("outcome", index), index + 1, p)
                         .justify_between()
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(5.0))
                         .bg(if is_best { p.selected } else { p.surface })
                         .child(
-                            div()
+                            table::cell(1)
                                 .h_flex()
                                 .items_center()
                                 .gap(px(6.0))
@@ -375,7 +366,7 @@ impl RenderOnce for CubeDecisionDetailsView {
                                 }),
                         )
                         .child(
-                            div()
+                            table::cell(2)
                                 .text_table()
                                 .tabular_nums()
                                 .font_weight(if is_best {
@@ -388,7 +379,9 @@ impl RenderOnce for CubeDecisionDetailsView {
                         ),
                 );
             }
-            root = root.child(table);
+            root = root
+                .child(div().text_meta().text_color(p.muted).child(caption))
+                .child(table);
 
             if !self.response && too_good_to_double(eval, false) {
                 root = root.child(
@@ -407,82 +400,39 @@ impl RenderOnce for CubeDecisionDetailsView {
 
             // 6-chance cubeless table or calculate trigger
             if let Some(probs) = eval.probabilities {
-                let mut chances_box = div()
-                    .id("cube-chances-table")
-                    .test_support()
-                    .v_flex()
-                    .gap(px(4.0))
-                    .p(px(10.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .text_table_heading()
-                            .text_color(p.muted)
-                            .pb(px(4.0))
-                            .border_b_1()
-                            .border_color(p.border)
-                            .child(
+                let name = I18n::t(locale, "cube-context", "chances");
+                let columns = [
+                    (name, Fill(0.)),
+                    (I18n::t(locale, "cube-context", "win"), Fixed(64.)),
+                    (I18n::t(locale, "cube-context", "gammon"), Fixed(72.)),
+                    (I18n::t(locale, "cube-context", "backgammon"), Fixed(82.)),
+                ];
+                let rows =
+                    [self.player, 1 - self.player]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, side)| {
+                            let prob = |index| {
                                 div()
-                                    .flex_1()
-                                    .child(I18n::t(locale, "cube-context", "chances")),
-                            )
-                            .child(div().w(px(64.0)).text_right().child(I18n::t(
-                                locale,
-                                "cube-context",
-                                "win",
-                            )))
-                            .child(div().w(px(72.0)).text_right().child(I18n::t(
-                                locale,
-                                "cube-context",
-                                "gammon",
-                            )))
-                            .child(div().w(px(82.0)).text_right().child(I18n::t(
-                                locale,
-                                "cube-context",
-                                "backgammon",
-                            ))),
-                    );
-
-                for (row_idx, side) in [self.player, 1 - self.player].into_iter().enumerate() {
-                    let base = row_idx * 3;
-                    chances_box = chances_box.child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .py(px(3.0))
-                            .text_table()
-                            .tabular_nums()
-                            .text_color(p.text)
-                            .child(
+                                    .tabular_nums()
+                                    .child(format_percent(locale, probs[index], 1))
+                            };
+                            [
                                 div()
-                                    .flex_1()
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate()
                                     .child(self.players[side].clone()),
-                            )
-                            .child(div().w(px(64.0)).text_right().child(format_percent(
-                                locale,
-                                probs[base],
-                                1,
-                            )))
-                            .child(div().w(px(72.0)).text_right().child(format_percent(
-                                locale,
-                                probs[base + 1],
-                                1,
-                            )))
-                            .child(div().w(px(82.0)).text_right().child(format_percent(
-                                locale,
-                                probs[base + 2],
-                                1,
-                            ))),
-                    );
-                }
-                root = root.child(chances_box);
+                                prob(i * 3),
+                                prob(i * 3 + 1),
+                                prob(i * 3 + 2),
+                            ]
+                        });
+                root = root.child(
+                    div()
+                        .id("cube-chances-table")
+                        .test_support()
+                        .child(table::summary(name, p, columns, rows)),
+                );
             } else if let Some(handler) = self.on_calculate_chances {
                 root = root.child(if self.calculating_chances {
                     div()

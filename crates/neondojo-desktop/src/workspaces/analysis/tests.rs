@@ -1397,7 +1397,18 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-move-history-pane").visible());
         assert!(window.find("analysis-board-pane").visible());
         assert!(window.find("analysis-game-plan-panel").visible());
-        assert!(window.find("analysis-candidate-table").visible());
+        assert_eq!(
+            window.find("analysis-candidate-table").role(),
+            Some(gpui_kit::Role::Table)
+        );
+        assert_eq!(
+            window.find("candidate-row-0").role(),
+            Some(gpui_kit::Role::Row)
+        );
+        assert_eq!(
+            window.find("candidate-equity-0").role(),
+            Some(gpui_kit::Role::Cell)
+        );
 
         entity.update(cx, |ws, cx| {
             let deck_id = Uuid::new_v4();
@@ -1892,6 +1903,18 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 let header = window.find("compare-move-header").bounds();
                 let played = window.find("compare-move-0").bounds();
                 let inspector = window.find("analysis-checker-inspector").bounds();
+                assert_eq!(
+                    window.find("analysis-compare-matrix").role(),
+                    Some(gpui_kit::Role::Table)
+                );
+                assert_eq!(
+                    window.find("compare-move-header").role(),
+                    Some(gpui_kit::Role::ColumnHeader)
+                );
+                assert_eq!(
+                    window.find("compare-cell-0-0").role(),
+                    Some(gpui_kit::Role::Button)
+                );
                 let table = window.find("analysis-compare-matrix").bounds();
                 let xg = window.find("compare-cell-0-0").bounds();
                 let gnu = window.find("compare-cell-0-1").bounds();

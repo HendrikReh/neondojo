@@ -3,9 +3,11 @@
 
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use gpui_kit::{
-    ElementId, Styled,
+    ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt,
     base::{StyledExt, Table, TableCell, TableHead, TableRow},
-    px,
+    component::{Sizable, table as kit},
+    div, px,
 };
 
 /// Apply the same width to a column's heading and each of its cells.
@@ -34,6 +36,32 @@ pub fn root(id: impl Into<ElementId>, p: NeonPalette) -> Table {
         .overflow_hidden()
 }
 
+/// Fit a table to the viewport while leaving space for the columns at their minimums.
+pub fn sized(
+    id: impl Into<ElementId>,
+    p: NeonPalette,
+    columns: impl IntoIterator<Item = ColumnWidth>,
+    gap: f32,
+) -> Table {
+    let mut width = 18.; // Two 1px borders and the 8px row inset on each side.
+    for (i, column) in columns.into_iter().enumerate() {
+        let (ColumnWidth::Fixed(min) | ColumnWidth::Fill(min)) = column;
+        width += min + if i > 0 { gap } else { 0. };
+    }
+    root(id, p).w(px(width)).min_w_full().flex_shrink_0()
+}
+
+pub fn scroll(id: impl Into<ElementId>, table: impl IntoElement) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .max_w_full()
+        .overflow_x_scroll()
+        .child(table)
+}
+
 pub fn header(id: impl Into<ElementId>, p: NeonPalette) -> TableRow {
     row(id, 1, p)
         .bg(p.surface_alt)
@@ -59,4 +87,39 @@ pub fn head(index: usize) -> TableHead {
 
 pub fn cell(index: usize) -> TableCell {
     TableCell::new(("cell", index), index)
+}
+
+/// A dense, stateless GPUI Kit Table for read-only columns with arbitrary cell content.
+pub fn summary<const N: usize, E: IntoElement>(
+    label: impl Into<SharedString>,
+    palette: NeonPalette,
+    columns: [(&str, ColumnWidth); N],
+    rows: impl IntoIterator<Item = [E; N]>,
+) -> kit::Table {
+    let header = kit::TableRow::new().children(columns.iter().map(|(label, width)| {
+        width
+            .apply(kit::TableHead::new().min_w_0())
+            .text_table_heading()
+            .child(SharedString::from((*label).to_owned()))
+    }));
+    let body = rows.into_iter().map(|row| {
+        kit::TableRow::new().children(columns.iter().zip(row).map(|((_, width), value)| {
+            width
+                .apply(kit::TableCell::new().min_w_0())
+                .text_table()
+                .child(value)
+        }))
+    });
+    kit::Table::new()
+        .small()
+        .accessibility_label(label)
+        .bg(palette.surface)
+        .text_color(palette.text)
+        .child(
+            kit::TableHeader::new()
+                .bg(palette.surface_alt)
+                .text_color(palette.muted)
+                .child(header),
+        )
+        .child(kit::TableBody::new().children(body))
 }
