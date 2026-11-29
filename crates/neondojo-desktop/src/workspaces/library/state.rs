@@ -265,6 +265,7 @@ pub fn format_library_analysis_status(status: Option<&str>, locale: Locale) -> &
         Some("running") => "running",
         Some("failed") => "failed",
         Some("partial") => "partial",
+        Some("missing") => "notFound",
         _ => "noAnalysis",
     };
     I18n::t(locale, "library", key)

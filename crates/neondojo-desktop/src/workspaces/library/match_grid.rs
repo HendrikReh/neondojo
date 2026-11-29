@@ -305,6 +305,7 @@ impl LibraryWorkspace {
         &self,
         id: impl Into<ElementId>,
         item: &DatabaseMatch,
+        row_ix: Option<usize>,
         locale: Locale,
         owner: &Entity<Self>,
     ) -> Checkbox {
@@ -318,7 +319,12 @@ impl LibraryWorkspace {
             .disabled(!checked && self.selection.is_at_cap())
             .on_change(move |checked, _, cx| {
                 owner.update(cx, |ws, cx| {
+                    let show_toolbar = *checked && ws.selection.is_empty();
                     ws.selection.set_many(std::slice::from_ref(&item), *checked);
+                    if show_toolbar && let Some(row_ix) = row_ix {
+                        ws.match_table
+                            .update(cx, |table, cx| table.scroll_to_row(row_ix, cx));
+                    }
                     cx.notify();
                 })
             })
@@ -508,7 +514,7 @@ impl TableDelegate for MatchGrid {
                 .h_flex()
                 .items_center()
                 .justify_center()
-                .child(ws.match_row_checkbox(id, item, locale, &owner))
+                .child(ws.match_row_checkbox(id, item, Some(row_ix), locale, &owner))
                 .into_any_element();
         }
         if kind == MatchColumn::Data(LibraryDataColumn::Tags) {

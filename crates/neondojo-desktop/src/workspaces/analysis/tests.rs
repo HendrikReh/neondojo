@@ -1419,6 +1419,29 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             });
             assert_eq!(ws.calculation_engine(cx), MatchAnalysisEngine::Bgsage);
             assert_eq!(ws.position_result.as_ref().unwrap().engine, "GNUbg");
+            let pending = DiceTabState::Submitting {
+                position_id: pos1_id,
+                engine: MatchAnalysisEngine::Bgsage,
+            };
+            let previous = std::mem::replace(&mut ws.dice_state, pending);
+            let controller = ws.job_controller.clone();
+            for engine in [MatchAnalysisEngine::Gnubg, MatchAnalysisEngine::Bgsage] {
+                ws.on_job_event(
+                    &controller,
+                    &super::jobs::AnalysisJobEvent::DiceSubmissionFailed {
+                        position_id: pos1_id,
+                        engine,
+                        message: "unavailable".into(),
+                    },
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    matches!(ws.dice_state, DiceTabState::Failed { .. }),
+                    engine == MatchAnalysisEngine::Bgsage
+                );
+            }
+            ws.dice_state = previous;
             ws.catalog_items.push(ws.catalog_selected.take().unwrap());
             ws.job_controller.update(cx, |jobs, _| {
                 jobs.options.engine = MatchAnalysisEngine::Gnubg

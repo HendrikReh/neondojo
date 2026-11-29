@@ -44,6 +44,11 @@ pub enum AnalysisJobEvent {
         engine: MatchAnalysisEngine,
         job: Job,
     },
+    DiceSubmissionFailed {
+        position_id: Uuid,
+        engine: MatchAnalysisEngine,
+        message: String,
+    },
     /// A job submission or cancellation failed.
     Error(String),
 }
@@ -403,13 +408,21 @@ impl MatchAnalysisJobEntity {
         plies: Option<i32>,
         cx: &mut Context<Self>,
     ) {
+        let submission_error = move |message| match kind {
+            PositionJobKind::Dice => AnalysisJobEvent::DiceSubmissionFailed {
+                position_id,
+                engine,
+                message,
+            },
+            PositionJobKind::Analysis => AnalysisJobEvent::Error(message),
+        };
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
         else {
             let msg = "Backend not connected".to_string();
             self.last_error = Some(msg.clone());
-            cx.emit(AnalysisJobEvent::Error(msg));
+            cx.emit(submission_error(msg));
             cx.notify();
             return;
         };
@@ -449,12 +462,12 @@ impl MatchAnalysisJobEntity {
                     Ok(Err(err)) => {
                         let msg = err.to_string();
                         state.last_error = Some(msg.clone());
-                        cx.emit(AnalysisJobEvent::Error(msg));
+                        cx.emit(submission_error(msg));
                     }
                     Err(err) => {
                         let msg = format!("Position job interrupted: {err}");
                         state.last_error = Some(msg.clone());
-                        cx.emit(AnalysisJobEvent::Error(msg));
+                        cx.emit(submission_error(msg));
                     }
                 }
                 cx.notify();

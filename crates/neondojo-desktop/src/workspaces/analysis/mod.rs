@@ -686,13 +686,17 @@ impl AnalysisWorkspace {
                     self.dice_state.on_job_update(*position_id, *engine, job);
                 }
             }
-            AnalysisJobEvent::Error(msg) => {
-                if let (Some(pid), CheckerSubTab::Dice) =
-                    (self.active_checker_position_id(), self.checker_subtab)
-                    && matches!(self.dice_state, DiceTabState::Submitting { .. })
+            AnalysisJobEvent::Error(msg)
+            | AnalysisJobEvent::DiceSubmissionFailed { message: msg, .. } => {
+                if let AnalysisJobEvent::DiceSubmissionFailed {
+                    position_id,
+                    engine,
+                    ..
+                } = event
+                    && matches!(&self.dice_state, DiceTabState::Submitting { position_id: pending, engine: requested } if pending == position_id && requested == engine)
                 {
-                    let eng = self.calculation_engine(cx);
-                    self.dice_state.on_failed(pid, eng, msg.clone());
+                    self.dice_state
+                        .on_failed(*position_id, *engine, msg.clone());
                 }
                 cx.emit(WorkspaceEvent::ShowNotice(make_notice(
                     "analysis-job-err",
