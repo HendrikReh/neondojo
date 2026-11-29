@@ -42,14 +42,20 @@ instead of recalculating; select **Dice equity** again or use
 
 The position pane shows each result with its source and recorded depth. To
 choose a depth and calculate again, use **Recalculate position …** or
-**Recalculate dice equity …** in the header's **Analysis options**.
+**Recalculate dice equity …** in the header's **Analysis options**. In either
+native dialog, click an engine to see its supported depths. A supported depth
+stays selected when you switch engines. Otherwise the highest supported depth
+is selected. Click **Calculate** to start the job for that position.
 
 **Analyze game** stays visible in the Analysis header and starts the selected
 game. Its options include the engine, depth and time estimate. Start a
 whole-match analysis of the open match with **Analysis options → Analyze entire
 match …**, or with **Analyze selected matches …** in the selection
 toolbar of the **Match database**. For one match, the dialog shows the engine, depth and estimate before you
-confirm. In Analysis, **Displayed analysis** determines which saved results
+confirm. In the native app, open **Analysis options** beside **Analyze** to choose
+the engine and depth with one click each. The depth row shows the selected
+engine's supported depths. Switching engines keeps a supported depth or selects
+the new engine's highest supported depth. In Analysis, **Displayed analysis** determines which saved results
 the decision reviews and **Statistics** show. Running jobs stay
 visible as you switch tabs or positions.
 
@@ -60,7 +66,8 @@ Move history shows all checker moves in the selected game by default, including 
 **Cube** reviews only cube decisions. **Inaccuracies only** starts at the
 configured **Questionable** threshold. Turn it off to include all cube
 decisions, or use **Reset filters** to restore the default. Filter the review by
-player, severity and game. A match review can cover all games or one game.
+player, severity and game. In the native app, the Game dropdown lets you jump
+directly to any game in the match or choose **All games in this analysis**.
 Opening **Cube** without a selected cube decision shows the next matching
 decision from the board position on, as **Next error** would. A decision that
 is already selected stays selected, and **Back to the checker move** keeps the

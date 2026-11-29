@@ -8,13 +8,16 @@ use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::drop_zone::MatchDropZone;
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::LibraryWorkspace;
+use crate::workspaces::library::destination_picker::{
+    MAX_ONE_CLICK_DESTINATIONS, destination_select,
+};
 use crate::workspaces::library::state::{
     ImportFileStatus, ImportRunState, accepts_library_matches, database_display_name,
     format_import_warning,
 };
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt, div,
     prelude::FluentBuilder, px,
 };
 use neondojo::model::ImportWarning;
@@ -25,20 +28,17 @@ impl LibraryWorkspace {
         &self,
         p: NeonPalette,
         locale: Locale,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
         let running = self.import_run.as_ref().is_some_and(|r| r.running);
-        let target_dbs: Vec<_> = self
+        let destinations: Vec<_> = self
             .databases
             .iter()
             .filter(|db| accepts_library_matches(db.id))
             .collect();
         let active_target_id = self.effective_import_database_id();
-        let active_target_name = active_target_id
-            .and_then(|id| self.databases.iter().find(|d| d.id == id))
-            .map(|db| database_display_name(db, locale))
-            .unwrap_or_else(|| "Unsorted".to_string());
 
         let mut dest_strip = div()
             .h_flex()
@@ -51,11 +51,10 @@ impl LibraryWorkspace {
                 "importInto",
             )));
 
-        if target_dbs.len() <= 4 {
-            for db in target_dbs {
+        if destinations.len() <= MAX_ONE_CLICK_DESTINATIONS {
+            for db in destinations {
                 let db_id = db.id;
                 let selected = active_target_id == Some(db_id);
-                let name = database_display_name(db, locale);
                 let ent = entity.clone();
                 dest_strip = dest_strip.child(
                     div()
@@ -81,31 +80,25 @@ impl LibraryWorkspace {
                                 cx.notify();
                             });
                         })
-                        .child(name),
+                        .child(database_display_name(db, locale)),
                 );
             }
         } else {
-            let ent = entity.clone();
-            let ids: Vec<_> = target_dbs.iter().map(|d| d.id).collect();
+            let select = destination_select(
+                "library-import-destination-select",
+                destinations,
+                locale,
+                active_target_id,
+                |ws, id| ws.import_database_id = Some(id),
+                window,
+                cx,
+            );
             dest_strip = dest_strip.child(
-                ActionButton::new("library-import-dest-cycle")
-                    .icon(ActionIconName::Database)
-                    .label(active_target_name)
-                    .tooltip(I18n::t(locale, "library", "importDestination"))
-                    .palette(p)
-                    .disabled(running)
-                    .on_click(move |_, _, cx| {
-                        let ids = ids.clone();
-                        ent.update(cx, |this, cx| {
-                            let cur = this.effective_import_database_id();
-                            let next = cur
-                                .and_then(|id| ids.iter().position(|&x| x == id))
-                                .map(|idx| ids[(idx + 1) % ids.len()])
-                                .or_else(|| ids.first().copied());
-                            this.import_database_id = next;
-                            cx.notify();
-                        });
-                    }),
+                div().w(px(220.)).max_w_full().h_8().child(
+                    select
+                        .accessibility_label(I18n::t(locale, "library", "importIntoName"))
+                        .disabled(running),
+                ),
             );
         }
 

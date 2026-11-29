@@ -491,6 +491,7 @@ impl AnalysisWorkspace {
             self.match_summary = None;
             self.match_meta = None;
             self.games.clear();
+            self.cube_filter.game_no = None;
             self.current_game_no = game_no;
             self.current_game_id = None;
             self.positions.clear();
@@ -3057,7 +3058,8 @@ impl Render for AnalysisWorkspace {
                 palette: p,
             },
             cx,
-        );
+        )
+        .into_any_element();
 
         if let Some(nav) = self.game_navigation {
             let locale = crate::i18n::current_locale(cx);
@@ -3155,7 +3157,8 @@ impl Render for AnalysisWorkspace {
             move_callbacks,
             p,
             cx,
-        );
+        )
+        .into_any_element();
 
         // 3. Center pane: AnalysisBoardPane
         let current_pos = self.active_position();
@@ -3278,7 +3281,8 @@ impl Render for AnalysisWorkspace {
                 palette: p,
             },
             cx,
-        );
+        )
+        .into_any_element();
 
         // 4. Focusable keyboard + pointer resizable splitter (`CTX_SPLITTER`)
         let splitter = div()
@@ -3616,26 +3620,6 @@ impl Render for AnalysisWorkspace {
                             })
                         })
                     },
-                    on_cycle_game: {
-                        let e = ent.clone();
-                        Rc::new(move |_, w, cx| {
-                            e.update(cx, |ws, cx| {
-                                let next = match ws.cube_filter.game_no {
-                                    None => ws.games.first().map(|g| g.game_no),
-                                    Some(cur) => ws
-                                        .games
-                                        .iter()
-                                        .position(|g| g.game_no == cur)
-                                        .and_then(|i| ws.games.get(i + 1))
-                                        .map(|g| g.game_no),
-                                };
-                                ws.cube_filter.game_no = next;
-                                if let Some(mid) = ws.match_id {
-                                    ws.load_cube_decisions(mid, w, cx);
-                                }
-                            })
-                        })
-                    },
                     on_reset_filters: {
                         let e = ent.clone();
                         Rc::new(move |_, w, cx| {
@@ -3660,7 +3644,7 @@ impl Render for AnalysisWorkspace {
                         decisions: &self.cube_decisions,
                         selected_id: selected_cube_id,
                         filter: &self.cube_filter,
-                        games: &self.games,
+                        game_filter: self.render_cube_game_filter(window, cx),
                         players: players.clone(),
                         loading: self.cube_loading,
                         calculating_chances_for: self.calculating_chances_for.as_deref(),

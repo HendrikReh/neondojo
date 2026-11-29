@@ -8,7 +8,7 @@
 //!   `AnalysisTimeEstimate`, active jobs strip with Cancel & 1s monotonic ETA.
 //! - `TextNavBar` for the 5 inspector detail tabs (`Overview`, `Cube`, `Statistics`, `Notes`, `Cards`).
 
-use super::jobs::{AnalysisLaunchOptions, MatchAnalysisJobEntity};
+use super::jobs::MatchAnalysisJobEntity;
 use super::state::{
     Action2Cb, ActionCb, AnalysisDetailTab, ClickCb, format_eta_ms, is_cube_only_game,
 };
@@ -18,6 +18,7 @@ use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
+use crate::workspaces::analysis_choices::{depth_radios, engine_radios};
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     TestSupportExt, Window, base::StyledExt, component::WindowExt, div, prelude::FluentBuilder, px,
@@ -25,7 +26,7 @@ use gpui_kit::{
 use neondojo::{
     analysis_catalog::AnalysisCatalogEntry,
     api::MatchAnalysisEngine,
-    benchmarks::estimate::{AnalysisTimeEstimate, EstimateUnavailableReason},
+    benchmarks::estimate::EstimateUnavailableReason,
     databases::DatabaseMatch,
     model::{MatchGame, MatchSummary},
 };
@@ -82,9 +83,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
         .map(|mid| jobs_state.active_jobs_for_match(mid))
         .unwrap_or_default();
     let launch_opts = jobs_state.options.clone();
-    let estimate = jobs_state.estimate.as_ref();
-    let estimate_loading = jobs_state.estimate_loading;
-    let busy_submitting = jobs_state.busy_submitting;
+    let can_start = jobs_state.can_start_match(launch_opts.engine, launch_opts.plies);
 
     // 1. Top match summary row
     let title_text = props
@@ -251,20 +250,27 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
         |el| {
             let start_cb = on_start_match.clone();
             let opts_cb = on_toggle_opts.clone();
-            let label = format!(
-                "Analyze ({} {}-ply)",
-                match launch_opts.engine {
-                    MatchAnalysisEngine::Gnubg => "GNUbg",
-                    MatchAnalysisEngine::Bgsage => "NeonGammon",
-                },
-                launch_opts.plies
-            );
+            let label = if jobs_state
+                .allowed_plies(launch_opts.engine)
+                .contains(&launch_opts.plies)
+            {
+                format!(
+                    "Analyze ({} {}-ply)",
+                    match launch_opts.engine {
+                        MatchAnalysisEngine::Gnubg => "GNUbg",
+                        MatchAnalysisEngine::Bgsage => "NeonGammon",
+                    },
+                    launch_opts.plies
+                )
+            } else {
+                "Analyze".to_string()
+            };
             el.child(
                 ActionButton::new("analysis-start-btn")
                     .label(label)
                     .icon(ActionIconName::Analysis)
                     .primary()
-                    .disabled(busy_submitting)
+                    .disabled(!can_start)
                     .palette(p)
                     .on_click(move |_, w, cx| start_cb(launch_opts.scope_current_game, w, cx)),
             )
@@ -346,9 +352,8 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
             props.job_controller,
             match_id,
             props.current_game_no,
-            &launch_opts,
-            estimate,
-            estimate_loading,
+            jobs_state,
+            locale,
             &props.callbacks,
             p,
         ));
@@ -713,25 +718,21 @@ fn open_delete_analysis_confirm(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_options_popover(
     job_controller: &Entity<MatchAnalysisJobEntity>,
     match_id: Option<Uuid>,
     current_game_no: Option<i32>,
-    options: &AnalysisLaunchOptions,
-    estimate: Option<&AnalysisTimeEstimate>,
-    estimate_loading: bool,
+    jobs: &MatchAnalysisJobEntity,
+    locale: neondojo_i18n::Locale,
     callbacks: &HeaderCallbacks,
     p: NeonPalette,
 ) -> impl IntoElement {
-    let allowed_plies = match options.engine {
-        MatchAnalysisEngine::Gnubg => vec![1, 2, 3, 4, 5],
-        MatchAnalysisEngine::Bgsage => vec![1, 2, 3, 4],
-    };
-
-    let est_text = if estimate_loading {
+    let options = &jobs.options;
+    let allowed_plies = jobs.allowed_plies(options.engine);
+    let can_start = jobs.can_start_match(options.engine, options.plies);
+    let est_text = if jobs.estimate_loading {
         "Estimating runtime…".to_string()
-    } else if let Some(est) = estimate {
+    } else if let Some(est) = &jobs.estimate {
         if let Some(ms) = est.estimated_ms {
             format!(
                 "Estimated ~{} ({} moves)",
@@ -756,8 +757,8 @@ fn render_options_popover(
         "Select engine & depth".to_string()
     };
 
-    let jc_gnubg = job_controller.clone();
-    let jc_sage = job_controller.clone();
+    let jc_engine = job_controller.clone();
+    let jc_depth = job_controller.clone();
     let jc_whole = job_controller.clone();
     let jc_game = job_controller.clone();
     let on_start = callbacks.on_start_analysis.clone();
@@ -786,61 +787,47 @@ fn render_options_popover(
                 .gap(px(8.0))
                 .child(div().text_meta().text_color(p.muted).child("Engine:"))
                 .child(
-                    ActionButton::new("opt-engine-gnubg")
-                        .label("GNUbg")
-                        .active(cur_engine == MatchAnalysisEngine::Gnubg)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            jc_gnubg.update(cx, |j, cx| {
-                                j.set_options(
-                                    MatchAnalysisEngine::Gnubg,
-                                    cur_plies,
-                                    cur_scope_game,
+                    engine_radios(
+                        "analysis-match-engine-group",
+                        &jobs.engines,
+                        cur_engine,
+                        locale,
+                        move |&engine, _, cx| {
+                            jc_engine.update(cx, |jobs, cx| {
+                                jobs.set_options(
+                                    engine,
+                                    jobs.options.plies,
+                                    jobs.options.scope_current_game,
                                     match_id,
                                     current_game_no,
                                     cx,
                                 );
                             });
-                        }),
-                )
-                .child(
-                    ActionButton::new("opt-engine-bgsage")
-                        .label("NeonGammon")
-                        .active(cur_engine == MatchAnalysisEngine::Bgsage)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            jc_sage.update(cx, |j, cx| {
-                                j.set_options(
-                                    MatchAnalysisEngine::Bgsage,
-                                    cur_plies,
-                                    cur_scope_game,
-                                    match_id,
-                                    current_game_no,
-                                    cx,
-                                );
-                            });
-                        }),
+                        },
+                    )
+                    .disabled(jobs.busy_submitting),
                 )
                 .child(div().text_meta().text_color(p.muted).child("Depth:"))
-                .children(allowed_plies.into_iter().map(|ply| {
-                    let jc = job_controller.clone();
-                    ActionButton::new(SharedString::from(format!("opt-ply-{ply}")))
-                        .label(SharedString::from(format!("{ply}-ply")))
-                        .active(cur_plies == ply)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            jc.update(cx, |j, cx| {
-                                j.set_options(
-                                    cur_engine,
-                                    ply,
-                                    cur_scope_game,
+                .child(
+                    depth_radios(
+                        "analysis-match-depth-group",
+                        allowed_plies,
+                        cur_plies,
+                        move |&depth, _, cx| {
+                            jc_depth.update(cx, |jobs, cx| {
+                                jobs.set_options(
+                                    jobs.options.engine,
+                                    depth,
+                                    jobs.options.scope_current_game,
                                     match_id,
                                     current_game_no,
                                     cx,
                                 );
                             });
-                        })
-                }))
+                        },
+                    )
+                    .disabled(jobs.busy_submitting),
+                )
                 .child(div().text_meta().text_color(p.muted).child("Scope:"))
                 .child(
                     ActionButton::new("opt-scope-match")
@@ -900,6 +887,7 @@ fn render_options_popover(
                 )
                 .child(
                     ActionButton::new("opt-start-now")
+                        .disabled(!can_start)
                         .label("Start")
                         .primary()
                         .palette(p)

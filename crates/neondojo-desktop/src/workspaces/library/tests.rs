@@ -1095,6 +1095,347 @@ async fn new_match_picker_opens_the_paused_database_and_resumes_either_row(
     }
 }
 
+pub(super) fn open_library_for_batch_action(
+    cx: &mut gpui_kit::TestAppContext,
+    databases: Vec<Database>,
+    source: Uuid,
+) -> (gpui_kit::AnyWindowHandle, Entity<LibraryWorkspace>) {
+    use neondojo::{api::AppState, engine::Engine};
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        TokioBridge::init(cx).unwrap();
+        let facade = TokioBridge::handle(cx).block_on(async {
+            let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
+            BackendFacade::new(AppState::new(pool, Engine::new("unused-gnubg".into())))
+        });
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                let mut ws = LibraryWorkspace::new(window, cx);
+                ws.seed_test_data(databases, vec![sample_match(Uuid::new_v4(), 1, source)]);
+                ws.selected_database_id = Some(source);
+                ws.selection.set_many(&ws.matches, true);
+                ws.facade = Some(facade);
+                ws
+            })
+        })
+        .unwrap()
+    })
+}
+
+#[gpui_kit::test]
+async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let [source, league, finals, club, archive] = std::array::from_fn(|_| Uuid::new_v4());
+    let (window, workspace) = open_library_for_batch_action(
+        cx,
+        vec![
+            sample_database(source, "Source", false, false, 1),
+            sample_database(PAUSED_MATCHES_DATABASE_ID, "Paused Matches", true, false, 0),
+            sample_database(league, "League", false, false, 0),
+            sample_database(finals, "Finals", false, false, 0),
+            sample_database(club, "Club", false, false, 0),
+        ],
+        source,
+    );
+    let shortcut = |id| SharedString::from(format!("library-batch-target-{id}"));
+    let picker = "library-batch-destination-select";
+    let actions = ["library-batch-move-btn", "library-batch-copy-btn"];
+    cx.update_window(window, |_, window, cx| {
+        for action in actions {
+            window.render_frame(cx);
+            window.click(action, cx);
+            window.render_frame(cx);
+            assert!(window.try_find(picker).is_none());
+            assert!(
+                window
+                    .try_find(shortcut(PAUSED_MATCHES_DATABASE_ID))
+                    .is_none()
+            );
+            for id in [source, league, finals, club] {
+                window.find(shortcut(id));
+            }
+            window.click(shortcut(club), cx);
+            window.click("library-batch-modal-cancel", cx);
+        }
+        workspace.update(cx, |ws, cx| {
+            ws.databases
+                .push(sample_database(archive, "Club Archive", false, false, 0));
+            cx.notify();
+        });
+    })
+    .unwrap();
+
+    for action in actions {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(action, cx);
+            window.render_frame(cx);
+            assert!(window.try_find(shortcut(club)).is_none());
+            assert_eq!(window.find(picker).value(), Some("League"));
+            window.click(picker, cx);
+            window.input("arch", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(picker).value(), Some("Club Archive"));
+            window.click("library-batch-modal-cancel", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                workspace.read(cx).effective_import_database_id(),
+                Some(source)
+            );
+            assert_eq!(workspace.read(cx).selection.len(), 1);
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn export_dialog_has_three_one_click_radio_formats(cx: &mut gpui_kit::TestAppContext) {
+    let source = Uuid::new_v4();
+    let (window, _) = open_library_for_batch_action(
+        cx,
+        vec![sample_database(source, "Source", false, false, 1)],
+        source,
+    );
+    let group = "library-export-format-group";
+    let labels = ["Original files", "SGF", "XG"];
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("library-batch-export-btn", cx);
+        window.render_frame(cx);
+        let assert_format = |window: &mut Window, selected: usize| {
+            let radios = window
+                .within(group)
+                .find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), labels.len());
+            for (index, (radio, label)) in radios.iter().zip(labels).enumerate() {
+                assert_eq!(radio.label(), Some(label));
+                assert_eq!(radio.checked(), Some(index == selected));
+            }
+        };
+        assert_format(window, 0);
+        for index in [1usize, 0, 2] {
+            window.within(group).click(index, cx);
+            window.render_frame(cx);
+            assert_format(window, index);
+        }
+        window.click("library-batch-modal-confirm", cx);
+        window.render_frame(cx);
+        for index in 0usize..labels.len() {
+            assert_eq!(window.within(group).find(index).disabled(), Some(true));
+        }
+        window.within(group).click(0usize, cx);
+        window.render_frame(cx);
+        assert_format(window, 2);
+    })
+    .unwrap();
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within(group).click(1usize, cx);
+        window.render_frame(cx);
+        assert_eq!(window.within(group).find(1usize).checked(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_databases(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let [unsorted, league, practice, finals, archive] = std::array::from_fn(|_| Uuid::new_v4());
+    let picker = "library-import-destination-select";
+    let league_shortcut = SharedString::from(format!("library-import-dest-{league}"));
+
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.seed_test_data(
+                vec![
+                    sample_database(unsorted, "Unsorted", true, true, 0),
+                    sample_database(league, "League", false, false, 0),
+                    sample_database(practice, "Practice", false, false, 0),
+                    sample_database(finals, "Finals", false, false, 0),
+                    sample_database(PAUSED_MATCHES_DATABASE_ID, "Paused Matches", true, false, 0),
+                ],
+                vec![],
+            );
+            ws.select_database(Some(practice), cx);
+        });
+        window.render_frame(cx);
+        assert!(window.try_find(picker).is_none());
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(practice)
+        );
+        window.click(league_shortcut.clone(), cx);
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(league)
+        );
+
+        workspace.update(cx, |ws, cx| {
+            ws.databases
+                .push(sample_database(archive, "Club Archive", false, false, 0));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find(league_shortcut.clone()).is_none());
+        assert_eq!(window.find(picker).value(), Some("League"));
+        window.click(picker, cx);
+        window.input("arch", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    cx.update_window(window, |_, window, cx| {
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(league)
+        );
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).value(), Some("Club Archive"));
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(archive)
+        );
+        assert_eq!(workspace.read(cx).selected_database_id, Some(practice));
+        workspace.update(cx, |ws, cx| {
+            ws.databases
+                .iter_mut()
+                .find(|db| db.id == archive)
+                .unwrap()
+                .name = "Archive 2026".into();
+            ws.import_run = Some(ImportRunState::start(1, 0, 0, "Club Archive"));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).value(), Some("Archive 2026"));
+        assert_eq!(window.find(picker).disabled(), Some(true));
+        workspace.update(cx, |ws, cx| {
+            ws.import_run = None;
+            ws.databases.retain(|db| db.id != archive);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find(picker).is_none());
+        assert!(window.find(league_shortcut).visible());
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(practice)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn table_checkboxes_reflect_page_selection_and_the_cross_page_cap(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let db_id = Uuid::new_v4();
+    let matches: Vec<_> = (1..=101)
+        .map(|n| sample_match(Uuid::from_u128(n), n as i64, db_id))
+        .collect();
+    let row = |index: usize| SharedString::from(format!("library-row-check-{}", matches[index].id));
+    let header = "library-select-all-checkbox";
+
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.selection.set_many(&matches[..98], true);
+            ws.seed_test_data(
+                vec![],
+                matches[98..].iter().map(clone_database_match).collect(),
+            );
+            ws.duplicates.groups = vec![DuplicateMatchGroup {
+                kind: DuplicateMatchKind::SameMoves,
+                match_count: 2,
+                items: matches[99..].iter().map(clone_database_match).collect(),
+            }];
+            ws.duplicates.searched = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find(header).checked(), Some(false));
+        window.click(row(98), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(header).indeterminate(), Some(true));
+
+        window.click(header, cx);
+        window.render_frame(cx);
+        assert_eq!(workspace.read(cx).selection.len(), 100);
+        assert_eq!(window.find(header).indeterminate(), Some(true));
+        assert_eq!(window.find(row(99)).checked(), Some(true));
+        assert_eq!(window.find(row(100)).disabled(), Some(true));
+        window.click(row(100), cx);
+        assert!(!workspace.read(cx).selection.contains(matches[100].id));
+        window.click("library-panel-toggle-duplicates", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("library-dup-check-0-0").checked(), Some(true));
+        assert_eq!(window.find("library-dup-check-0-1").disabled(), Some(true));
+        window.click("library-dup-check-0-0", cx);
+        window.click("library-panel-toggle-duplicates", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(row(99)).checked(), Some(false));
+        window.click(row(100), cx);
+        assert!(workspace.read(cx).selection.contains(matches[100].id));
+
+        // A fully selected page can be cleared even when the global selection is full.
+        workspace.update(cx, |ws, cx| {
+            ws.matches = vec![
+                clone_database_match(&matches[98]),
+                clone_database_match(&matches[100]),
+            ];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find(header).checked(), Some(true));
+        window.click(header, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(header).checked(), Some(false));
+        let selected = workspace.read(cx).selection.items();
+        assert_eq!(
+            selected.iter().map(|m| m.id).collect::<Vec<_>>(),
+            matches[..98].iter().map(|m| m.id).collect::<Vec<_>>()
+        );
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 async fn headless_position_search_occurrence_columns_column_picker_and_import_paths(
     cx: &mut gpui_kit::TestAppContext,

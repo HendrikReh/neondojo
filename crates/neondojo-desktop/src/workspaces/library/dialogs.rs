@@ -10,6 +10,12 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
 };
+use crate::workspaces::analysis_choices::{
+    depth_radios, engine_available, engine_radios, supported_depths,
+};
+use crate::workspaces::library::destination_picker::{
+    MAX_ONE_CLICK_DESTINATIONS, destination_select,
+};
 use crate::workspaces::library::state::{
     BatchMatch, accepts_library_matches, clone_database, clone_database_match,
     database_display_name, parse_tag_csv,
@@ -22,6 +28,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
+    component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
     px,
@@ -33,7 +40,6 @@ use neondojo::databases::{
 use neondojo::facade::BackendFacade;
 use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Param};
-use neondojo_rules::options::engine_depths;
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -852,7 +858,7 @@ impl BatchActionModalView {
 }
 
 impl Render for BatchActionModalView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let busy = self.busy.is_busy();
@@ -861,41 +867,53 @@ impl Render for BatchActionModalView {
 
         let body: gpui_kit::AnyElement = match self.kind {
             BatchDialogKind::Copy | BatchDialogKind::Move => {
-                let mut db_row = div().h_flex().flex_wrap().gap(px(6.0));
-                for db in &self.target_databases {
-                    let db_id = db.id;
-                    let ent_pick = ent.clone();
-                    db_row = db_row.child(
-                        ActionButton::new(SharedString::from(format!(
-                            "library-batch-target-{db_id}"
-                        )))
-                        .icon(if db.is_system {
-                            ActionIconName::SystemDatabase
-                        } else {
-                            ActionIconName::Database
-                        })
-                        .label(database_display_name(db, locale))
-                        .active(self.selected_target_db == Some(db_id))
-                        .disabled(busy)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_pick.update(cx, |view, cx| {
-                                view.selected_target_db = Some(db_id);
-                                cx.notify();
-                            });
-                        }),
-                    );
-                }
+                let label = I18n::t(locale, "library", "target");
+                let picker = if self.target_databases.len() > MAX_ONE_CLICK_DESTINATIONS {
+                    destination_select(
+                        "library-batch-destination-select",
+                        &self.target_databases,
+                        locale,
+                        self.selected_target_db,
+                        |view, id| view.selected_target_db = Some(id),
+                        window,
+                        cx,
+                    )
+                    .accessibility_label(label)
+                    .disabled(busy)
+                    .into_any_element()
+                } else {
+                    let mut db_row = div().h_flex().flex_wrap().gap(px(6.0));
+                    for db in &self.target_databases {
+                        let db_id = db.id;
+                        let ent_pick = ent.clone();
+                        db_row = db_row.child(
+                            ActionButton::new(SharedString::from(format!(
+                                "library-batch-target-{db_id}"
+                            )))
+                            .icon(if db.is_system {
+                                ActionIconName::SystemDatabase
+                            } else {
+                                ActionIconName::Database
+                            })
+                            .label(database_display_name(db, locale))
+                            .active(self.selected_target_db == Some(db_id))
+                            .disabled(busy)
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                ent_pick.update(cx, |view, cx| {
+                                    view.selected_target_db = Some(db_id);
+                                    cx.notify();
+                                });
+                            }),
+                        );
+                    }
+                    db_row.into_any_element()
+                };
                 div()
                     .v_flex()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_label()
-                            .text_color(p.muted)
-                            .child(I18n::t(locale, "library", "target")),
-                    )
-                    .child(db_row)
+                    .child(div().text_label().text_color(p.muted).child(label))
+                    .child(picker)
                     .when(self.kind == BatchDialogKind::Copy, |el| {
                         el.child(
                             div()
@@ -937,29 +955,24 @@ impl Render for BatchActionModalView {
                 let formats = [
                     (
                         ExportFormat::Original,
-                        "original",
                         I18n::t(locale, "library", "original"),
                     ),
-                    (ExportFormat::Sgf, "sgf", "SGF"),
-                    (ExportFormat::Xg, "xg", "XG"),
+                    (ExportFormat::Sgf, "SGF"),
+                    (ExportFormat::Xg, "XG"),
                 ];
-                let mut fmt_row = div().h_flex().gap(px(6.0));
-                for (fmt, slug, label) in formats {
-                    let ent_fmt = ent.clone();
-                    fmt_row = fmt_row.child(
-                        ActionButton::new(SharedString::from(format!("library-export-fmt-{slug}")))
-                            .label(label)
-                            .active(self.export_format == fmt)
-                            .disabled(busy)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_fmt.update(cx, |view, cx| {
-                                    view.export_format = fmt;
-                                    cx.notify();
-                                });
-                            }),
-                    );
-                }
+                let format_group = RadioGroup::horizontal("library-export-format-group")
+                    .flex_none()
+                    .children(formats.map(|(_, label)| label))
+                    .selected_index(
+                        formats
+                            .iter()
+                            .position(|(format, _)| *format == self.export_format),
+                    )
+                    .disabled(busy)
+                    .on_change(cx.listener(move |view, index: &usize, _, cx| {
+                        view.export_format = formats[*index].0;
+                        cx.notify();
+                    }));
                 div()
                     .v_flex()
                     .gap(px(8.0))
@@ -968,7 +981,7 @@ impl Render for BatchActionModalView {
                         "library",
                         "exportFormat",
                     )))
-                    .child(fmt_row)
+                    .child(format_group)
                     .child(div().text_meta().text_color(p.muted).child(I18n::t(
                         locale,
                         "library",
@@ -1164,33 +1177,8 @@ impl BulkAnalysisModalView {
         .detach();
     }
 
-    fn selected_engine_id(&self) -> &'static str {
-        match self.selected_engine {
-            MatchAnalysisEngine::Gnubg => "gnubg",
-            MatchAnalysisEngine::Bgsage => "bgsage",
-        }
-    }
-
-    fn available_depths(&self) -> Vec<i32> {
-        let id = self.selected_engine_id();
-        if let Some(info) = self.engines.iter().find(|e| e.id == id)
-            && !info.plies.is_empty()
-        {
-            return info.plies.clone();
-        }
-        engine_depths(id, "analysis").to_vec()
-    }
-
-    fn selected_engine_available(&self) -> bool {
-        let id = self.selected_engine_id();
-        self.engines
-            .iter()
-            .find(|e| e.id == id)
-            .is_none_or(|e| e.available)
-    }
-
     fn clamp_depth_for_engine(&mut self) {
-        let depths = self.available_depths();
+        let depths = supported_depths(&self.engines, self.selected_engine);
         if !depths.contains(&self.selected_plies)
             && let Some(&fallback) = depths.first()
         {
@@ -1204,12 +1192,15 @@ impl BulkAnalysisModalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_busy() || targets.is_empty() {
+        if self.busy.is_busy() || targets.is_empty() || self.loading_engines {
             return;
         }
-        if !self.selected_engine_available() {
+        if !engine_available(&self.engines, self.selected_engine) {
             self.error = Some("Selected analysis engine is unavailable.".into());
             cx.notify();
+            return;
+        }
+        if !supported_depths(&self.engines, self.selected_engine).contains(&self.selected_plies) {
             return;
         }
         let facade = self.facade.clone();
@@ -1282,64 +1273,33 @@ impl Render for BulkAnalysisModalView {
         let locale = current_locale(cx);
         let busy = self.busy.is_busy();
         let ent = cx.entity();
-        let depths = self.available_depths();
-        let engine_available = self.selected_engine_available();
-
-        let engine_options = [
-            (MatchAnalysisEngine::Gnubg, "gnubg", "GNUbg"),
-            (MatchAnalysisEngine::Bgsage, "bgsage", "NeonGammon"),
-        ];
-        let mut engine_row = div().h_flex().gap(px(6.0));
-        for (eng, id, fallback_name) in engine_options {
-            let info = self.engines.iter().find(|e| e.id == id);
-            let available = info.is_none_or(|e| e.available);
-            let label = info
-                .map(|e| {
-                    if e.available {
-                        e.name.clone()
-                    } else {
-                        format!(
-                            "{} ({})",
-                            e.name,
-                            I18n::t(locale, "app", "versions.unavailable")
-                        )
-                    }
-                })
-                .unwrap_or_else(|| fallback_name.to_string());
-            let ent_eng = ent.clone();
-            engine_row = engine_row.child(
-                ActionButton::new(SharedString::from(format!("library-bulk-engine-{id}")))
-                    .label(label)
-                    .active(self.selected_engine == eng)
-                    .disabled(busy || !available)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_eng.update(cx, |v, cx| {
-                            v.selected_engine = eng;
-                            v.clamp_depth_for_engine();
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
-
-        let mut depth_row = div().h_flex().gap(px(6.0));
-        for depth in depths {
-            let ent_d = ent.clone();
-            depth_row = depth_row.child(
-                ActionButton::new(SharedString::from(format!("library-bulk-depth-{depth}")))
-                    .label(format!("{depth}-ply"))
-                    .active(self.selected_plies == depth)
-                    .disabled(busy)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_d.update(cx, |v, cx| {
-                            v.selected_plies = depth;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let depths = supported_depths(&self.engines, self.selected_engine);
+        let can_submit = !busy
+            && !self.loading_engines
+            && engine_available(&self.engines, self.selected_engine)
+            && depths.contains(&self.selected_plies);
+        let engine_group = engine_radios(
+            "library-bulk-engine-group",
+            &self.engines,
+            self.selected_engine,
+            locale,
+            cx.listener(|view, &engine, _, cx| {
+                view.selected_engine = engine;
+                view.clamp_depth_for_engine();
+                cx.notify();
+            }),
+        )
+        .disabled(busy);
+        let depth_group = depth_radios(
+            "library-bulk-depth-group",
+            depths,
+            self.selected_plies,
+            cx.listener(|view, &depth, _, cx| {
+                view.selected_plies = depth;
+                cx.notify();
+            }),
+        )
+        .disabled(busy);
 
         let matches_heading = I18n::format(
             locale,
@@ -1376,7 +1336,7 @@ impl Render for BulkAnalysisModalView {
                     .v_flex()
                     .gap(px(4.0))
                     .child(div().text_label().text_color(p.muted).child("Engine"))
-                    .child(engine_row),
+                    .child(engine_group),
             )
             .child(
                 div()
@@ -1387,7 +1347,7 @@ impl Render for BulkAnalysisModalView {
                         "app",
                         "matchAnalysis.depth",
                     )))
-                    .child(depth_row),
+                    .child(depth_group),
             )
             .child(
                 div()
@@ -1468,7 +1428,7 @@ impl Render for BulkAnalysisModalView {
                                 .icon(ActionIconName::Refresh)
                                 .label(I18n::t(locale, "library", "retryAnalysis"))
                                 .primary()
-                                .disabled(busy)
+                                .disabled(!can_submit)
                                 .palette(p)
                                 .on_click(move |_, window, cx| {
                                     let targets: Vec<_> =
@@ -1492,11 +1452,7 @@ impl Render for BulkAnalysisModalView {
                                     I18n::t(locale, "library", "analyzeSelection")
                                 })
                                 .primary()
-                                .disabled(
-                                    busy || self.loading_engines
-                                        || !engine_available
-                                        || all_matches.is_empty(),
-                                )
+                                .disabled(!can_submit || all_matches.is_empty())
                                 .palette(p)
                                 .on_click(move |_, window, cx| {
                                     let targets: Vec<_> =
@@ -1783,5 +1739,115 @@ impl LibraryWorkspace {
             None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
             None,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::library::tests::open_library_for_batch_action;
+    use gpui_kit::{
+        Role,
+        test::{TestQueryExt, TestWindowExt},
+    };
+
+    #[gpui_kit::test]
+    fn bulk_analysis_radios_follow_the_selected_engines_reported_depths(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, workspace) = open_library_for_batch_action(cx, vec![], Uuid::new_v4());
+        let engine_info = |id: &str, name: &str, plies: Vec<i32>| EngineInfo {
+            id: id.into(),
+            name: name.into(),
+            available: true,
+            plies,
+            version: None,
+            fork: None,
+            difficulty_presets: None,
+            max_parallel_threads: None,
+        };
+        cx.update_window(window, |_, window, cx| {
+            let facade = workspace.read(cx).facade.clone().unwrap();
+            let matches = workspace
+                .read(cx)
+                .matches
+                .iter()
+                .map(clone_database_match)
+                .collect();
+            let modal = cx.new(|_| BulkAnalysisModalView {
+                workspace,
+                facade,
+                matches,
+                unavailable_count: 0,
+                engines: vec![
+                    engine_info("gnubg", "GNUbg", vec![1, 2, 3, 4, 5]),
+                    engine_info("bgsage", "NeonGammon", vec![2, 4]),
+                ],
+                selected_engine: MatchAnalysisEngine::Gnubg,
+                selected_plies: 3,
+                accepted_count: 0,
+                failures: vec![],
+                busy: ModalBusyLock::new(false),
+                loading_engines: false,
+                error: None,
+            });
+            let body = modal.clone();
+            window.open_dialog(cx, move |dialog, _, _| dialog.child(body.clone()));
+            window.render_frame(cx);
+
+            let engines = "library-bulk-engine-group";
+            let depths = "library-bulk-depth-group";
+            let assert_radios =
+                |window: &mut Window, group: &'static str, labels: &[&str], checked: usize| {
+                    let radios = window.within(group).find_all_by_role(Role::RadioButton);
+                    assert_eq!(radios.len(), labels.len());
+                    for (index, (radio, label)) in radios.iter().zip(labels).enumerate() {
+                        assert_eq!(radio.label(), Some(*label));
+                        assert_eq!(radio.checked(), Some(index == checked));
+                    }
+                };
+            let gnubg_depths = ["1-ply", "2-ply", "3-ply", "4-ply", "5-ply"];
+            assert_radios(window, engines, &["GNUbg", "NeonGammon"], 0);
+            assert_radios(window, depths, &gnubg_depths, 2);
+            window.within(depths).click(4usize, cx);
+            assert_eq!(modal.read(cx).selected_plies, 5);
+            window.within(engines).click(1usize, cx);
+            window.render_frame(cx);
+            assert_radios(window, engines, &["GNUbg", "NeonGammon"], 1);
+            assert_radios(window, depths, &["2-ply", "4-ply"], 0);
+            assert_eq!(modal.read(cx).selected_plies, 2);
+            window.within(depths).click(1usize, cx);
+            assert_eq!(modal.read(cx).selected_plies, 4);
+            window.within(engines).click(0usize, cx);
+            window.render_frame(cx);
+            assert_radios(window, depths, &gnubg_depths, 3);
+
+            modal.update(cx, |view, cx| {
+                view.engines[1].available = false;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(window.within(engines).find(1usize).disabled(), Some(true));
+            window.within(engines).click(1usize, cx);
+            assert_eq!(modal.read(cx).selected_engine, MatchAnalysisEngine::Gnubg);
+            modal.update(cx, |view, cx| {
+                view.busy.set_busy(true);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            for radio in window.find_all_by_role(Role::RadioButton) {
+                assert_eq!(radio.disabled(), Some(true));
+            }
+            modal.update(cx, |view, cx| {
+                view.busy.set_busy(false);
+                view.engines[0].plies.clear();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 2);
+            window.click("library-bulk-start", cx);
+            assert!(!modal.read(cx).busy.is_busy());
+        })
+        .unwrap();
     }
 }

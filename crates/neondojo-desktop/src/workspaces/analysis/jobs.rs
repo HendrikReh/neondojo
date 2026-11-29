@@ -8,6 +8,9 @@
 use super::state::{MonotonicRemainingTimer, TimerPhase, format_eta_ms, run_facade};
 use crate::app_context::DesktopAppContext;
 use crate::tokio_bridge::TokioBridge;
+use crate::workspaces::analysis_choices::{
+    depth_radios, engine_available, engine_id, engine_radios, supported_depths,
+};
 use futures_util::StreamExt;
 use gpui_kit::{App, Context, EventEmitter, Task, Window};
 use neondojo::{
@@ -56,12 +59,32 @@ impl Default for AnalysisLaunchOptions {
     }
 }
 
+fn supported_depth_or_highest(requested: i32, depths: &[i32]) -> Option<i32> {
+    if depths.contains(&requested) {
+        Some(requested)
+    } else {
+        depths.iter().copied().max()
+    }
+}
+
+impl AnalysisLaunchOptions {
+    fn clamp_depth(&mut self, engines: &[EngineInfo]) {
+        if let Some(depth) =
+            supported_depth_or_highest(self.plies, &supported_depths(engines, self.engine))
+        {
+            self.plies = depth;
+        }
+    }
+}
+
 /// Persistent job tracker surviving workspace and tab switches.
 pub struct MatchAnalysisJobEntity {
     pub engines: Vec<EngineInfo>,
     pub options: AnalysisLaunchOptions,
     pub estimate: Option<AnalysisTimeEstimate>,
     pub estimate_loading: bool,
+    estimate_scope: Option<(Uuid, Option<i32>)>,
+    estimate_task: Option<Task<()>>,
     pub active_match_jobs: HashMap<Uuid, Job>,
     pub active_position_jobs: HashMap<Uuid, Job>,
     pub active_dice_jobs: HashMap<Uuid, (MatchAnalysisEngine, Job)>,
@@ -82,6 +105,8 @@ impl MatchAnalysisJobEntity {
             options: AnalysisLaunchOptions::default(),
             estimate: None,
             estimate_loading: false,
+            estimate_scope: None,
+            estimate_task: None,
             active_match_jobs: HashMap::new(),
             active_position_jobs: HashMap::new(),
             active_dice_jobs: HashMap::new(),
@@ -132,6 +157,7 @@ impl MatchAnalysisJobEntity {
             return;
         };
         let facade_clone = facade.clone();
+        let initial_selection = (self.options.engine, self.options.plies);
         let read = TokioBridge::spawn_read(cx, async move {
             run_facade(move || async move {
                 let engines = facade_clone.list_engines().await?;
@@ -147,13 +173,19 @@ impl MatchAnalysisJobEntity {
             };
             let _ = this.update(cx, |state, cx| {
                 state.engines = engines;
-                if let Some(s) = settings {
+                if (state.options.engine, state.options.plies) == initial_selection
+                    && let Some(s) = settings
+                {
                     state.options.engine = if s.analysis_engine == "bgsage" {
                         MatchAnalysisEngine::Bgsage
                     } else {
                         MatchAnalysisEngine::Gnubg
                     };
                     state.options.plies = s.analysis_plies;
+                }
+                state.options.clamp_depth(&state.engines);
+                if let Some((match_id, game_no)) = state.estimate_scope {
+                    state.refresh_estimate(match_id, game_no, cx);
                 }
                 cx.notify();
             });
@@ -164,31 +196,19 @@ impl MatchAnalysisJobEntity {
     /// Returns verified plies for `engine` (respecting unified ply convention:
     /// GNUbg 1..=5, NeonGammon 1..=4).
     pub fn allowed_plies(&self, engine: MatchAnalysisEngine) -> Vec<i32> {
-        let target_id = match engine {
-            MatchAnalysisEngine::Gnubg => "gnubg",
-            MatchAnalysisEngine::Bgsage => "bgsage",
-        };
-        if let Some(info) = self.engines.iter().find(|e| e.id == target_id)
-            && !info.plies.is_empty()
-        {
-            return info.plies.clone();
-        }
-        match engine {
-            MatchAnalysisEngine::Gnubg => vec![1, 2, 3, 4, 5],
-            MatchAnalysisEngine::Bgsage => vec![1, 2, 3, 4],
-        }
+        supported_depths(&self.engines, engine)
     }
 
     pub fn engine_available(&self, engine: MatchAnalysisEngine) -> bool {
-        let target_id = match engine {
-            MatchAnalysisEngine::Gnubg => "gnubg",
-            MatchAnalysisEngine::Bgsage => "bgsage",
-        };
-        self.engines
-            .iter()
-            .find(|e| e.id == target_id)
-            .map(|e| e.available)
-            .unwrap_or(true)
+        engine_available(&self.engines, engine)
+    }
+
+    fn supports_match_analysis(&self, engine: MatchAnalysisEngine, plies: i32) -> bool {
+        self.engine_available(engine) && self.allowed_plies(engine).contains(&plies)
+    }
+
+    pub fn can_start_match(&self, engine: MatchAnalysisEngine, plies: i32) -> bool {
+        !self.busy_submitting && self.supports_match_analysis(engine, plies)
     }
 
     pub fn set_options(
@@ -200,17 +220,12 @@ impl MatchAnalysisJobEntity {
         current_game_no: Option<i32>,
         cx: &mut Context<Self>,
     ) {
-        let allowed = self.allowed_plies(engine);
-        let clamped_plies = if allowed.contains(&plies) {
-            plies
-        } else {
-            *allowed.last().unwrap_or(&3)
-        };
         self.options = AnalysisLaunchOptions {
             engine,
-            plies: clamped_plies,
+            plies,
             scope_current_game,
         };
+        self.options.clamp_depth(&self.engines);
         cx.notify();
         if let Some(mid) = match_id {
             self.refresh_estimate(
@@ -232,6 +247,14 @@ impl MatchAnalysisJobEntity {
         game_no: Option<i32>,
         cx: &mut Context<Self>,
     ) {
+        self.estimate_scope = Some((match_id, game_no));
+        self.estimate_task = None;
+        self.estimate = None;
+        self.estimate_loading = false;
+        cx.notify();
+        if !self.supports_match_analysis(self.options.engine, self.options.plies) {
+            return;
+        }
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -239,12 +262,8 @@ impl MatchAnalysisJobEntity {
             return;
         };
         self.estimate_loading = true;
-        cx.notify();
 
-        let engine_id = match self.options.engine {
-            MatchAnalysisEngine::Gnubg => "gnubg".to_string(),
-            MatchAnalysisEngine::Bgsage => "bgsage".to_string(),
-        };
+        let engine_id = engine_id(self.options.engine).to_string();
         let plies = self.options.plies;
 
         let read = TokioBridge::spawn_read(cx, async move {
@@ -263,7 +282,7 @@ impl MatchAnalysisJobEntity {
             .await
         });
 
-        cx.spawn(async move |this, cx| {
+        self.estimate_task = Some(cx.spawn(async move |this, cx| {
             let res = read.await;
             let _ = this.update(cx, |state, cx| {
                 state.estimate_loading = false;
@@ -272,8 +291,7 @@ impl MatchAnalysisJobEntity {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// Checks for any already-running match or game job for `match_id` and attaches watchers.
@@ -315,6 +333,11 @@ impl MatchAnalysisJobEntity {
         plies_override: Option<i32>,
         cx: &mut Context<Self>,
     ) {
+        let engine = engine_override.unwrap_or(self.options.engine);
+        let plies = plies_override.unwrap_or(self.options.plies);
+        if !self.can_start_match(engine, plies) {
+            return;
+        }
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -329,8 +352,8 @@ impl MatchAnalysisJobEntity {
 
         let request = MatchAnalysisRequest {
             game_no,
-            engine_id: Some(engine_override.unwrap_or(self.options.engine)),
-            plies: Some(plies_override.unwrap_or(self.options.plies)),
+            engine_id: Some(engine),
+            plies: Some(plies),
         };
 
         let write = TokioBridge::spawn_write(cx, async move {
@@ -663,19 +686,19 @@ impl MatchAnalysisJobEntity {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::i18n::current_locale;
         use crate::theme::{NeonTheme, NeonTypographyExt};
         use crate::ui::action_button::ActionButton;
         use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
         use gpui_kit::{
-            AppContext, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-            Styled, TestSupportExt, base::StyledExt, component::WindowExt, div, px,
+            AppContext, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled,
+            TestSupportExt, base::StyledExt, component::WindowExt, div, prelude::FluentBuilder, px,
         };
 
-        let entity = cx.entity().clone();
-        let initial_plies = self.options.plies;
+        let entity = cx.entity();
         let selection = cx.new(|_| RecalcDialogState {
             engine: initial_engine,
-            plies: initial_plies,
+            preferred_plies: self.options.plies,
         });
 
         let title = match kind {
@@ -686,8 +709,6 @@ impl MatchAnalysisJobEntity {
 
         let body_sel = selection.clone();
         let body_entity = entity.clone();
-        let footer_sel = selection.clone();
-        let footer_entity = entity.clone();
 
         open_modal_dialog(
             window,
@@ -695,8 +716,12 @@ impl MatchAnalysisJobEntity {
             cfg,
             move |_window: &mut Window, cx: &mut App| {
                 let p = NeonTheme::current_palette(cx);
-                let cur = body_sel.read(cx).clone();
-                let allowed = body_entity.read(cx).allowed_plies(cur.engine);
+                let cur = *body_sel.read(cx);
+                let jobs = body_entity.read(cx);
+                let depths = jobs.allowed_plies(cur.engine);
+                let selected_depth = supported_depth_or_highest(cur.preferred_plies, &depths);
+                let engine_selection = body_sel.clone();
+                let depth_selection = body_sel.clone();
 
                 div()
                     .id("recalc-dialog-body")
@@ -714,51 +739,20 @@ impl MatchAnalysisJobEntity {
                                     .text_color(p.muted)
                                     .child("Engine"),
                             )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .gap(px(8.0))
-                                    .child({
-                                        let sel = body_sel.clone();
-                                        let ent = body_entity.clone();
-                                        ActionButton::new("recalc-engine-gnubg")
-                                            .label("GNUbg")
-                                            .active(cur.engine == MatchAnalysisEngine::Gnubg)
-                                            .palette(p)
-                                            .on_click(move |_, _, cx| {
-                                                let max_p = *ent
-                                                    .read(cx)
-                                                    .allowed_plies(MatchAnalysisEngine::Gnubg)
-                                                    .last()
-                                                    .unwrap_or(&3);
-                                                sel.update(cx, |s, cx| {
-                                                    s.engine = MatchAnalysisEngine::Gnubg;
-                                                    s.plies = s.plies.min(max_p);
-                                                    cx.notify();
-                                                });
-                                            })
-                                    })
-                                    .child({
-                                        let sel = body_sel.clone();
-                                        let ent = body_entity.clone();
-                                        ActionButton::new("recalc-engine-bgsage")
-                                            .label("NeonGammon")
-                                            .active(cur.engine == MatchAnalysisEngine::Bgsage)
-                                            .palette(p)
-                                            .on_click(move |_, _, cx| {
-                                                let max_p = *ent
-                                                    .read(cx)
-                                                    .allowed_plies(MatchAnalysisEngine::Bgsage)
-                                                    .last()
-                                                    .unwrap_or(&3);
-                                                sel.update(cx, |s, cx| {
-                                                    s.engine = MatchAnalysisEngine::Bgsage;
-                                                    s.plies = s.plies.min(max_p);
-                                                    cx.notify();
-                                                });
-                                            })
-                                    }),
-                            ),
+                            .child(engine_radios(
+                                "recalc-engine-group",
+                                &jobs.engines,
+                                cur.engine,
+                                current_locale(cx),
+                                move |&engine, _, cx| {
+                                    engine_selection.update(cx, |draft, cx| {
+                                        draft.engine = engine;
+                                        draft.preferred_plies =
+                                            selected_depth.unwrap_or(cur.preferred_plies);
+                                        cx.notify();
+                                    });
+                                },
+                            )),
                     )
                     .child(
                         div()
@@ -771,35 +765,29 @@ impl MatchAnalysisJobEntity {
                                     .text_color(p.muted)
                                     .child("Depth (XG / NeonGammon ply)"),
                             )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .gap(px(6.0))
-                                    .children(allowed.into_iter().map(|ply| {
-                                        let sel = body_sel.clone();
-                                        ActionButton::new(SharedString::from(format!(
-                                            "recalc-ply-{ply}"
-                                        )))
-                                        .label(SharedString::from(format!("{ply}-ply")))
-                                        .active(cur.plies == ply)
-                                        .palette(p)
-                                        .on_click(
-                                            move |_, _, cx| {
-                                                sel.update(cx, |s, cx| {
-                                                    s.plies = ply;
-                                                    cx.notify();
-                                                });
-                                            },
-                                        )
-                                    })),
-                            ),
+                            .when_some(selected_depth, |row, depth| {
+                                row.child(
+                                    depth_radios(
+                                        "recalc-depth-group",
+                                        depths,
+                                        depth,
+                                        move |&plies, _, cx| {
+                                            depth_selection.update(cx, |draft, cx| {
+                                                draft.preferred_plies = plies;
+                                                cx.notify();
+                                            });
+                                        },
+                                    )
+                                    .disabled(!jobs.engine_available(cur.engine)),
+                                )
+                            }),
                     )
                     .into_any_element()
             },
             Some(move |_window: &mut Window, cx: &mut App| {
                 let p = NeonTheme::current_palette(cx);
-                let sel = footer_sel.clone();
-                let ent = footer_entity.clone();
+                let draft = selection.clone();
+                let ent = entity.clone();
                 div()
                     .h_flex()
                     .gap(px(8.0))
@@ -816,19 +804,22 @@ impl MatchAnalysisJobEntity {
                         ActionButton::new("recalc-submit")
                             .label("Calculate")
                             .primary()
+                            .disabled(draft.read(cx).calculation_depth(ent.read(cx)).is_none())
                             .palette(p)
                             .on_click(move |_, window, cx| {
-                                let chosen = sel.read(cx).clone();
+                                let chosen = *draft.read(cx);
                                 ent.update(cx, |jobs, cx| {
-                                    jobs.start_position_job(
-                                        position_id,
-                                        kind,
-                                        chosen.engine,
-                                        Some(chosen.plies),
-                                        cx,
-                                    );
+                                    if let Some(plies) = chosen.calculation_depth(jobs) {
+                                        jobs.start_position_job(
+                                            position_id,
+                                            kind,
+                                            chosen.engine,
+                                            Some(plies),
+                                            cx,
+                                        );
+                                        window.close_dialog(cx);
+                                    }
                                 });
-                                window.close_dialog(cx);
                             }),
                     )
                     .into_any_element()
@@ -838,10 +829,19 @@ impl MatchAnalysisJobEntity {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct RecalcDialogState {
     engine: MatchAnalysisEngine,
-    plies: i32,
+    preferred_plies: i32,
+}
+
+impl RecalcDialogState {
+    fn calculation_depth(self, jobs: &MatchAnalysisJobEntity) -> Option<i32> {
+        if !jobs.engine_available(self.engine) {
+            return None;
+        }
+        supported_depth_or_highest(self.preferred_plies, &jobs.allowed_plies(self.engine))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

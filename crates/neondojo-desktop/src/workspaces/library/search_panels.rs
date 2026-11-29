@@ -904,10 +904,7 @@ impl LibraryWorkspace {
 
             for (m_idx, item) in group.items.iter().enumerate() {
                 let checked = self.selection.contains(item.id);
-                let disabled_check = !checked && self.selection.is_at_cap();
-                let match_for_check = clone_database_match(item);
                 let match_for_open = clone_database_match(item);
-                let ent_check = entity.clone();
                 let ent_open = entity.clone();
                 let db_name = self
                     .databases
@@ -936,37 +933,15 @@ impl LibraryWorkspace {
                                 .gap(px(8.0))
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!(
-                                            "library-dup-check-{g_idx}-{m_idx}"
-                                        )))
-                                        .h_flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .w(px(18.0))
-                                        .h(px(18.0))
-                                        .rounded(px(4.0))
-                                        .border_1()
-                                        .border_color(if checked {
-                                            p.accent
-                                        } else {
-                                            p.control_border
-                                        })
-                                        .bg(if checked { p.accent } else { p.surface })
-                                        .text_color(p.accent_text)
-                                        .text_meta()
-                                        .when(!disabled_check, |el| {
-                                            el.cursor_pointer().on_click(move |_, _, cx| {
-                                                let m = clone_database_match(&match_for_check);
-                                                ent_check.update(cx, |this, cx| {
-                                                    this.selection.set_many(&[m], !checked);
-                                                    cx.notify();
-                                                });
-                                            })
-                                        })
-                                        .child(if checked { "✓" } else { "" }),
-                                )
+                                .child(self.match_row_checkbox(
+                                    SharedString::from(format!(
+                                        "library-dup-check-{g_idx}-{m_idx}"
+                                    )),
+                                    item,
+                                    checked,
+                                    locale,
+                                    cx,
+                                ))
                                 .child(
                                     div()
                                         .text_table()
