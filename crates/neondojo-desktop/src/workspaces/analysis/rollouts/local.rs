@@ -516,3 +516,32 @@ impl Render for LocalDialog {
         body
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::analysis::tests::sample_position;
+
+    #[test]
+    fn default_comparison_preserves_played_and_skips_equivalent_paths() {
+        let pos = sample_position(Uuid::new_v4(), 1, 1);
+        let choice = |notation: &str, played| RolloutChoice {
+            notation: notation.to_owned(),
+            board: project_move(
+                pos.board.as_slice().try_into().unwrap(),
+                0,
+                &[3, 1],
+                notation,
+            )
+            .after_board()
+            .unwrap()
+            .to_vec(),
+            played,
+        };
+        let choices = [choice("24/21 24/23", false), choice("8/5 6/5", true)];
+        let ranked = ["6/5 8/5".to_owned(), "24/23 24/21".to_owned()];
+        assert_eq!(defaults(&pos, &ranked, &choices), [Some(1), Some(0)]);
+        assert_eq!(defaults(&pos, &ranked[..1], &choices), [Some(1), None]);
+        assert_eq!(defaults(&pos, &[], &choices), [Some(1), None]);
+    }
+}

@@ -44,7 +44,7 @@ use std::collections::HashMap;
 use tempfile::tempdir;
 use uuid::Uuid;
 
-fn sample_position(match_id: Uuid, game_no: i32, ply: i32) -> Position {
+pub(super) fn sample_position(match_id: Uuid, game_no: i32, ply: i32) -> Position {
     Position {
         cube_enabled: Some(true),
         id: Uuid::new_v4(),
