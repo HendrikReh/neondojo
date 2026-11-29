@@ -1,10 +1,12 @@
 # API reference
 
-These endpoints cover common library and analysis operations. The complete contract, including parameter names and result schemas, is in [OpenAPI](../openapi.json) and served live at `GET /api/openapi.json`. Generate it and the TypeScript types used by the client directly from the Rust handlers. The generator runs without a server.
+These endpoints cover common library and analysis operations. The complete contract, including parameter names and result schemas, is in [OpenAPI](../openapi.json) and served live at `GET /api/openapi.json`. Generate the document from the Rust handlers. Run this command at the repository root with PostgreSQL stopped or running.
 
 ```sh
-npm run api:types --prefix web
+cargo run --locked --quiet -p neondojo --example openapi > docs/openapi.json
 ```
+
+For the archived browser client, `npm run api:types --prefix web` also regenerates its TypeScript declarations.
 
 ### Local access
 
