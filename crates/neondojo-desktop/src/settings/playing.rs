@@ -9,6 +9,7 @@ use crate::i18n::current_locale;
 use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::checker_color::checker_color_radios;
 use crate::ui::decimal_input::DecimalInput;
 use crate::ui::engine_choices::{
     EnginePurpose, PlyStrength, analysis_engine, engine_radios, strength_radios,
@@ -193,24 +194,15 @@ pub fn render_playing_section(
                         .h_flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child({
-                            let on_human = cb.on_human_player.clone();
-                            ActionButton::new("settings-play-color-white")
-                                .label(I18n::t(locale, "app", "common.white"))
-                                .active(play.human_player == 0)
-                                .disabled(disabled)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| on_human(0, window, cx))
-                        })
-                        .child({
-                            let on_human = cb.on_human_player.clone();
-                            ActionButton::new("settings-play-color-black")
-                                .label(I18n::t(locale, "app", "common.black"))
-                                .active(play.human_player == 1)
-                                .disabled(disabled)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| on_human(1, window, cx))
-                        })
+                        .child(
+                            checker_color_radios(
+                                "settings-play-color-group",
+                                Some(play.human_player),
+                                locale,
+                                move |side, window, cx| (cb.on_human_player)(side, window, cx),
+                            )
+                            .disabled(disabled),
+                        )
                         .child({
                             let on_sounds = cb.on_sounds.clone();
                             let next = !draft.draft_config.general.play_sounds;

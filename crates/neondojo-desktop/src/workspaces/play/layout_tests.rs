@@ -178,6 +178,40 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn new_match_length_radios_set_the_requested_length(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    cx.update_window(window, |_, window, cx| {
+        let group = "play-setup-length-group";
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("5 points").checked(),
+            Some(true)
+        );
+        for (index, length) in [0, 1, 3, 5, 7, 9, 11, 15, 21, 25].into_iter().enumerate() {
+            window.within(group).click(index, cx);
+            window.render_frame(cx);
+            let radios = window
+                .within(group)
+                .find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), 10);
+            for (i, radio) in radios.iter().enumerate() {
+                assert!(radio.visible());
+                assert_eq!(radio.checked(), Some(i == index));
+            }
+            let ws = play.read(cx);
+            assert_eq!(
+                ws.setup_choices
+                    .to_create_request(&ws.engines)
+                    .unwrap()
+                    .match_length,
+                length
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn new_match_color_radios_open_with_the_saved_checker_color(cx: &mut TestAppContext) {
     use crate::shell::{AppShell, WorkspaceId};
     let (window, shell) = cx.update(|cx| {
@@ -193,7 +227,27 @@ fn new_match_color_radios_open_with_the_saved_checker_color(cx: &mut TestAppCont
             shell.open_settings_modal_at(SettingsCategory::Play, window, cx)
         });
         window.render_frame(cx);
-        window.click("settings-play-color-black", cx);
+        let settings_colors = "settings-play-color-group";
+        assert_eq!(
+            window
+                .within(settings_colors)
+                .find_by_label("White")
+                .checked(),
+            Some(true)
+        );
+        window.within(settings_colors).click(1usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within(settings_colors)
+                .find_by_label("Black")
+                .checked(),
+            Some(true)
+        );
+        let settings = shell.read(cx).active_settings_view().unwrap();
+        let draft = settings.read(cx).draft();
+        assert_eq!(draft.draft_config.play.human_player, 1);
+        assert_eq!(draft.saved_config.play.human_player, 0);
         window.click("settings-modal-apply", cx);
         window.click("settings-modal-done", cx);
         shell.update(cx, |shell, cx| {

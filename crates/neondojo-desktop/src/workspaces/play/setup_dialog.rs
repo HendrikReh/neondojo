@@ -14,6 +14,7 @@ use crate::i18n::current_locale;
 use crate::settings::SavedPlayDefaults;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::checker_color::checker_color_radios;
 use crate::ui::engine_choices::{
     EnginePurpose, PlyStrength, analysis_engine, engine_id, engine_info, engine_radios,
     strength_radios,
@@ -23,8 +24,8 @@ pub use crate::ui::play_mode::PLAY_MODES;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::dialogs::{PlayArgCallback, PlayVoidCallback};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, TestSupportExt,
+    AnyElement, App, ClickEvent, Entity, InteractiveElement, IntoElement, ParentElement, Styled,
+    TestSupportExt,
     base::StyledExt,
     component::input::{Input, InputState},
     component::radio::RadioGroup,
@@ -37,7 +38,7 @@ use neondojo::configuration::ProfileConfiguration;
 use neondojo::engines::SageDifficulty;
 use neondojo::play::{CreatePlaySession, PlayMode, PlaySession};
 use neondojo::settings::{EngineInfo, supports_top_two};
-use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_ply};
+use neondojo_i18n::{I18n, Locale, format_decimal, format_ply};
 
 /// Supported point match lengths plus `0` for Money game (`PlaySetupForm.tsx:228`).
 pub const SETUP_MATCH_LENGTHS: &[i32] = &[0, 1, 3, 5, 7, 9, 11, 15, 21, 25];
@@ -304,41 +305,32 @@ pub fn render_play_setup_form(
     )
     .disabled(busy);
 
-    let colors = [(0, "white"), (1, "black")];
-    let color_row = RadioGroup::horizontal("play-setup-color-group")
+    let color_row = checker_color_radios(
+        "play-setup-color-group",
+        choices.human_player(),
+        locale,
+        move |side, window, cx| (cb.on_human_player)(side, window, cx),
+    )
+    .disabled(busy);
+
+    let length_row = RadioGroup::horizontal("play-setup-length-group")
         .flex_none()
         .selected_index(
-            colors
+            SETUP_MATCH_LENGTHS
                 .iter()
-                .position(|&(side, _)| Some(side) == choices.human_player()),
+                .position(|&len| len == choices.match_length),
         )
-        .children(colors.map(|(_, key)| I18n::t(locale, "play", key)))
+        .children(SETUP_MATCH_LENGTHS.iter().map(|&len| {
+            if len == 0 {
+                I18n::t(locale, "app", "common.moneyGame").to_string()
+            } else {
+                I18n::format_points(locale, i64::from(len))
+            }
+        }))
         .disabled(busy)
-        .on_change(move |&index, window, cx| (cb.on_human_player)(colors[index].0, window, cx));
-
-    let mut length_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
-    for &len in SETUP_MATCH_LENGTHS {
-        let on_len = cb.on_match_length.clone();
-        let label = if len == 0 {
-            I18n::t(locale, "app", "common.moneyGame").to_string()
-        } else {
-            I18n::format(
-                locale,
-                "app",
-                "board.points",
-                &[("count", Param::from(len))],
-            )
-        };
-        length_row = length_row.child(
-            ActionButton::new(SharedString::from(format!("play-setup-length-{len}")))
-                .tab_stop()
-                .label(label)
-                .active(choices.match_length == len)
-                .disabled(busy)
-                .palette(p)
-                .on_click(move |_: &ClickEvent, window, cx| on_len(len, window, cx)),
-        );
-    }
+        .on_change(move |&index, window, cx| {
+            (cb.on_match_length)(SETUP_MATCH_LENGTHS[index], window, cx)
+        });
 
     let mode_group = play_mode_radios(
         "play-setup-mode-group",

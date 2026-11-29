@@ -2,6 +2,7 @@
 
 pub mod action_button;
 pub mod banners;
+pub(crate) mod checker_color;
 pub mod decimal_input;
 pub mod drop_zone;
 pub(crate) mod engine_choices;
