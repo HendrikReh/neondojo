@@ -17,11 +17,11 @@ use crate::workspaces::library::state::{
     is_valid_position_id,
 };
 use gpui_kit::{
-    Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{
-        IndexPath,
+        IndexPath, Size,
         input::{Input, InputState},
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
@@ -65,6 +65,21 @@ fn labeled_field(label: &'static str, control: impl IntoElement, p: NeonPalette)
                 .child(label),
         )
         .child(control)
+}
+
+/// Width of a single-line value in a default GPUI input, including padding and border.
+fn fitted_input_width(text: &str, window: &Window) -> Pixels {
+    let font_size = window.rem_size() * 0.875; // GPUI's medium input uses text-sm.
+    let text_width = window
+        .text_system()
+        .shape_line(
+            text.to_owned().into(),
+            font_size,
+            &[window.text_style().to_run(text.len())],
+            None,
+        )
+        .width;
+    text_width.ceil() + Size::Medium.input_px() * 2. + px(4.)
 }
 
 impl LibraryWorkspace {
@@ -207,17 +222,29 @@ impl LibraryWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let width = window.viewport_size().width;
-        let columns = if width > px(1200.) {
-            4
-        } else if width > px(760.) {
+        let text_columns = if window.viewport_size().width > px(760.) {
             3
         } else {
             2
         };
-        let input = |key, id: &'static str, state: &Entity<InputState>| {
+        // GPUI keeps a 10 px margin after the caret when typing in a left-aligned input.
+        let edit_width = |sample: &str| fitted_input_width(sample, window) + px(10.);
+        let date_width = edit_width("YYYY-MM-DD");
+        let points_width = edit_width(&i32::MAX.to_string());
+        // Numbered rounds use a short box. A named stage gets more room within the same grid cell.
+        let round = &self.filters.round;
+        let round_width = if round.len() <= 4 && round.bytes().all(|b| b.is_ascii_digit()) {
+            px(64.)
+        } else {
+            px(100.)
+        };
+        let input = |key, id: &'static str, state: &Entity<InputState>, width: Option<Pixels>| {
             let label = I18n::t(locale, "library", key);
-            labeled_field(label, Input::new(state).id(id).aria_label(label), p)
+            let control = Input::new(state)
+                .id(id)
+                .aria_label(label)
+                .when_some(width, |el, width| el.w(width).max_w_full());
+            labeled_field(label, control, p)
         };
         let mut choice = |key,
                           id: &'static str,
@@ -253,48 +280,69 @@ impl LibraryWorkspace {
                     s.set_selected_index(row.map(IndexPath::new), window, cx)
                 });
             }
+            let width = options
+                .iter()
+                .map(|&(_, key)| fitted_input_width(I18n::t(locale, "library", key), window))
+                .max()
+                .unwrap_or_default()
+                + px(20.); // Caret and gap.
             labeled_field(
                 label,
                 div()
-                    .w_full()
+                    .w(width)
+                    .max_w_full()
                     .h_8()
                     .child(Select::new(&select).id(id).accessibility_label(label)),
                 p,
             )
         };
 
-        div()
-            .id("library-panel-filters")
-            .test_support()
+        let group = || {
+            div()
+                .h_flex()
+                .items_end()
+                .flex_wrap()
+                .flex_none()
+                .max_w_full()
+                .gap(px(10.))
+        };
+        let text_fields = div()
             .grid()
-            .grid_cols(columns)
-            .items_start()
+            .grid_cols(text_columns)
             .gap(px(11.))
-            .p(px(16.))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.surface_alt)
             .child(input(
                 "player",
                 "library-filter-player-input",
                 &self.inputs.player,
+                None,
             ))
             .child(input(
                 "matchName",
                 "library-filter-match-name-input",
                 &self.inputs.match_name,
+                None,
             ))
             .child(input(
                 "tournament",
                 "library-filter-tournament-input",
                 &self.inputs.tournament,
+                None,
+            ))
+            .child(input("tag", "library-filter-tag-input", &self.inputs.tag, None).max_w(px(240.)))
+            .child(input(
+                "comment",
+                "library-filter-comment-input",
+                &self.inputs.comment,
+                None,
             ))
             .child(input(
                 "round",
                 "library-filter-round-input",
                 &self.inputs.round,
-            ))
+                Some(round_width),
+            ));
+
+        let dates = group()
             .child(choice(
                 "dateField",
                 "library-filter-date-field",
@@ -302,22 +350,22 @@ impl LibraryWorkspace {
                 &self.filters.date_field,
                 |filters, v| filters.date_field = v,
             ))
-            .child(input(
-                "dateFrom",
-                "library-filter-date-from-input",
-                &self.inputs.date_from,
-            ))
-            .child(input(
-                "dateTo",
-                "library-filter-date-to-input",
-                &self.inputs.date_to,
-            ))
-            .child(input("tag", "library-filter-tag-input", &self.inputs.tag))
-            .child(input(
-                "comment",
-                "library-filter-comment-input",
-                &self.inputs.comment,
-            ))
+            .child(
+                group()
+                    .child(input(
+                        "dateFrom",
+                        "library-filter-date-from-input",
+                        &self.inputs.date_from,
+                        Some(date_width),
+                    ))
+                    .child(input(
+                        "dateTo",
+                        "library-filter-date-to-input",
+                        &self.inputs.date_to,
+                        Some(date_width),
+                    )),
+            );
+        let match_options = group()
             .child(choice(
                 "type",
                 "library-filter-type",
@@ -331,42 +379,62 @@ impl LibraryWorkspace {
                 RESULT_OPTIONS,
                 &self.filters.result,
                 |filters, v| filters.result = v,
-            ))
+            ));
+        let points = group()
             .child(input(
                 "minPoints",
                 "library-filter-min-points-input",
                 &self.inputs.match_points_min,
+                Some(points_width),
             ))
             .child(input(
                 "maxPoints",
                 "library-filter-max-points-input",
                 &self.inputs.match_points_max,
-            ))
+                Some(points_width),
+            ));
+        let actions = group()
+            .ml_auto()
+            .child(
+                ActionButton::new("library-filters-apply-btn")
+                    .icon(ActionIconName::Search)
+                    .label(I18n::t(locale, "app", "app.searchMatches"))
+                    .primary()
+                    .palette(p)
+                    .on_click(cx.listener(|this, _, _, cx| this.apply_current_filters(cx))),
+            )
+            .child(
+                ActionButton::new("library-filters-clear-btn")
+                    .icon(ActionIconName::Clear)
+                    .label(I18n::t(locale, "library", "clearFilters"))
+                    .palette(p)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.clear_all_filters(Some(window), cx)),
+                    ),
+            );
+
+        div()
+            .id("library-panel-filters")
+            .test_support()
+            .v_flex()
+            .gap(px(12.))
+            .p(px(16.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surface_alt)
+            .child(text_fields)
             .child(
                 div()
                     .h_flex()
-                    .col_span(columns - 1)
-                    .self_end()
-                    .justify_end()
+                    .items_end()
                     .flex_wrap()
-                    .gap(px(8.))
-                    .child(
-                        ActionButton::new("library-filters-apply-btn")
-                            .icon(ActionIconName::Search)
-                            .label(I18n::t(locale, "app", "app.searchMatches"))
-                            .primary()
-                            .palette(p)
-                            .on_click(cx.listener(|this, _, _, cx| this.apply_current_filters(cx))),
-                    )
-                    .child(
-                        ActionButton::new("library-filters-clear-btn")
-                            .icon(ActionIconName::Clear)
-                            .label(I18n::t(locale, "library", "clearFilters"))
-                            .palette(p)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.clear_all_filters(Some(window), cx)
-                            })),
-                    ),
+                    .gap_x(px(24.))
+                    .gap_y(px(11.))
+                    .child(dates)
+                    .child(match_options)
+                    .child(points)
+                    .child(actions),
             )
     }
 

@@ -557,54 +557,111 @@ fn open_match_filters(
 
 #[gpui_kit::test]
 async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit::TestAppContext) {
-    let (window, _) = open_match_filters(cx);
+    let (window, workspace) = open_match_filters(cx);
+    let round_id = "library-filter-round-input";
+    let numbered = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("library-filter-max-points-input", cx);
+            window.input(&i32::MAX.to_string(), cx);
+            window.render_frame(cx);
+            let max_points = workspace.read(cx).inputs.match_points_max.read(cx);
+            assert_eq!(max_points.value().as_str(), i32::MAX.to_string());
+            assert_eq!(
+                max_points.scroll_offset().x,
+                px(0.),
+                "the largest value must fit while editing"
+            );
+            window.click(round_id, cx);
+            window.input("12", cx);
+            window.render_frame(cx);
+            let numbered = window.find(round_id).bounds();
+            assert!(numbered.size.width < px(72.));
+            numbered
+        })
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.input(" - Quarterfinal", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let named = window.find(round_id).bounds();
+        assert!(named.size.width > numbered.size.width);
+        assert_eq!(named.left(), numbered.left());
+        assert_eq!(workspace.read(cx).filters.round, "12 - Quarterfinal");
+    })
+    .unwrap();
     let controls = [
         "library-filter-player-input",
         "library-filter-match-name-input",
         "library-filter-tournament-input",
+        "library-filter-tag-input",
+        "library-filter-comment-input",
         "library-filter-round-input",
         "library-filter-date-field",
         "library-filter-date-from-input",
         "library-filter-date-to-input",
-        "library-filter-tag-input",
-        "library-filter-comment-input",
         "library-filter-type",
         "library-filter-result",
         "library-filter-min-points-input",
         "library-filter-max-points-input",
     ];
-    for (width, columns) in [(1440., 4), (1024., 3), (760., 2)] {
+    for (width, text_columns) in [(1440., 3), (1024., 3), (760., 2)] {
         cx.simulate_window_resize(window, gpui_kit::size(px(width), px(900.)));
         cx.update_window(window, |_, window, cx| {
             for locale in Locale::LANGUAGES {
                 crate::i18n::set_locale(locale, cx);
                 window.render_frame(cx);
                 let panel = window.find("library-panel-filters").bounds();
-                let first = window.find(controls[0]).bounds();
-                for (i, id) in controls.iter().enumerate() {
-                    let control = window.find(*id).bounds();
-                    let column = window.find(controls[i % columns]).bounds();
-                    let row = window.find(controls[i - i % columns]).bounds();
-                    assert!(
-                        (control.size.width - first.size.width).abs() <= px(1.),
-                        "{id} width at {width}"
-                    );
-                    assert!(
-                        (control.left() - column.left()).abs() <= px(1.),
-                        "{id} column at {width}"
-                    );
-                    assert_eq!(control.top(), row.top(), "{id} row at {width}");
+                let player = window.find("library-filter-player-input").bounds();
+                let date_from = window.find("library-filter-date-from-input").bounds();
+                let date_to = window.find("library-filter-date-to-input").bounds();
+                let min = window.find("library-filter-min-points-input").bounds();
+                let max = window.find("library-filter-max-points-input").bounds();
+                let comment = window.find("library-filter-comment-input").bounds();
+
+                assert!((px(72.)..=px(110.)).contains(&max.size.width));
+                assert!(max.size.width < player.size.width);
+                assert!(
+                    window
+                        .find("library-filter-round-input")
+                        .bounds()
+                        .size
+                        .width
+                        <= px(100.)
+                );
+                assert!(date_from.size.width < comment.size.width);
+                for id in [
+                    "library-filter-date-field",
+                    "library-filter-type",
+                    "library-filter-result",
+                ] {
+                    assert!(window.find(id).bounds().size.width < comment.size.width);
+                }
+                for (first, last) in [(min, max), (date_from, date_to)] {
+                    assert_eq!(first.size, last.size);
+                    assert_eq!(first.top(), last.top());
+                    assert!(last.left() > first.right());
+                }
+                let fields = controls.map(|id| window.find(id).bounds());
+                for (i, field) in fields[..6].iter().enumerate() {
+                    assert_eq!(field.left(), fields[i % text_columns].left());
+                    assert_eq!(field.top(), fields[i - i % text_columns].top());
+                }
+                for (i, field) in fields.iter().enumerate() {
                     assert_eq!(
-                        control.size.height, first.size.height,
-                        "{id} height at {width}"
+                        field.size.height, player.size.height,
+                        "{} at {width}",
+                        controls[i]
                     );
-                    assert!(control.left() >= panel.left() && control.right() <= panel.right());
-                    if i % columns != 0 {
-                        assert!(control.left() > window.find(controls[i - 1]).bounds().right());
-                    }
-                    if i >= columns {
+                    assert!(panel.contains(&field.origin) && panel.contains(&field.bottom_right()));
+                    for other in &fields[..i] {
                         assert!(
-                            control.top() >= window.find(controls[i - columns]).bounds().bottom()
+                            !field.intersects(other),
+                            "{} overlaps a filter at {width}",
+                            controls[i]
                         );
                     }
                 }
