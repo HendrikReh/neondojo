@@ -330,13 +330,24 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         job_id: Some(Uuid::new_v4()),
     };
 
-    let rows = build_interleaved_move_rows(
-        &[],
-        &[stored_cube],
-        &HashMap::new(),
-        &[&cube_review],
-        MoveHistoryFilter::All,
+    // Another occurrence on the same board is not a review of this move.
+    let mut other = cube_review.clone();
+    other.id = "native:102".into();
+    other.move_id = Some(Uuid::new_v4());
+    let build_rows = |reviews: &[&ReviewDecision]| {
+        build_interleaved_move_rows(
+            &[],
+            std::slice::from_ref(&stored_cube),
+            &HashMap::new(),
+            reviews,
+            MoveHistoryFilter::All,
+        )
+    };
+    let unrelated = build_rows(&[&other]);
+    assert!(
+        matches!(unrelated[0].board_target(), Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == cube_move_id)
     );
+    let rows = build_rows(&[&other, &cube_review]);
     assert_eq!(rows.len(), 1);
     match &rows[0] {
         InterleavedMoveRow::CubeAction {
@@ -861,6 +872,70 @@ fn init_headless_test_env(cx: &mut TestAppContext) {
         TokioBridge::init(cx).expect("init tokio bridge");
         configure_app(LocalUiState::default(), false, cx);
     });
+}
+
+#[gpui_kit::test]
+async fn history_steps_through_unreviewed_double_and_take_in_both_directions(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::component::WindowExt;
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let first = sample_position(match_id, 8, 23);
+    let last = sample_position(match_id, 8, 24);
+    let moves: Vec<_> = [
+        (Some(first.id), "8/5"),
+        (None, "double"),
+        (None, "take"),
+        (Some(last.id), "6/5"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (position_uuid, notation))| StoredMove {
+        id: Uuid::new_v4(),
+        match_uuid: match_id,
+        game_no: 8,
+        move_no: 23 + i as i32,
+        player: (i % 2) as i32,
+        notation: notation.into(),
+        position_uuid,
+        kind: if position_uuid.is_some() {
+            "checker"
+        } else {
+            "cube"
+        }
+        .into(),
+        board: first.board.clone(),
+        dice: vec![],
+        position_id: first.position_id.clone(),
+        gnubg_match_id: first.gnubg_match_id.clone(),
+    })
+    .collect();
+    let double = moves[1].id;
+    let take = moves[2].id;
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.match_id = Some(match_id);
+            ws.current_game_no = Some(8);
+            ws.positions = vec![first.clone(), last.clone()];
+            ws.source_moves = moves;
+            ws.select_checker_position(first.id, window, cx);
+            for (delta, expected) in [(1, double), (1, take), (-1, double), (1, take)] {
+                ws.step_move(delta, window, cx);
+                assert!(matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == expected));
+                assert!(!window.has_active_dialog(cx));
+            }
+            ws.step_move(1, window, cx);
+            assert_eq!(ws.selected_checker_decision(), Some(last.id));
+        });
+    }).unwrap();
 }
 
 #[gpui_kit::test]
