@@ -113,14 +113,17 @@ test('runs, reopens and previews a local checker comparison and rolls its source
     .setInputFiles('../backend/tests/fixtures/xg-rollout.xg');
   const workspace = page.locator('#workspace-panel-analysis');
   await workspace.getByRole('button', { name: /^1\.15 / }).click();
-  await workspace
-    .getByRole('tab', { name: 'Compare moves', exact: true })
-    .click();
   const launch = workspace.getByRole('button', {
     name: 'Roll out selected moves',
   });
   await launch.click();
   const dialog = page.getByRole('dialog', { name: 'NeonGammon rollout' });
+  await expect(dialog.getByLabel('Trials per line')).toHaveValue('1296');
+  await expect(dialog.getByLabel('Trials per line')).toHaveAttribute(
+    'max',
+    '20736',
+  );
+  await expect(dialog.getByLabel('Simulation length')).toHaveValue('full');
   await expect(dialog.getByLabel('Other play')).not.toHaveValue('-1');
   await expect(dialog.locator('.rollout-play .board-shell')).toHaveCount(2);
   await dialog.getByLabel('Trials per line').fill('36');
@@ -131,7 +134,11 @@ test('runs, reopens and previews a local checker comparison and rolls its source
   await expect(dialog.getByRole('rowheader').getByRole('button')).toHaveCount(
     2,
   );
+  await expect(dialog).toContainText('95% interval for the difference');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await workspace
+    .getByRole('tab', { name: 'Compare moves', exact: true })
+    .click();
   await launch.click();
   await expect(dialog.getByRole('status')).toHaveText('Completed');
   await page.screenshot({ path: info.outputPath('local-checker-rollout.png') });

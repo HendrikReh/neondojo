@@ -362,6 +362,7 @@ export default function SourceAnalysisView({
             (source === 'file' ? record?.played : undefined)
           }
           position={position}
+          players={players}
           playerName={playerName}
           onPreview={onPreview}
           selectedPreview={selectedPreview}

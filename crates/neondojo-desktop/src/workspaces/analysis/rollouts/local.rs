@@ -25,7 +25,7 @@ use neondojo::{
     position_rollouts::{CreateRolloutRequest, RolloutChoice, RolloutSubject, RolloutTargetQuery},
 };
 use neondojo_board::{BoardPosition, BoardView, project_move};
-use neondojo_i18n::{Locale, format_datetime_short_local, format_percent};
+use neondojo_i18n::{I18n, Locale, Param, format_datetime_short_local, format_percent};
 use std::{collections::HashMap, time::Duration};
 use uuid::Uuid;
 
@@ -38,7 +38,11 @@ pub(super) fn open(
     cx: &mut App,
 ) {
     let locale = current_locale(cx);
-    let title = if move_id.is_some() { "cube" } else { "checker" };
+    let (title, settings) = if move_id.is_some() {
+        ("cube", RolloutSubject::Cube.settings())
+    } else {
+        ("checker", RolloutSubject::Checker.settings())
+    };
     let view = cx.new(|cx| {
         let mut input = |v: &str, cx: &mut Context<LocalDialog>| {
             cx.new(|cx| InputState::new(window, cx).default_value(v.to_owned()))
@@ -59,10 +63,10 @@ pub(super) fn open(
             error: None,
             load_task: None,
             watchers: HashMap::new(),
-            trials: input("360", cx),
-            truncation: input("5", cx),
+            trials: input(&settings.default_trials.to_string(), cx),
+            truncation: input(&settings.truncation_plies.unwrap_or(5).to_string(), cx),
             seed: input("1", cx),
-            full_game: false,
+            full_game: settings.truncation_plies.is_none(),
         };
         state.load(cx);
         state
@@ -289,7 +293,6 @@ impl LocalDialog {
             (1..=24).contains(&limit).then_some(())?;
             Some(limit)
         };
-        (36..=1296).contains(&trials).then_some(())?;
         let (subject, boards) = if self.move_id.is_some() {
             (RolloutSubject::Cube, Vec::new())
         } else {
@@ -305,6 +308,9 @@ impl LocalDialog {
                 ],
             )
         };
+        (36..=subject.settings().max_trials)
+            .contains(&trials)
+            .then_some(())?;
         Some(CreateRolloutRequest {
             position_id: self.position_id(),
             move_id: self.move_id,
@@ -328,7 +334,17 @@ impl LocalDialog {
         };
         let request = self.request(cx);
         if cancel.is_none() && request.is_none() {
-            self.error = Some(label(locale, "invalid").into());
+            let subject = if self.move_id.is_some() {
+                RolloutSubject::Cube
+            } else {
+                RolloutSubject::Checker
+            };
+            self.error = Some(I18n::format(
+                locale,
+                "rollouts",
+                "invalid",
+                &[("max", Param::Int(i64::from(subject.settings().max_trials)))],
+            ));
             cx.notify();
             return;
         }

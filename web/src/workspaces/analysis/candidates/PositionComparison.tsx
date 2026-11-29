@@ -169,11 +169,7 @@ export default function PositionComparison({
           players={players}
           played={rows.find((row) => row.played)?.key}
           ranked={rankedForRollout}
-          onPreview={
-            onPreview &&
-            ((notation, rank) =>
-              onPreview({ notation, source: 'NeonGammon rollout', rank }))
-          }
+          onPreview={onPreview}
         />
       )}
       <table

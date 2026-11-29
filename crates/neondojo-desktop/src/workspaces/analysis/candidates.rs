@@ -45,7 +45,7 @@ use neondojo::{
     opening_book::BookLookup,
 };
 use neondojo_i18n::{
-    I18n, format_decimal, format_equity, format_percent, format_ply, localize_decision,
+    I18n, Locale, format_decimal, format_equity, format_percent, format_ply, localize_decision,
 };
 use uuid::Uuid;
 
@@ -159,6 +159,23 @@ pub fn render_checker_inspector(
         .child(body)
 }
 
+fn checker_rollout_button(
+    props: &CheckerViewProps<'_>,
+    pos: &Position,
+    candidates: &[CheckerCandidate],
+    locale: Locale,
+) -> ActionButton {
+    let mut ranked: Vec<_> = candidates.iter().collect();
+    ranked.sort_by_key(|c| c.rank());
+    let choices = ranked.into_iter().map(|c| c.preview().to_owned()).collect();
+    super::rollouts::checker_button(
+        pos,
+        choices,
+        props.callbacks.on_preview_candidate.clone(),
+        locale,
+    )
+}
+
 fn render_candidates_subtab(
     props: &CheckerViewProps<'_>,
     card_action: Option<gpui_kit::AnyElement>,
@@ -222,6 +239,9 @@ fn render_candidates_subtab(
                     None => "No evaluation for selected analysis".to_string(),
                 }),
         )
+        .when(!candidates.is_empty(), |el| {
+            el.child(checker_rollout_button(props, pos, &candidates, locale))
+        })
         .when_some(
             card_action.filter(|_| !candidates.is_empty()),
             |el, button| el.child(button),
@@ -818,16 +838,11 @@ fn render_compare_subtab(
             }),
     );
 
-    let preview = props.callbacks.on_preview_candidate.clone();
-    let mut defaults = props
+    let defaults = props
         .position_result
         .map(|r| extract_candidates(r, pos.player, None))
         .unwrap_or_default();
-    defaults.sort_by_key(CheckerCandidate::rank);
-    let choices = defaults.iter().map(|c| c.preview().to_owned()).collect();
-    let toolbar = toolbar.child(super::rollouts::checker_button(
-        pos, choices, preview, locale,
-    ));
+    let toolbar = toolbar.child(checker_rollout_button(props, pos, &defaults, locale));
     let toolbar = toolbar.when(props.comparison_loading, |el| {
         el.child(
             div()

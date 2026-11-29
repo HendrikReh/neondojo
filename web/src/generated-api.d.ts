@@ -3814,7 +3814,10 @@ export interface components {
             /** Format: int32 */
             seed: number;
             subject: components["schemas"]["RolloutSubject"];
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.
+             */
             trials: number;
             /**
              * Format: int32

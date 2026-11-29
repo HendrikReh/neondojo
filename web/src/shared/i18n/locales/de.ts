@@ -106,7 +106,7 @@ export default {
     never: 'Nie',
 
     local: 'NeonGammon-Rollout',
-    checkerAction: 'Ausgewählte Züge ausrollen',
+    checkerAction: 'Züge per Rollout vergleichen',
     cubeAction: 'Cube-Entscheidung ausrollen',
     firstPlay: 'Erster Zug',
     otherPlay: 'Vergleichszug',

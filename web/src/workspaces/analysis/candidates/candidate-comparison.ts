@@ -169,20 +169,13 @@ export function candidateLoss(
   return loss !== null && loss >= 0 ? loss : null;
 }
 
-/** Reuse the board preview rules to recognize alternative notation for the recorded move. */
-export function isPlayedCandidate(
+/** Equivalent legal routes share an end board. Unprojectable moves match by notation. */
+export function candidateBoardKey(
+  position: CandidatePosition | undefined,
   notation: string,
-  played?: string,
-  position?: CandidatePosition,
-): boolean {
-  if (!played) return false;
-  if (notation.trim() === played.trim()) return true;
-  if (!position) return false;
-  const candidate = projectMove(position, notation);
-  const recorded = projectMove(position, played);
-  return (
-    candidate.ok &&
-    recorded.ok &&
-    candidate.board.every((count, index) => count === recorded.board[index])
-  );
+) {
+  const projected = position && projectMove(position, notation);
+  return projected?.ok
+    ? `board:${projected.board.join(',')}`
+    : `notation:${notation.trim()}`;
 }
