@@ -2,20 +2,20 @@
 
 This checklist provides a reproducible, measurement-driven framework for comparing the native macOS GPUI app (`crates/neondojo-desktop`) and the React desktop browser app (`web/`) on Apple Silicon macOS. Smartphones and tablets are explicitly outside product scope ([README](../../README.md)).
 
-This is an unexecuted evaluation template. GPUI is currently the sole actively maintained macOS client, and React is retained as a browser reference. Use these measurements to evaluate that decision if product priorities change. A React-only feature trial in Track D requires a separate decision to resume React feature development. [Current client decision](gpui-client-retirement.md)
+Track A was exercised on 29 November 2026. See the [measurements, bottlenecks and limitations](desktop-track-a-20d155ec.md); A2, A4 drag, per-app GPU, and paired A6 wide-window timing remain partial. Tracks B–D remain unexecuted in this checklist. GPUI is currently the sole actively maintained macOS client, and React is retained as a browser reference. Use these measurements to evaluate that decision if product priorities change. A React-only feature trial in Track D requires a separate decision to resume React feature development. [Current client decision](gpui-client-retirement.md)
 
-Reviewed against repository revision `29cc3c92`. Empty result cells represent measurements still to be collected.
+Checklist reviewed against repository revision `29cc3c92`; Track A tested at `20d155ec87f87984a2dd525b43ce39526a6d5cb8`. Empty result cells represent measurements still to be collected.
 
 ## Run metadata
 
-- **Baseline commit:** `<full SHA tested>` *(record the exact revision used by both clients)*
-- **Machine / OS:** Apple Silicon Mac (`sysctl -n machdep.cpu.brand_string`, macOS version, RAM)
-- **Isolated PostgreSQL database:** `neondojo_eval_<sha>` *(never run against the primary user library)*
+- **Baseline commit:** `20d155ec87f87984a2dd525b43ce39526a6d5cb8` (both clients)
+- **Machine / OS:** Mac mini M4 Pro, 14 CPU / 20 GPU cores, 64 GiB; macOS 27.0.1 (26A434)
+- **Isolated PostgreSQL database:** `neondojo_e2e_eval_20d155ec_tracka` (isolated, port 54329)
 - **GPUI release bundle:** `target/local-desktop/NeonDojo.app` via [`./tools/build_local_desktop.sh`](../../tools/build_local_desktop.sh)
 - **Web production build:** Build with [`./tools/build_local_restart.sh`](../../tools/build_local_restart.sh), then launch its printed binary on a separate loopback port with `NEONDOJO_BIND`, `NEONDOJO_WEB_DIR`, and the isolated `DATABASE_URL`. Record the actual URL. [Build and launch procedure](../../README.md#restart-neondojo-locally-on-port-8787)
-- **Desktop browser & version:** *(e.g. Safari XX.Y / Chrome XXX)*
+- **Desktop browser & version:** Chrome 158.0.8127.37; production server http://127.0.0.1:18886
 - **Window geometry tested:** `1440 × 900` logical content pixels for the comparison, plus an optional wide monitor case. Record scale factor and outer-window bounds separately.
-- **Local evidence folder (gitignored):** `local-data/reviews/desktop-eval-<sha>/` *(Instruments traces, DevTools profiles, screenshots)*
+- **Local evidence folder (gitignored):** `local-data/reviews/desktop-eval-20d155ec/` (samples, sanitized trace exports, screenshots, harness)
 
 ## Controlled test setup
 
@@ -36,13 +36,13 @@ Reviewed against repository revision `29cc3c92`. Empty result cells represent me
 
 | ID | Scenario & exact action | Primary metrics | GPUI result | Web result | Trace / bottleneck notes |
 | --- | --- | --- | --- | --- | --- |
-| **A1** | **Long-match cold open:** From Library, open a ≥250-decision analyzed match in Analysis | Click → board + move history + candidates painted (`ms`) | | | |
-| **A2** | **Rapid move stepping:** 50 consecutive next-decision actions across checker and cube decisions, using each client’s controls or supported shortcut. Record the game and decision sequence | p50 / p95 frame time (`ms`), dropped frames, main-thread CPU `%` | | | |
-| **A3** | **Move-history fast scroll:** In the same selected game, scroll Analysis move history top → bottom → top. Record its loaded row count. Use a separate long-game fixture for a ≥250-row case because a match’s total spans multiple games | FPS floor, layout/paint hitches (GPUI `uniform_list` vs. React DOM) | | | |
-| **A4** | **Dense table interaction:** Library (≥100 matches) or Positions → All Analyzed Decisions (page size 50): column resize drag + sort toggle + filter change | Drag FPS, filter-to-paint latency (`ms`) | | | |
-| **A5** | **Chart resize & hover scrub:** Players → Rating Trend and Study → Practice history → similar-position rounds: continuous window resize + rapid pointer sweep across points | p95 frame time (`ms`), CPU/GPU spike | | | |
-| **A6** | **Board splitter drag & BGBlitz theme switch:** Analysis splitter `320px ↔ 1200px` with a BGBlitz ZIP theme active; switch across 4 BGBlitz themes | Drag FPS, theme-switch latency (`ms`), RSS delta (`MB`) | | | |
-| **A7** | **60s steady-state idle:** (a) idle on Analysis; (b) idle on an Anki HTML card in Study | Avg CPU `%`, GPU `%` (Instruments / `powermetrics`), total physical RAM (`MB`, incl. helper/browser processes) | | | |
+| **A1** | **Long-match cold open:** From Library, open a ≥250-decision analyzed match in Analysis | Click → board + move history + candidates painted (`ms`) | 416.5 ms | 938.7 ms | Fresh runtimes/warm DB caches; unequal host load and defaults; no speedup claim |
+| **A2** | **Rapid move stepping:** 50 consecutive next-decision actions across checker and cube decisions, using each client’s controls or supported shortcut. Record the game and decision sequence | p50 / p95 frame time (`ms`), dropped frames, main-thread CPU `%` | Blocked at first unrated cube event after checker ply 23 | p50 16.7 / p95 17.5 ms; main CPU 39.3% | Native opens Move notes; exclude native frame samples |
+| **A3** | **Move-history fast scroll:** In the same selected game, scroll Analysis move history top → bottom → top. Record its loaded row count. Use a separate long-game fixture for a ≥250-row case because a match’s total spans multiple games | FPS floor, layout/paint hitches (GPUI `uniform_list` vs. React DOM) | p95 16.70 ms; main CPU 24.6% | p95 16.8 ms; main CPU 2.0% | Game 8: 83 checkers / 87 native interleaved rows; different gesture cadence; no ≥250-row case |
+| **A4** | **Dense table interaction:** Library (≥100 matches) or Positions → All Analyzed Decisions (page size 50): column resize drag + sort toggle + filter change | Drag FPS, filter-to-paint latency (`ms`) | Sort 35.9 ms; Search click 34.4 ms; drag unavailable | Sort 160.0 ms; filter incl. debounce 389.3 ms; drag p95 17.5 ms | 101 matches / 50-page; native handle widens on click |
+| **A5** | **Chart resize & hover scrub:** Players → Rating Trend and Study → Practice history → similar-position rounds: continuous window resize + rapid pointer sweep across points | p95 frame time (`ms`), CPU/GPU spike | Player/practice p95 16.80 / 16.84 ms | Player/practice p95 17.6 / 17.4 ms | 100-point player series; practice chart 20 static vs 25 hoverable points |
+| **A6** | **Board splitter drag & BGBlitz theme switch:** Analysis splitter `320px ↔ 1200px` with a BGBlitz ZIP theme active; switch across 4 BGBlitz themes | Drag FPS, theme-switch latency (`ms`), RSS delta (`MB`) | Drag p95 16.70 ms; warm previews 16.9–17.4 ms | Drag p95 17.2 ms; warm previews 66.2–79.9 ms | Four BGBlitz themes; default width clamps; wide geometry verified, paired wide timing partial; RSS details in report |
+| **A7** | **60s steady-state idle:** (a) idle on Analysis; (b) idle on an Anki HTML card in Study | Avg CPU `%`, GPU `%` (Instruments / `powermetrics`), total physical RAM (`MB`, incl. helper/browser processes) | See three 60 s samples per state in report | See three 60 s samples per state in report | Physical footprint includes owned helpers; GPU is device-wide, not per-app |
 
 ---
 
