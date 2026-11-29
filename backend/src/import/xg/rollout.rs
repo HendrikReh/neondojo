@@ -158,11 +158,22 @@ impl XgRawRolloutLine {
         } else {
             [lb, lg, l, w, wg, wb]
         };
+        // Some real variance-reduced records contain inconsistent outcome estimates.
+        // Keep the saved equity, interval and raw vector even then.
+        const ROUNDING: f64 = 16.0 * f32::EPSILON as f64;
+        let valid_outcomes = [lb, lg, l, w, wg, wb]
+            .iter()
+            .all(|x| (0.0..=1.0).contains(x))
+            && lb <= lg + ROUNDING
+            && lg <= l + ROUNDING
+            && wb <= wg + ROUNDING
+            && wg <= w + ROUNDING
+            && (l + w - 1.0).abs() <= ROUNDING;
         Ok(XgRolloutLine {
             label: label.into(),
             trials,
             equity: present.then_some(if checker { -equity } else { equity }),
-            outcomes: present.then_some(XgRolloutOutcomes {
+            outcomes: (present && valid_outcomes).then_some(XgRolloutOutcomes {
                 lose_backgammon,
                 lose_gammon,
                 lose,

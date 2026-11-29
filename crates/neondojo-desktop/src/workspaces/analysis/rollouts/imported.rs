@@ -189,6 +189,8 @@ fn outcomes(locale: Locale, detail: &XgRolloutDetail) -> Vec<String> {
                     p.lose_backgammon,
                 ],
             ));
+        } else if line.trials > 0 {
+            values.push(label(locale, "invalidProbabilities").to_owned());
         }
         values.push(field(
             locale,

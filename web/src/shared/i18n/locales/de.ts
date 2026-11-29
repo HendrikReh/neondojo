@@ -127,6 +127,8 @@ export default {
     stop: 'Rollout abbrechen',
     offerGap: 'Doppel minus kein Doppel',
     selectMove: 'Zug wählen',
+    threads: 'Threads',
+    model: 'Modell-Fingerabdruck',
     savedSettings: 'Gespeicherte Rollout-Einstellungen',
     unit: 'Equity-Einheit',
     cubefulUnit: 'Cubeful-Equity',
@@ -176,8 +178,10 @@ export default {
     lose_backgammon: 'Backgammon verloren',
     played: 'Gespielter Zug',
     preRoll: 'Wahrscheinlichkeiten vor dem Wurf',
+    invalidProbabilities:
+      'Einige gespeicherte Wahrscheinlichkeiten sind widersprüchlich. Die Originalwerte stehen weiter unten.',
     firstRollHelp:
-      'Die Indizes folgen der Quelldatei. Summen und Streuungen verwenden die ursprüngliche XG-Perspektive.',
+      'Die Indizes folgen der Quelldatei. Summen und Streuungen verwenden XGs ursprüngliche Perspektive und Einheit, etwa die Punkte des Gegners nach einem Zug im Moneygame.',
   },
   'analysis-source': {
     imported: 'Importierte Analyse',

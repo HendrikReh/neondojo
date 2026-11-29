@@ -104,7 +104,8 @@
     "stopOne": "Stop one line · setting and threshold",
     "asTake": "Checker policy uses double/take cube",
     "reserved": "Reserved source fields",
-    "rollColumns": "XG slot · trials · ① first line / ② second line, each with sum, sum of squares and standard deviation",
+    "invalidProbabilities": "Some recorded outcome probabilities are inconsistent. The original values are available below.",
+    "rollColumns": "XG slot · trials · ① first line / ② second line. Sums, squared sums and deviations use the original XG perspective and units, such as the next player’s points in a money checker rollout.",
     "total": "All rolls",
     "slot": "XG slot",
     "double_beaver": "Double / beaver"

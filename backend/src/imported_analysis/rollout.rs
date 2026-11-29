@@ -31,7 +31,8 @@ impl ImportedAnalysisData {
             ("cube", None) => &self.raw["raw"]["rollout_index"],
             _ => return None,
         };
-        i32::try_from(value.as_u64()?).ok()
+        let index = i32::try_from(value.as_i64()?).ok()?;
+        (index != -1).then_some(index)
     }
 }
 

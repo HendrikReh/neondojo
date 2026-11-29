@@ -1,6 +1,6 @@
 import type { Candidate, Position } from '../../../shared/http/api';
 import type { PositionAnalysisResult } from '../analysis-catalog-api';
-import type { SourceCandidate } from './source-analysis-api';
+import type { SourceAnalysis, SourceCandidate } from './source-analysis-api';
 import { projectMove } from '../../../shared/board/move-preview';
 import { formatPly } from '../../../shared/format/ply';
 
@@ -13,6 +13,16 @@ export type ComparisonCandidate = Pick<
   'rank' | 'notation' | 'equity' | 'equity_kind' | 'probabilities' | 'depth'
 > &
   Pick<Candidate, 'path'> & { rolloutSlot?: number };
+export function importedCandidates(record?: SourceAnalysis) {
+  return (
+    record?.candidates.map((candidate, slot) =>
+      record.rollout_slots?.includes(slot)
+        ? { ...candidate, rolloutSlot: slot }
+        : candidate,
+    ) ?? []
+  );
+}
+
 type EquityValue = Pick<SourceCandidate, 'equity' | 'equity_kind'>;
 const knownUnits = new Set([
   'cubeful',

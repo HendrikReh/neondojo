@@ -6090,6 +6090,7 @@ export interface components {
             move_id?: string | null;
             /** Format: uuid */
             position_id?: string | null;
+            subject?: null | components["schemas"]["RolloutSubject"];
         };
         RolloutTargetView: {
             choices: components["schemas"]["RolloutChoice"][];
@@ -13564,6 +13565,8 @@ export interface operations {
             query?: {
                 position_id?: string | null;
                 move_id?: string | null;
+                /** @description History subject. A position defaults to checker, a source move to its pre-roll cube. */
+                subject?: null | components["schemas"]["RolloutSubject"];
             };
             header?: never;
             path?: never;

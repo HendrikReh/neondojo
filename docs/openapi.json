@@ -10135,6 +10135,22 @@
               ],
               "format": "uuid"
             }
+          },
+          {
+            "name": "subject",
+            "in": "query",
+            "description": "History subject. A position defaults to checker, a source move to its pre-roll cube.",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/components/schemas/RolloutSubject"
+                }
+              ]
+            }
           }
         ],
         "responses": {
@@ -23727,6 +23743,17 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "subject": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RolloutSubject",
+                "description": "History subject. A position defaults to checker, a source move to its pre-roll cube."
+              }
+            ]
           }
         },
         "additionalProperties": false

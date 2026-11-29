@@ -104,7 +104,8 @@
     "stopOne": "Einzelne Variante stoppen · Einstellung und Schwelle",
     "asTake": "Züge mit Dopplerstand nach Doppel/Annahme wählen",
     "reserved": "Reservierte Quellfelder",
-    "rollColumns": "XG-Slot · Durchgänge · ① erste / ② zweite Variante, jeweils mit Summe, Quadratsumme und Standardabweichung",
+    "invalidProbabilities": "Einige gespeicherte Wahrscheinlichkeiten sind widersprüchlich. Die Originalwerte stehen weiter unten.",
+    "rollColumns": "XG-Slot · Durchgänge · ① erste / ② zweite Variante. Summen, Quadratsummen und Streuungen verwenden XGs ursprüngliche Perspektive und Einheit, etwa die Punkte des Gegners nach einem Zug im Moneygame.",
     "total": "Alle Würfe",
     "slot": "XG-Slot",
     "double_beaver": "Doppel / Beaver"

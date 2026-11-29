@@ -123,6 +123,8 @@ export default {
     stop: 'Cancel rollout',
     offerGap: 'Double minus no double',
     selectMove: 'Select a move',
+    threads: 'Threads',
+    model: 'Model fingerprint',
     savedSettings: 'Saved rollout settings',
     unit: 'Equity unit',
     cubefulUnit: 'Cubeful equity',
@@ -171,8 +173,10 @@ export default {
     lose_backgammon: 'Lose backgammon',
     played: 'Played move',
     preRoll: 'Pre-roll probabilities',
+    invalidProbabilities:
+      'Some recorded outcome probabilities are inconsistent. The original values are available below.',
     firstRollHelp:
-      'Slot numbers follow the source file. The sums and deviations retain XG’s original perspective.',
+      'Slot numbers follow the source file. The sums and deviations use XG’s original perspective and units, such as the next player’s points in a money checker rollout.',
   },
   'analysis-source': {
     imported: 'Imported analysis',

@@ -5,7 +5,10 @@ import { ImportedRolloutDialog } from './ImportedRolloutDialog';
 import EngineLabel from '../../../shared/engine/EngineLabel';
 import type { PreviewCandidate } from '../../../shared/review/candidate-preview';
 import CandidateTable from './CandidateTable';
-import { candidateEquityRanks } from './candidate-comparison';
+import {
+  candidateEquityRanks,
+  importedCandidates,
+} from './candidate-comparison';
 import type { Match, Position } from '../../../shared/http/api';
 import { useSourceText } from './analysis-source-messages';
 import { useCandidateText } from './candidate-messages';
@@ -118,11 +121,7 @@ export default function SourceAnalysisView({
     record.kind === 'checker';
   const sourceCandidates =
     source === 'file'
-      ? (record?.candidates.map((candidate, slot) =>
-          record.rollout_slots?.includes(slot)
-            ? { ...candidate, rolloutSlot: slot }
-            : candidate,
-        ) ?? [])
+      ? importedCandidates(record)
       : (book?.checker?.candidates.map((c) => ({
           ...c,
           equity_kind: book?.provenance?.equity_kind ?? 'unknown',

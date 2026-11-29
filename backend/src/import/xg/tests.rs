@@ -806,6 +806,11 @@ fn rollout_decoding_distinguishes_absence_invalid_data_and_zero() {
     stream[off + 2168] = 2;
     assert!(super::decode_xg_rollout(&stream, 2, "cube").is_err());
     stream[off + 2168] = 0;
+    set_u32(&mut stream, off + 2028, 1.5_f32.to_bits());
+    let line = &super::decode_xg_rollout(&stream, 2, "cube").unwrap().lines[0];
+    assert!(line.outcomes.is_none());
+    assert!(line.equity.is_some());
+    assert_eq!(line.raw.raw_result[0], 1.5);
     set_u32(&mut stream, off + 2028, f32::NAN.to_bits());
     assert!(super::decode_xg_rollout(&stream, 2, "cube").is_err());
 }

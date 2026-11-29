@@ -138,6 +138,7 @@ impl LocalDialog {
             return;
         };
         let query = RolloutTargetQuery {
+            subject: None,
             position_id: self.position_id(),
             move_id: self.move_id,
         };

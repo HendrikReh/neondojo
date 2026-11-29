@@ -1523,6 +1523,8 @@ async fn move_notes_editor_restores_multiline_drafts_when_changing_decisions(
         .unwrap();
     cx.update_window(window, |_, window, cx| {
         window.click("move-notes-item-1", cx);
+        window.render_frame(cx);
+        assert!(window.find("rollout-cube").visible());
         assert_eq!(field.read(cx).value(), "");
         window.click("move-notes-item-0", cx);
         assert_eq!(field.read(cx).value(), "Checker play\nReview the hit.");

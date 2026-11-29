@@ -202,6 +202,7 @@ These specs skip unless their environment variable is set. Each still uses the d
 | `e2e/play/play-full-match.spec.ts` | `NEONDOJO_FULL_MATCH_TEST=1` and `GNUBG_BIN=/absolute/path/to/gnubg` | GNUbg with embedded Python, see [Native play tests](#native-play-tests) |
 | `e2e/play/play-feedback-native.spec.ts` | `NEONDOJO_FEEDBACK_NATIVE_TEST=1` | GNUbg with embedded Python, see [Native feedback tests](#native-feedback-tests) |
 | `e2e/settings/profile-native.spec.ts` | `NEONDOJO_PROFILE_NATIVE=1` | GNUbg with embedded Python for play sessions |
+| `e2e/analysis/position-rollouts.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | Local simulations require the locked NeonGammon wheel. The English/German imported rollout and unrated-decision tests run without it. |
 | `e2e/analysis/open-sage-native.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | NeonGammon and GNUbg, see [Local NeonGammon setup](../open-sage-local.md) |
 | `e2e/play/play-sage-difficulty.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | NeonGammon 3.1.0 and GNUbg with embedded Python, see [Local NeonGammon setup](../open-sage-local.md) |
 | `e2e/study/anki-import.spec.ts` | `NEONDOJO_ANKI_PYTHON=/path/to/python` | Python with the Anki package |

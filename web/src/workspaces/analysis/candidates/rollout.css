@@ -27,6 +27,7 @@
   gap: 0.25rem 0.8rem;
 }
 .rollout-detail dd {
+  overflow-wrap: anywhere;
   margin: 0;
 }
 .rollout-detail label {
@@ -41,4 +42,12 @@
 }
 .rollout-fields input[type='number'] {
   width: 7rem;
+}
+
+.rollout-play {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.rollout-play select {
+  max-width: 100%;
 }

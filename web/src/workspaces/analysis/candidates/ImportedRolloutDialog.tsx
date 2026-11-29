@@ -74,6 +74,32 @@ function XgSettings({ detail }: { detail: Detail }) {
   );
 }
 
+export function RolloutDetailButton({
+  slot,
+  move,
+  onOpen,
+}: {
+  slot: number;
+  move: string;
+  onOpen: (slot: number) => void;
+}) {
+  const text = useSourceText();
+  return (
+    <button
+      type="button"
+      data-rollout-slot={slot}
+      aria-label={text('rolloutForMove', { move })}
+      onKeyDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen(slot);
+      }}
+    >
+      {text('rolloutDetails')}
+    </button>
+  );
+}
+
 export function ImportedRolloutDialog({
   analysisId,
   slot,
@@ -167,6 +193,9 @@ export function ImportedRolloutDialog({
                 ))}
               </tbody>
             </table>
+            {detail.lines.some((line) => line.trials > 0 && !line.outcomes) && (
+              <p>{l('invalidProbabilities')}</p>
+            )}
             <OutcomeTable
               rows={detail.lines.flatMap((line) => {
                 const outcomes = line.outcomes;

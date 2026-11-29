@@ -1,3 +1,4 @@
+import { RolloutDetailButton } from './ImportedRolloutDialog';
 import { useMemo } from 'react';
 import EngineLabel from '../../../shared/engine/EngineLabel';
 import { useI18n } from '../../../shared/i18n/i18n';
@@ -251,21 +252,11 @@ export default function CandidateTable({
                         </small>
                       )}
                       {candidate.rolloutSlot != null && onOpenRollout && (
-                        <button
-                          type="button"
-                          data-rollout-slot={candidate.rolloutSlot}
-                          aria-label={sourceText('rolloutForMove', {
-                            move: notation,
-                          })}
-                          onKeyDown={(event) => event.stopPropagation()}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            if (candidate.rolloutSlot != null)
-                              onOpenRollout(candidate.rolloutSlot);
-                          }}
-                        >
-                          {sourceText('rolloutDetails')}
-                        </button>
+                        <RolloutDetailButton
+                          slot={candidate.rolloutSlot}
+                          move={notation}
+                          onOpen={onOpenRollout}
+                        />
                       )}
                     </td>
                     <td className="candidate-number">

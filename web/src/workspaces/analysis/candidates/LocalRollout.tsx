@@ -7,6 +7,8 @@ import {
   request,
   terminal,
   type Job,
+  type Match,
+  type Position,
 } from '../../../shared/http/api';
 import { useIsMounted } from '../../../shared/hooks/useIsMounted';
 import { watchJob } from '../../../shared/jobs/job-watch';
@@ -20,6 +22,10 @@ import {
 } from './rollout-view';
 import { useSourceText } from './analysis-source-messages';
 
+import Board from '../../../shared/board/Board';
+import { useConfirmedConfiguration } from '../../../settings/configuration/ConfigurationProvider';
+import { readTheme } from '../../../settings/ui-preferences';
+
 type Schema = components['schemas'];
 type Result = Schema['LocalRolloutResult'];
 type Target = Schema['RolloutTargetView'];
@@ -28,6 +34,8 @@ type Subject = Schema['RolloutSubject'];
 interface Props {
   id: string;
   subject: Subject;
+  position?: Position;
+  players?: Pick<Match, 'white' | 'black'>;
   played?: string;
   ranked?: readonly string[];
   onPreview?: (notation: string, rank: number) => void;
@@ -167,12 +175,16 @@ function LocalRolloutDialog({
   subject,
   played,
   ranked = [],
+  position,
+  players,
   onPreview,
   onClose,
 }: Props & { onClose: () => void }) {
   const l = useRolloutText();
   const source = useSourceText();
-  const { formatDecision, formatError, formatNumber, locale } = useI18n();
+  const { t, formatDecision, formatError, formatNumber, locale } = useI18n();
+  const theme =
+    useConfirmedConfiguration()?.appearance.board_theme ?? readTheme();
   const mounted = useIsMounted();
   const [target, setTarget] = useState<Target>();
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -229,6 +241,7 @@ function LocalRolloutDialog({
   }, [active]);
   const job = jobs.find((row) => row.id === selected) ?? jobs[0];
   const result = localResult(job);
+  const engine = job?.engine_snapshot?.open_sage;
   const choices = target?.choices ?? [];
   const [defaultFirst, defaultOther] = startingPair(choices, played, ranked);
   const a = first ?? defaultFirst;
@@ -300,26 +313,49 @@ function LocalRolloutDialog({
       { progress: row.progress },
     );
   function choiceField(second: boolean) {
+    const choice = choices[second ? b : a];
     return (
-      <label>
-        {l(second ? 'otherPlay' : 'firstPlay')}
-        <select
-          value={second ? b : a}
-          onChange={(e) =>
-            (second ? setOther : setFirst)(Number(e.target.value))
-          }
-        >
-          <option value={-1} disabled>
-            {l('selectMove')}
-          </option>
-          {choices.map((c, i) => (
-            <option key={c.board.join(',')} value={i}>
-              {formatDecision(c.notation)}
-              {c.played ? ` · ${l('played')}` : ''}
+      <div className="rollout-play">
+        <label>
+          {l(second ? 'otherPlay' : 'firstPlay')}
+          <select
+            value={second ? b : a}
+            onChange={(e) =>
+              (second ? setOther : setFirst)(Number(e.target.value))
+            }
+          >
+            <option value={-1} disabled>
+              {l('selectMove')}
             </option>
-          ))}
-        </select>
-      </label>
+            {choices.map((c, i) => (
+              <option
+                key={c.board.join(',')}
+                value={i}
+                disabled={i === (second ? a : b)}
+              >
+                {formatDecision(c.notation)}
+                {c.played ? ` · ${l('played')}` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        {position && choice && (
+          <Board
+            position={position}
+            preview={{
+              ok: true,
+              board: choice.board,
+              steps: [],
+              forced: false,
+            }}
+            previewMode="after"
+            previewLabel={formatDecision(choice.notation)}
+            white={players?.white ?? t('common.white')}
+            black={players?.black ?? t('common.black')}
+            theme={theme}
+          />
+        )}
+      </div>
     );
   }
   return (
@@ -452,8 +488,7 @@ function LocalRolloutDialog({
                     ? `${l('halfMoves')} ${result.truncation_plies}`
                     : l('full')}{' '}
                   · {l('seed')} {result.seed}
-                  {job.engine_snapshot?.engine_version &&
-                    ` · NeonGammon ${job.engine_snapshot.engine_version}`}
+                  {engine && ` · NeonGammon ${engine.package_version}`}
                 </p>
                 {result.choices.length === 2 && (
                   <p>
@@ -465,6 +500,14 @@ function LocalRolloutDialog({
                 <details>
                   <summary>{l('savedSettings')}</summary>
                   <dl>
+                    {engine && (
+                      <>
+                        <dt>{l('model')}</dt>
+                        <dd>{engine.artifact_fingerprint}</dd>
+                        <dt>{l('threads')}</dt>
+                        <dd>{engine.threads}</dd>
+                      </>
+                    )}
                     <dt>{l('unit')}</dt>
                     <dd>
                       {l(result.cube_enabled ? 'cubefulUnit' : 'cubelessUnit')}
