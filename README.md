@@ -24,7 +24,7 @@ NeonDojo is a local backgammon study app for Apple Silicon Macs. Import your mat
 
 We chose “Neon” as a nod to Arm’s Neon SIMD (single instruction, multiple data) instructions on Apple Silicon. They let the CPU apply the same operation to several values at once.
 
-NeonDojo’s headless Rust backend uses Tokio, Axum, PostgreSQL, and SQLx. The native macOS desktop client (`crates/neondojo-desktop`) runs on GPUI directly against the backend in-process via `BackendFacade` (`CoreRuntime`). The React and TypeScript web client (`web/`) remains available over REST and server-sent events (SSE).
+NeonDojo’s headless Rust backend uses Tokio, Axum, PostgreSQL, and SQLx. The native macOS desktop client (`crates/neondojo-desktop`) runs on GPUI directly against the backend in-process via `BackendFacade` (`CoreRuntime`). The React and TypeScript web client (`web/`) runs in a desktop browser over REST and server-sent events (SSE). Smartphones and tablets are outside the supported platforms for both NeonDojo and NeonGammon.
 
 ## Features
 

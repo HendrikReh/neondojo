@@ -4,7 +4,7 @@ These instructions apply from the repository root. Paths and commands are relati
 
 ## Product and priorities
 
-NeonDojo is a local backgammon application for importing matches, searching matches and positions, analyzing and playing with GNU Backgammon (GNUbg) and NeonGammon, and practicing specific decisions. The target is Apple Silicon macOS, especially the Mac mini M4 Pro with 64 GB RAM. The interface is designed for dense desktop use.
+NeonDojo is a local backgammon application for importing matches, searching matches and positions, analyzing and playing with GNU Backgammon (GNUbg) and NeonGammon, and practicing specific decisions. The target is Apple Silicon macOS, especially the Mac mini M4 Pro with 64 GB RAM. Both the native app and the web client target dense desktop use. Smartphones and tablets are outside the product scope for NeonDojo and NeonGammon.
 
 Prioritize backgammon correctness, preservation of user data, database performance, and maintainable module boundaries. Give each business rule one authoritative implementation. Complete the requested change and keep the scope focused.
 

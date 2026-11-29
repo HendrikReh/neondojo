@@ -10,7 +10,7 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for the React/TypeScript c
 
 ## Desktop UI, navigation, and localization
 
-- Prioritize desktop information density and mouse and keyboard operation. Keep additional mobile product work within explicit scope.
+- Design and verify layouts for resizable desktop browser windows, with mouse and keyboard operation.
 - Follow [typography](../docs/typography.md) and [UI navigation](../docs/ui-navigation.md). Reuse tokens and components for color, spacing, and typography.
 - Keep header rendering and keyboard navigation driven by the same workspace order in `web/src/app/App.tsx`. When changing that order, update the [analysis reference](../docs/reference/analysis.md#analysis-workspace), [UI navigation](../docs/ui-navigation.md), and [text-navigation.spec.ts](e2e/layout/text-navigation.spec.ts).
 - Localize visible text and format numbers consistently in German and English.
