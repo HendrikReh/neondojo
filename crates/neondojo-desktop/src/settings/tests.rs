@@ -27,6 +27,48 @@ fn open_settings(
 }
 
 #[gpui_kit::test]
+fn playing_switches_show_profile_values_and_save_on_apply(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Play);
+    cx.update_window(window, |_, window, cx| {
+        let sounds = "settings-play-sounds";
+        let automatic = "settings-play-auto-analysis";
+        settings.update(cx, |view, cx| {
+            let mut profile = view.draft.saved_config.clone();
+            profile.general.play_sounds = false;
+            profile.play.training_auto_analysis = true;
+            view.draft.rebase_profile(profile, 2);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within("settings-modal-body")
+                .find_all_by_role(Role::Switch)
+                .len(),
+            2
+        );
+        assert_eq!(window.find(sounds).checked(), Some(false));
+        assert_eq!(window.find(automatic).checked(), Some(true));
+        window.click(sounds, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(sounds).checked(), Some(true));
+        assert_eq!(window.find(automatic).checked(), Some(true));
+        window.click(automatic, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(automatic).checked(), Some(false));
+        let draft = &settings.read(cx).draft;
+        assert!(!draft.saved_config.general.play_sounds);
+        assert!(draft.saved_config.play.training_auto_analysis);
+        window.click("settings-modal-apply", cx);
+        let draft = &settings.read(cx).draft;
+        assert!(draft.saved_config.general.play_sounds);
+        assert!(!draft.saved_config.play.training_auto_analysis);
+        assert!(!draft.is_dirty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn bearoff_radios_follow_the_saved_direction_and_apply(cx: &mut TestAppContext) {
     use ConfigurationDirection::{Left, Right};
     let (window, settings) = open_settings(cx, SettingsCategory::Play);

@@ -8,7 +8,6 @@
 use crate::i18n::current_locale;
 use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTypographyExt};
-use crate::ui::action_button::ActionButton;
 use crate::ui::checker_color::checker_color_radios;
 use crate::ui::decimal_input::DecimalInput;
 use crate::ui::engine_choices::{
@@ -17,8 +16,10 @@ use crate::ui::engine_choices::{
 use crate::ui::match_length::match_length_radios;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use gpui_kit::{
-    App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, base::StyledExt,
-    component::radio::RadioGroup, div, px,
+    App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    base::StyledExt,
+    component::{Disableable, radio::RadioGroup, switch::Switch},
+    div, px,
 };
 use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::ConfigurationDirection;
@@ -176,16 +177,15 @@ pub fn render_playing_section(
                                 )))
                                 .child(tutor_threshold_input.clone()),
                         )
-                        .child({
-                            let on_auto = cb.on_auto_analysis.clone();
-                            let next = !play.training_auto_analysis;
-                            ActionButton::new("settings-play-auto-analysis")
+                        .child(
+                            Switch::new("settings-play-auto-analysis")
                                 .label(I18n::t(locale, "play-mode", "automatic"))
-                                .active(play.training_auto_analysis)
+                                .checked(play.training_auto_analysis)
                                 .disabled(disabled)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| on_auto(next, window, cx))
-                        }),
+                                .on_change(move |&checked, window, cx| {
+                                    (cb.on_auto_analysis)(checked, window, cx)
+                                }),
+                        ),
                 ),
         )
         .child(
@@ -214,16 +214,15 @@ pub fn render_playing_section(
                             )
                             .disabled(disabled),
                         )
-                        .child({
-                            let on_sounds = cb.on_sounds.clone();
-                            let next = !draft.draft_config.general.play_sounds;
-                            ActionButton::new("settings-play-sounds")
+                        .child(
+                            Switch::new("settings-play-sounds")
                                 .label(I18n::t(locale, "profile", "play_sounds"))
-                                .active(draft.draft_config.general.play_sounds)
+                                .checked(draft.draft_config.general.play_sounds)
                                 .disabled(disabled)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| on_sounds(next, window, cx))
-                        }),
+                                .on_change(move |&checked, window, cx| {
+                                    (cb.on_sounds)(checked, window, cx)
+                                }),
+                        ),
                 )
                 .child(length_row)
                 .child(
