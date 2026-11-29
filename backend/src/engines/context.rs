@@ -28,7 +28,7 @@ pub(crate) fn validate_match_id_away(match_id: &str) -> Result<()> {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct Context {
+pub(crate) struct Context {
     pub cube_value: i32,
     pub cube_owner: &'static str,
     pub away1: i32,
@@ -104,7 +104,7 @@ impl Context {
     }
 }
 
-pub(super) fn to_sage(absolute: &[i32; 26], player: i32) -> [i32; 26] {
+pub(crate) fn to_sage(absolute: &[i32; 26], player: i32) -> [i32; 26] {
     let mut board = [0; 26];
     for point in 1..25 {
         board[point] = if player == 0 {

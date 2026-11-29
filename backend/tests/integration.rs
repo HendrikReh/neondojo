@@ -3,6 +3,7 @@
 //! not discover test targets on its own (`autotests = false`); add a module
 //! line for each new test file. `every_test_file_is_a_module` checks that.
 
+mod position_rollouts;
 mod profile_support;
 mod support;
 

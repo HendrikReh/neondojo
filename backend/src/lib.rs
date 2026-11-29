@@ -65,6 +65,7 @@ pub mod browse_indexes;
 mod position_game_plans;
 
 pub mod analysis_timing;
+pub mod position_rollouts;
 pub mod practice;
 mod search;
 pub mod similar_positions;

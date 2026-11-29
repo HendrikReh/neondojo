@@ -92,6 +92,7 @@ impl OpenApi for ApiDoc {
         doc.merge(crate::database_backup::BackupDoc::openapi());
         doc.merge(crate::player_directory::openapi());
         doc.merge(crate::move_catalog::MoveCatalogDoc::openapi());
+        doc.merge(crate::position_rollouts::RolloutDoc::openapi());
         doc.merge(crate::annotations::AnnotationDoc::openapi());
         doc.merge(crate::learning::LearningDoc::openapi());
         doc.merge(crate::learning::daily_doc());

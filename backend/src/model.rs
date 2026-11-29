@@ -10,6 +10,7 @@ pub enum JobKind {
     Analysis,
     Dice,
     Match,
+    Rollout,
 }
 impl JobKind {
     pub fn as_str(self) -> &'static str {
@@ -17,6 +18,7 @@ impl JobKind {
             Self::Analysis => "analysis",
             Self::Dice => "dice",
             Self::Match => "match",
+            Self::Rollout => "rollout",
         }
     }
 }
@@ -36,6 +38,7 @@ pub enum JobResult {
     Analysis(crate::engine::Analysis),
     Dice(crate::engine::Distribution),
     Match(Box<MatchAnalysisSummary>),
+    Rollout(Box<crate::position_rollouts::LocalRolloutResult>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]

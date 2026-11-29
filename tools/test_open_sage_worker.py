@@ -219,7 +219,10 @@ class Runtime:
     def __init__(self, profile, integrity):
         self.identity = {'artifact_fingerprint': 'test'}
         print('native diagnostic noise', flush=True)
-    def dispatch(self, request):
+    def dispatch(self, request, progress):
+        if request['operation'] == 'rollout_checker':
+            progress(1, 36)
+            progress(36, 36)
         return request['value'], request.get('cost')
 main({})
 """
@@ -232,6 +235,14 @@ main({})
         self.assertEqual([response['id'] for response in responses], [1, 2])
         self.assertEqual(responses[1]['result'], 42)
         self.assertIn(b'native diagnostic noise', result.stderr)
+
+    def test_rollout_progress_precedes_the_single_final_response(self):
+        data = [dict(id=1, operation='initialize', profile={}),
+                dict(id=2, operation='rollout_checker', value={'trials':36})]
+        result = self.run_protocol(b''.join(json.dumps(row).encode() + b'\n' for row in data))
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()][1:], [
+            dict(id=2, progress=1, total=36), dict(id=2, progress=36, total=36),
+            dict(id=2, result={'trials':36})])
 
     def test_engine_cost_travels_beside_the_result(self):
         result = self.run_protocol(b'{"id":1,"operation":"initialize","profile":{}}\n'

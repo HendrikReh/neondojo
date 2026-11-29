@@ -24,6 +24,7 @@ pub(crate) fn unstartable_engine(plies: i32) -> crate::settings::EngineSnapshot 
             plies,
             adapter_version: 1,
             one_ply_verified: false,
+            rollouts: None,
             cubeless: false,
         }),
     }
@@ -107,7 +108,23 @@ for line in sys.stdin:
             envelope['cost'] = dict(zip(('cpu_us', 'wall_us'), measured))
         print(json.dumps(envelope), flush=True)
         continue
-    if mode == 'block':
+    if mode.startswith('rollout_'):
+        def frame(done, total):
+            print(json.dumps({'id':request['id'],'progress':done,'total':total}), flush=True)
+        frame(1, 36)
+        if mode == 'rollout_duplicate':
+            frame(1, 36)
+        elif mode == 'rollout_bad_total':
+            frame(2, 35)
+        elif mode == 'rollout_missing_final':
+            frame(36, 36)
+            sys.exit(0)
+        elif mode == 'rollout_block':
+            time.sleep(60)
+        else:
+            frame(36, 36)
+        result = {'equities':[0.2],'errors':[0.03],'trials':36,'probabilities':[.6,.1,0,.4,.1,0]}
+    elif mode == 'block':
         time.sleep(60)
     elif mode == 'bad_checker':
         result = [{'board': [0] * 26, 'notation': '1/off', 'equity': 0}]
@@ -145,6 +162,7 @@ for line in sys.stdin:
                 plies: 2,
                 adapter_version: 1,
                 one_ply_verified: false,
+                rollouts: None,
                 cubeless: false,
             },
             directory,
@@ -1319,4 +1337,54 @@ async fn benchmark_play_with_analysis_thread_budget() {
             wall[18], engine_wall[18], background.0, background.1
         );
     }
+}
+
+#[tokio::test]
+async fn rollout_rejects_malformed_progress_and_missing_final_result() {
+    let _serial = TEST_LOCK.lock().await;
+    for mode in [
+        "rollout_duplicate",
+        "rollout_bad_total",
+        "rollout_missing_final",
+    ] {
+        let fake = FakeWorker::new(mode);
+        assert!(
+            rollout(
+                &fake.profile,
+                json!({"operation":"rollout_checker","trials":36}),
+                |_| async { Ok(()) }
+            )
+            .await
+            .is_err()
+        );
+        assert_reaped(&fake.pid()).await;
+    }
+}
+
+#[tokio::test]
+async fn cancelled_rollout_reaps_its_process_and_play_can_continue() {
+    let _serial = TEST_LOCK.lock().await;
+    let fake = FakeWorker::new("rollout_block");
+    let profile = fake.profile.clone();
+    let work = tokio::spawn(async move {
+        rollout(
+            &profile,
+            json!({"operation":"rollout_checker","trials":36}),
+            |_| async { Ok(()) },
+        )
+        .await
+    });
+    fake.wait_started().await;
+    work.abort();
+    let _ = work.await;
+    assert_reaped(&fake.pid()).await;
+    let healthy = FakeWorker::new("healthy");
+    super::request(
+        &healthy.profile,
+        json!({"operation":"identity"}),
+        Duration::from_secs(5),
+        Slot::Play,
+    )
+    .await
+    .unwrap();
 }

@@ -315,6 +315,7 @@ impl ArchiveLayout {
 struct ArchiveSchema {
     current: String,
     current_layout: ArchiveLayout,
+    before_rollouts: Option<String>,
     before_duel_game_checkpoints: Option<String>,
     before_game_cube_rules: Option<String>,
 }
@@ -323,6 +324,9 @@ impl ArchiveSchema {
     fn layout(&self, fingerprint: &str) -> Option<ArchiveLayout> {
         if fingerprint == self.current {
             Some(self.current_layout)
+        } else if self.before_rollouts.as_deref() == Some(fingerprint) {
+            // Identical COPY layout. Older applications cannot accept the new job kind.
+            Some(ArchiveLayout::Current)
         } else if self.before_duel_game_checkpoints.as_deref() == Some(fingerprint) {
             Some(ArchiveLayout::BeforeDuelGameCheckpoints)
         } else if self.before_game_cube_rules.as_deref() == Some(fingerprint) {
@@ -341,6 +345,7 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
     .await?;
     let mut digest = Sha256::new();
     let mut current_layout = ArchiveLayout::BeforeGameCubeRules;
+    let mut before_rollouts = None;
     let mut before_game_cube_rules = None;
     let mut before_duel_game_checkpoints = None;
     for (version, checksum) in crate::schema_migrations::expanded_history(migrations) {
@@ -360,7 +365,11 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
                 before_duel_game_checkpoints = Some(format!("{:x}", digest.clone().finalize()));
                 current_layout = ArchiveLayout::Current;
             }
+            (100, true) => {
+                before_rollouts = Some(format!("{:x}", digest.clone().finalize()));
+            }
             _ => {
+                before_rollouts = None;
                 before_game_cube_rules = None;
                 before_duel_game_checkpoints = None;
             }
@@ -371,6 +380,7 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
     Ok(ArchiveSchema {
         current: format!("{:x}", digest.finalize()),
         current_layout,
+        before_rollouts,
         before_duel_game_checkpoints,
         before_game_cube_rules,
     })

@@ -311,6 +311,12 @@ struct Placement {
     checker_index: Option<usize>,
 }
 
+pub(crate) fn cube_limit(input: &[u8]) -> Result<i32> {
+    Ok(i32::try_from(
+        Match::read(Sections::read(input)?.metadata)?.cube_limit,
+    )?)
+}
+
 pub fn ogxm_to_sgf(input: &[u8]) -> Result<String> {
     let sections = Sections::read(input)?;
     let data = Match::read(sections.metadata)?;

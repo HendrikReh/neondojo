@@ -246,6 +246,7 @@ pub fn router_with_web_dir(state: AppState, web_dir: Option<&std::path::Path>) -
         .merge(crate::duplicate_matches::routes())
         .merge(crate::player_directory::routes())
         .merge(crate::move_catalog::routes())
+        .merge(crate::position_rollouts::routes())
         .merge(crate::annotations::routes())
         .merge(crate::learning::routes())
         .merge(crate::analysis_statistics::routes())
