@@ -20,6 +20,7 @@ use crate::ui::engine_choices::{
     strength_radios,
 };
 use crate::ui::icons::ActionIconName;
+use crate::ui::match_length::match_length_radios;
 pub use crate::ui::play_mode::PLAY_MODES;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::dialogs::{PlayArgCallback, PlayVoidCallback};
@@ -28,7 +29,6 @@ use gpui_kit::{
     TestSupportExt,
     base::StyledExt,
     component::input::{Input, InputState},
-    component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
     px,
@@ -77,7 +77,7 @@ impl MatchStrength {
         choices
     }
 
-    fn label(self, locale: Locale, match_length: i32) -> String {
+    fn label(self, locale: Locale, match_length: Option<i32>) -> String {
         let preset = match self {
             Self::Depth(strength) => return strength.label(locale),
             Self::Preset(preset) => preset,
@@ -93,7 +93,7 @@ impl MatchStrength {
             label.push_str(" · ");
             label.push_str(I18n::t(locale, "play", "fullStrengthDepth"));
         }
-        if match_length == 5 {
+        if match_length == Some(5) {
             label.push_str(&format!(
                 " · ≈ {} PR",
                 format_decimal(locale, five_point_pr, 1, 1)
@@ -108,7 +108,7 @@ impl MatchStrength {
 pub struct PlaySetupChoices {
     pub(super) saved: Option<SavedPlayDefaults>,
     pub(super) human_player_override: Option<i32>,
-    pub match_length: i32,
+    pub(super) match_length_override: Option<i32>,
     pub(super) mode_override: Option<PlayMode>,
     pub tutor_threshold: f64,
     pub training_auto_analysis: bool,
@@ -127,7 +127,7 @@ impl Default for PlaySetupChoices {
         Self {
             saved: Some(SavedPlayDefaults::default()),
             human_player_override: None,
-            match_length: 5,
+            match_length_override: None,
             mode_override: None,
             tutor_threshold: 0.04,
             training_auto_analysis: true,
@@ -178,6 +178,11 @@ impl PlaySetupChoices {
     pub fn human_player(&self) -> Option<i32> {
         self.human_player_override
             .or(self.saved.map(|s| s.human_player))
+    }
+
+    pub fn match_length(&self) -> Option<i32> {
+        self.match_length_override
+            .or(self.saved.map(|s| s.match_length))
     }
 
     fn preferred_strength(&self) -> MatchStrength {
@@ -242,7 +247,7 @@ impl PlaySetupChoices {
             tutor_threshold: None,
             training_auto_analysis: Some(self.training_auto_analysis),
             human_player: self.human_player()?,
-            match_length: self.match_length.clamp(0, 25),
+            match_length: self.match_length()?,
             human_name,
             play_engine,
             play_plies,
@@ -300,7 +305,7 @@ pub fn render_play_setup_form(
         "play-setup-strength-group",
         strengths,
         selected,
-        |strength| strength.label(locale, choices.match_length),
+        |strength| strength.label(locale, choices.match_length()),
         move |strength, window, cx| (cb.on_strength)(strength, window, cx),
     )
     .disabled(busy);
@@ -313,24 +318,15 @@ pub fn render_play_setup_form(
     )
     .disabled(busy);
 
-    let length_row = RadioGroup::horizontal("play-setup-length-group")
-        .flex_none()
-        .selected_index(
-            SETUP_MATCH_LENGTHS
-                .iter()
-                .position(|&len| len == choices.match_length),
-        )
-        .children(SETUP_MATCH_LENGTHS.iter().map(|&len| {
-            if len == 0 {
-                I18n::t(locale, "app", "common.moneyGame").to_string()
-            } else {
-                I18n::format_points(locale, i64::from(len))
-            }
-        }))
-        .disabled(busy)
-        .on_change(move |&index, window, cx| {
-            (cb.on_match_length)(SETUP_MATCH_LENGTHS[index], window, cx)
-        });
+    let length_row = match_length_radios(
+        "play-setup-length-group",
+        SETUP_MATCH_LENGTHS,
+        choices.saved.map(|s| s.match_length),
+        choices.match_length(),
+        locale,
+        move |length, window, cx| (cb.on_match_length)(length, window, cx),
+    )
+    .disabled(busy);
 
     let mode_group = play_mode_radios(
         "play-setup-mode-group",
@@ -530,7 +526,11 @@ pub fn render_play_setup_form(
                 .label(I18n::t(locale, "play", "start"))
                 .primary()
                 .shortcut("Cmd+Enter")
-                .disabled(busy || selected.is_none() || choices.human_player().is_none())
+                .disabled(
+                    busy || selected.is_none()
+                        || choices.human_player().is_none()
+                        || choices.match_length().is_none(),
+                )
                 .palette(p)
                 .on_click(move |_: &ClickEvent, window, cx| on_submit(window, cx)),
         )

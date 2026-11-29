@@ -8,6 +8,7 @@ pub mod drop_zone;
 pub(crate) mod engine_choices;
 pub mod filter_chips;
 pub mod icons;
+pub(crate) mod match_length;
 pub mod modal;
 pub mod pagination;
 pub(crate) mod play_mode;

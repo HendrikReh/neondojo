@@ -212,7 +212,7 @@ fn new_match_length_radios_set_the_requested_length(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn new_match_color_radios_open_with_the_saved_checker_color(cx: &mut TestAppContext) {
+fn new_match_radios_open_with_the_saved_checker_color_and_length(cx: &mut TestAppContext) {
     use crate::shell::{AppShell, WorkspaceId};
     let (window, shell) = cx.update(|cx| {
         gpui_kit::init(cx);
@@ -227,6 +227,25 @@ fn new_match_color_radios_open_with_the_saved_checker_color(cx: &mut TestAppCont
             shell.open_settings_modal_at(SettingsCategory::Play, window, cx)
         });
         window.render_frame(cx);
+        let settings_lengths = "settings-play-length-group";
+        let radios = window
+            .within(settings_lengths)
+            .find_all_by_role(gpui_kit::Role::RadioButton);
+        let labels = [
+            "Money game",
+            "3 points",
+            "5 points",
+            "7 points",
+            "9 points",
+            "11 points",
+        ];
+        assert_eq!(radios.len(), labels.len());
+        for (radio, label) in radios.iter().zip(labels) {
+            assert!(radio.visible());
+            assert_eq!(radio.label(), Some(label));
+            assert_eq!(radio.checked(), Some(label == "7 points"));
+        }
+        window.within(settings_lengths).click(0usize, cx);
         let settings_colors = "settings-play-color-group";
         assert_eq!(
             window
@@ -246,6 +265,8 @@ fn new_match_color_radios_open_with_the_saved_checker_color(cx: &mut TestAppCont
         );
         let settings = shell.read(cx).active_settings_view().unwrap();
         let draft = settings.read(cx).draft();
+        assert_eq!(draft.draft_config.play.match_length, 0);
+        assert_eq!(draft.saved_config.play.match_length, 7);
         assert_eq!(draft.draft_config.play.human_player, 1);
         assert_eq!(draft.saved_config.play.human_player, 0);
         window.click("settings-modal-apply", cx);
@@ -276,6 +297,12 @@ fn new_match_color_radios_open_with_the_saved_checker_color(cx: &mut TestAppCont
             );
         };
         assert_color(window, cx, 1);
+        let lengths = "play-setup-length-group";
+        assert_eq!(
+            window.within(lengths).find_by_label("Money game").checked(),
+            Some(true)
+        );
+        window.within(lengths).click(9usize, cx);
         window.within(colors).click(0usize, cx);
         assert_color(window, cx, 0);
         window.within(colors).click(1usize, cx);
@@ -292,10 +319,44 @@ fn new_match_color_radios_open_with_the_saved_checker_color(cx: &mut TestAppCont
             );
         });
         assert_color(window, cx, 0);
+        assert_eq!(
+            window.within(lengths).find_by_label("25 points").checked(),
+            Some(true)
+        );
         window.click("play-setup-dialog-close", cx);
         window.render_frame(cx);
         window.click("play-empty-new-match", cx);
         assert_color(window, cx, 1);
+        assert_eq!(
+            window.within(lengths).find_by_label("Money game").checked(),
+            Some(true)
+        );
+        let ws = play.read(cx);
+        assert_eq!(
+            ws.setup_choices
+                .to_create_request(&ws.engines)
+                .unwrap()
+                .match_length,
+            0
+        );
+
+        // An existing profile can hold a point count outside either preset list.
+        play.update(cx, |ws, cx| {
+            let saved = ws.setup_choices.saved.unwrap();
+            ws.set_play_defaults(
+                SavedPlayDefaults {
+                    match_length: 13,
+                    revision: saved.revision + 1,
+                    ..saved
+                },
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(lengths).find_by_label("13 points").checked(),
+            Some(true)
+        );
     })
     .unwrap();
 }

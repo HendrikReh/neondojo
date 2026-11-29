@@ -14,10 +14,11 @@ use crate::ui::decimal_input::DecimalInput;
 use crate::ui::engine_choices::{
     EnginePurpose, PlyStrength, analysis_engine, engine_radios, strength_radios,
 };
+use crate::ui::match_length::match_length_radios;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use gpui_kit::{
-    App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window,
-    base::StyledExt, div, px,
+    App, Entity, InteractiveElement, IntoElement, ParentElement, Styled, Window, base::StyledExt,
+    div, px,
 };
 use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::ConfigurationDirection;
@@ -96,24 +97,15 @@ pub fn render_playing_section(
         move |mode, window, cx| (cb.on_mode)(mode, window, cx),
     );
 
-    let match_lengths = [0, 3, 5, 7, 9, 11];
-    let mut length_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
-    for len in match_lengths {
-        let on_len = cb.on_match_length.clone();
-        let label = if len == 0 {
-            I18n::t(locale, "app", "common.moneyGame").to_string()
-        } else {
-            format!("{len} pt")
-        };
-        length_row = length_row.child(
-            ActionButton::new(SharedString::from(format!("settings-play-length-{len}")))
-                .label(label)
-                .active(play.match_length == len)
-                .disabled(disabled)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_len(len, window, cx)),
-        );
-    }
+    let length_row = match_length_radios(
+        "settings-play-length-group",
+        &[0, 3, 5, 7, 9, 11],
+        Some(draft.saved_config.play.match_length),
+        Some(play.match_length),
+        locale,
+        move |length, window, cx| (cb.on_match_length)(length, window, cx),
+    )
+    .disabled(disabled);
 
     div()
         .id("settings-section-play")

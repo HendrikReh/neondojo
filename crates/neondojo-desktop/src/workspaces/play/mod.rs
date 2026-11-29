@@ -422,6 +422,7 @@ impl PlayWorkspace {
         if !self.setup_open {
             self.setup_choices.mode_override = None;
             self.setup_choices.human_player_override = None;
+            self.setup_choices.match_length_override = None;
         }
         self.setup_focus_on_open = focus_on_open;
         self.setup_open = true;
@@ -1980,7 +1981,7 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |len, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.match_length = len;
+                            ws.setup_choices.match_length_override = Some(len);
                             cx.notify();
                         });
                     })
