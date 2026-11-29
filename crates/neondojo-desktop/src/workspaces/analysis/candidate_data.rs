@@ -12,6 +12,30 @@ use neondojo_i18n::{
 };
 use std::{cmp::Reverse, collections::HashMap};
 
+/// A board preview keeps the exact engine route, even when another route ends on the same board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidatePreview {
+    pub route: String,
+    pub comparison: Option<(CompareEngineSlot, Option<i32>)>,
+}
+
+impl CandidatePreview {
+    pub fn move_only(route: String) -> Self {
+        Self {
+            route,
+            comparison: None,
+        }
+    }
+
+    pub fn caption(&self) -> String {
+        match self.comparison {
+            Some((slot, Some(rank))) => format!("{} · #{rank} · {}", slot.label(), self.route),
+            Some((slot, None)) => format!("{} · {}", slot.label(), self.route),
+            None => self.route.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct CheckerCandidate {
     pub rank: i32,
@@ -91,6 +115,17 @@ impl CheckerCandidate {
 
     pub fn preview(&self) -> &str {
         self.path.as_deref().unwrap_or(&self.notation)
+    }
+
+    pub fn comparison_preview(&self, slot: CompareEngineSlot) -> CandidatePreview {
+        let rank = match slot {
+            CompareEngineSlot::Xg => self.xg_equity_rank,
+            _ => Some(self.rank),
+        };
+        CandidatePreview {
+            route: self.preview().to_owned(),
+            comparison: Some((slot, rank)),
+        }
     }
 
     pub fn rank(&self) -> i32 {

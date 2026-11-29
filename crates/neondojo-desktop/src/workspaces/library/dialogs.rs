@@ -11,8 +11,8 @@ use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
 };
 use crate::workspaces::library::state::{
-    accepts_library_matches, clone_database, clone_database_match, database_display_name,
-    parse_tag_csv,
+    BatchMatch, accepts_library_matches, clone_database, clone_database_match,
+    database_display_name, parse_tag_csv,
 };
 use crate::workspaces::library::{LibraryWorkspace, run_facade_async};
 use chrono::NaiveDate;
@@ -650,7 +650,7 @@ struct BatchActionModalView {
     workspace: Entity<LibraryWorkspace>,
     facade: BackendFacade,
     kind: BatchDialogKind,
-    match_ids: Vec<Uuid>,
+    matches: Vec<BatchMatch>,
     source_database_id: Option<Uuid>,
     target_databases: Vec<Database>,
     selected_target_db: Option<Uuid>,
@@ -707,7 +707,7 @@ impl BatchActionModalView {
 
         let action = LibraryAction {
             action: action_name.to_string(),
-            match_ids: self.match_ids.clone(),
+            match_ids: self.matches.iter().map(|m| m.id).collect(),
             database_id: self.source_database_id,
             target_database_id: self.selected_target_db,
             add_tags,
@@ -757,7 +757,7 @@ impl BatchActionModalView {
             .or_else(dirs::desktop_dir)
             .or_else(dirs::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        let suggested = if self.match_ids.len() > 1 {
+        let suggested = if self.matches.len() > 1 {
             "neondojo-matches.zip"
         } else {
             match self.export_format {
@@ -769,7 +769,7 @@ impl BatchActionModalView {
 
         let rx = cx.prompt_for_new_path(&default_dir, Some(suggested));
         let facade = self.facade.clone();
-        let match_ids = self.match_ids.clone();
+        let match_ids = self.matches.iter().map(|m| m.id).collect();
         let format = self.export_format;
         let workspace = self.workspace.clone();
         let window_handle = window.window_handle();
@@ -857,7 +857,7 @@ impl Render for BatchActionModalView {
         let locale = current_locale(cx);
         let busy = self.busy.is_busy();
         let ent = cx.entity();
-        let count = self.match_ids.len();
+        let count = self.matches.len();
 
         let body: gpui_kit::AnyElement = match self.kind {
             BatchDialogKind::Copy | BatchDialogKind::Move => {
@@ -977,14 +977,44 @@ impl Render for BatchActionModalView {
                     .into_any_element()
             }
             BatchDialogKind::Delete => div()
-                .text_body()
-                .text_color(p.text)
-                .child(I18n::format(
+                .v_flex()
+                .gap(px(8.0))
+                .child(div().text_body().text_color(p.text).child(I18n::format(
                     locale,
                     "library",
                     "deleteWarning",
                     &[("count", Param::from(count as i64))],
-                ))
+                )))
+                .child(
+                    div()
+                        .id("library-delete-match-list")
+                        .test_support()
+                        .v_flex()
+                        .max_h(px(240.0))
+                        .overflow_y_scroll()
+                        .children(self.matches.iter().map(|m| {
+                            div()
+                                .id(SharedString::from(format!("library-delete-match-{}", m.id)))
+                                .test_support()
+                                .v_flex()
+                                .flex_none()
+                                .py(px(5.0))
+                                .border_b_1()
+                                .border_color(p.border)
+                                .child(
+                                    div()
+                                        .text_label()
+                                        .text_color(p.text)
+                                        .child(m.filename.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_meta()
+                                        .text_color(p.muted)
+                                        .child(m.details(locale)),
+                                )
+                        })),
+                )
                 .into_any_element(),
         };
 
@@ -1685,7 +1715,7 @@ impl LibraryWorkspace {
 
         let busy = ModalBusyLock::new(false);
         let workspace = cx.entity();
-        let match_ids = self.selection.ids();
+        let matches = self.selection.batch_matches(&self.databases, locale);
         let source_database_id = self.selected_database_id;
 
         let view = cx.new(|cx| {
@@ -1695,7 +1725,7 @@ impl LibraryWorkspace {
                 workspace,
                 facade,
                 kind,
-                match_ids,
+                matches,
                 source_database_id,
                 target_databases,
                 selected_target_db: default_target,

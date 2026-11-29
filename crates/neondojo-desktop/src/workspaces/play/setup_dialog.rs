@@ -28,8 +28,9 @@ use neondojo::configuration::{ConfigurationEngine, ProfileConfiguration};
 use neondojo::engines::SageDifficulty;
 use neondojo::play::{CreatePlaySession, PlayMode, PlaySession};
 use neondojo::settings::EngineInfo;
-use neondojo_i18n::{I18n, Param, format_decimal, format_ply};
+use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_list, format_ply};
 use neondojo_rules::options::engine_depths;
+use std::collections::BTreeMap;
 
 /// Supported point match lengths plus `0` for Money game (`PlaySetupForm.tsx:228`).
 pub const SETUP_MATCH_LENGTHS: &[i32] = &[0, 1, 3, 5, 7, 9, 11, 15, 21, 25];
@@ -42,6 +43,46 @@ pub struct SagePresetInfo {
     pub i18n_key: &'static str,
     pub five_point_pr: f64,
     pub checker_plies: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PresetUnavailable {
+    EngineUnavailable,
+    UnsupportedPresets,
+    UnverifiedDepth(i32),
+}
+
+impl SagePresetInfo {
+    fn unavailable_reason(&self, engine: Option<&EngineInfo>) -> Option<PresetUnavailable> {
+        let engine = engine?;
+        if !engine.available {
+            Some(PresetUnavailable::EngineUnavailable)
+        } else if engine.difficulty_presets == Some(false) {
+            Some(PresetUnavailable::UnsupportedPresets)
+        } else if !engine.plies.contains(&self.checker_plies) {
+            Some(PresetUnavailable::UnverifiedDepth(self.checker_plies))
+        } else {
+            None
+        }
+    }
+}
+
+impl PresetUnavailable {
+    fn message(self, locale: Locale, presets: &[&str]) -> String {
+        match self {
+            Self::EngineUnavailable => I18n::t(locale, "play", "presetEngineUnavailable").into(),
+            Self::UnsupportedPresets => I18n::t(locale, "play", "presetUnsupported").into(),
+            Self::UnverifiedDepth(depth) => I18n::format(
+                locale,
+                "play",
+                "presetUnverifiedDepth",
+                &[
+                    ("presets", format_list(locale, presets).into()),
+                    ("depth", format_ply(locale, depth as u32).into()),
+                ],
+            ),
+        }
+    }
 }
 
 pub const SAGE_PRESETS: &[SagePresetInfo] = &[
@@ -340,13 +381,17 @@ pub fn render_play_setup_form(
             I18n::t(locale, "play", "difficultyPresets")
         };
         let mut preset_row = div().v_flex().gap(px(4.0));
+        let mut unavailable_presets = BTreeMap::new();
         for preset in SAGE_PRESETS {
-            let preset_disabled = sage_info.is_some_and(|info| {
-                !info.available
-                    || info.difficulty_presets == Some(false)
-                    || !info.plies.contains(&preset.checker_plies)
-            });
-            let mut label = I18n::t(locale, "play", preset.i18n_key).to_string();
+            let name = I18n::t(locale, "play", preset.i18n_key);
+            let reason = preset.unavailable_reason(sage_info);
+            if let Some(reason) = reason {
+                unavailable_presets
+                    .entry(reason)
+                    .or_insert_with(Vec::new)
+                    .push(name);
+            }
+            let mut label = name.to_string();
             if preset.difficulty == SageDifficulty::FullStrength {
                 label.push_str(" · ");
                 label.push_str(I18n::t(locale, "play", "fullStrengthDepth"));
@@ -367,7 +412,7 @@ pub fn render_play_setup_form(
                 .tab_stop()
                 .label(label)
                 .active(choices.bot_difficulty == Some(diff))
-                .disabled(busy || preset_disabled)
+                .disabled(busy || reason.is_some())
                 .palette(p)
                 .on_click(move |_: &ClickEvent, window, cx| on_diff(diff, window, cx)),
             );
@@ -375,6 +420,24 @@ pub fn render_play_setup_form(
         strength_block = strength_block
             .child(div().text_meta().text_color(p.muted).child(preset_heading))
             .child(preset_row);
+        if !unavailable_presets.is_empty() {
+            let explanation = unavailable_presets
+                .into_iter()
+                .map(|(reason, names)| reason.message(locale, &names))
+                .collect::<Vec<_>>()
+                .join(" ");
+            strength_block = strength_block.child(
+                div()
+                    .id("play-setup-preset-explanation")
+                    .test_support()
+                    .role(gpui_kit::accesskit::Role::Note)
+                    .aria_label(explanation.clone())
+                    .w_full()
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(explanation),
+            );
+        }
     }
 
     let mut depth_row = div().flex().flex_row().flex_wrap().gap(px(6.0));

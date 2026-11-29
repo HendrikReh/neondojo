@@ -11,8 +11,8 @@
 //!    bars with weight-1 doubles vs weight-2 non-doubles expected markers).
 
 use super::candidate_data::{
-    CheckerCandidate, board_key, build_candidate_compare_rows, candidate_notation,
-    comparison_options, extract_candidates,
+    CandidatePreview, CheckerCandidate, board_key, build_candidate_compare_rows,
+    candidate_notation, comparison_options, extract_candidates,
 };
 use super::state::{
     Action2Cb, ActionCb, CheckerSubTab, ClickCb, CompareEngineSlot, DiceDistributionSnapshot,
@@ -54,9 +54,11 @@ use uuid::Uuid;
 pub struct CheckerCallbacks {
     pub on_select_subtab: ActionCb<CheckerSubTab>,
     pub on_preview_candidate: ActionCb<String>,
+    pub on_compare_preview: ActionCb<CandidatePreview>,
     pub on_recalculate_position: ClickCb,
     pub on_toggle_opening_book: ClickCb,
     pub on_toggle_compare_sort_delta: ActionCb<CompareEngineSlot>,
+    pub on_retry_comparison: ClickCb,
     pub on_pick_compare_slot: Action2Cb<CompareEngineSlot, Option<String>>,
     pub on_dice_cell_click: Action2Cb<[u8; 2], Option<String>>,
     pub on_dice_manual_retry: ClickCb,
@@ -69,10 +71,12 @@ pub struct CheckerCallbacks {
 /// Snapshot of Overview / Checker sub-view state.
 pub struct CheckerViewProps<'a> {
     pub active_subtab: CheckerSubTab,
+    pub card_action: Option<gpui_kit::AnyElement>,
+    pub card_feedback: Option<&'a str>,
     pub position: Option<&'a Position>,
     pub position_result: Option<&'a SelectedPositionAnalysis>,
     pub position_result_loading: bool,
-    pub previewed_notation: Option<&'a str>,
+    pub preview: Option<&'a CandidatePreview>,
     pub active_engine: MatchAnalysisEngine,
     pub opening_book: Option<&'a BookLookup>,
     pub opening_book_expanded: bool,
@@ -82,6 +86,8 @@ pub struct CheckerViewProps<'a> {
     pub catalog_items: &'a [AnalysisCatalogEntry],
     pub catalog_selected: Option<&'a AnalysisCatalogEntry>,
     pub compare_sort_delta: Option<CompareEngineSlot>,
+    pub comparison_loading: bool,
+    pub comparison_error: Option<&'a str>,
     pub dice_state: &'a DiceTabState,
     pub selected_dice_cell: Option<[u8; 2]>,
     pub observed_rolls: Option<&'a DiceStats>,
@@ -93,7 +99,7 @@ pub struct CheckerViewProps<'a> {
 
 /// Renders the Overview / Checker inspector panel with its 4 sub-tabs.
 pub fn render_checker_inspector(
-    props: CheckerViewProps<'_>,
+    mut props: CheckerViewProps<'_>,
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
@@ -127,7 +133,10 @@ pub fn render_checker_inspector(
         });
 
     let body = match props.active_subtab {
-        CheckerSubTab::Candidates => render_candidates_subtab(&props, cx).into_any_element(),
+        CheckerSubTab::Candidates => {
+            let card_action = props.card_action.take();
+            render_candidates_subtab(&props, card_action, cx).into_any_element()
+        }
         CheckerSubTab::Compare => render_compare_subtab(&props, window, cx).into_any_element(),
         CheckerSubTab::Dice => render_dice_subtab(&props, cx).into_any_element(),
         CheckerSubTab::Observed => render_observed_rolls_subtab(&props, cx).into_any_element(),
@@ -150,7 +159,11 @@ pub fn render_checker_inspector(
         .child(body)
 }
 
-fn render_candidates_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElement {
+fn render_candidates_subtab(
+    props: &CheckerViewProps<'_>,
+    card_action: Option<gpui_kit::AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
     let on_recalc = props.callbacks.on_recalculate_position.clone();
@@ -177,6 +190,7 @@ fn render_candidates_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl Into
 
     let header = div()
         .h_flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap(px(8.0))
@@ -207,6 +221,10 @@ fn render_candidates_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl Into
                     None if props.position_result_loading => "Loading evaluation…".to_string(),
                     None => "No evaluation for selected analysis".to_string(),
                 }),
+        )
+        .when_some(
+            card_action.filter(|_| !candidates.is_empty()),
+            |el, button| el.child(button),
         )
         .child(
             ActionButton::new("recalculate-position-btn")
@@ -284,8 +302,8 @@ fn render_candidates_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl Into
             let is_best = cand.rank() == 1;
             let is_played = board_key(pos, cand.preview()) == played_key;
             let is_preview = props
-                .previewed_notation
-                .is_some_and(|n| n.eq_ignore_ascii_case(cand.preview()));
+                .preview
+                .is_some_and(|p| p.route.eq_ignore_ascii_case(cand.preview()));
             let notation_click = cand.preview().to_owned();
             let raw_path = notation_click.clone();
             let on_preview = props.callbacks.on_preview_candidate.clone();
@@ -469,7 +487,9 @@ fn render_candidates_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl Into
 
     // Synchronous MoveExplanationView comparing best vs played/previewed play
     let explanation_view = best.and_then(|best| {
-        let compare_notation = props.previewed_notation.unwrap_or(pos.notation.as_str());
+        let compare_notation = props
+            .preview
+            .map_or(pos.notation.as_str(), |p| p.route.as_str());
         if compare_notation
             .trim()
             .eq_ignore_ascii_case(best.preview().trim())
@@ -522,6 +542,16 @@ fn render_candidates_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl Into
         .v_flex()
         .gap(px(10.0))
         .child(header)
+        .when_some(props.card_feedback, |el, feedback| {
+            el.child(
+                div()
+                    .id("candidate-card-feedback")
+                    .test_support()
+                    .text_meta()
+                    .text_color(p.text)
+                    .child(feedback.to_owned()),
+            )
+        })
         .child(table)
         .when_some(explanation_view, |el, ev| el.child(ev))
         .child(opening_book_section)
@@ -746,7 +776,7 @@ fn render_compare_subtab(
         return div()
             .text_meta()
             .text_color(p.muted)
-            .child("Select a checker move to compare engines.")
+            .child(I18n::t(locale, "candidate", "selectMoveToCompare"))
             .into_any_element();
     };
 
@@ -798,7 +828,33 @@ fn render_compare_subtab(
     let toolbar = toolbar.child(super::rollouts::checker_button(
         pos, choices, preview, locale,
     ));
+    let toolbar = toolbar.when(props.comparison_loading, |el| {
+        el.child(
+            div()
+                .id("analysis-comparison-loading")
+                .test_support()
+                .text_meta()
+                .text_color(p.muted)
+                .child(I18n::t(locale, "workspace", "loading")),
+        )
+    });
 
+    let toolbar = toolbar.when_some(props.comparison_error, |el, message| {
+        let retry = props.callbacks.on_retry_comparison.clone();
+        el.child(
+            StatusBanner::new(
+                "analysis-comparison-failed",
+                BannerKind::Error,
+                message.to_owned(),
+            )
+            .palette(p),
+        )
+        .child(
+            ActionButton::new("analysis-comparison-retry")
+                .label(I18n::t(locale, "workspace", "retry"))
+                .on_click(move |ev, w, cx| retry(ev, w, cx)),
+        )
+    });
     if rows.is_empty() {
         return div()
             .id("analysis-compare-empty")
@@ -806,16 +862,21 @@ fn render_compare_subtab(
             .v_flex()
             .gap(px(8.0))
             .child(toolbar)
-            .child(
-                div()
-                    .p(px(12.0))
-                    .rounded(px(6.0))
-                    .bg(p.surface)
-                    .border_1()
-                    .border_color(p.border)
-                    .text_meta()
-                    .text_color(p.muted)
-                    .child("Run GNUbg, NeonGammon, or import XG evaluations to compare moves side by side."),
+            .when(
+                !props.comparison_loading && props.comparison_error.is_none(),
+                |el| {
+                    el.child(
+                        div()
+                            .p(px(12.0))
+                            .rounded(px(6.0))
+                            .bg(p.surface)
+                            .border_1()
+                            .border_color(p.border)
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(I18n::t(locale, "candidate", "noComparisonResults")),
+                    )
+                },
             )
             .into_any_element();
     }
@@ -970,16 +1031,14 @@ fn render_compare_subtab(
         );
 
     for (ix, (row, label)) in rows.iter().zip(move_labels).enumerate() {
-        let on_prev = props.callbacks.on_preview_candidate.clone();
+        let on_prev = props.callbacks.on_compare_preview.clone();
         let default_preview = row
             .slots
             .iter()
-            .flatten()
-            .next()
-            .expect("each row has a candidate")
-            .preview()
-            .to_owned();
-        let raw_path = default_preview.clone();
+            .zip(CompareEngineSlot::ALL)
+            .find_map(|(candidate, slot)| candidate.map(|c| c.comparison_preview(slot)))
+            .expect("each row has a candidate");
+        let raw_path = default_preview.route.clone();
         let ref_rank = row.slots[0].and_then(|candidate| candidate.xg_equity_rank);
         table = table.child(
             div()
@@ -1050,21 +1109,34 @@ fn render_compare_subtab(
                             .test_support()
                             .child(text)
                     };
-                    let rank = if si == 0 {
-                        ref_rank
-                    } else {
-                        Some(candidate.rank)
-                    };
+                    let preview = candidate.comparison_preview(CompareEngineSlot::ALL[si]);
+                    let selected = props.preview == Some(&preview);
+                    let rank = preview.comparison.and_then(|(_, rank)| rank);
                     let arrow = match (si, ref_rank) {
                         (1 | 2, Some(xg)) if candidate.rank < xg => " ↑",
                         (1 | 2, Some(xg)) if candidate.rank > xg => " ↓",
                         _ => "",
                     };
                     let rank_text = rank.map_or_else(|| "—".into(), |r| format!("#{r}{arrow}"));
-                    let on_preview = props.callbacks.on_preview_candidate.clone();
-                    let preview = candidate.preview().to_owned();
-                    let raw_path = preview.clone();
-                    cell.cursor_pointer()
+                    let on_preview = props.callbacks.on_compare_preview.clone();
+                    let raw_path = preview.route.clone();
+                    cell.tab_index(0)
+                        .role(gpui_kit::accesskit::Role::Button)
+                        .aria_label(preview.caption())
+                        .aria_selected(selected)
+                        .border_1()
+                        .border_color(if selected { p.accent } else { p.surface })
+                        .focus_visible(move |style| style.border_2().border_color(p.accent))
+                        .when(selected, |el| {
+                            el.bg(p.selected).child(
+                                div().text_micro().text_color(p.accent).child(I18n::t(
+                                    locale,
+                                    "candidate",
+                                    "preview",
+                                )),
+                            )
+                        })
+                        .cursor_pointer()
                         .tooltip(move |w, cx| Tooltip::new(raw_path.clone()).build(w, cx))
                         .on_click(move |_, w, cx| {
                             cx.stop_propagation();

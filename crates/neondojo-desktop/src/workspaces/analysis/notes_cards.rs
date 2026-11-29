@@ -968,6 +968,105 @@ fn save_move_note_from_dialog(
 
 // ── Cards Inspector Tab ──────────────────────────────────────────────────────
 
+impl super::AnalysisWorkspace {
+    pub(super) fn candidate_card_action(
+        &self,
+        cx: &gpui_kit::Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if self.checker_subtab != super::state::CheckerSubTab::Candidates {
+            return None;
+        }
+        let position_id = self.selected_checker_decision()?;
+        let entity = cx.entity();
+        let open_cards = entity.clone();
+        Some(checker_card_button(
+            &self.decks,
+            self.selected_deck_id,
+            self.cards_busy,
+            std::rc::Rc::new(move |deck_id, _, cx| {
+                entity.update(cx, |ws, cx| {
+                    if ws.selected_checker_decision() == Some(position_id) && !ws.cards_busy {
+                        ws.select_card_deck(deck_id);
+                        ws.add_cards_to_selected_deck(true, cx);
+                    }
+                })
+            }),
+            std::rc::Rc::new(move |_, window, cx| {
+                open_cards.update(cx, |ws, cx| {
+                    ws.select_detail_tab(super::state::AnalysisDetailTab::Cards, window, cx);
+                })
+            }),
+            cx,
+        ))
+    }
+}
+
+/// Add the reviewed decision to the named deck, or pick a different destination in place.
+fn checker_card_button(
+    decks: &[Deck],
+    selected: Option<Uuid>,
+    busy: bool,
+    on_add: ActionCb<Uuid>,
+    on_create: ClickCb,
+    cx: &App,
+) -> gpui_kit::AnyElement {
+    use gpui_kit::component::{
+        Disableable, Sizable,
+        button::{Button, DropdownButton},
+        menu::PopupMenuItem,
+    };
+
+    let locale = current_locale(cx);
+    let Some(deck) = decks
+        .iter()
+        .find(|d| Some(d.id) == selected)
+        .or_else(|| decks.first())
+    else {
+        return ActionButton::new("candidate-create-deck")
+            .label(I18n::t(locale, "learning", "create"))
+            .icon(ActionIconName::Cards)
+            .tab_stop()
+            .on_click(move |event, window, cx| on_create(event, window, cx))
+            .into_any_element();
+    };
+    let deck_id = deck.id;
+    let add = on_add.clone();
+    let label = I18n::format(
+        locale,
+        "candidate",
+        "addToNamedDeck",
+        &[("name", deck.name.as_str().into())],
+    );
+    let button = Button::new("candidate-add-card")
+        .label(label)
+        .on_click(move |_, window, cx| add(deck_id, window, cx));
+    if decks.len() == 1 {
+        return button.small().disabled(busy).into_any_element();
+    }
+    let choices: Vec<_> = decks.iter().map(|d| (d.id, d.name.clone())).collect();
+    DropdownButton::new("candidate-card-decks")
+        .small()
+        .button(button)
+        .disabled(busy)
+        .menu_accessibility_label(I18n::t(locale, "learning", "chooseDeck"))
+        .dropdown_menu(move |menu, _, _| {
+            choices.iter().fold(
+                menu.scrollable(true)
+                    .label(I18n::t(locale, "deck-library", "addCards")),
+                |menu, (id, name)| {
+                    let id = *id;
+                    let add = on_add.clone();
+                    menu.item(
+                        PopupMenuItem::new(name.clone())
+                            .checked(id == deck_id)
+                            .on_click(move |_, window, cx| add(id, window, cx)),
+                    )
+                },
+            )
+        })
+        .into_any_element()
+}
+
 #[derive(Clone)]
 pub struct CardsCallbacks {
     pub on_select_deck: ActionCb<Uuid>,
