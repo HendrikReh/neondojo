@@ -7,7 +7,7 @@ import type {
   PlaySession,
 } from '../../src/workspaces/play/play-api';
 import { fulfillJson, fulfillJsonList } from './api-fixtures';
-import { openWorkspace, seedStorage } from './navigation';
+import { gotoWorkspace, openWorkspace, seedStorage } from './navigation';
 import { eitherOrder } from './play-turn-fixtures';
 
 type Schemas = components['schemas'];
@@ -19,6 +19,16 @@ export const INITIAL_BOARD: readonly number[] = [
 
 export const DEFAULT_PLAY_SESSION_ID = '9ef7a4aa-56c7-4b32-b7dd-78029632e879';
 export const DEFAULT_PLAY_DECISION_ID = '07aab353-8dc9-40c8-91a9-3377483240b5';
+
+/** Seed the ID after leaving Home so only Playing makes the restore request. */
+export async function openStoredPlaySession(page: Page, sessionId: string) {
+  await seedStorage(page, { locale: 'en' });
+  await gotoWorkspace(page, 'library');
+  await page.evaluate((id) => {
+    localStorage.setItem('neondojo.play-session', id);
+  }, sessionId);
+  return openWorkspace(page, 'play');
+}
 
 export function initialBoard(): number[] {
   return [...INITIAL_BOARD];
