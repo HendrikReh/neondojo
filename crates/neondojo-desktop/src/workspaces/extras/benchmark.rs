@@ -21,7 +21,15 @@ use crate::workspaces::extras::{engine_display_name, spawn_facade_read, spawn_fa
 use gpui_kit::{
     Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt, Window,
-    base::StyledExt, div, prelude::FluentBuilder, px,
+    base::StyledExt,
+    component::{
+        Disableable,
+        checkbox::Checkbox,
+        radio::{Radio, RadioGroup},
+    },
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use neondojo::benchmarks::{
     BenchmarkReference, BenchmarkRequest, BenchmarkRun, PlayBenchmarkRequest,
@@ -650,13 +658,14 @@ impl BenchmarkWorkspace {
         }
     }
 
-    fn toggle_analysis_ply(&mut self, ply: i32, cx: &mut Context<Self>) {
+    fn set_analysis_ply(&mut self, ply: i32, checked: bool, cx: &mut Context<Self>) {
         let (mut current, _) = self.selected_analysis_plies();
-        if let Some(pos) = current.iter().position(|&p| p == ply) {
-            current.remove(pos);
-        } else {
-            current.push(ply);
-            current.sort_unstable();
+        match (current.binary_search(&ply), checked) {
+            (Err(index), true) => current.insert(index, ply),
+            (Ok(index), false) => {
+                current.remove(index);
+            }
+            _ => return,
         }
         self.analysis_depths_by_engine
             .insert(self.engine_id.clone(), current);
@@ -832,58 +841,36 @@ impl BenchmarkWorkspace {
         let active_engine = self.active_engine();
         let entity = cx.entity().clone();
 
-        // Engine selector strip
-        let mut engine_row = div().h_flex().items_center().gap(px(8.0)).flex_wrap();
-        if self.engines.is_empty() {
-            for id in ["gnubg", "bgsage"] {
-                let is_sel = self.engine_id == id;
-                let id_owned = id.to_string();
-                let ent = entity.clone();
-                engine_row = engine_row.child(
-                    ActionButton::new(SharedString::from(format!("bench-engine-{id}")))
-                        .label(engine_display_name(id))
-                        .active(is_sel)
-                        .disabled(self.starting.is_some())
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            let next = id_owned.clone();
-                            ent.update(cx, |ws, cx| {
-                                ws.engine_id = next;
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+        let engines: Vec<_> = if self.engines.is_empty() {
+            ["gnubg", "bgsage"]
+                .into_iter()
+                .map(|id| (id.to_owned(), engine_display_name(id).to_owned(), true))
+                .collect()
         } else {
-            for eng in &self.engines {
-                let is_sel = self.engine_id == eng.id;
-                let id_owned = eng.id.clone();
-                let ent = entity.clone();
-                let label = if eng.available {
-                    eng.name.clone()
+            self.engines
+                .iter()
+                .map(|eng| (eng.id.clone(), eng.name.clone(), eng.available))
+                .collect()
+        };
+        let engine_row = RadioGroup::horizontal("benchmark-engine-group")
+            .flex_none()
+            .selected_index(engines.iter().position(|(id, _, _)| id == &self.engine_id))
+            .children(engines.iter().map(|(_, name, available)| {
+                let label = if *available {
+                    name.clone()
                 } else {
                     format!(
-                        "{} ({})",
-                        eng.name,
+                        "{name} ({})",
                         I18n::t(locale, "engine-match", "unavailable")
                     )
                 };
-                engine_row = engine_row.child(
-                    ActionButton::new(SharedString::from(format!("bench-engine-{}", eng.id)))
-                        .label(label)
-                        .active(is_sel)
-                        .disabled(!eng.available || self.starting.is_some())
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            let next = id_owned.clone();
-                            ent.update(cx, |ws, cx| {
-                                ws.engine_id = next;
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-        }
+                Radio::from(label).disabled(!available)
+            }))
+            .disabled(self.starting.is_some())
+            .on_change(cx.listener(move |ws, &index: &usize, _, cx| {
+                ws.engine_id.clone_from(&engines[index].0);
+                cx.notify();
+            }));
 
         let mode_nav = {
             let ent = entity.clone();
@@ -914,25 +901,19 @@ impl BenchmarkWorkspace {
         let controls =
             if play {
                 let all_play = engine_depths("gnubg", "play");
-                let mut ply_bar = div().h_flex().items_center().gap(px(6.0)).flex_wrap();
-                for ply in all_play {
-                    let supported = supported_play.contains(&ply);
-                    let active = selected_play == Some(ply);
-                    let ent = entity.clone();
-                    ply_bar = ply_bar.child(
-                        ActionButton::new(SharedString::from(format!("bench-play-ply-{ply}")))
-                            .label(format_ply(locale, ply as u32))
-                            .active(active)
-                            .disabled(!supported || self.starting.is_some())
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent.update(cx, |ws, cx| {
-                                    ws.play_depths_by_engine.insert(ws.engine_id.clone(), ply);
-                                    cx.notify();
-                                });
-                            }),
-                    );
-                }
+                let ply_bar = RadioGroup::horizontal("benchmark-play-depth-group")
+                    .flex_none()
+                    .selected_index(all_play.iter().position(|&ply| selected_play == Some(ply)))
+                    .children(all_play.iter().map(|&ply| {
+                        Radio::from(format_ply(locale, ply as u32))
+                            .disabled(!supported_play.contains(&ply))
+                    }))
+                    .disabled(self.starting.is_some())
+                    .on_change(cx.listener(move |ws, &index: &usize, _, cx| {
+                        ws.play_depths_by_engine
+                            .insert(ws.engine_id.clone(), all_play[index]);
+                        cx.notify();
+                    }));
                 let start_ent = entity.clone();
                 let can_start_play =
                     can_start_base && selected_play.is_some() && active_engine.is_some();
@@ -1008,16 +989,14 @@ impl BenchmarkWorkspace {
                 for ply in all_analysis {
                     let supported = available.contains(&ply);
                     let checked = selected_analysis.contains(&ply);
-                    let ent = entity.clone();
                     ply_bar = ply_bar.child(
-                        ActionButton::new(SharedString::from(format!("bench-analysis-ply-{ply}")))
+                        Checkbox::new(SharedString::from(format!("bench-analysis-ply-{ply}")))
                             .label(format_ply(locale, ply as u32))
-                            .active(checked)
+                            .checked(checked)
                             .disabled(!supported || self.starting.is_some())
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent.update(cx, |ws, cx| ws.toggle_analysis_ply(ply, cx));
-                            }),
+                            .on_change(cx.listener(move |ws, &checked, _, cx| {
+                                ws.set_analysis_ply(ply, checked, cx);
+                            })),
                     );
                 }
                 let start_ent = entity.clone();
@@ -2078,6 +2057,93 @@ mod tests {
         assert!((cmp[0].median - 15.0).abs() < 1e-9);
         assert!((cmp[0].maximum - 18.0).abs() < 1e-9);
         assert_eq!(cmp[0].run.id, Uuid::from_u128(4));
+    }
+
+    #[gpui_kit::test]
+    fn benchmark_controls_remember_analysis_and_play_depths_per_engine(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext, WindowOptions, test::TestWindowExt};
+        let (window, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(crate::local_state::LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| BenchmarkWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            let engines = "benchmark-engine-group";
+            let play = "benchmark-play-depth-group";
+            let two = "bench-analysis-ply-2";
+            let three = "bench-analysis-ply-3";
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(engines).find_by_label("GNUbg").checked(),
+                Some(true)
+            );
+            assert_eq!(window.find(three).disabled(), Some(true));
+            workspace.update(cx, |ws, cx| {
+                ws.engines = ["gnubg", "bgsage"]
+                    .into_iter()
+                    .map(|id| EngineInfo {
+                        id: id.into(),
+                        name: engine_display_name(id).into(),
+                        available: true,
+                        plies: if id == "gnubg" {
+                            vec![1, 2, 3, 4, 5]
+                        } else {
+                            vec![2, 4]
+                        },
+                        version: None,
+                        fork: None,
+                        difficulty_presets: None,
+                        max_parallel_threads: None,
+                    })
+                    .collect();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.click(two, cx);
+            window.render_frame(cx);
+            assert_eq!(workspace.read(cx).selected_analysis_plies().0, [2, 3]);
+            window.within(engines).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(three).disabled(), Some(true));
+            assert_eq!(window.find(two).checked(), Some(true));
+            window.click(two, cx);
+            window.render_frame(cx);
+            assert!(workspace.read(cx).selected_analysis_plies().0.is_empty());
+            window.click("text-nav-play", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(play).find_by_label("3-ply").disabled(),
+                Some(true)
+            );
+            assert_eq!(
+                window.within(play).find_by_label("2-ply").checked(),
+                Some(true)
+            );
+            window.within(engines).click(0usize, cx);
+            window.render_frame(cx);
+            window.within(play).click(0usize, cx);
+            window.render_frame(cx);
+            assert_eq!(workspace.read(cx).selected_play_depth().0, Some(1));
+            window.within(engines).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(workspace.read(cx).selected_play_depth().0, Some(2));
+            window.within(engines).click(0usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(play).find_by_label("1-ply").checked(),
+                Some(true)
+            );
+            window.click("text-nav-analysis", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(two).checked(), Some(true));
+            assert_eq!(window.find(three).checked(), Some(true));
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
