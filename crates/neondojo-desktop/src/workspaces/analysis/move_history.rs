@@ -180,6 +180,14 @@ pub fn render_move_history_pane(
                         } => {
                             let player_idx = usize::try_from(*player).unwrap_or(0).min(1);
                             let is_selected = row.is_selected(active_target.as_ref());
+                            let unavailable = is_selected
+                                && matches!(
+                                    active_target,
+                                    Some(ActiveBoardTarget::RecordedCube {
+                                        unavailable: true,
+                                        ..
+                                    })
+                                );
                             let sev_style = severity.map(|s| SeverityStyle::resolve(s, &p));
                             let action_label = localize_decision(locale, notation);
                             let select = list_callbacks.on_select_row.clone();
@@ -277,7 +285,13 @@ pub fn render_move_history_pane(
                                     div()
                                         .text_micro()
                                         .text_color(p.muted)
-                                        .child(I18n::t(locale, "app", "matchAnalysis.unavailable"))
+                                        .when(unavailable, |el| {
+                                            el.child(I18n::t(
+                                                locale,
+                                                "app",
+                                                "matchAnalysis.unavailable",
+                                            ))
+                                        })
                                         .into_any_element()
                                 })
                                 .into_any_element()

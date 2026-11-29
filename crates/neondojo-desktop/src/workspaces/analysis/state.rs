@@ -198,6 +198,7 @@ pub enum ActiveBoardTarget {
     },
     RecordedCube {
         move_id: Uuid,
+        unavailable: bool,
         return_position_id: Option<Uuid>,
     },
     Cube {
@@ -252,6 +253,7 @@ impl InterleavedMoveRow {
                 ..
             } => move_id.map(|id| ActiveBoardTarget::RecordedCube {
                 move_id: id,
+                unavailable: false,
                 return_position_id: *return_position_id,
             }),
         }
