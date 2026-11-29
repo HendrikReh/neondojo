@@ -3,6 +3,7 @@
 //! `MonotonicRemainingTimer`), interleaved move-history rows, and HRTB-safe
 //! `BackendFacade` async helper.
 
+use crate::i18n::UiText;
 use crate::local_state::AnalysisBoardWidths;
 use gpui_kit::{App, ClickEvent, Window};
 use neondojo::{
@@ -835,7 +836,7 @@ pub struct NoteDraft {
     pub comment: String,
     pub base_version: i64,
     pub dirty: bool,
-    pub conflict_error: Option<String>,
+    pub has_conflict: bool,
     pub server_latest: Option<ServerNoteSnapshot>,
 }
 
@@ -853,18 +854,18 @@ impl NoteDraft {
             comment: ann.comment.clone(),
             base_version: ann.version,
             dirty: false,
-            conflict_error: None,
+            has_conflict: false,
             server_latest: None,
         }
     }
 
-    pub fn add_tag(&mut self, raw: &str) -> Result<(), String> {
+    pub fn add_tag(&mut self, raw: &str) -> Result<(), UiText> {
         let normalized = raw.trim().to_string();
         if normalized.is_empty() {
-            return Err("Tag cannot be empty".to_string());
+            return Err(UiText::localized("annotation", "emptyTag"));
         }
         if normalized.chars().count() > MAX_TAG_CHARS {
-            return Err(format!("Tag exceeds {MAX_TAG_CHARS} characters"));
+            return Err(UiText::localized("annotation", "tagTooLong"));
         }
         if self
             .tags
@@ -874,7 +875,7 @@ impl NoteDraft {
             return Ok(());
         }
         if self.tags.len() >= MAX_ANNOTATION_TAGS {
-            return Err(format!("At most {MAX_ANNOTATION_TAGS} tags allowed"));
+            return Err(UiText::localized("annotation", "tooManyTags"));
         }
         self.tags.push(normalized);
         self.dirty = true;
@@ -889,18 +890,18 @@ impl NoteDraft {
         }
     }
 
-    pub fn set_comment(&mut self, comment: String) -> Result<(), String> {
+    pub fn set_comment(&mut self, comment: String) -> Result<(), UiText> {
         if self.comment != comment {
             self.comment = comment;
             self.dirty = true;
         }
         if self.comment.chars().count() > MAX_COMMENT_CHARS {
-            return Err(format!("Comment exceeds {MAX_COMMENT_CHARS} characters"));
+            return Err(UiText::localized("annotation", "commentTooLong"));
         }
         Ok(())
     }
 
-    pub fn prepare_update(&mut self, comment: String) -> Result<AnnotationUpdate, String> {
+    pub fn prepare_update(&mut self, comment: String) -> Result<AnnotationUpdate, UiText> {
         self.set_comment(comment)?;
         Ok(AnnotationUpdate {
             tags: self.tags.clone(),
@@ -951,7 +952,7 @@ impl NotesDraftCache {
             comment: String::new(),
             base_version: 0,
             dirty: false,
-            conflict_error: None,
+            has_conflict: false,
             server_latest: None,
         })
     }
@@ -1002,7 +1003,7 @@ impl NotesDraftCache {
         draft.dirty = changed_comment || changed_tags;
         draft.base_version = ann.version;
         draft.server_latest = None;
-        draft.conflict_error = None;
+        draft.has_conflict = false;
     }
 
     /// Records an HTTP 409 `ErrorKind::Conflict` while preserving the user's unsaved draft.
@@ -1012,7 +1013,7 @@ impl NotesDraftCache {
         }
         let draft = self.ensure_entry(key);
         draft.dirty = true;
-        draft.conflict_error = Some(error.to_string());
+        draft.has_conflict = true;
         true
     }
 
@@ -1026,7 +1027,7 @@ impl NotesDraftCache {
     pub fn rebase_draft_version(&mut self, key: NoteTargetKey, latest_version: i64) {
         if let Some(draft) = self.drafts.get_mut(&key) {
             draft.base_version = latest_version;
-            draft.conflict_error = None;
+            draft.has_conflict = false;
         }
     }
 

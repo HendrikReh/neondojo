@@ -39,7 +39,8 @@ use self::jobs::{AnalysisJobEvent, MatchAnalysisJobEntity};
 use self::move_history::{MoveHistoryCallbacks, render_move_history_pane};
 use self::notes_cards::{
     CardsCallbacks, CardsViewProps, NoteEditorBinding, NotesCallbacks, NotesViewProps,
-    open_move_notes_dialog, render_cards_inspector, render_notes_inspector,
+    localized_input, note_comment_input, open_move_notes_dialog, render_cards_inspector,
+    render_notes_inspector,
 };
 use self::state::{
     ActiveBoardTarget, AnalysisDetailTab, BoardWidthController, CheckerSubTab, CompareEngineSlot,
@@ -49,6 +50,7 @@ use self::state::{
 };
 use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
+use crate::i18n::UiText;
 use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_ANALYSIS, CTX_BOARD_REVIEW, CTX_SPLITTER, CopyPositionId,
     NextError, NextPosition, PrevError, PrevPosition, ResetPaneWidths, ShowFinalBoard,
@@ -216,14 +218,14 @@ pub struct AnalysisWorkspace {
     pub(crate) notes_drafts: Entity<NotesDraftCache>,
     pub(crate) notes_saving: bool,
     pub(crate) notes_saved_feedback: bool,
-    pub(crate) notes_validation_error: Option<String>,
+    pub(crate) notes_validation_error: Option<UiText>,
 
     // Cards tab
     pub(crate) decks: Vec<Deck>,
     pub(crate) selected_deck_id: Option<Uuid>,
     pub(crate) cards_busy: bool,
-    pub(crate) cards_status: Option<String>,
-    checker_card_feedback: Option<(Uuid, String)>,
+    pub(crate) cards_status: Option<UiText>,
+    checker_card_feedback: Option<(Uuid, UiText)>,
     pub(crate) card_suggestions: Option<CardSuggestions>,
     pub(crate) card_suggestions_loading: bool,
     pub(crate) selected_suggestions: BTreeSet<SuggestionReference>,
@@ -275,17 +277,9 @@ impl AnalysisWorkspace {
             bv.set_theme_config(initial_board_cfg, cx);
             bv
         });
-        let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add tag…"));
-        let comment_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .rows(4)
-                .placeholder(neondojo_i18n::I18n::t(
-                    crate::i18n::current_locale(cx),
-                    "annotation",
-                    "commentPlaceholder",
-                ))
-        });
-        let new_deck_input = cx.new(|cx| InputState::new(window, cx).placeholder("New deck name…"));
+        let tag_input = localized_input("annotation", "tagPlaceholder", window, cx);
+        let comment_input = note_comment_input(window, cx);
+        let new_deck_input = localized_input("position-browser", "deckName", window, cx);
 
         let job_controller = cx.new(MatchAnalysisJobEntity::new);
         let job_subscription = cx.subscribe_in(&job_controller, window, Self::on_job_event);
@@ -1978,12 +1972,16 @@ impl AnalysisWorkspace {
                         if err.kind == ErrorKind::Conflict {
                             ws.notes_drafts.as_mut(cx).mark_conflict(key, &err);
                         } else if ws.current_note_target_key() == Some(key) {
-                            ws.notes_validation_error = Some(err.to_string());
+                            ws.notes_validation_error = Some(err.into());
                         }
                     }
                     Err(err) => {
                         if ws.current_note_target_key() == Some(key) {
-                            ws.notes_validation_error = Some(format!("Save interrupted: {err}"));
+                            ws.notes_validation_error = Some(
+                                neondojo_i18n::AppError::new("annotation", "saveInterrupted")
+                                    .with_diagnostic(err.to_string())
+                                    .into(),
+                            );
                         }
                     }
                 }
@@ -2177,10 +2175,10 @@ impl AnalysisWorkspace {
                         ws.decks.push(deck);
                         ws.new_deck_input
                             .update(cx, |inp, cx| inp.set_value("", window, cx));
-                        ws.cards_status = Some("Deck created".to_string());
+                        ws.cards_status = Some(UiText::localized("card-suggestion", "deckCreated"));
                     }
                     Ok(Err(err)) => {
-                        ws.cards_status = Some(err.to_string());
+                        ws.cards_status = Some(err.into());
                     }
                     Err(_) => {}
                 }
@@ -2197,9 +2195,9 @@ impl AnalysisWorkspace {
         }
     }
 
-    fn checker_card_feedback(&self) -> Option<&str> {
+    fn checker_card_feedback(&self) -> Option<&UiText> {
         let (position_id, message) = self.checker_card_feedback.as_ref()?;
-        (Some(*position_id) == self.selected_checker_decision()).then_some(message.as_str())
+        (Some(*position_id) == self.selected_checker_decision()).then_some(message)
     }
 
     fn checker_card_request(&self) -> Option<AddCards> {
@@ -2288,25 +2286,29 @@ impl AnalysisWorkspace {
                             deck.card_count = r.total;
                         }
                         if checker_id.is_some() {
-                            neondojo_i18n::I18n::format(
-                                crate::i18n::current_locale(cx),
+                            UiText::formatted(
                                 "candidate",
                                 if r.added > 0 {
                                     "addedToDeck"
                                 } else {
                                     "alreadyInDeck"
                                 },
-                                &[("name", deck_name.as_str().into())],
+                                [("name", deck_name.as_str().into())],
                             )
                         } else {
-                            format!(
-                                "Added {} cards ({} updated, {} total)",
-                                r.added, r.updated, r.total
+                            UiText::formatted(
+                                "card-suggestion",
+                                "cardsAdded",
+                                [
+                                    ("added", r.added.into()),
+                                    ("updated", r.updated.into()),
+                                    ("total", r.total.into()),
+                                ],
                             )
                         }
                     }
-                    Ok(Err(err)) => err.to_string(),
-                    Err(err) => err.to_string(),
+                    Ok(Err(err)) => err.into(),
+                    Err(err) => err.to_string().into(),
                 };
                 if let Some(position_id) = checker_id {
                     ws.checker_card_feedback = Some((position_id, message));
@@ -2354,14 +2356,15 @@ impl AnalysisWorkspace {
                 ws.cards_busy = false;
                 match res {
                     Ok(Ok(r)) => {
-                        ws.cards_status = Some(format!(
-                            "Saved {} suggested cards ({} updated)",
-                            r.added, r.updated
+                        ws.cards_status = Some(UiText::formatted(
+                            "card-suggestion",
+                            "suggestionsSaved",
+                            [("added", r.added.into()), ("updated", r.updated.into())],
                         ));
                         ws.refresh_card_suggestions(cx);
                     }
                     Ok(Err(err)) => {
-                        ws.cards_status = Some(err.to_string());
+                        ws.cards_status = Some(err.into());
                     }
                     Err(_) => {}
                 }
@@ -3822,7 +3825,7 @@ impl Render for AnalysisWorkspace {
                         draft,
                         saving: self.notes_saving,
                         saved_feedback: self.notes_saved_feedback,
-                        validation_error: self.notes_validation_error.as_deref(),
+                        validation_error: self.notes_validation_error.as_ref(),
                         tag_input: &self.tag_input,
                         comment_input: &self.comment_input,
                         import_warnings: &self.import_warnings,
@@ -3903,7 +3906,7 @@ impl Render for AnalysisWorkspace {
                         busy: self.cards_busy,
                         status_message: self
                             .cards_status
-                            .as_deref()
+                            .as_ref()
                             .or_else(|| self.checker_card_feedback()),
                         suggestions: self.card_suggestions.as_ref(),
                         suggestions_loading: self.card_suggestions_loading,

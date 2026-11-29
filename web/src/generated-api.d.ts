@@ -2760,6 +2760,7 @@ export interface components {
             /** Format: uuid */
             created_id?: string | null;
             error?: string | null;
+            error_code?: null | components["schemas"]["LibraryActionErrorCode"];
             /** Format: uuid */
             existing_id?: string | null;
             /** Format: uuid */
@@ -4705,6 +4706,11 @@ export interface components {
             /** Format: uuid */
             target_database_id?: string | null;
         };
+        /**
+         * @description Application-level reasons a Library batch action could not update a match.
+         * @enum {string}
+         */
+        LibraryActionErrorCode: "too_many_tags" | "paused_match";
         /** @description One stored occurrence of the searched checker position. */
         LibraryOccurrence: {
             database_name: string;

@@ -20,6 +20,7 @@ use neondojo::{
     model::Job,
     settings::EngineInfo,
 };
+use neondojo_i18n::{I18n, Locale};
 use std::collections::HashMap;
 use std::time::Duration;
 use uuid::Uuid;
@@ -526,16 +527,29 @@ impl MatchAnalysisJobEntity {
         jobs
     }
 
-    pub fn remaining_label(&self, job_id: Uuid) -> Option<String> {
+    pub fn remaining_label(&self, locale: Locale, job_id: Uuid) -> Option<String> {
         let timer = self.remaining.get(&job_id)?;
         match timer.state {
-            Some(TimerPhase::Queued) => Some("Queued".to_string()),
-            Some(TimerPhase::Waiting) => Some("Waiting for worker".to_string()),
-            Some(TimerPhase::Finishing) => Some("Finishing…".to_string()),
-            Some(TimerPhase::Reestimating) => Some("Re-estimating…".to_string()),
-            Some(TimerPhase::Estimated) => timer
-                .display_remaining_ms
-                .map(|ms| format!("~{} left", format_eta_ms(ms))),
+            Some(TimerPhase::Queued) => {
+                Some(I18n::t(locale, "analysis-remaining-time", "queued").to_string())
+            }
+            Some(TimerPhase::Waiting) => {
+                Some(I18n::t(locale, "analysis-remaining-time", "waiting").to_string())
+            }
+            Some(TimerPhase::Finishing) => {
+                Some(I18n::t(locale, "analysis-remaining-time", "finishing").to_string())
+            }
+            Some(TimerPhase::Reestimating) => {
+                Some(I18n::t(locale, "analysis-remaining-time", "reestimating").to_string())
+            }
+            Some(TimerPhase::Estimated) => timer.display_remaining_ms.map(|ms| {
+                I18n::format(
+                    locale,
+                    "analysis-remaining-time",
+                    "estimated",
+                    &[("duration", format_eta_ms(ms).into())],
+                )
+            }),
             _ => None,
         }
     }
@@ -715,10 +729,11 @@ impl MatchAnalysisJobEntity {
         });
 
         let title = match kind {
-            PositionJobKind::Analysis => "Recalculate position",
-            PositionJobKind::Dice => "Recalculate dice equity",
+            PositionJobKind::Analysis => "analysis.recalculate",
+            PositionJobKind::Dice => "analysis.recalculateDice",
         };
-        let cfg = ModalConfig::new(title).size(ModalSize::Compact);
+        let cfg =
+            ModalConfig::new(crate::i18n::UiText::localized("app", title)).size(ModalSize::Compact);
 
         let body_sel = selection.clone();
         let body_entity = entity.clone();
@@ -750,7 +765,7 @@ impl MatchAnalysisJobEntity {
                                     .text_label()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.muted)
-                                    .child("Engine"),
+                                    .child(I18n::t(current_locale(cx), "profile", "engine")),
                             )
                             .child(engine_radios(
                                 "recalc-engine-group",
@@ -776,7 +791,7 @@ impl MatchAnalysisJobEntity {
                                     .text_label()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.muted)
-                                    .child("Depth (XG / NeonGammon ply)"),
+                                    .child(I18n::t(current_locale(cx), "profile", "plies")),
                             )
                             .when_some(selected_depth, |row, depth| {
                                 row.child(
@@ -807,7 +822,7 @@ impl MatchAnalysisJobEntity {
                     .justify_end()
                     .child(
                         ActionButton::new("recalc-cancel")
-                            .label("Cancel")
+                            .label(I18n::t(current_locale(cx), "profile", "cancel"))
                             .palette(p)
                             .on_click(|_, window, cx| {
                                 window.close_dialog(cx);
@@ -815,7 +830,7 @@ impl MatchAnalysisJobEntity {
                     )
                     .child(
                         ActionButton::new("recalc-submit")
-                            .label("Calculate")
+                            .label(I18n::t(current_locale(cx), "analysis-catalog", "calculate"))
                             .primary()
                             .disabled(draft.read(cx).calculation_depth(ent.read(cx)).is_none())
                             .palette(p)

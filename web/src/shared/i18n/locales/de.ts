@@ -323,6 +323,9 @@ export default {
     filterByTag: 'Nach Tag „{tag}“ suchen',
   },
   app: {
+    'app.documentTitle': 'NeonDojo · Backgammon verstehen',
+    'app.documentDescription':
+      'Deine lokale Backgammon-Bibliothek und Analyse mit GNUbg.',
     'games.choose': 'Spiel auswählen',
     'games.previous': 'Vorheriges Spiel',
     'games.next': 'Nächstes Spiel',
@@ -1233,6 +1236,9 @@ export default {
     cardAnalysis: 'Analyse der Lernkarte',
   },
   library: {
+    tooManyMatchTags: 'Höchstens 30 Tags pro Match',
+    resumePausedMatch:
+      'Setze das pausierte Match fort, bevor du es kopierst, verschiebst oder löschst.',
     analyzeSelection: 'Ausgewählte Matches analysieren',
     matchesToAnalyze: 'Matches zur Analyse ({count})',
     analysisUnavailable: 'Matches ohne Analysemöglichkeit ({count})',
@@ -2509,7 +2515,7 @@ export default {
     myProfile: 'Mein Spielerprofil',
     myProfileNone: 'Keines',
     myProfileHelp:
-      'Study, Meine wiederkehrenden Fehler, Alle analysierten Entscheidungen und die Spielerdatenbank beginnen mit diesem virtuellen Profil. Füge deinen NeonDojo-Spieler als Mitglied hinzu, damit deine Partien gegen den Bot dazuzählen.',
+      'Lernen, Meine wiederkehrenden Fehler, Alle analysierten Entscheidungen und die Spielerdatenbank beginnen mit diesem virtuellen Profil. Füge deinen NeonDojo-Spieler als Mitglied hinzu, damit deine Partien gegen den Bot dazuzählen.',
     myProfileUnavailable: 'Virtuelle Profile konnten nicht geladen werden.',
     applyMyProfile:
       'Mein Spielerprofil wird mit der Spielerdatenbank gespeichert.',

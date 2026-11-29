@@ -210,6 +210,7 @@ impl Default for MenuState {
 /// `Profile`, `Analysis`, `Window`, `Help`) localized to `state.locale`.
 pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
     let l = state.locale;
+    let menu = |key| I18n::t(l, "app", key);
     let profile_header = if state.profile_modified {
         format!(
             "{}: {} · {}",
@@ -229,49 +230,49 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
         Menu {
             name: "NeonDojo".into(),
             items: vec![
-                MenuItem::action("About NeonDojo", OpenAbout),
+                MenuItem::action(menu("menu.about"), OpenAbout),
                 MenuItem::separator(),
                 MenuItem::action(
                     format!("{}…", I18n::t(l, "settings", "title")),
                     OpenSettings,
                 ),
                 MenuItem::separator(),
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::os_submenu(menu("menu.services"), SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Quit NeonDojo", Quit),
+                MenuItem::action(menu("menu.quit"), Quit),
             ],
             disabled: false,
         },
         Menu {
-            name: "File".into(),
+            name: menu("menu.file").into(),
             items: vec![
                 MenuItem::action(
                     format!("{}…", I18n::t(l, "app", "app.importPlain")),
                     ImportMatchFiles,
                 ),
-                MenuItem::action("Import Match Folder…", ImportMatchFolder),
+                MenuItem::action(menu("menu.importFolder"), ImportMatchFolder),
                 MenuItem::separator(),
                 MenuItem::action(
                     format!("{}…", I18n::t(l, "workspace", "playComputer")),
                     NewPlayMatch,
                 ),
                 MenuItem::separator(),
-                MenuItem::action("Export Current Match…", ExportCurrentMatch)
+                MenuItem::action(menu("menu.exportMatch"), ExportCurrentMatch)
                     .disabled(!state.has_open_match),
-                MenuItem::action("Database Backup…", OpenDatabaseBackup),
+                MenuItem::action(menu("menu.backup"), OpenDatabaseBackup),
             ],
             disabled: false,
         },
         Menu {
-            name: "Edit".into(),
+            name: menu("menu.edit").into(),
             items: vec![
-                MenuItem::os_action("Undo", Undo, OsAction::Undo),
-                MenuItem::os_action("Redo", Redo, OsAction::Redo),
+                MenuItem::os_action(menu("menu.undo"), Undo, OsAction::Undo),
+                MenuItem::os_action(menu("menu.redo"), Redo, OsAction::Redo),
                 MenuItem::separator(),
-                MenuItem::os_action("Cut", Cut, OsAction::Cut),
-                MenuItem::os_action("Copy", Copy, OsAction::Copy),
-                MenuItem::os_action("Paste", Paste, OsAction::Paste),
-                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+                MenuItem::os_action(menu("menu.cut"), Cut, OsAction::Cut),
+                MenuItem::os_action(menu("menu.copy"), Copy, OsAction::Copy),
+                MenuItem::os_action(menu("menu.paste"), Paste, OsAction::Paste),
+                MenuItem::os_action(menu("menu.selectAll"), SelectAll, OsAction::SelectAll),
                 MenuItem::separator(),
                 MenuItem::action(I18n::t(l, "app", "app.positionId"), CopyPositionId)
                     .disabled(!state.has_open_match),
@@ -279,7 +280,7 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
             disabled: false,
         },
         Menu {
-            name: "View".into(),
+            name: menu("menu.view").into(),
             items: vec![
                 MenuItem::action(I18n::t(l, "workspace", "homeTitle"), GoHome)
                     .checked(state.active_workspace_index.is_none()),
@@ -324,7 +325,7 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                     ],
                     disabled: false,
                 }),
-                MenuItem::action("Reset Pane Widths", ResetPaneWidths),
+                MenuItem::action(menu("menu.resetWidths"), ResetPaneWidths),
             ],
             disabled: false,
         },
@@ -365,12 +366,13 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                 MenuItem::action(I18n::t(l, "workspace", "nextError"), NextError)
                     .disabled(!state.has_open_match),
                 MenuItem::separator(),
-                MenuItem::action("Dice Equity", ToggleDiceEquity).disabled(!state.has_open_match),
+                MenuItem::action(I18n::t(l, "app", "analysis.diceEquity"), ToggleDiceEquity)
+                    .disabled(!state.has_open_match),
             ],
             disabled: false,
         },
         Menu {
-            name: "Window".into(),
+            name: menu("menu.window").into(),
             items: vec![MenuItem::action(I18n::t(l, "settings", "done"), CloseModal)],
             disabled: false,
         },
@@ -386,7 +388,7 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                     OpenNeonGammonManual,
                 ),
                 MenuItem::separator(),
-                MenuItem::action("Versions & Diagnostics", OpenAbout),
+                MenuItem::action(menu("menu.diagnostics"), OpenAbout),
             ],
             disabled: false,
         },
@@ -396,11 +398,60 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
 /// Installs NeonDojo's native menu bar on the GPUI application.
 pub fn install_app_menus(cx: &mut App, state: &MenuState) {
     cx.set_menus(build_app_menus(state));
+    // GPUI registers the system window list only for a menu literally titled "Window".
+    #[cfg(target_os = "macos")]
+    if state.locale == Locale::De
+        && !cx.is_test()
+        && let Some(mtm) = objc2::MainThreadMarker::new()
+    {
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        let title =
+            objc2_foundation::NSString::from_str(I18n::t(state.locale, "app", "menu.window"));
+        if let Some(menu) = app
+            .mainMenu()
+            .and_then(|bar| bar.itemWithTitle(&title))
+            .and_then(|item| item.submenu())
+        {
+            app.setWindowsMenu(Some(&menu));
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_menu_and_commands_follow_the_selected_language() {
+        for (locale, file, import, export) in [
+            (
+                Locale::De,
+                "Ablage",
+                "Match-Ordner importieren…",
+                "Aktuelles Match exportieren…",
+            ),
+            (
+                Locale::En,
+                "File",
+                "Import Match Folder…",
+                "Export Current Match…",
+            ),
+        ] {
+            let menus = build_app_menus(&MenuState {
+                locale,
+                ..Default::default()
+            });
+            let menu = menus
+                .iter()
+                .find(|m| m.name.as_ref() == file)
+                .expect("localized File menu");
+            for label in [import, export] {
+                assert!(menu.items.iter().any(
+                    |item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == label)
+                ));
+            }
+        }
+    }
 
     #[test]
     fn native_menu_bar_contains_all_eight_top_level_menus() {

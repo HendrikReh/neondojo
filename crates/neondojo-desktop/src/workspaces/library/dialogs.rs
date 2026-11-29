@@ -811,14 +811,7 @@ impl BatchActionModalView {
                 match export_result {
                     Ok(Ok(written_path)) => {
                         workspace.update(cx, |ws, cx| {
-                            ws.last_batch_banner = Some((
-                                BannerKind::Success,
-                                SharedString::from(format!(
-                                    "{}: {}",
-                                    I18n::t(locale, "library", "export"),
-                                    written_path.display()
-                                )),
-                            ));
+                            ws.last_batch_banner = Some(super::BatchResult::Export(written_path));
                             cx.notify();
                         });
                         let _ = window_handle.update(cx, |_, window, cx| {

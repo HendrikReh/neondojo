@@ -7,12 +7,12 @@
 //!   are all blocked until the operation finishes
 //! - Standardized `LibraryDialog` header (20px semibold title + compact 44×44 Close button)
 
-use crate::i18n::current_locale;
+use crate::i18n::{UiText, current_locale};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ParentElement, SharedString, Styled, Window,
+    AnyElement, App, ClickEvent, ParentElement, Styled, Window,
     base::StyledExt,
     component::{WindowExt, dialog::DialogEntrance},
     div,
@@ -71,8 +71,8 @@ impl ModalSize {
 /// Configuration for [`open_modal_dialog`] and [`open_library_dialog`].
 #[derive(Clone)]
 pub struct ModalConfig {
-    pub title: SharedString,
-    pub subtitle: Option<SharedString>,
+    pub title: UiText,
+    pub subtitle: Option<UiText>,
     pub size: ModalSize,
     pub centered: bool,
     pub show_close_button: bool,
@@ -84,7 +84,7 @@ pub struct ModalConfig {
 }
 
 impl ModalConfig {
-    pub fn new(title: impl Into<SharedString>) -> Self {
+    pub fn new(title: impl Into<UiText>) -> Self {
         Self {
             title: title.into(),
             subtitle: None,
@@ -99,7 +99,7 @@ impl ModalConfig {
         }
     }
 
-    pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+    pub fn subtitle(mut self, subtitle: impl Into<UiText>) -> Self {
         self.subtitle = Some(subtitle.into());
         self
     }
@@ -202,10 +202,15 @@ pub fn open_modal_dialog<B, F>(
                         div()
                             .text_dialog()
                             .text_color(palette.text)
-                            .child(config.title.clone()),
+                            .child(config.title.resolve(cx)),
                     )
-                    .when_some(config.subtitle.clone(), |this, subtitle| {
-                        this.child(div().text_meta().text_color(palette.muted).child(subtitle))
+                    .when_some(config.subtitle.as_ref(), |this, subtitle| {
+                        this.child(
+                            div()
+                                .text_meta()
+                                .text_color(palette.muted)
+                                .child(subtitle.resolve(cx)),
+                        )
                     }),
             )
             .when(config.show_close_button, |this| {
@@ -282,7 +287,7 @@ pub fn open_modal_dialog<B, F>(
 pub fn open_library_dialog<B, F>(
     window: &mut Window,
     cx: &mut App,
-    title: impl Into<SharedString>,
+    title: impl Into<UiText>,
     busy: ModalBusyLock,
     body: B,
     footer: Option<F>,

@@ -87,6 +87,10 @@ export function I18nProvider({
   useLayoutEffect(() => {
     saveLocale(locale);
     document.documentElement.lang = locale;
+    document.title = translate(locale, 'app.documentTitle');
+    document
+      .querySelector<HTMLMetaElement>('meta[name="description"]')
+      ?.setAttribute('content', translate(locale, 'app.documentDescription'));
   }, [locale]);
   const value = useMemo(
     () => ({ locale, setLocale, ...createFormatters(locale) }),

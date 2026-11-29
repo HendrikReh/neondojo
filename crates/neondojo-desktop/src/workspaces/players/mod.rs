@@ -1601,16 +1601,7 @@ impl PlayersWorkspace {
                     .played_on
                     .map(|d| format_naive_date_medium(locale, d))
                     .unwrap_or_else(|| "—".to_string());
-                let format_text = if m.match_length > 0 {
-                    I18n::format(
-                        locale,
-                        "app",
-                        "app.matchLength",
-                        &[("count", Param::from(i64::from(m.match_length)))],
-                    )
-                } else {
-                    I18n::t(locale, "app", "common.moneyGame").to_string()
-                };
+                let format_text = I18n::match_length(locale, m.match_length);
                 let score_text = match (view.player_score, view.opponent_score) {
                     (Some(ps), Some(os)) => format!("{ps}–{os}"),
                     _ => "—".to_string(),

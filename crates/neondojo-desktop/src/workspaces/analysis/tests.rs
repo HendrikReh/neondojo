@@ -413,13 +413,13 @@ fn notes_drafts_survive_navigation_enforce_limits_and_preserve_draft_on_409_conf
     let after_409 = cache.get(key_a).unwrap();
     assert_eq!(after_409.comment, "My edited opening note");
     assert_eq!(after_409.tags, vec!["opening", "priming"]);
-    assert!(after_409.conflict_error.is_some());
+    assert!(after_409.has_conflict);
 
     // Rebase version keeps draft text and clears conflict error.
     cache.rebase_draft_version(key_a, 2);
     assert_eq!(cache.get(key_a).unwrap().base_version, 2);
     assert_eq!(cache.get(key_a).unwrap().comment, "My edited opening note");
-    assert!(cache.get(key_a).unwrap().conflict_error.is_none());
+    assert!(!cache.get(key_a).unwrap().has_conflict);
 
     // Enforce <= 30 tags limit.
     let key_limit = NoteTargetKey {
@@ -1409,6 +1409,22 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             window.find("candidate-equity-0").role(),
             Some(gpui_kit::Role::Cell)
         );
+        window.click("catalog-dropdown-trigger", cx);
+        window.click("catalog-del-job:1", cx);
+        for (locale, cancel, delete) in [
+            (neondojo_i18n::Locale::De, "Abbrechen", "Löschen"),
+            (neondojo_i18n::Locale::En, "Cancel", "Delete"),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("confirm-del-analysis-cancel").label(),
+                Some(cancel)
+            );
+            assert_eq!(window.find("confirm-del-analysis-ok").label(), Some(delete));
+        }
+        window.click("confirm-del-analysis-cancel", cx);
+        window.click("catalog-dropdown-trigger", cx);
 
         // The selected archived GNUbg analysis continues to supply the board and
         // candidates when new jobs use the NeonGammon calculation profile.
@@ -1705,6 +1721,49 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.render_frame(cx);
         assert!(window.find("analysis-notes-inspector").visible());
         assert!(window.find("notes-conflict-banner").visible());
+        window.click("note-add-tag-btn", cx);
+        for (locale, checker, statistics, warning, load, overwrite, empty_tag) in [
+            (
+                neondojo_i18n::Locale::De,
+                "Checkerzug",
+                "Statistik",
+                "Diese Notizen wurden an anderer Stelle geändert. Dein Entwurf bleibt erhalten.",
+                "Neueste Version laden und Entwurf verwerfen",
+                "Mit meinem Entwurf überschreiben",
+                "Gib einen Tag ein.",
+            ),
+            (
+                neondojo_i18n::Locale::En,
+                "Checker",
+                "Statistics",
+                "These notes were changed elsewhere. Your draft has been preserved.",
+                "Load latest and discard draft",
+                "Overwrite with my draft",
+                "Enter a tag.",
+            ),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("analysis-tab-overview").label(), Some(checker));
+            assert_eq!(
+                window.find("analysis-tab-statistics").label(),
+                Some(statistics)
+            );
+            assert_eq!(window.find("notes-conflict-banner").label(), Some(warning));
+            assert_eq!(
+                window.find("notes-validation-error").label(),
+                Some(empty_tag)
+            );
+            assert_eq!(
+                window.find("notes-conflict-load-latest").label(),
+                Some(load)
+            );
+            assert_eq!(
+                window.find("notes-conflict-overwrite").label(),
+                Some(overwrite)
+            );
+        }
+
         let field = entity.read(cx).comment_input.clone();
         let state = field.read(cx);
         assert!(state.input_bounds().size.height >= state.line_height().unwrap() * 4.);
@@ -1737,6 +1796,29 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.click("analysis-tab-cards", cx);
         window.render_frame(cx);
         assert!(window.find("analysis-cards-inspector").visible());
+        for (locale, create, add, refresh) in [
+            (
+                neondojo_i18n::Locale::De,
+                "Deck erstellen",
+                "Aktuelle Position hinzufügen",
+                "Aktualisieren",
+            ),
+            (
+                neondojo_i18n::Locale::En,
+                "Create deck",
+                "Add current position",
+                "Refresh",
+            ),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("cards-create-deck-btn").label(), Some(create));
+            assert_eq!(window.find("cards-add-current-position").label(), Some(add));
+            assert_eq!(
+                window.find("cards-refresh-suggestions").label(),
+                Some(refresh)
+            );
+        }
 
         // Switch to Game 2 (cube-only position_count == 0) — renders without errors!
         entity.update(cx, |ws, cx| {

@@ -31,7 +31,6 @@ use crate::i18n::{current_locale, format_domain_error};
 use crate::local_state::LocalUiState;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::ui::banners::BannerKind;
 use crate::ui::drop_zone::{DroppedMatchBatch, collect_dropped_match_files};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
@@ -59,6 +58,11 @@ use state::{
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::Ordering};
 use uuid::Uuid;
+
+pub(super) enum BatchResult {
+    Actions(state::BatchActionSummary),
+    Export(PathBuf),
+}
 
 /// Persistent `InputState` entities backing the search bar, filters, notes, and position search.
 pub(super) struct LibraryInputs {
@@ -112,7 +116,7 @@ pub struct LibraryWorkspace {
 
     // Cross-page selection & batch notices
     pub(super) selection: LibrarySelectionState,
-    pub(super) last_batch_banner: Option<(BannerKind, SharedString)>,
+    pub(super) last_batch_banner: Option<BatchResult>,
 
     // Live bulk analysis tracker
     pub(super) bulk_tracker: BulkAnalysisTracker,
@@ -730,16 +734,9 @@ impl LibraryWorkspace {
         response: &ActionResponse,
         cx: &mut Context<Self>,
     ) {
-        let locale = current_locale(cx);
         let summary = self.selection.retain_failed(response);
-        let msg = summary.format_message(locale);
-        let kind = if summary.has_failures() {
-            BannerKind::Warning
-        } else {
-            BannerKind::Success
-        };
-        if !msg.is_empty() {
-            self.last_batch_banner = Some((kind, SharedString::from(msg)));
+        if !response.results.is_empty() {
+            self.last_batch_banner = Some(BatchResult::Actions(summary));
         }
         self.on_library_mutation_completed(cx);
     }

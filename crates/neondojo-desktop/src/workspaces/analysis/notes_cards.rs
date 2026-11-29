@@ -13,7 +13,7 @@ use super::state::{
     NotesDraftCache,
 };
 use crate::app_context::DesktopAppContext;
-use crate::i18n::current_locale;
+use crate::i18n::{LocaleGlobal, UiText, current_locale};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
@@ -21,6 +21,7 @@ use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
+use crate::workspaces::study::common::{game_plan_label, mistake_kind_label};
 use gpui_kit::{
     App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
@@ -34,13 +35,46 @@ use neondojo::{
     annotations::AnnotationKind,
     imported_analysis::ImportedAnalysisRecord,
     learning::{CardSuggestion, CardSuggestions, Deck, SuggestionReference},
-    model::{ImportWarning, ImportWarningKind, Position},
+    model::{ImportWarning, Position},
     move_catalog::StoredMove,
 };
 use neondojo_board::{BoardPosition, BoardView};
 use neondojo_i18n::{I18n, format_decimal};
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
+
+pub(super) fn localized_input(
+    group: &'static str,
+    key: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<InputState> {
+    cx.new(|cx| {
+        cx.observe_global_in::<LocaleGlobal>(window, move |input: &mut InputState, window, cx| {
+            input.set_placeholder(I18n::t(current_locale(cx), group, key), window, cx);
+        })
+        .detach();
+        InputState::new(window, cx).placeholder(I18n::t(current_locale(cx), group, key))
+    })
+}
+
+pub(super) fn note_comment_input(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {
+    cx.new(|cx| {
+        cx.observe_global_in::<LocaleGlobal>(window, |input: &mut TextareaState, window, cx| {
+            input.set_placeholder(
+                I18n::t(current_locale(cx), "annotation", "commentPlaceholder"),
+                window,
+                cx,
+            );
+        })
+        .detach();
+        TextareaState::new(window, cx).rows(4).placeholder(I18n::t(
+            current_locale(cx),
+            "annotation",
+            "commentPlaceholder",
+        ))
+    })
+}
 
 // ── Notes Panel ──────────────────────────────────────────────────────────────
 
@@ -61,7 +95,7 @@ pub struct NotesViewProps<'a> {
     pub draft: Option<&'a NoteDraft>,
     pub saving: bool,
     pub saved_feedback: bool,
-    pub validation_error: Option<&'a str>,
+    pub validation_error: Option<&'a UiText>,
     pub tag_input: &'a Entity<InputState>,
     pub comment_input: &'a Entity<TextareaState>,
     pub import_warnings: &'a [ImportWarning],
@@ -99,7 +133,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
         TextNavItem::new("match", I18n::t(locale, "annotation", "match"))
             .element_id("notes-scope-match")
             .disabled(!props.source_available),
-        TextNavItem::new("game", "Game")
+        TextNavItem::new("game", I18n::t(locale, "library", "game"))
             .element_id("notes-scope-game")
             .disabled(!props.has_game_target),
         TextNavItem::new("position", I18n::t(locale, "annotation", "position"))
@@ -139,7 +173,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
     let tags = props.draft.map(|d| d.tags.clone()).unwrap_or_default();
     let dirty = props.draft.is_some_and(|d| d.dirty);
     let version = props.draft.map(|d| d.base_version).unwrap_or(0);
-    let conflict_err = props.draft.and_then(|d| d.conflict_error.as_deref());
+    let has_conflict = props.draft.is_some_and(|d| d.has_conflict);
     let comment_len = props.comment_input.read(cx).value().chars().count();
 
     let mut root = div()
@@ -165,7 +199,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                 .when(props.has_game_target, |el| {
                     el.child(
                         ActionButton::new("open-move-notes-dialog-btn")
-                            .label("Move notes")
+                            .label(I18n::t(locale, "annotation", "moveNotes"))
                             .icon(ActionIconName::Notes)
                             .palette(p)
                             .on_click(move |ev, w, cx| on_move_notes(ev, w, cx)),
@@ -174,13 +208,16 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
         );
 
     // 409 optimistic-concurrency conflict banner preserving the user's draft
-    if let Some(err_msg) = conflict_err {
+    if has_conflict {
+        let warning = I18n::t(locale, "annotation", "draftConflict");
         let load_cb = on_load_latest.clone();
         let rebase_cb = on_rebase.clone();
         root = root.child(
             div()
                 .id("notes-conflict-banner")
                 .test_support()
+                .role(gpui_kit::accesskit::Role::Alert)
+                .aria_label(warning)
                 .v_flex()
                 .gap(px(6.0))
                 .p(px(10.0))
@@ -193,13 +230,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                         .text_label()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.warning_text)
-                        .child("Conflict (HTTP 409) — your draft was preserved"),
-                )
-                .child(
-                    div()
-                        .text_meta()
-                        .text_color(p.text)
-                        .child(err_msg.to_string()),
+                        .child(warning),
                 )
                 .child(
                     div()
@@ -207,13 +238,13 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                         .gap(px(8.0))
                         .child(
                             ActionButton::new("notes-conflict-load-latest")
-                                .label("Load latest (discard draft)")
+                                .label(I18n::t(locale, "annotation", "loadLatest"))
                                 .palette(p)
                                 .on_click(move |ev, w, cx| load_cb(ev, w, cx)),
                         )
                         .child(
                             ActionButton::new("notes-conflict-overwrite")
-                                .label("Overwrite with my draft")
+                                .label(I18n::t(locale, "annotation", "overwriteDraft"))
                                 .primary()
                                 .palette(p)
                                 .on_click(move |ev, w, cx| rebase_cb(ev, w, cx)),
@@ -223,18 +254,13 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
     }
 
     let validation = if comment_len > MAX_COMMENT_CHARS {
-        Some(I18n::t(locale, "annotation", "commentTooLong"))
+        Some(I18n::t(locale, "annotation", "commentTooLong").into())
     } else {
-        props.validation_error
+        props.validation_error.map(|message| message.resolve(cx))
     };
     if let Some(val_err) = validation {
         root = root.child(
-            StatusBanner::new(
-                "notes-validation-error",
-                BannerKind::Error,
-                val_err.to_string(),
-            )
-            .palette(p),
+            StatusBanner::new("notes-validation-error", BannerKind::Error, val_err).palette(p),
         );
     }
 
@@ -308,7 +334,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                 .child(div().flex_1().child(Input::new(props.tag_input)))
                 .child(
                     ActionButton::new("note-add-tag-btn")
-                        .label("Add tag")
+                        .label(I18n::t(locale, "annotation", "addTag"))
                         .icon(ActionIconName::Tags)
                         .disabled(tags.len() >= MAX_ANNOTATION_TAGS || props.target_key.is_none())
                         .palette(p)
@@ -408,38 +434,21 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                         .text_label()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.warning_text)
-                        .child(format!("Import notes ({})", props.import_warnings.len())),
+                        .child(I18n::format(
+                            locale,
+                            "library",
+                            "importNotesCount",
+                            &[("count", props.import_warnings.len().into())],
+                        )),
                 )
                 .children(props.import_warnings.iter().map(|w| {
-                    let desc = format_import_warning(w);
+                    let desc = crate::workspaces::library::state::format_import_warning(w, locale);
                     div().text_meta().text_color(p.muted).child(desc)
                 })),
         );
     }
 
-    let _ = locale;
     root
-}
-
-fn format_import_warning(w: &ImportWarning) -> String {
-    let kind_str = match w.kind {
-        ImportWarningKind::IllegalPlayReplaced => "Illegal play replaced with setup",
-        ImportWarningKind::CustomStartPosition => "Custom start position",
-        ImportWarningKind::UnfinishedGame => "Unfinished game",
-        ImportWarningKind::IllegalPlayTruncated => "Illegal play truncated",
-        ImportWarningKind::UnreadablePlayTruncated => "Unreadable play truncated",
-        ImportWarningKind::ScoreMismatch => "Score mismatch with header",
-    };
-    let ply_part = w
-        .source_ply
-        .map(|p| format!(" · move {p}"))
-        .unwrap_or_default();
-    let text_part = w
-        .source_text
-        .as_deref()
-        .map(|s| format!(" ({s})"))
-        .unwrap_or_default();
-    format!("Game {}{ply_part}: {kind_str}{text_part}", w.game_no)
 }
 
 // ── MoveNotesDialog Modal ────────────────────────────────────────────────────
@@ -458,7 +467,7 @@ impl NoteEditorBinding {
         input: &Entity<TextareaState>,
         drafts: &Entity<NotesDraftCache>,
         cx: &mut App,
-    ) -> Result<(), String> {
+    ) -> Result<(), UiText> {
         let value = input.read(cx).value();
         if value.as_ref() != self.text {
             self.text = value.to_string();
@@ -504,7 +513,7 @@ struct MoveNotesDialogState {
     imported: Vec<ImportedAnalysisRecord>,
     drafts: Entity<NotesDraftCache>,
     saving: bool,
-    status_msg: Option<String>,
+    status_msg: Option<UiText>,
     board_view: Entity<BoardView>,
     comment_input: Entity<TextareaState>,
     comment_binding: NoteEditorBinding,
@@ -538,14 +547,8 @@ pub fn open_move_notes_dialog(
         bv.set_show_player_bars(false, cx);
         bv
     });
-    let comment_input = cx.new(|cx| {
-        TextareaState::new(window, cx).rows(4).placeholder(I18n::t(
-            current_locale(cx),
-            "annotation",
-            "commentPlaceholder",
-        ))
-    });
-    let tag_input = cx.new(|cx| InputState::new(window, cx).placeholder("Add tag…"));
+    let comment_input = note_comment_input(window, cx);
+    let tag_input = localized_input("annotation", "tagPlaceholder", window, cx);
 
     let state = cx.new(|cx| {
         cx.observe_in(
@@ -588,7 +591,12 @@ pub fn open_move_notes_dialog(
 
     load_move_notes_selection(&state, window, cx);
 
-    let cfg = ModalConfig::new(format!("Move notes · Game {game_no}")).size(ModalSize::Wide);
+    let cfg = ModalConfig::new(UiText::formatted(
+        "annotation",
+        "moveNotesGame",
+        [("game", game_no.into())],
+    ))
+    .size(ModalSize::Wide);
     let body_state = state.clone();
     open_modal_dialog(
         window,
@@ -596,6 +604,7 @@ pub fn open_move_notes_dialog(
         cfg,
         move |_window: &mut Window, cx: &mut App| {
             let p = NeonTheme::current_palette(cx);
+            let locale = current_locale(cx);
             let s = body_state.read(cx);
             let cur_move = s.moves.get(s.selected_idx);
             let total = s.moves.len();
@@ -635,7 +644,12 @@ pub fn open_move_notes_dialog(
                             });
                             load_move_notes_selection(&st, w, cx);
                         })
-                        .child(format!("#{} [{}] {}", mv.move_no, mv.kind, mv.notation))
+                        .child(format!(
+                            "#{} [{}] {}",
+                            mv.move_no,
+                            I18n::try_t(locale, "analysis-source", &mv.kind).unwrap_or(&mv.kind),
+                            neondojo_i18n::localize_decision(locale, &mv.notation)
+                        ))
                 }));
 
             let right_detail = if let Some(mv) = cur_move {
@@ -648,9 +662,9 @@ pub fn open_move_notes_dialog(
                 let over_limit =
                     s.comment_input.read(cx).value().chars().count() > MAX_COMMENT_CHARS;
                 let status = if over_limit {
-                    Some(I18n::t(current_locale(cx), "annotation", "commentTooLong").to_owned())
+                    Some(I18n::t(locale, "annotation", "commentTooLong").into())
                 } else {
-                    s.status_msg.clone()
+                    s.status_msg.as_ref().map(|message| message.resolve(cx))
                 };
 
                 div()
@@ -668,8 +682,19 @@ pub fn open_move_notes_dialog(
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
                                     .child(format!(
-                                        "Event #{}/{total} · {} · {}",
-                                        mv.move_no, mv.kind, mv.notation
+                                        "{} · {} · {}",
+                                        I18n::format(
+                                            locale,
+                                            "annotation",
+                                            "event",
+                                            &[
+                                                ("number", mv.move_no.into()),
+                                                ("total", total.into())
+                                            ]
+                                        ),
+                                        I18n::try_t(locale, "analysis-source", &mv.kind)
+                                            .unwrap_or(&mv.kind),
+                                        neondojo_i18n::localize_decision(locale, &mv.notation)
                                     )),
                             )
                             .child(
@@ -710,7 +735,7 @@ pub fn open_move_notes_dialog(
                                         .text_micro()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.muted)
-                                        .child("Imported source analysis"),
+                                        .child(I18n::t(locale, "analysis-source", "imported")),
                                 )
                                 .children(s.imported.iter().take(3).map(|rec| {
                                     div().text_micro().text_color(p.text).child(format!(
@@ -730,7 +755,7 @@ pub fn open_move_notes_dialog(
                             .child(div().flex_1().child(Input::new(&s.tag_input)))
                             .child(
                                 ActionButton::new("move-notes-add-tag")
-                                    .label("Add tag")
+                                    .label(I18n::t(current_locale(cx), "annotation", "addTag"))
                                     .palette(p)
                                     .on_click(move |_, w, cx| {
                                         let raw =
@@ -800,7 +825,7 @@ pub fn open_move_notes_dialog(
                 div()
                     .text_meta()
                     .text_color(p.muted)
-                    .child("No moves recorded in this game.")
+                    .child(I18n::t(locale, "annotation", "noMoves"))
                     .into_any_element()
             };
 
@@ -958,13 +983,22 @@ fn save_move_note_from_dialog(
             let status = match res {
                 Ok(Ok((saved, submitted))) => {
                     drafts.as_mut(cx).mark_saved(&saved, &submitted);
-                    (!drafts.read(cx).has_dirty(key)).then(|| "Saved".to_string())
+                    (!drafts.read(cx).has_dirty(key))
+                        .then(|| UiText::localized("annotation", "saved"))
                 }
                 Ok(Err(err)) => {
                     drafts.as_mut(cx).mark_conflict(key, &err);
-                    Some(err.to_string())
+                    Some(if err.kind == neondojo::domain_error::ErrorKind::Conflict {
+                        UiText::localized("annotation", "draftConflict")
+                    } else {
+                        err.into()
+                    })
                 }
-                Err(err) => Some(format!("Save interrupted: {err}")),
+                Err(err) => Some(
+                    neondojo_i18n::AppError::new("annotation", "saveInterrupted")
+                        .with_diagnostic(err.to_string())
+                        .into(),
+                ),
             };
             let Some(st) = state_weak.upgrade() else {
                 return;
@@ -1103,7 +1137,7 @@ pub struct CardsViewProps<'a> {
     pub position: Option<&'a Position>,
     pub source_available: bool,
     pub busy: bool,
-    pub status_message: Option<&'a str>,
+    pub status_message: Option<&'a UiText>,
     pub suggestions: Option<&'a CardSuggestions>,
     pub suggestions_loading: bool,
     pub selected_suggestions: &'a BTreeSet<SuggestionReference>,
@@ -1136,7 +1170,7 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                 .text_label()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
-                .child("Add flashcards to deck"),
+                .child(I18n::t(locale, "deck-library", "addCards")),
         )
         .when_some(props.position, |el, pos| {
             el.child(
@@ -1170,7 +1204,7 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                 .child(div().flex_1().child(Input::new(props.new_deck_input)))
                 .child(
                     ActionButton::new("cards-create-deck-btn")
-                        .label("Create deck")
+                        .label(I18n::t(locale, "learning", "create"))
                         .icon(ActionIconName::Add)
                         .disabled(props.busy)
                         .palette(p)
@@ -1184,7 +1218,7 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                 .gap(px(6.0))
                 .child(
                     ActionButton::new("cards-add-current-position")
-                        .label("Add current position")
+                        .label(I18n::t(locale, "learning", "addPosition"))
                         .icon(ActionIconName::Cards)
                         .primary()
                         .disabled(
@@ -1198,7 +1232,7 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                 .when(props.source_available, |el| {
                     el.child(
                         ActionButton::new("cards-add-match-errors")
-                            .label("Add match mistakes")
+                            .label(I18n::t(locale, "learning", "addErrors"))
                             .icon(ActionIconName::Deck)
                             .disabled(props.busy || props.selected_deck_id.is_none())
                             .palette(p)
@@ -1211,7 +1245,7 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                 div()
                     .text_meta()
                     .text_color(p.accent)
-                    .child(msg.to_string()),
+                    .child(msg.resolve(cx)),
             )
         });
 
@@ -1244,7 +1278,7 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                         .gap(px(6.0))
                         .child(
                             ActionButton::new("cards-refresh-suggestions")
-                                .label("Refresh")
+                                .label(I18n::t(locale, "card-suggestion", "refresh"))
                                 .icon(ActionIconName::Refresh)
                                 .disabled(
                                     props.suggestions_loading || props.selected_deck_id.is_none(),
@@ -1256,7 +1290,8 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                             el.child(
                                 ActionButton::new("cards-save-suggestions")
                                     .label(format!(
-                                        "Save selected ({})",
+                                        "{} ({})",
+                                        I18n::t(locale, "card-suggestion", "add"),
                                         props.selected_suggestions.len()
                                     ))
                                     .primary()
@@ -1305,12 +1340,12 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                 }));
         }
     } else {
-        suggestions_box = suggestions_box.child(
-            div()
-                .text_meta()
-                .text_color(p.muted)
-                .child("Choose a deck and click Refresh to preview suggested flashcards."),
-        );
+        suggestions_box =
+            suggestions_box.child(div().text_meta().text_color(p.muted).child(I18n::t(
+                locale,
+                "card-suggestion",
+                "previewHint",
+            )));
     }
 
     div()
@@ -1377,8 +1412,17 @@ fn render_suggestion_card_row(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text)
                                 .child(format!(
-                                    "G{} #{} · {}",
-                                    r.game_no, r.decision_no, item.player_name
+                                    "{} · {}",
+                                    I18n::format(
+                                        locale,
+                                        "card-suggestion",
+                                        "decision",
+                                        &[
+                                            ("game", r.game_no.into()),
+                                            ("decision", r.decision_no.into())
+                                        ]
+                                    ),
+                                    item.player_name
                                 )),
                         )
                         .child(
@@ -1392,24 +1436,24 @@ fn render_suggestion_card_row(
                                 )),
                         ),
                 )
-                .child(div().text_micro().text_color(p.muted).child(format!(
-                    "{:?} · {:?}{}",
-                    item.mistake_kind,
-                    item.game_plan,
+                .child(div().text_micro().text_color(p.muted).child({
+                    let mut labels = vec![
+                        mistake_kind_label(locale, item.mistake_kind),
+                        game_plan_label(locale, item.game_plan),
+                    ];
                     if item.in_deck {
-                        " · Already in deck"
-                    } else {
-                        ""
+                        labels.push(I18n::t(locale, "card-suggestion", "inDeck"));
                     }
-                )))
+                    labels.join(" · ")
+                }))
                 .child(
                     div()
                         .text_micro()
                         .text_color(if checked { p.accent } else { p.muted })
                         .child(if checked {
-                            "Selected to add"
+                            I18n::t(locale, "settings", "selected")
                         } else {
-                            "Click to select"
+                            I18n::t(locale, "card-suggestion", "select")
                         }),
                 ),
         )

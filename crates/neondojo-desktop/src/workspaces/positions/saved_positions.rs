@@ -380,7 +380,7 @@ pub struct SavedSearchesState {
     pub busy: bool,
     pub conflict_error: Option<SharedString>,
     pub error: Option<SharedString>,
-    pub notice: Option<SharedString>,
+    pub notice_key: Option<&'static str>,
 }
 
 impl SavedSearchesState {
@@ -413,7 +413,7 @@ impl SavedSearchesState {
     }
 
     /// Applies a locally completed deletion, saving the item for one-click Undo.
-    pub fn apply_deleted(&mut self, removed: SavedPositionFilter, locale: Locale) {
+    pub fn apply_deleted(&mut self, removed: SavedPositionFilter) {
         self.items.retain(|i| i.id != removed.id);
         if self.active_id == Some(removed.id) {
             self.active_id = None;
@@ -421,15 +421,11 @@ impl SavedSearchesState {
         self.deleted_undo = Some(removed);
         self.conflict_error = None;
         self.error = None;
-        self.notice = Some(SharedString::from(I18n::t(
-            locale,
-            "position-browser",
-            "deleted",
-        )));
+        self.notice_key = Some("deleted");
     }
 
     /// Upserts a saved search into the alphabetically sorted catalog.
-    pub fn upsert_saved(&mut self, saved: SavedPositionFilter, locale: Locale) {
+    pub fn upsert_saved(&mut self, saved: SavedPositionFilter) {
         self.items.retain(|i| i.id != saved.id);
         let id = saved.id;
         self.items.push(saved);
@@ -438,11 +434,7 @@ impl SavedSearchesState {
         self.deleted_undo = None;
         self.conflict_error = None;
         self.error = None;
-        self.notice = Some(SharedString::from(I18n::t(
-            locale,
-            "position-browser",
-            "saved",
-        )));
+        self.notice_key = Some("saved");
     }
 }
 
@@ -919,7 +911,7 @@ impl SavedPositionsView {
         cx: &mut Context<Self>,
     ) {
         self.saved_searches.active_id = id;
-        self.saved_searches.notice = None;
+        self.saved_searches.notice_key = None;
         self.saved_searches.conflict_error = None;
         self.saved_searches.error = None;
         if let Some(def) = self
@@ -1158,8 +1150,7 @@ impl SavedPositionsView {
             return;
         };
         let Some(facade) = self.facade.clone() else {
-            let locale = current_locale(cx);
-            self.saved_searches.apply_deleted(active, locale);
+            self.saved_searches.apply_deleted(active);
             cx.notify();
             return;
         };
@@ -1184,7 +1175,7 @@ impl SavedPositionsView {
                 let locale = current_locale(cx);
                 match res {
                     Ok(()) => {
-                        view.saved_searches.apply_deleted(active, locale);
+                        view.saved_searches.apply_deleted(active);
                     }
                     Err(err) => {
                         view.saved_searches.record_error(locale, &err);
@@ -1207,8 +1198,7 @@ impl SavedPositionsView {
             return;
         };
         let Some(facade) = self.facade.clone() else {
-            let locale = current_locale(cx);
-            self.saved_searches.upsert_saved(deleted, locale);
+            self.saved_searches.upsert_saved(deleted);
             cx.notify();
             return;
         };
@@ -1233,7 +1223,7 @@ impl SavedPositionsView {
                 let locale = current_locale(cx);
                 match res {
                     Ok(restored) => {
-                        view.saved_searches.upsert_saved(restored, locale);
+                        view.saved_searches.upsert_saved(restored);
                     }
                     Err(err) => {
                         view.saved_searches.record_error(locale, &err);
@@ -1938,9 +1928,9 @@ impl SavedPositionsView {
             );
         }
 
-        if let Some(notice) = self.saved_searches.notice.clone() {
+        if let Some(key) = self.saved_searches.notice_key {
             let mut banner =
-                StatusBanner::new("saved-search-notice-banner", BannerKind::Info, notice)
+                StatusBanner::new("saved-search-notice-banner", BannerKind::Info, pb(key))
                     .palette(p);
             if self.saved_searches.deleted_undo.is_some() {
                 let ent_u = ent.clone();
@@ -3176,7 +3166,7 @@ impl SaveSearchDialogView {
                 match res {
                     Ok(saved) => {
                         view.parent.update(cx, |parent, cx| {
-                            parent.saved_searches.upsert_saved(saved, locale);
+                            parent.saved_searches.upsert_saved(saved);
                             cx.notify();
                         });
                         window.close_dialog(cx);

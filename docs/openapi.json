@@ -12617,6 +12617,16 @@
               "null"
             ]
           },
+          "error_code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibraryActionErrorCode"
+              }
+            ]
+          },
           "existing_id": {
             "type": [
               "string",
@@ -19183,6 +19193,14 @@
             "format": "uuid"
           }
         }
+      },
+      "LibraryActionErrorCode": {
+        "type": "string",
+        "description": "Application-level reasons a Library batch action could not update a match.",
+        "enum": [
+          "too_many_tags",
+          "paused_match"
+        ]
       },
       "LibraryOccurrence": {
         "type": "object",

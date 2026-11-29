@@ -696,7 +696,7 @@ mod tests {
             database_missing: false,
         };
         let saved_id = saved.id;
-        state.upsert_saved(clone_saved_filter(&saved), Locale::En);
+        state.upsert_saved(clone_saved_filter(&saved));
         assert_eq!(state.active_id, Some(saved_id));
 
         // Simulate HTTP 409 revision conflict
@@ -709,7 +709,7 @@ mod tests {
         assert!(state.error.is_none());
 
         // Delete captures item for Undo
-        state.apply_deleted(saved, Locale::En);
+        state.apply_deleted(saved);
         assert!(state.items.is_empty());
         assert!(state.active_id.is_none());
         assert_eq!(state.deleted_undo.as_ref().map(|d| d.id), Some(saved_id));
@@ -1350,6 +1350,39 @@ mod tests {
             });
             window.render_frame(cx);
             assert!(window.find("saved-search-conflict-banner").visible());
+
+            sv.update(cx, |view, cx| {
+                let saved = SavedPositionFilter {
+                    id: Uuid::new_v4(),
+                    name: "Blunders".into(),
+                    definition: PositionFilterDefinition::default(),
+                    version: 1,
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                    database_missing: false,
+                };
+                view.saved_searches_mut().upsert_saved(saved);
+                view.delete_active_saved_search(cx);
+            });
+            for (locale, message, undo) in [
+                (Locale::En, "Search deleted.", "Undo"),
+                (Locale::De, "Suche gelöscht.", "Rückgängig"),
+                (Locale::En, "Search deleted.", "Undo"),
+            ] {
+                crate::i18n::set_locale(locale, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("saved-search-notice-banner").label(),
+                    Some(message)
+                );
+                assert_eq!(
+                    window
+                        .within("saved-search-notice-banner")
+                        .find("banner-retry")
+                        .label(),
+                    Some(undo)
+                );
+            }
 
             // Click "Find similar positions" in preview pane -> emits SavedPositionsEvent::FindSimilar
             window.click("saved-preview-find-similar", cx);
