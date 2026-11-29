@@ -249,6 +249,12 @@ fn settings(locale: Locale, detail: &XgRolloutDetail) -> Vec<String> {
     let s = &detail.settings;
     let yes = |v: bool| label(locale, if v { "on" } else { "off" });
     let dec = |v| format_decimal(locale, v, 0, 8);
+    let level = |key: &str, code: i32| {
+        detail
+            .level_names
+            .get(key)
+            .map_or_else(|| code.to_string(), |name| format!("{name} ({code})"))
+    };
     vec![
         field(locale, "duration", dec(detail.duration_seconds)),
         field(locale, "extended", yes(detail.extended)),
@@ -263,17 +269,29 @@ fn settings(locale: Locale, detail: &XgRolloutDetail) -> Vec<String> {
         field(
             locale,
             "checkerLevels",
-            format!("{} / {}", s.checker_level_early, s.checker_level_late),
+            format!(
+                "{} / {}",
+                level("checker_level_early", s.checker_level_early),
+                level("checker_level_late", s.checker_level_late)
+            ),
         ),
         field(
             locale,
             "cubeLevels",
-            format!("{} / {}", s.cube_level_early, s.cube_level_late),
+            format!(
+                "{} / {}",
+                level("cube_level_early", s.cube_level_early),
+                level("cube_level_late", s.cube_level_late)
+            ),
         ),
         field(locale, "cutoff", s.level_cutoff),
         field(locale, "truncated", yes(s.truncated)),
         field(locale, "truncation", s.truncation),
-        field(locale, "truncationLevel", s.truncation_level),
+        field(
+            locale,
+            "truncationLevel",
+            level("truncation_level", s.truncation_level),
+        ),
         field(locale, "bearoffCode", s.bearoff_truncation),
         field(locale, "variance", yes(s.variance_reduction)),
         field(locale, "rotation", s.dice_rotation),
