@@ -258,6 +258,7 @@ pub struct AnalysisWorkspace {
     comparison: comparison_load::ComparisonLoad,
     stats_load_task: Option<ReadTask<()>>,
     cube_load_task: Option<gpui_kit::Task<()>>,
+    history_cube_load_task: Option<gpui_kit::Task<()>>,
     rolls_load_task: Option<ReadTask<()>>,
 }
 
@@ -429,6 +430,7 @@ impl AnalysisWorkspace {
             comparison: Default::default(),
             stats_load_task: None,
             cube_load_task: None,
+            history_cube_load_task: None,
             rolls_load_task: None,
         };
 
@@ -499,6 +501,7 @@ impl AnalysisWorkspace {
             self.comparison = Default::default();
             self.stats_load_task = None;
             self.cube_load_task = None;
+            self.history_cube_load_task = None;
             self.rolls_load_task = None;
 
             self.assessment_status = AssessmentStatus::Unavailable;
@@ -584,6 +587,7 @@ impl AnalysisWorkspace {
         self.comparison = Default::default();
         self.stats_load_task = None;
         self.cube_load_task = None;
+        self.history_cube_load_task = None;
         self.rolls_load_task = None;
 
         self.match_id = None;
@@ -1681,7 +1685,10 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        self.cube_loading = true;
+        let history_lookup = matches!(target, Some(CubeLookup::Move(_)));
+        if !history_lookup {
+            self.cube_loading = true;
+        }
         let mut query = ReviewQuery {
             job_id: None,
             analysis_id: self.catalog_selected_id.clone(),
@@ -1694,7 +1701,7 @@ impl AnalysisWorkspace {
             after: None,
             page: target.is_none().then_some(1),
         };
-        if matches!(target, Some(CubeLookup::Move(_))) {
+        if history_lookup {
             query.game_no = self.current_game_no;
             query.player = None;
             query.severity = None;
@@ -1715,19 +1722,30 @@ impl AnalysisWorkspace {
                 query.after = page.next_cursor.take();
             }
         });
-        self.cube_load_task = Some(cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |ws, window, cx| {
-                ws.cube_loading = false;
+                if !history_lookup {
+                    ws.cube_loading = false;
+                }
                 if ws.match_id != Some(match_id)
                     || (target.is_some()
                         && (ws.game_epoch != epoch || ws.active_tab != starting_tab))
                 {
                     return;
                 }
-                if let Some(CubeLookup::Move(id)) = target
-                    && !matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == id)
-                { return; }
+                let history_return_position = match (target, ws.active_target.as_ref()) {
+                    (
+                        Some(CubeLookup::Move(id)),
+                        Some(ActiveBoardTarget::RecordedCube {
+                            move_id,
+                            return_position_id,
+                            ..
+                        }),
+                    ) if id == *move_id => *return_position_id,
+                    (Some(CubeLookup::Move(_)), _) => return,
+                    _ => None,
+                };
                 let mut page = match result {
                     Ok(Ok(page)) => page,
                     Ok(Err(err)) => {
@@ -1760,8 +1778,8 @@ impl AnalysisWorkspace {
                         } else {
                             ws.cube_decisions = page.items;
                         }
-                        ws.select_cube_decision(id, dno, None, window, cx);
-                        if matches!(lookup, CubeLookup::Move(_)) {
+                        ws.select_cube_decision(id, dno, history_return_position, window, cx);
+                        if history_lookup {
                             ws.load_cube_decisions(match_id, window, cx);
                         }
                     } else if matches!(lookup, CubeLookup::Decision(_)) {
@@ -1775,7 +1793,9 @@ impl AnalysisWorkspace {
                             BannerKind::Error,
                             message,
                         )));
-                    } else if let Some(ActiveBoardTarget::RecordedCube { unavailable, .. }) = &mut ws.active_target {
+                    } else if let Some(ActiveBoardTarget::RecordedCube { unavailable, .. }) =
+                        &mut ws.active_target
+                    {
                         *unavailable = true;
                     }
                     cx.notify();
@@ -1799,7 +1819,10 @@ impl AnalysisWorkspace {
                         cx,
                     );
                 }
-                if ws.game_navigation.is_none() && ws.history_cube_review.is_none() && ws.active_tab == AnalysisDetailTab::Cube {
+                if ws.game_navigation.is_none()
+                    && ws.history_cube_review.is_none()
+                    && ws.active_tab == AnalysisDetailTab::Cube
+                {
                     let current_sel = match &ws.active_target {
                         Some(ActiveBoardTarget::Cube { review_id, .. }) => Some(review_id.as_str()),
                         _ => None,
@@ -1814,7 +1837,12 @@ impl AnalysisWorkspace {
                 }
                 cx.notify();
             });
-        }));
+        });
+        if history_lookup {
+            self.history_cube_load_task = Some(task);
+        } else {
+            self.cube_load_task = Some(task);
+        }
     }
 
     fn load_statistics(&mut self, match_id: Uuid, cx: &mut Context<Self>) {
@@ -2481,15 +2509,24 @@ impl AnalysisWorkspace {
                 decision_no,
                 return_position_id,
             } => {
+                if let Some(review) = self.cube_decisions.iter().find(|row| row.id == review_id) {
+                    self.history_cube_review = Some(review.clone());
+                }
                 self.active_tab = AnalysisDetailTab::Cube;
                 self.select_cube_decision(review_id, decision_no, return_position_id, window, cx);
             }
-            ActiveBoardTarget::RecordedCube { move_id, .. } => {
+            ActiveBoardTarget::RecordedCube {
+                move_id,
+                return_position_id,
+                ..
+            } => {
                 if self.active_tab == AnalysisDetailTab::Cube {
                     self.select_detail_tab(AnalysisDetailTab::Overview, window, cx);
                 }
                 // Anchor navigation immediately, including while the saved review is loading.
-                let return_position_id = self.active_checker_position_id();
+                let return_position_id =
+                    return_position_id.or_else(|| self.active_checker_position_id());
+                self.preview.reset();
                 self.set_board_target(
                     Some(ActiveBoardTarget::RecordedCube {
                         move_id,

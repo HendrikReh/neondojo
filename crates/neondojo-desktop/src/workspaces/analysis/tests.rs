@@ -933,6 +933,13 @@ async fn history_steps_through_unreviewed_double_and_take_in_both_directions(
             }
             ws.step_move(1, window, cx);
             assert_eq!(ws.selected_checker_decision(), Some(last.id));
+            ws.step_move(-1, window, cx);
+            assert!(matches!(
+                ws.active_target,
+                Some(ActiveBoardTarget::RecordedCube { move_id, return_position_id: Some(id), .. })
+                    if move_id == take && id == first.id
+            ));
+            assert!(!window.has_active_dialog(cx));
         });
     }).unwrap();
 }
