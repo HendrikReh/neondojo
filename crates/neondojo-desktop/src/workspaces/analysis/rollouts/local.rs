@@ -10,6 +10,7 @@ use crate::{
     tokio_bridge::TokioBridge,
     ui::action_button::ActionButton,
 };
+use futures_util::StreamExt;
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Task, Window,
@@ -25,7 +26,7 @@ use neondojo::{
 };
 use neondojo_board::{BoardPosition, BoardView, project_move};
 use neondojo_i18n::{Locale, format_datetime_short_local, format_percent};
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 use uuid::Uuid;
 
 pub(super) fn open(
@@ -56,7 +57,8 @@ pub(super) fn open(
             loaded: false,
             busy: false,
             error: None,
-            poll: None,
+            load_task: None,
+            watchers: HashMap::new(),
             trials: input("360", cx),
             truncation: input("5", cx),
             seed: input("1", cx),
@@ -88,7 +90,8 @@ struct LocalDialog {
     loaded: bool,
     busy: bool,
     error: Option<String>,
-    poll: Option<Task<()>>,
+    load_task: Option<Task<()>>,
+    watchers: HashMap<Uuid, Task<()>>,
     trials: Entity<InputState>,
     truncation: Entity<InputState>,
     seed: Entity<InputState>,
@@ -142,7 +145,8 @@ impl LocalDialog {
             cx,
             run_facade(move || async move { facade.rollout_target(query).await }),
         );
-        self.poll = Some(cx.spawn(async move |this, cx| {
+        self.watchers.clear();
+        self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 match read_result(result, current_locale(cx)) {
@@ -168,17 +172,74 @@ impl LocalDialog {
                         {
                             s.selected_job = s.jobs.first().map(|j| j.id);
                         }
-                        if s.jobs.iter().any(active) {
-                            s.poll = Some(cx.spawn(async move |this, cx| {
-                                cx.background_executor().timer(Duration::from_secs(1)).await;
-                                let _ = this.update(cx, |s, cx| s.load(cx));
-                            }));
+                        for id in s
+                            .jobs
+                            .iter()
+                            .filter(|job| active(job))
+                            .map(|job| job.id)
+                            .collect::<Vec<_>>()
+                        {
+                            s.watch(id, cx);
                         }
                     }
                 }
                 cx.notify();
             });
         }));
+    }
+
+    fn watch(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(facade) = facade(cx) else {
+            return;
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Job>(1);
+        let read = TokioBridge::spawn_read(cx, async move {
+            let source = facade.clone();
+            let events =
+                run_facade(move || async move { source.watch_job_events(id, 0).await }).await?;
+            futures_util::pin_mut!(events);
+            while events.next().await.is_some() {
+                let source = facade.clone();
+                let snapshot = run_facade(move || async move { source.get_job(id).await }).await?;
+                let terminal = !active(&snapshot);
+                if tx.send(snapshot).await.is_err() || terminal {
+                    break;
+                }
+            }
+            Ok::<_, neondojo::domain_error::DomainError>(())
+        });
+        let watcher = cx.spawn(async move |this, cx| {
+            while let Some(snapshot) = rx.recv().await {
+                if this
+                    .update(cx, |s, cx| {
+                        if let Some(current) = s.jobs.iter_mut().find(|job| job.id == id)
+                            && snapshot.updated_at >= current.updated_at
+                        {
+                            *current = snapshot;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let result = read.await;
+            let _ = this.update(cx, |s, cx| {
+                // A stream can close before its terminal snapshot (e.g. after reconnect).
+                if s.jobs.iter().any(|job| job.id == id && active(job)) {
+                    if let Err(err) = read_result(result, current_locale(cx)) {
+                        s.error = Some(err);
+                    }
+                    s.load_task = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        let _ = this.update(cx, |s, cx| s.load(cx));
+                    }));
+                }
+                cx.notify();
+            });
+        });
+        self.watchers.insert(id, watcher);
     }
 
     fn sync_boards(&mut self, cx: &mut Context<Self>) {
@@ -270,7 +331,8 @@ impl LocalDialog {
             cx.notify();
             return;
         }
-        self.poll = None;
+        self.load_task = None;
+        self.watchers.clear();
         self.busy = true;
         self.error = None;
         let task = TokioBridge::spawn_write(
