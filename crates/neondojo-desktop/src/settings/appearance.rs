@@ -7,6 +7,10 @@
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonPaletteId, NeonTypographyExt, ResolvedMode, ThemeMode};
 use crate::ui::action_button::ActionButton;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use gpui_kit::{
     App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     TestSupportExt, Window, base::StyledExt, div, px,
@@ -55,11 +59,11 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
         ),
     ];
 
-    let mut table = div()
+    let caption = I18n::t(locale, "ui-appearance", "candidates");
+    let table = div()
         .v_flex()
-        .gap(px(4.0))
-        .p(px(10.0))
-        .rounded(px(6.0))
+        .p(px(10.))
+        .rounded(px(6.))
         .border_1()
         .border_color(preview.border)
         .bg(preview.surface)
@@ -68,56 +72,32 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
                 .text_label()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(preview.text)
-                .child(I18n::t(locale, "ui-appearance", "candidates")),
+                .child(caption),
         )
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .pb(px(4.0))
-                .border_b_1()
-                .border_color(preview.border)
-                .text_table_heading()
-                .text_color(preview.muted)
-                .child(I18n::t(locale, "ui-appearance", "move"))
-                .child(I18n::t(locale, "ui-appearance", "equity")),
-        );
-
-    for (mv, badge, fg, bg, eq) in rows {
-        table = table.child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .py(px(3.0))
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(div().text_table().text_color(preview.text).child(mv))
-                        .child(
-                            div()
-                                .text_micro()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .px(px(5.0))
-                                .py(px(1.0))
-                                .rounded(px(4.0))
-                                .bg(bg)
-                                .text_color(fg)
-                                .child(badge),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_table()
-                        .tabular_nums()
-                        .text_color(preview.text)
-                        .child(eq),
-                ),
-        );
-    }
+        .child(table::summary(
+            caption,
+            *preview,
+            [
+                (Fill(0.), I18n::t(locale, "ui-appearance", "move")),
+                (Fixed(76.), I18n::t(locale, "ui-appearance", "equity")),
+            ],
+            rows.into_iter().map(|(mv, badge, fg, bg, eq)| {
+                [
+                    div().h_flex().items_center().gap(px(6.)).child(mv).child(
+                        div()
+                            .text_micro()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .px(px(5.))
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .bg(bg)
+                            .text_color(fg)
+                            .child(badge),
+                    ),
+                    div().tabular_nums().child(eq),
+                ]
+            }),
+        ));
 
     div()
         .id("settings-ui-appearance-preview")

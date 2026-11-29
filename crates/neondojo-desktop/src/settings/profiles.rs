@@ -9,6 +9,10 @@ use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     Window,
@@ -191,7 +195,7 @@ pub fn render_profiles_section(
             .child(I18n::t(locale, "profile", "noDifferences"))
             .into_any_element()
     } else {
-        let mut table = div()
+        let panel = div()
             .v_flex()
             .gap(px(4.0))
             .p(px(10.0))
@@ -228,61 +232,38 @@ pub fn render_profiles_section(
                                 move |_, window, cx| on_restore(window, cx)
                             }),
                     ),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .gap(px(8.0))
-                    .pb(px(4.0))
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .text_table_heading()
-                    .text_color(palette.muted)
-                    .child(div().flex_1().child(I18n::t(locale, "profile", "field")))
-                    .child(
-                        div()
-                            .w(px(110.0))
-                            .child(I18n::t(locale, "profile", "saved")),
-                    )
-                    .child(
-                        div()
-                            .w(px(110.0))
-                            .child(I18n::t(locale, "profile", "current")),
-                    ),
             );
-
-        for diff in differences {
-            table = table.child(
-                div()
-                    .h_flex()
-                    .gap(px(8.0))
-                    .py(px(3.0))
-                    .text_table()
-                    .child(
+        let columns = [
+            (Fill(0.), I18n::t(locale, "profile", "field")),
+            (Fixed(110.), I18n::t(locale, "profile", "saved")),
+            (Fixed(110.), I18n::t(locale, "profile", "current")),
+        ];
+        panel
+            .child(table::summary(
+                I18n::t(locale, "profile", "field"),
+                palette,
+                columns,
+                differences.iter().map(|diff| {
+                    [
                         div()
-                            .flex_1()
-                            .text_color(palette.text)
+                            .min_w_0()
                             .truncate()
                             .child(format_diff_path(locale, &diff.path)),
-                    )
-                    .child(
                         div()
-                            .w(px(110.0))
+                            .min_w_0()
+                            .truncate()
                             .text_color(palette.muted)
-                            .truncate()
                             .child(format_diff_value(locale, &diff.saved)),
-                    )
-                    .child(
                         div()
-                            .w(px(110.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.accent)
+                            .min_w_0()
                             .truncate()
+                            .text_color(palette.accent)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(format_diff_value(locale, &diff.current)),
-                    ),
-            );
-        }
-        table.into_any_element()
+                    ]
+                }),
+            ))
+            .into_any_element()
     };
 
     div()

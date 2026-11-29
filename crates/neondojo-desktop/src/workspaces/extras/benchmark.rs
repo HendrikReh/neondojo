@@ -16,6 +16,10 @@ use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
 use crate::workspaces::extras::{engine_display_name, spawn_facade_read, spawn_facade_write};
 use gpui_kit::{
@@ -1289,46 +1293,31 @@ impl BenchmarkWorkspace {
         };
         let entity = cx.entity().clone();
 
-        let mut table = div()
+        let panel = div()
             .v_flex()
-            .gap(px(4.0))
-            .p(px(14.0))
-            .rounded(px(8.0))
+            .gap(px(4.))
+            .p(px(14.))
+            .rounded(px(8.))
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
-            .child(div().text_panel().text_color(p.text).child(heading))
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .border_b_1()
-                    .border_color(p.border)
-                    .text_table_heading()
-                    .text_color(p.muted)
-                    .child(
-                        div()
-                            .w(px(200.0))
-                            .child(I18n::t(locale, "benchmark", "engineColumn")),
-                    )
-                    .child(
-                        div()
-                            .w(px(70.0))
-                            .child(I18n::t(locale, "benchmark", "depth")),
-                    )
-                    .child(div().w(px(120.0)).child(col_median))
-                    .child(div().w(px(180.0)).child(col_range))
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(I18n::t(locale, "benchmark", "details")),
-                    ),
-            );
-
-        for row in groups {
+            .child(div().text_panel().text_color(p.text).child(heading));
+        let columns = [
+            (Fixed(200.), I18n::t(locale, "benchmark", "engineColumn")),
+            (Fixed(70.), I18n::t(locale, "benchmark", "depth")),
+            (Fixed(120.), col_median),
+            (Fixed(180.), col_range),
+            (Fill(90.), I18n::t(locale, "benchmark", "details")),
+        ];
+        let cell = table::cells(&columns);
+        let mut table = table::sized(
+            "benchmark-comparison",
+            p,
+            columns.map(|(width, _)| width),
+            6.,
+        )
+        .child(table::text_header("headings", p, &columns));
+        for (index, row) in groups.into_iter().enumerate() {
             let run = &row.run;
             let run_id = run.id;
             let expanded = self.expanded_comparison.contains(&run_id);
@@ -1358,52 +1347,40 @@ impl BenchmarkWorkspace {
                     .border_b_1()
                     .border_color(p.border)
                     .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(12.0))
-                            .px(px(8.0))
-                            .py(px(6.0))
-                            .text_table()
+                        table::row(("run", index), index + 2, p)
                             .text_color(p.text)
+                            .child(cell(1).font_weight(FontWeight::MEDIUM).child(engine_cell))
+                            .child(cell(2).child(format_ply(locale, run.plies as u32)))
                             .child(
-                                div()
-                                    .w(px(200.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(engine_cell),
-                            )
-                            .child(
-                                div()
-                                    .w(px(70.0))
-                                    .child(format_ply(locale, run.plies as u32)),
-                            )
-                            .child(
-                                div()
-                                    .w(px(120.0))
+                                cell(3)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(format_benchmark_ms(locale, row.median)),
                             )
-                            .child(div().w(px(180.0)).text_color(p.muted).child(range_str))
+                            .child(cell(4).text_color(p.muted).child(range_str))
                             .child(
-                                ActionButton::new(SharedString::from(format!(
-                                    "bench-cmp-details-{run_id}"
-                                )))
-                                .icon(if expanded {
-                                    ActionIconName::Collapse
-                                } else {
-                                    ActionIconName::Expand
-                                })
-                                .label(I18n::t(locale, "benchmark", "details"))
-                                .ghost()
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    ent.update(cx, |ws, cx| {
-                                        if !ws.expanded_comparison.remove(&run_id) {
-                                            ws.expanded_comparison.insert(run_id);
-                                        }
-                                        cx.notify();
-                                    });
-                                }),
+                                cell(5).child(
+                                    ActionButton::new(SharedString::from(format!(
+                                        "bench-cmp-details-{run_id}"
+                                    )))
+                                    .icon(if expanded {
+                                        ActionIconName::Collapse
+                                    } else {
+                                        ActionIconName::Expand
+                                    })
+                                    .label(I18n::t(locale, "benchmark", "details"))
+                                    .ghost()
+                                    .palette(p)
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            ent.update(cx, |ws, cx| {
+                                                if !ws.expanded_comparison.remove(&run_id) {
+                                                    ws.expanded_comparison.insert(run_id);
+                                                }
+                                                cx.notify();
+                                            });
+                                        },
+                                    ),
+                                ),
                             ),
                     )
                     .when(expanded, |this| {
@@ -1440,7 +1417,7 @@ impl BenchmarkWorkspace {
             );
         }
 
-        Some(table)
+        Some(panel.child(table::scroll("benchmark-comparison-scroll", table)))
     }
 
     fn render_history_table(
@@ -1454,33 +1431,53 @@ impl BenchmarkWorkspace {
         let sorted = sort_benchmark_runs(mode_runs, self.history_order, play, locale);
         let entity = cx.entity().clone();
 
-        let sort_header = |sort: BenchmarkHistorySort, label: &str, width_px: f32| {
-            let active = self.history_order.sort == sort;
-            let arrow = if active {
-                match self.history_order.direction {
-                    SortDirection::Asc => " ↑",
-                    SortDirection::Desc => " ↓",
-                }
-            } else {
-                ""
+        use BenchmarkHistorySort::{Average, Date, Engine, Plies, Status, Total};
+        let columns = [
+            (Date, "date", Fixed(145.)),
+            (Engine, "engineColumn", Fixed(130.)),
+            (Plies, "depth", Fixed(65.)),
+            (Total, "total", Fixed(125.)),
+            (
+                Average,
+                if play { "playAverage" } else { "average" },
+                Fixed(140.),
+            ),
+            (Status, "status", Fixed(130.)),
+        ];
+        // Total time only exists in Analysis. Columns after it move left in Play.
+        let index = |i: usize| i + 1 - usize::from(play && i > 3);
+        let cell = |i: usize| columns[i].2.apply(table::cell(index(i)));
+        let sort_header =
+            |i: usize, (sort, key, width): (BenchmarkHistorySort, &str, table::ColumnWidth)| {
+                let label = I18n::t(locale, "benchmark", key);
+                let active = self.history_order.sort == sort;
+                let arrow = if active {
+                    match self.history_order.direction {
+                        SortDirection::Asc => " ↑",
+                        SortDirection::Desc => " ↓",
+                    }
+                } else {
+                    ""
+                };
+                let ent = entity.clone();
+                width
+                    .apply(gpui_kit::base::TableHead::new(
+                        SharedString::from(format!("bench-sort-{sort:?}")),
+                        index(i),
+                    ))
+                    .cursor_pointer()
+                    .text_table_heading()
+                    .text_color(if active { p.accent } else { p.muted })
+                    .on_click(move |_, _, cx| {
+                        ent.update(cx, |ws, cx| {
+                            ws.history_order = next_benchmark_history_order(ws.history_order, sort);
+                            cx.notify();
+                        });
+                    })
+                    .child(format!("{label}{arrow}"))
             };
-            let ent = entity.clone();
-            div()
-                .id(SharedString::from(format!("bench-sort-{sort:?}")))
-                .w(px(width_px))
-                .cursor_pointer()
-                .text_table_heading()
-                .text_color(if active { p.accent } else { p.muted })
-                .on_click(move |_, _, cx| {
-                    ent.update(cx, |ws, cx| {
-                        ws.history_order = next_benchmark_history_order(ws.history_order, sort);
-                        cx.notify();
-                    });
-                })
-                .child(format!("{label}{arrow}"))
-        };
 
-        let mut container = div()
+        let container = div()
             .v_flex()
             .gap(px(8.0))
             .p(px(14.0))
@@ -1523,64 +1520,31 @@ impl BenchmarkWorkspace {
         }
 
         // Table header row
-        let mut header_row = div()
-            .h_flex()
-            .items_center()
-            .gap(px(10.0))
-            .px(px(8.0))
-            .py(px(6.0))
-            .border_b_1()
-            .border_color(p.border)
-            .bg(p.surface_alt)
-            .child(sort_header(
-                BenchmarkHistorySort::Date,
-                I18n::t(locale, "benchmark", "date"),
-                145.0,
-            ))
-            .child(sort_header(
-                BenchmarkHistorySort::Engine,
-                I18n::t(locale, "benchmark", "engineColumn"),
-                130.0,
-            ))
-            .child(sort_header(
-                BenchmarkHistorySort::Plies,
-                I18n::t(locale, "benchmark", "depth"),
-                65.0,
-            ));
-        if !play {
-            header_row = header_row.child(sort_header(
-                BenchmarkHistorySort::Total,
-                I18n::t(locale, "benchmark", "total"),
-                125.0,
-            ));
-        }
-        header_row = header_row
-            .child(sort_header(
-                BenchmarkHistorySort::Average,
-                I18n::t(
-                    locale,
-                    "benchmark",
-                    if play { "playAverage" } else { "average" },
-                ),
-                140.0,
-            ))
-            .child(sort_header(
-                BenchmarkHistorySort::Status,
-                I18n::t(locale, "benchmark", "status"),
-                130.0,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .text_table_heading()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "benchmark", "details")),
-            );
-
-        container = container.child(header_row);
-
-        let mut rows_box = div().v_flex();
-        for run in sorted {
+        let header_row = table::header("headings", p)
+            .children(
+                columns
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, (sort, _, _))| !play || *sort != Total)
+                    .map(|(i, column)| sort_header(i, column)),
+            )
+            .child(Fill(100.).apply(table::head(index(6))).child(I18n::t(
+                locale,
+                "benchmark",
+                "details",
+            )));
+        let mut rows_box = table::sized(
+            "benchmark-history",
+            p,
+            columns
+                .into_iter()
+                .filter(|(sort, _, _)| !play || *sort != Total)
+                .map(|(_, _, width)| width)
+                .chain([Fill(100.)]),
+            6.,
+        )
+        .child(header_row);
+        for (row_index, run) in sorted.into_iter().enumerate() {
             let run_id = run.id;
             let expanded = self.expanded_details.contains(&run_id);
             let confirming = self.confirming_delete == Some(run_id);
@@ -1618,42 +1582,25 @@ impl BenchmarkWorkspace {
             let ent_confirm = entity.clone();
             let ent_keep = entity.clone();
 
-            let mut row_line = div()
-                .h_flex()
-                .items_center()
-                .gap(px(10.0))
-                .px(px(8.0))
-                .py(px(6.0))
-                .text_table()
+            let mut row_line = table::row(("run", row_index), row_index + 2, p)
                 .text_color(p.text)
                 .child(
-                    div()
-                        .w(px(145.0))
+                    cell(0)
                         .text_color(p.muted)
                         .child(format_datetime_short_local(locale, run.created_at)),
                 )
-                .child(div().w(px(130.0)).child(run.engine_name.clone()))
-                .child(
-                    div()
-                        .w(px(65.0))
-                        .child(format_ply(locale, run.plies as u32)),
-                );
+                .child(cell(1).child(run.engine_name.clone()))
+                .child(cell(2).child(format_ply(locale, run.plies as u32)));
 
             if !play {
-                row_line = row_line.child(div().w(px(125.0)).child(total_str));
+                row_line = row_line.child(cell(3).child(total_str));
             }
 
             row_line = row_line
+                .child(cell(4).font_weight(FontWeight::MEDIUM).child(avg_str))
                 .child(
-                    div()
-                        .w(px(140.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(avg_str),
-                )
-                .child(
-                    div()
+                    cell(5)
                         .v_flex()
-                        .w(px(130.0))
                         .child(
                             div()
                                 .text_color(status_color)
@@ -1673,12 +1620,12 @@ impl BenchmarkWorkspace {
                         }),
                 )
                 .child(
-                    div()
+                    Fill(100.)
+                        .apply(table::cell(index(6)))
                         .h_flex()
                         .items_center()
                         .justify_between()
                         .gap(px(6.0))
-                        .flex_1()
                         .child(
                             ActionButton::new(SharedString::from(format!(
                                 "bench-details-{run_id}"
@@ -1876,7 +1823,7 @@ impl BenchmarkWorkspace {
             );
         }
 
-        container.child(rows_box)
+        container.child(table::scroll("benchmark-history-scroll", rows_box))
     }
 }
 
