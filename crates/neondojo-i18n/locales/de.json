@@ -46,7 +46,7 @@
     "preRoll": "Ergebnisse vor dem Wurf",
     "checkerGap": "Equity-Differenz (erste minus zweite Variante)",
     "cubeGap": "Equity-Differenz (Doppel minus kein Doppel)",
-    "responseGap": "Equity-Differenz (Annahme minus Ablehnung)",
+    "responseGap": "Equity-Differenz (beste Annahmevariante minus Ablehnung)",
     "gapInterval": "Näherungsweises 95-%-Intervall der Differenz",
     "tooClose": "Kein eindeutiger Unterschied",
     "noInterval": "Unsicherheit der Differenz nicht verfügbar",
@@ -106,7 +106,8 @@
     "reserved": "Reservierte Quellfelder",
     "rollColumns": "XG-Slot · Durchgänge · ① erste / ② zweite Variante, jeweils mit Summe, Quadratsumme und Standardabweichung",
     "total": "Alle Würfe",
-    "slot": "XG-Slot"
+    "slot": "XG-Slot",
+    "double_beaver": "Doppel / Beaver"
   },
   "workspace": {
     "homeTitle": "Startseite",

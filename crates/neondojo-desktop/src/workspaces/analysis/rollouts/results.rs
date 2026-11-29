@@ -23,7 +23,7 @@ pub(super) fn outcome_text(locale: Locale, probabilities: &[f64]) -> String {
 pub(super) fn source_line(locale: Locale, name: &str) -> String {
     match name {
         "checker" => label(locale, "checkerLine").to_owned(),
-        "no_double" | "double_take" | "double_pass" => {
+        "no_double" | "double_take" | "double_pass" | "double_beaver" => {
             neondojo_i18n::I18n::t(locale, "rollouts", name).to_owned()
         }
         _ => name.to_owned(),

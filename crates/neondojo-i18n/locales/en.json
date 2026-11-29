@@ -46,7 +46,7 @@
     "preRoll": "Pre-roll outcomes",
     "checkerGap": "Equity gap (first minus second line)",
     "cubeGap": "Equity gap (double minus no double)",
-    "responseGap": "Equity gap (take minus pass)",
+    "responseGap": "Equity gap (best acceptance minus pass)",
     "gapInterval": "Approximate 95% interval for the gap",
     "tooClose": "Too close to call",
     "noInterval": "Uncertainty of the difference unavailable",
@@ -106,7 +106,8 @@
     "reserved": "Reserved source fields",
     "rollColumns": "XG slot · trials · ① first line / ② second line, each with sum, sum of squares and standard deviation",
     "total": "All rolls",
-    "slot": "XG slot"
+    "slot": "XG slot",
+    "double_beaver": "Double / beaver"
   },
   "workspace": {
     "homeTitle": "Home",
