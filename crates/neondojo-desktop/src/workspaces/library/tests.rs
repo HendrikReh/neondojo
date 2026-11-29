@@ -989,50 +989,56 @@ async fn new_match_picker_opens_the_paused_database_and_resumes_either_row(
     }
 }
 
+fn open_library_for_batch_action(
+    cx: &mut gpui_kit::TestAppContext,
+    databases: Vec<Database>,
+    source: Uuid,
+) -> (gpui_kit::AnyWindowHandle, Entity<LibraryWorkspace>) {
+    use neondojo::{api::AppState, engine::Engine};
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        TokioBridge::init(cx).unwrap();
+        let facade = TokioBridge::handle(cx).block_on(async {
+            let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
+            BackendFacade::new(AppState::new(pool, Engine::new("unused-gnubg".into())))
+        });
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                let mut ws = LibraryWorkspace::new(window, cx);
+                ws.seed_test_data(databases, vec![sample_match(Uuid::new_v4(), 1, source)]);
+                ws.selected_database_id = Some(source);
+                ws.selection.set_many(&ws.matches, true);
+                ws.facade = Some(facade);
+                ws
+            })
+        })
+        .unwrap()
+    })
+}
+
 #[gpui_kit::test]
 async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use neondojo::{api::AppState, engine::Engine};
-    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let facade = runtime.block_on(async {
-        let pool = PgPoolOptions::new().connect_lazy_with(PgConnectOptions::new());
-        BackendFacade::new(AppState::new(pool, Engine::new("unused-gnubg".into())))
-    });
-    let (window, workspace) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        configure_app(LocalUiState::default(), false, cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| LibraryWorkspace::new(window, cx))
-        })
-        .unwrap()
-    });
     let [source, league, finals, club, archive] = std::array::from_fn(|_| Uuid::new_v4());
+    let (window, workspace) = open_library_for_batch_action(
+        cx,
+        vec![
+            sample_database(source, "Source", false, false, 1),
+            sample_database(PAUSED_MATCHES_DATABASE_ID, "Paused Matches", true, false, 0),
+            sample_database(league, "League", false, false, 0),
+            sample_database(finals, "Finals", false, false, 0),
+            sample_database(club, "Club", false, false, 0),
+        ],
+        source,
+    );
     let shortcut = |id| SharedString::from(format!("library-batch-target-{id}"));
     let picker = "library-batch-destination-select";
     let actions = ["library-batch-move-btn", "library-batch-copy-btn"];
     cx.update_window(window, |_, window, cx| {
-        workspace.update(cx, |ws, cx| {
-            ws.seed_test_data(
-                vec![
-                    sample_database(source, "Source", false, false, 1),
-                    sample_database(PAUSED_MATCHES_DATABASE_ID, "Paused Matches", true, false, 0),
-                    sample_database(league, "League", false, false, 0),
-                    sample_database(finals, "Finals", false, false, 0),
-                    sample_database(club, "Club", false, false, 0),
-                ],
-                vec![sample_match(Uuid::new_v4(), 1, source)],
-            );
-            ws.selected_database_id = Some(source);
-            ws.selection.set_many(&ws.matches, true);
-            ws.facade = Some(facade);
-            cx.notify();
-        });
         for action in actions {
             window.render_frame(cx);
             window.click(action, cx);
@@ -1087,6 +1093,58 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
         })
         .unwrap();
     }
+}
+
+#[gpui_kit::test]
+fn export_dialog_has_three_one_click_radio_formats(cx: &mut gpui_kit::TestAppContext) {
+    let source = Uuid::new_v4();
+    let (window, _) = open_library_for_batch_action(
+        cx,
+        vec![sample_database(source, "Source", false, false, 1)],
+        source,
+    );
+    let group = "library-export-format-group";
+    let labels = ["Original files", "SGF", "XG"];
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("library-batch-export-btn", cx);
+        window.render_frame(cx);
+        let assert_format = |window: &mut Window, selected: usize| {
+            let radios = window
+                .within(group)
+                .find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), labels.len());
+            for (index, (radio, label)) in radios.iter().zip(labels).enumerate() {
+                assert_eq!(radio.label(), Some(label));
+                assert_eq!(radio.checked(), Some(index == selected));
+            }
+        };
+        assert_format(window, 0);
+        for index in [1usize, 0, 2] {
+            window.within(group).click(index, cx);
+            window.render_frame(cx);
+            assert_format(window, index);
+        }
+        window.click("library-batch-modal-confirm", cx);
+        window.render_frame(cx);
+        for index in 0usize..labels.len() {
+            assert_eq!(window.within(group).find(index).disabled(), Some(true));
+        }
+        window.within(group).click(0usize, cx);
+        window.render_frame(cx);
+        assert_format(window, 2);
+    })
+    .unwrap();
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.within(group).click(1usize, cx);
+        window.render_frame(cx);
+        assert_eq!(window.within(group).find(1usize).checked(), Some(true));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

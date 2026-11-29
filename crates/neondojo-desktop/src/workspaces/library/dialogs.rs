@@ -25,6 +25,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
+    component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
     px,
@@ -952,29 +953,24 @@ impl Render for BatchActionModalView {
                 let formats = [
                     (
                         ExportFormat::Original,
-                        "original",
                         I18n::t(locale, "library", "original"),
                     ),
-                    (ExportFormat::Sgf, "sgf", "SGF"),
-                    (ExportFormat::Xg, "xg", "XG"),
+                    (ExportFormat::Sgf, "SGF"),
+                    (ExportFormat::Xg, "XG"),
                 ];
-                let mut fmt_row = div().h_flex().gap(px(6.0));
-                for (fmt, slug, label) in formats {
-                    let ent_fmt = ent.clone();
-                    fmt_row = fmt_row.child(
-                        ActionButton::new(SharedString::from(format!("library-export-fmt-{slug}")))
-                            .label(label)
-                            .active(self.export_format == fmt)
-                            .disabled(busy)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_fmt.update(cx, |view, cx| {
-                                    view.export_format = fmt;
-                                    cx.notify();
-                                });
-                            }),
-                    );
-                }
+                let format_group = RadioGroup::horizontal("library-export-format-group")
+                    .flex_none()
+                    .children(formats.map(|(_, label)| label))
+                    .selected_index(
+                        formats
+                            .iter()
+                            .position(|(format, _)| *format == self.export_format),
+                    )
+                    .disabled(busy)
+                    .on_change(cx.listener(move |view, index: &usize, _, cx| {
+                        view.export_format = formats[*index].0;
+                        cx.notify();
+                    }));
                 div()
                     .v_flex()
                     .gap(px(8.0))
@@ -983,7 +979,7 @@ impl Render for BatchActionModalView {
                         "library",
                         "exportFormat",
                     )))
-                    .child(fmt_row)
+                    .child(format_group)
                     .child(div().text_meta().text_color(p.muted).child(I18n::t(
                         locale,
                         "library",
