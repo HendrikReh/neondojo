@@ -26,6 +26,7 @@ import {
 } from './position-comparison';
 import { useAnalysisResult, type AnalysisCatalog } from '../useAnalysisCatalog';
 import './position-comparison.css';
+import { LocalRolloutAction } from './LocalRollout';
 
 const names = {
   xg: 'eXtreme Gammon',
@@ -132,8 +133,38 @@ export default function PositionComparison({
     !!move &&
     selectedPreview?.notation === move.notation &&
     selectedPreview.source === move.source;
+  const selectedColumn = Math.max(
+    0,
+    columns.findIndex((column) => column.entry?.id === catalog.selected?.id),
+  );
+  const rankedForRollout = rows
+    .filter((row) => row.candidates[selectedColumn])
+    .sort(
+      (a, b) =>
+        (selectedColumn === 0
+          ? (a.xgEquityRank ?? Infinity)
+          : (a.candidates[selectedColumn]?.rank ?? Infinity)) -
+        (selectedColumn === 0
+          ? (b.xgEquityRank ?? Infinity)
+          : (b.candidates[selectedColumn]?.rank ?? Infinity)),
+    )
+    .map((row) => row.key);
   return (
     <div className="position-comparison-scroll">
+      {active && (
+        <LocalRolloutAction
+          key={`${position.id}/${revision ?? ''}/${catalog.sourceRevision}`}
+          id={position.id}
+          subject="checker"
+          played={rows.find((row) => row.played)?.key}
+          ranked={rankedForRollout}
+          onPreview={
+            onPreview &&
+            ((notation, rank) =>
+              onPreview({ notation, source: 'NeonGammon rollout', rank }))
+          }
+        />
+      )}
       <table
         className="candidates position-comparison-table"
         aria-label={text('compareMoves')}

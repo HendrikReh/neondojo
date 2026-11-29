@@ -4424,6 +4424,78 @@
         }
       }
     },
+    "/api/imported-analyses/{id}/rollout": {
+      "get": {
+        "tags": [
+          "Imported analysis"
+        ],
+        "operationId": "get_rollout",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "candidate_slot",
+            "in": "query",
+            "description": "Zero-based candidate slot in the original file. Omit for cube decisions.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XgRolloutDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/imports": {
       "post": {
         "tags": [
@@ -18211,6 +18283,9 @@
               "source_format"
             ],
             "properties": {
+              "cube_rollout": {
+                "type": "boolean"
+              },
               "evaluated": {
                 "type": "boolean",
                 "description": "Source contains recorded evaluation values; this does not imply comparable units."
@@ -18229,6 +18304,15 @@
                   "null"
                 ],
                 "format": "uuid"
+              },
+              "rollout_slots": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Original zero-based checker candidate slots with a saved XG rollout."
               },
               "source_format": {
                 "type": "string"
@@ -23056,6 +23140,14 @@
                 "type": "string",
                 "description": "Source-qualified identity, independent of pagination."
               },
+              "imported_rollout_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Retained XG analysis identity when this cube decision has an attached rollout."
+              },
               "job_id": {
                 "type": [
                   "string",
@@ -25056,6 +25148,54 @@
           }
         }
       },
+      "XgFirstRoll": {
+        "type": "object",
+        "required": [
+          "slot",
+          "trials",
+          "sum1",
+          "sum_squares1",
+          "sum2",
+          "sum_squares2",
+          "deviation1",
+          "deviation2"
+        ],
+        "properties": {
+          "deviation1": {
+            "type": "number",
+            "format": "double"
+          },
+          "deviation2": {
+            "type": "number",
+            "format": "double"
+          },
+          "slot": {
+            "type": "integer",
+            "description": "XG slot 0 aggregates all trials. Preserve source slot numbering for\nthe others because the format also supports different dice rotations.",
+            "minimum": 0
+          },
+          "sum1": {
+            "type": "number",
+            "format": "double"
+          },
+          "sum2": {
+            "type": "number",
+            "format": "double"
+          },
+          "sum_squares1": {
+            "type": "number",
+            "format": "double"
+          },
+          "sum_squares2": {
+            "type": "number",
+            "format": "double"
+          },
+          "trials": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "XgPositionResult": {
         "type": "object",
         "required": [
@@ -25091,6 +25231,62 @@
           },
           "source_url": {
             "type": "string"
+          }
+        }
+      },
+      "XgPreviousEvaluation": {
+        "type": "object",
+        "required": [
+          "level",
+          "raw_result",
+          "no_double",
+          "double_take"
+        ],
+        "properties": {
+          "double_take": {
+            "type": "number",
+            "format": "double"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "no_double": {
+            "type": "number",
+            "format": "double"
+          },
+          "raw_result": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        }
+      },
+      "XgRawRolloutLine": {
+        "type": "object",
+        "required": [
+          "raw_result",
+          "raw_mwc",
+          "raw_confidence_95"
+        ],
+        "properties": {
+          "raw_confidence_95": {
+            "type": "number",
+            "format": "double"
+          },
+          "raw_mwc": {
+            "type": "number",
+            "format": "double",
+            "description": "XG's Mwc1/2 slot contains point equity in money sessions."
+          },
+          "raw_result": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
           }
         }
       },
@@ -25139,6 +25335,327 @@
           "truncation": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "XgRolloutDetail": {
+        "type": "object",
+        "required": [
+          "settings",
+          "level_names",
+          "extended",
+          "user_interrupted",
+          "double_first",
+          "duration_seconds",
+          "lines",
+          "previous",
+          "first_rolls",
+          "fixed",
+          "filler"
+        ],
+        "properties": {
+          "double_first": {
+            "type": "boolean"
+          },
+          "duration_seconds": {
+            "type": "number",
+            "format": "double"
+          },
+          "engine_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "extended": {
+            "type": "boolean"
+          },
+          "filler": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "first_rolls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XgFirstRoll"
+            }
+          },
+          "fixed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "inactive_secondary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/XgRawRolloutLine",
+                "description": "Preserve the unplayed second result buffer for single-line checker trials."
+              }
+            ]
+          },
+          "level_names": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/XgRolloutLine"
+            }
+          },
+          "previous": {
+            "$ref": "#/components/schemas/XgPreviousEvaluation"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/XgRolloutSettings"
+          },
+          "user_interrupted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "XgRolloutLine": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/XgRawRolloutLine"
+          },
+          {
+            "type": "object",
+            "required": [
+              "label",
+              "trials"
+            ],
+            "properties": {
+              "confidence_95": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "XG's reported 95% confidence half-width on normalized equity."
+              },
+              "equity": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "Normalized equity and probabilities from the checker mover or doubler."
+              },
+              "label": {
+                "type": "string"
+              },
+              "outcomes": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/XgRolloutOutcomes"
+                  }
+                ]
+              },
+              "trials": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          }
+        ]
+      },
+      "XgRolloutOutcomes": {
+        "type": "object",
+        "required": [
+          "lose_backgammon",
+          "lose_gammon",
+          "lose",
+          "win",
+          "win_gammon",
+          "win_backgammon"
+        ],
+        "properties": {
+          "lose": {
+            "type": "number",
+            "format": "double"
+          },
+          "lose_backgammon": {
+            "type": "number",
+            "format": "double"
+          },
+          "lose_gammon": {
+            "type": "number",
+            "format": "double"
+          },
+          "win": {
+            "type": "number",
+            "format": "double"
+          },
+          "win_backgammon": {
+            "type": "number",
+            "format": "double"
+          },
+          "win_gammon": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "XgRolloutSettings": {
+        "type": "object",
+        "required": [
+          "truncated",
+          "error_limited",
+          "truncation",
+          "min_trials",
+          "error_limit",
+          "max_trials",
+          "checker_level_early",
+          "checker_level_late",
+          "level_cutoff",
+          "variance_reduction",
+          "cubeless",
+          "time_limited",
+          "cube_level_early",
+          "cube_level_late",
+          "time_limit_minutes",
+          "bearoff_truncation",
+          "effective_seed",
+          "configured_seed",
+          "roll_both",
+          "search_interval",
+          "met",
+          "first_roll",
+          "do_double",
+          "truncation_level",
+          "multiple_min_trials",
+          "multiple_stop_all",
+          "multiple_stop_one",
+          "multiple_stop_all_value",
+          "multiple_stop_one_value",
+          "as_take",
+          "dice_rotation"
+        ],
+        "properties": {
+          "as_take": {
+            "type": "boolean"
+          },
+          "bearoff_truncation": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "checker_level_early": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "checker_level_late": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "configured_seed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "cube_level_early": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "cube_level_late": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "cubeless": {
+            "type": "boolean"
+          },
+          "dice_rotation": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "do_double": {
+            "type": "boolean"
+          },
+          "effective_seed": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "error_limit": {
+            "type": "number",
+            "format": "double"
+          },
+          "error_limited": {
+            "type": "boolean"
+          },
+          "first_roll": {
+            "type": "boolean"
+          },
+          "level_cutoff": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "max_trials": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "met": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "min_trials": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "multiple_min_trials": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "multiple_stop_all": {
+            "type": "boolean"
+          },
+          "multiple_stop_all_value": {
+            "type": "number",
+            "format": "double"
+          },
+          "multiple_stop_one": {
+            "type": "boolean"
+          },
+          "multiple_stop_one_value": {
+            "type": "number",
+            "format": "double"
+          },
+          "roll_both": {
+            "type": "boolean"
+          },
+          "search_interval": {
+            "type": "number",
+            "format": "double"
+          },
+          "time_limit_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "time_limited": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "truncation": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "truncation_level": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "variance_reduction": {
+            "type": "boolean"
           }
         }
       }

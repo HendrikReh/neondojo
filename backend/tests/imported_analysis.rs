@@ -48,6 +48,93 @@ async fn imported(pool: &PgPool) -> Uuid {
     .r#match
     .id
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rollout_inspector_requires_an_xg_source(pool: PgPool) {
+    let match_id = imported(&pool).await;
+    let id: Uuid =
+        sqlx::query_scalar("SELECT id FROM imported_analyses WHERE match_uuid=$1 LIMIT 1")
+            .bind(match_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (status, error) = call(
+        &pool,
+        "GET",
+        &format!("/api/imported-analyses/{id}/rollout?candidate_slot=0"),
+        None,
+    )
+    .await;
+    assert_eq!(status, 422, "{error}");
+    assert!(error["error"].as_str().unwrap().contains("XG"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn existing_xg_match_and_copy_resolve_the_original_rollout_slots(pool: PgPool) {
+    let original = include_bytes!("fixtures/xg-rollout.xg");
+    let sgf = import::xg_to_sgf(original).unwrap();
+    let parsed = import::parse_sgf(&sgf).unwrap();
+    let id = store::import_match(&pool, "rollout.xg", "xg", original, &sgf, &parsed)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let (_, database) = call(
+        &pool,
+        "POST",
+        "/api/databases",
+        Some(json!({"name":"Rollout copies","description":""})),
+    )
+    .await;
+    let (status, copy) = call(
+        &pool,
+        "POST",
+        "/api/library/actions",
+        Some(json!({"action":"copy","match_ids":[id],"target_database_id":database["id"]})),
+    )
+    .await;
+    assert_eq!(status, 200, "{copy}");
+    let copy_id = Uuid::parse_str(copy["results"][0]["created_id"].as_str().unwrap()).unwrap();
+    let facade = neondojo::facade::BackendFacade::new(AppState::new(
+        pool.clone(),
+        Engine::new("unused".into()),
+    ));
+    for match_id in [id, copy_id] {
+        let (checker, position): (Uuid, Uuid) = sqlx::query_as("SELECT id,position_uuid FROM imported_analyses WHERE match_uuid=$1 AND kind='checker' AND data#>>'{raw,raw,record_index}'='31'")
+            .bind(match_id).fetch_one(&pool).await.unwrap();
+        let records = facade
+            .get_position_imported_analysis(position)
+            .await
+            .unwrap();
+        let row = records.iter().find(|r| r.id == checker).unwrap();
+        assert_eq!(row.rollout_slots, [0, 1]);
+        assert_eq!(row.data.candidates[0].depth.as_deref(), Some("3-ply"));
+        let detail = facade.get_imported_rollout(checker, Some(0)).await.unwrap();
+        assert_eq!(detail.lines[0].trials, 1296);
+        assert!((detail.lines[0].equity.unwrap() - 1.061437).abs() < 1e-6);
+        assert!(facade.get_imported_rollout(checker, Some(2)).await.is_err());
+        assert!(facade.get_imported_rollout(checker, None).await.is_err());
+        let cube: Uuid = sqlx::query_scalar("SELECT id FROM imported_analyses WHERE match_uuid=$1 AND kind='cube' AND data#>>'{raw,raw,record_index}'='142' ORDER BY source_ordinal LIMIT 1")
+            .bind(match_id).fetch_one(&pool).await.unwrap();
+        let (status, cube_detail) = call(
+            &pool,
+            "GET",
+            &format!("/api/imported-analyses/{cube}/rollout"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{cube_detail}");
+        assert_eq!(cube_detail["lines"][1]["trials"], 1296);
+        assert!((cube_detail["lines"][1]["equity"].as_f64().unwrap() - 1.4886267).abs() < 1e-6);
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM jobs")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+}
 #[sqlx::test(migrations = "./migrations")]
 async fn source_analysis_is_persisted_exactly_and_copied_independently(pool: PgPool) {
     let id = imported(&pool).await;

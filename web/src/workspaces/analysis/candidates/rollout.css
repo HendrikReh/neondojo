@@ -1,0 +1,44 @@
+.rollout-detail {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.rollout-detail details {
+  min-width: 0;
+}
+.rollout-detail summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.rollout-detail pre,
+.rollout-table-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+.rollout-detail th {
+  text-align: start;
+}
+.rollout-detail td {
+  font-variant-numeric: tabular-nums;
+}
+.rollout-detail dl {
+  display: grid;
+  grid-template-columns: minmax(8rem, auto) 1fr;
+  gap: 0.25rem 0.8rem;
+}
+.rollout-detail dd {
+  margin: 0;
+}
+.rollout-detail label {
+  display: grid;
+  gap: 0.2rem;
+}
+.rollout-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+}
+.rollout-fields input[type='number'] {
+  width: 7rem;
+}

@@ -12,7 +12,7 @@ export type ComparisonCandidate = Pick<
   SourceCandidate,
   'rank' | 'notation' | 'equity' | 'equity_kind' | 'probabilities' | 'depth'
 > &
-  Pick<Candidate, 'path'>;
+  Pick<Candidate, 'path'> & { rolloutSlot?: number };
 type EquityValue = Pick<SourceCandidate, 'equity' | 'equity_kind'>;
 const knownUnits = new Set([
   'cubeful',

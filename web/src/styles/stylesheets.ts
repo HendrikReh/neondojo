@@ -32,6 +32,7 @@ import '../workspaces/analysis/board-review.css';
 import '../workspaces/positions/position-bookmark.css';
 import '../workspaces/analysis/candidates/candidate-table.css';
 import '../workspaces/analysis/candidates/position-comparison.css';
+import '../workspaces/analysis/candidates/rollout.css';
 import '../workspaces/analysis/candidates/analysis-sources.css';
 import '../workspaces/analysis/match/analysis-remaining-time.css';
 import '../workspaces/analysis/match/analysis-time-estimate.css';

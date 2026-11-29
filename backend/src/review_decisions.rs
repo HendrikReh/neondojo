@@ -103,6 +103,9 @@ pub struct ReviewQuery {
 }
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ReviewDecision {
+    /// Retained XG analysis identity when this cube decision has an attached rollout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imported_rollout_id: Option<Uuid>,
     /// Source-qualified identity, independent of pagination.
     pub id: String,
     pub position_uuid: Option<Uuid>,
@@ -422,6 +425,7 @@ async fn load_single_position_review(
             && query.severity.is_none_or(|s| s == severity)
         {
             items.push(ReviewDecision {
+                imported_rollout_id: None,
                 id: format!("hint:{}", job.id),
                 position_uuid: Some(position.id),
                 move_id: None,

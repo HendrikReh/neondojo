@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { useI18n } from '../../../shared/i18n/i18n';
 import XgPositionView from './XgPositionView';
+import { ImportedRolloutDialog } from './ImportedRolloutDialog';
 import EngineLabel from '../../../shared/engine/EngineLabel';
 import type { PreviewCandidate } from '../../../shared/review/candidate-preview';
 import CandidateTable from './CandidateTable';
@@ -97,6 +98,7 @@ export default function SourceAnalysisView({
   const l = useSourceText(),
     { t, formatEquity, formatPercent } = useI18n();
   const [bookChoice, setBookChoice] = useState<'backgammondb' | 'xg'>();
+  const [rollout, setRollout] = useState<{ id: string; slot?: number }>();
   const [recordId, setRecordId] = useState<string>(),
     [decision, setDecision] = useState<'checker' | 'cube'>('checker');
   const resetPreview = useEffectEvent(() => onPreview?.(null));
@@ -116,7 +118,11 @@ export default function SourceAnalysisView({
     record.kind === 'checker';
   const sourceCandidates =
     source === 'file'
-      ? (record?.candidates ?? [])
+      ? (record?.candidates.map((candidate, slot) =>
+          record.rollout_slots?.includes(slot)
+            ? { ...candidate, rolloutSlot: slot }
+            : candidate,
+        ) ?? [])
       : (book?.checker?.candidates.map((c) => ({
           ...c,
           equity_kind: book?.provenance?.equity_kind ?? 'unknown',
@@ -360,6 +366,28 @@ export default function SourceAnalysisView({
           playerName={playerName}
           onPreview={onPreview}
           selectedPreview={selectedPreview}
+          onOpenRollout={
+            record && source === 'file'
+              ? (slot) => setRollout({ id: record.id, slot })
+              : undefined
+          }
+        />
+      )}
+      {source === 'file' && record?.cube_rollout && (
+        <button type="button" onClick={() => setRollout({ id: record.id })}>
+          {l('rolloutDetails')}
+        </button>
+      )}
+      {source === 'file' && rollout && record?.id === rollout.id && (
+        <ImportedRolloutDialog
+          analysisId={rollout.id}
+          slot={rollout.slot}
+          move={
+            rollout.slot == null
+              ? undefined
+              : record.candidates[rollout.slot]?.notation
+          }
+          onClose={() => setRollout(undefined)}
         />
       )}
       {ogxmSummaryRecord && !ogxmPlaceholder && (

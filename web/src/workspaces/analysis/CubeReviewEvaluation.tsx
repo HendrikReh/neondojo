@@ -1,4 +1,6 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
+import { ImportedRolloutDialog } from './candidates/ImportedRolloutDialog';
+import { LocalRolloutAction } from './candidates/LocalRollout';
 import type { Match } from '../../shared/http/api';
 import { useSourceText } from './candidates/analysis-source-messages';
 import { useBoardReviewText } from '../../shared/board/board-review-messages';
@@ -17,6 +19,7 @@ export default function CubeReviewEvaluation({
   players: Pick<Match, 'white' | 'black'>;
 }) {
   const heading = useId();
+  const [openRollout, setOpenRollout] = useState<string>();
   const description = useId();
   const source = useSourceText();
   const review = useBoardReviewText();
@@ -104,6 +107,29 @@ export default function CubeReviewEvaluation({
       )}
       {(!evaluation || values.length === 0) && (
         <p className="fineprint">{review('cubeOptionsUnavailable')}</p>
+      )}
+      {decision.imported_rollout_id && (
+        <button
+          type="button"
+          onClick={() =>
+            setOpenRollout(decision.imported_rollout_id ?? undefined)
+          }
+        >
+          {source('rolloutDetails')}
+        </button>
+      )}
+      {decision.move_id && (
+        <LocalRolloutAction
+          key={decision.id}
+          id={decision.move_id}
+          subject="cube"
+        />
+      )}
+      {openRollout && openRollout === decision.imported_rollout_id && (
+        <ImportedRolloutDialog
+          analysisId={openRollout}
+          onClose={() => setOpenRollout(undefined)}
+        />
       )}
     </section>
   );

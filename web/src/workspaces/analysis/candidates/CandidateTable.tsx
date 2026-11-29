@@ -40,6 +40,7 @@ export default function CandidateTable({
   playerName,
   onPreview,
   selectedPreview,
+  onOpenRollout,
 }: {
   candidates: ComparisonCandidate[];
   source: string;
@@ -50,6 +51,7 @@ export default function CandidateTable({
   playerName?: string;
   onPreview?: (candidate: PreviewCandidate | null) => void;
   selectedPreview?: PreviewCandidate;
+  onOpenRollout?: (slot: number) => void;
 }) {
   const { t, formatNumber, formatPercent, formatDecision } = useI18n();
   const l = useCandidateText();
@@ -247,6 +249,23 @@ export default function CandidateTable({
                         <small className="candidate-depth">
                           {candidate.depth ?? sourceText('unknownDepth')}
                         </small>
+                      )}
+                      {candidate.rolloutSlot != null && onOpenRollout && (
+                        <button
+                          type="button"
+                          data-rollout-slot={candidate.rolloutSlot}
+                          aria-label={sourceText('rolloutForMove', {
+                            move: notation,
+                          })}
+                          onKeyDown={(event) => event.stopPropagation()}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            if (candidate.rolloutSlot != null)
+                              onOpenRollout(candidate.rolloutSlot);
+                          }}
+                        >
+                          {sourceText('rolloutDetails')}
+                        </button>
                       )}
                     </td>
                     <td className="candidate-number">
