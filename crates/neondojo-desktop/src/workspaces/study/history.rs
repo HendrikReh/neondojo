@@ -85,10 +85,7 @@ pub fn render_practice_history(
     let locale = current_locale(cx);
     let on_ref = cb.on_refresh.clone();
 
-    let header_title = match locale {
-        neondojo_i18n::Locale::De => "Übungsverlauf",
-        neondojo_i18n::Locale::En => "Practice History",
-    };
+    let header_title = I18n::t(locale, "position-browser", "practiceHistory");
 
     let mut root = div()
         .id("study-history-panel")
@@ -110,7 +107,7 @@ pub fn render_practice_history(
                 .child(
                     ActionButton::new("study-history-refresh")
                         .icon(ActionIconName::Refresh)
-                        .label(I18n::t(locale, "study", "refresh"))
+                        .label(I18n::t(locale, "study", "refreshHistory"))
                         .disabled(state.loading)
                         .palette(palette)
                         .on_click(move |_, window, cx| on_ref(window, cx)),

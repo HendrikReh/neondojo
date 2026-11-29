@@ -14,7 +14,6 @@ pub mod fsrs_review;
 pub mod history;
 pub mod mistakes;
 pub mod overview;
-mod player_picker;
 pub mod reports;
 
 use self::common::{
@@ -43,11 +42,11 @@ use self::mistakes::{
 use self::overview::{
     OverviewCallbacks, StudyOverviewState, default_study_player, render_study_overview,
 };
-use self::player_picker::StudyPlayerPicker;
 use self::reports::{
     ReportDetailTab, ReportsCallbacks, StudyReportsState, build_learning_review_positions,
     render_study_reports,
 };
+use super::scope_picker::{PlayerPicker, database_scope_picker};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::WorkspaceEvent;
 use crate::i18n::{current_locale, format_domain_error};
@@ -106,8 +105,8 @@ pub struct StudyWorkspace {
     configured_player: String,
     selected_player: String,
     player_chosen_manually: bool,
-    overview_player_picker: StudyPlayerPicker,
-    mistakes_player_picker: StudyPlayerPicker,
+    overview_player_picker: PlayerPicker,
+    mistakes_player_picker: PlayerPicker,
     independent_only: bool,
     resumable_round_id: Option<Uuid>,
 
@@ -220,8 +219,8 @@ impl StudyWorkspace {
             configured_player: String::new(),
             selected_player: String::new(),
             player_chosen_manually: false,
-            overview_player_picker: StudyPlayerPicker::new(window, cx),
-            mistakes_player_picker: StudyPlayerPicker::new(window, cx),
+            overview_player_picker: PlayerPicker::new(window, cx, Self::set_selected_player),
+            mistakes_player_picker: PlayerPicker::new(window, cx, Self::set_selected_player),
             independent_only: local.study.independent_only,
             resumable_round_id,
             overview,
@@ -2977,6 +2976,12 @@ impl StudyWorkspace {
 
     // ── Recurring Mistakes & Practice Modal ─────────────────────────────────
 
+    fn set_mistake_database(&mut self, db: Option<Uuid>, cx: &mut Context<Self>) {
+        self.mistakes.database_id = db;
+        self.load_mistakes(cx);
+        cx.notify();
+    }
+
     fn load_mistakes(&mut self, cx: &mut Context<Self>) {
         let Some(facade) = Self::facade(cx) else {
             return;
@@ -4201,6 +4206,11 @@ impl Render for StudyWorkspace {
                     };
                     render_flashcards_browser(
                         &self.flashcards,
+                        self.overview
+                            .summary
+                            .as_ref()
+                            .and_then(|s| s.next_deck.as_ref())
+                            .map(|deck| deck.id),
                         self.resumable_round_id,
                         transfer_el,
                         palette,
@@ -4317,9 +4327,7 @@ impl Render for StudyWorkspace {
                         let ws = ws_entity.clone();
                         move |db, _, cx| {
                             ws.update(cx, |w, cx| {
-                                w.mistakes.database_id = db;
-                                w.load_mistakes(cx);
-                                cx.notify();
+                                w.set_mistake_database(db, cx);
                             })
                         }
                     }),
@@ -4392,9 +4400,22 @@ impl Render for StudyWorkspace {
                     window,
                     cx,
                 );
+                let database = database_scope_picker(
+                    "mistakes-database",
+                    &self.mistakes.databases,
+                    self.mistakes.database_id,
+                    Self::set_mistake_database,
+                    window,
+                    cx,
+                );
                 render_recurring_mistakes(
                     &self.mistakes,
-                    picker,
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap(px(12.))
+                        .child(picker)
+                        .child(database),
                     player,
                     self.independent_only,
                     palette,
@@ -4835,7 +4856,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    async fn headless_study_selects_last_player_in_both_reports(cx: &mut gpui_kit::TestAppContext) {
+    async fn headless_study_searches_all_players_and_databases(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{Bounds, WindowBounds, point, size};
         let (window, study) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -4851,6 +4872,19 @@ mod tests {
                 cx.new(|cx| {
                     let mut ws = StudyWorkspace::new(window, cx);
                     let players: Vec<_> = (1..=20).map(|i| format!("Player {i:02}")).collect();
+                    ws.mistakes.databases = (1..=16)
+                        .map(|n| neondojo::databases::Database {
+                            id: Uuid::from_u128(n),
+                            name: format!("Study DB {n:02}"),
+                            description: String::new(),
+                            version: 1,
+                            is_default: false,
+                            is_system: false,
+                            created_at: Utc::now(),
+                            updated_at: Utc::now(),
+                            match_count: 0,
+                        })
+                        .collect();
                     ws.selected_player = players[0].clone();
                     ws.overview_player_picker.set_players(players.clone());
                     ws.mistakes_player_picker.set_players(players);
@@ -4908,6 +4942,28 @@ mod tests {
             })
             .unwrap();
         }
+        cx.update_window(window, |_, window, cx| {
+            window.click("mistakes-database", cx);
+            window.input("Study DB 16", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(150));
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("mistakes-database").value(),
+                Some("Study DB 16")
+            );
+            assert_eq!(
+                study.read(cx).mistakes.database_id,
+                Some(Uuid::from_u128(16))
+            );
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -4962,6 +5018,21 @@ mod tests {
                         created_at: now,
                     })
                     .collect();
+                let deck = &ws.flashcards.decks[5];
+                ws.overview.summary = Some(neondojo::learning::LearningSummary {
+                    card_count: 2,
+                    due_count: 1,
+                    review_due_count: 1,
+                    new_count: 0,
+                    new_cards_per_day: 10,
+                    new_available_today: 0,
+                    today_count: 1,
+                    next_due_at: None,
+                    next_deck: Some(neondojo::learning::StudyDeck {
+                        id: deck.id,
+                        name: deck.name.clone(),
+                    }),
+                });
                 cx.notify();
             });
             window.render_frame(cx);
@@ -4971,6 +5042,11 @@ mod tests {
                 window.find("deck-filter-wrapper").visible(),
                 "deck filter input must appear when decks > 12"
             );
+
+            let recommended_deck = study.read(cx).flashcards.decks[5].id;
+            window.click("flashcards-study-now", cx);
+            assert_eq!(study.read(cx).fsrs.deck_id, Some(recommended_deck));
+            assert!(study.read(cx).fsrs.active);
 
             // 3. FSRS Review: check answer vs rating separation + scoped AnkiCardFaceView
             study.update(cx, |ws, cx| {

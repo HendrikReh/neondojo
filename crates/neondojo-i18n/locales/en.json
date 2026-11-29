@@ -920,6 +920,7 @@
     "cardUnavailable": "Not available as a card"
   },
   "deck-library": {
+    "deckActions": "Deck actions",
     "decks": "Manage decks",
     "find": "Find decks by name",
     "open": "Open deck",
@@ -1618,6 +1619,8 @@
     "retry": "Retry"
   },
   "position-browser": {
+    "chooseAnotherPosition": "Choose another position",
+    "broadenSearch": "Broaden search",
     "similar": "Similar positions",
     "findSimilar": "Find similar positions",
     "practiceResults": "Practice results",
@@ -1980,6 +1983,7 @@
     "notes": "Notes"
   },
   "recurring-mistakes": {
+    "searchDatabases": "Search databases",
     "title": "My recurring mistakes",
     "refresh": "Refresh mistakes",
     "coverage": "Completed local analyses take precedence for each game; otherwise, comparable imported XG and BGBlitz analyses are included. Each decision is counted once.",
@@ -2181,6 +2185,7 @@
     "invalidResponse": "The backend returned incomplete settings."
   },
   "study": {
+    "refreshHistory": "Refresh history",
     "moneySession": "Money-game session",
     "totalScore": "Total score",
     "ended": "Ended",
@@ -2219,7 +2224,7 @@
     "tab": "Overview",
     "next": "Next step",
     "dueCards": "Due flashcards",
-    "studyDue": "Study due cards",
+    "studyDue": "Review due cards",
     "deck": "Starts in the deck “{name}”, which holds the card that has been due longest.",
     "openCards": "Open Flashcards & Anki",
     "openMistakes": "Open mistake overview",
