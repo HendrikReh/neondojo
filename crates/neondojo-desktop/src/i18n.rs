@@ -4,9 +4,89 @@
 //! triggers window refreshes so switching between English (`en`) and German
 //! (`de`) updates every visible label, menu item, notice, and `AppError` live.
 
-use gpui_kit::{App, Global};
+use gpui_kit::{App, Global, SharedString};
 use neondojo::domain_error::DomainError;
 use neondojo_i18n::{AppError, I18n, Locale, Param};
+
+/// Text resolved in the current language each time its view renders.
+#[derive(Debug, Clone)]
+pub enum UiText {
+    Literal(SharedString),
+    Localized {
+        group: &'static str,
+        key: &'static str,
+        params: Vec<(&'static str, Param)>,
+    },
+    Error(AppError),
+    Domain(std::sync::Arc<DomainError>),
+}
+
+impl UiText {
+    pub const fn localized(group: &'static str, key: &'static str) -> Self {
+        Self::Localized {
+            group,
+            key,
+            params: Vec::new(),
+        }
+    }
+
+    pub fn formatted<const N: usize>(
+        group: &'static str,
+        key: &'static str,
+        params: [(&'static str, Param); N],
+    ) -> Self {
+        Self::Localized {
+            group,
+            key,
+            params: Vec::from(params),
+        }
+    }
+
+    pub fn resolve(&self, cx: &App) -> SharedString {
+        let locale = current_locale(cx);
+        match self {
+            Self::Literal(text) => text.clone(),
+            Self::Localized { group, key, params } if params.is_empty() => {
+                I18n::t(locale, group, key).into()
+            }
+            Self::Localized { group, key, params } => {
+                I18n::format(locale, group, key, params).into()
+            }
+            Self::Error(err) => SharedString::from(format_error(cx, err)),
+            Self::Domain(err) => format_domain_error(locale, err).into(),
+        }
+    }
+}
+
+impl From<SharedString> for UiText {
+    fn from(value: SharedString) -> Self {
+        Self::Literal(value)
+    }
+}
+
+impl From<String> for UiText {
+    fn from(value: String) -> Self {
+        Self::Literal(SharedString::from(value))
+    }
+}
+
+impl From<&'static str> for UiText {
+    fn from(value: &'static str) -> Self {
+        Self::Literal(SharedString::from(value))
+    }
+}
+
+impl From<AppError> for UiText {
+    fn from(value: AppError) -> Self {
+        Self::Error(value)
+    }
+}
+
+impl From<DomainError> for UiText {
+    fn from(error: DomainError) -> Self {
+        Self::Domain(error.into())
+    }
+}
 
 /// Active UI language stored as a GPUI [`Global`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

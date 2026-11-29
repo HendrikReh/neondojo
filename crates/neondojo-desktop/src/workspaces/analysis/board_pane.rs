@@ -293,7 +293,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                             .gap(px(6.0))
                             .child(
                                 ActionButton::new("cube-banner-notes")
-                                    .label("Move notes")
+                                    .label(I18n::t(locale, "annotation", "moveNotes"))
                                     .icon(ActionIconName::Notes)
                                     .palette(p)
                                     .on_click(move |ev, w, cx| on_notes(ev, w, cx)),

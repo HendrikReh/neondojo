@@ -6,7 +6,9 @@ use gpui_kit::{
     WindowOptions,
     test::{TestQueryExt, TestWindowExt},
 };
-use neondojo::databases::{ActionItem, ActionResponse, Database, DatabaseMatch, LibraryOccurrence};
+use neondojo::databases::{
+    ActionItem, ActionResponse, Database, DatabaseMatch, LibraryActionErrorCode, LibraryOccurrence,
+};
 use neondojo::duplicate_matches::{DuplicateMatchGroup, DuplicateMatchKind};
 use neondojo::model::{ImportWarning, ImportWarningKind, Job};
 use neondojo::play::{BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID, PlayMode};
@@ -166,6 +168,7 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
                 created_id: None,
                 existing_id: None,
                 error: None,
+                error_code: None,
             },
             ActionItem {
                 match_id: dup_id,
@@ -173,12 +176,14 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
                 created_id: None,
                 existing_id: Some(dup_id),
                 error: None,
+                error_code: None,
             },
             ActionItem {
                 match_id: busy_id,
                 status: "busy".to_string(),
                 created_id: None,
                 existing_id: None,
+                error_code: None,
                 error: Some("Analysis running".to_string()),
             },
             ActionItem {
@@ -186,7 +191,8 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
                 status: "error".to_string(),
                 created_id: None,
                 existing_id: None,
-                error: Some("Database conflict".to_string()),
+                error_code: Some(LibraryActionErrorCode::TooManyTags),
+                error: Some("At most 30 tags per match".to_string()),
             },
         ],
     };
@@ -194,6 +200,15 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
     assert_eq!(summary.succeeded, 2);
     assert_eq!(summary.failed, 2);
     assert!(summary.has_failures());
+    let german = summary.format_message(Locale::De);
+    assert!(german.contains("Höchstens 30 Tags pro Match"));
+    assert!(!german.contains("At most 30 tags per match"));
+    assert!(german.contains("Analysis running"));
+    assert!(
+        summary
+            .format_message(Locale::En)
+            .contains("At most 30 tags per match")
+    );
     assert_eq!(sel.len(), 2);
     assert!(sel.contains(busy_id));
     assert!(sel.contains(err_id));

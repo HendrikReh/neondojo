@@ -1656,7 +1656,6 @@ pub fn open_settings_dialog(
     busy: ModalBusyLock,
     on_applied: Option<OnSettingsApplied>,
 ) -> Entity<SettingsDialogView> {
-    let locale = current_locale(cx);
     let view = cx.new(|cx| {
         SettingsDialogView::new(
             initial_category,
@@ -1669,8 +1668,8 @@ pub fn open_settings_dialog(
         )
     });
 
-    let config = ModalConfig::new(I18n::t(locale, "settings", "title"))
-        .subtitle(I18n::t(locale, "settings", "description"))
+    let config = ModalConfig::new(crate::i18n::UiText::localized("settings", "title"))
+        .subtitle(crate::i18n::UiText::localized("settings", "description"))
         .size(ModalSize::Custom(1040.0))
         .busy_lock(busy);
 

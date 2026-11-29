@@ -228,6 +228,7 @@ impl RenderOnce for TextNavBar {
             let mut tab = div()
                 .id(item_element_id)
                 .test_support()
+                .aria_label(item.label.clone())
                 .h_flex()
                 .items_center()
                 .gap(px(6.0))

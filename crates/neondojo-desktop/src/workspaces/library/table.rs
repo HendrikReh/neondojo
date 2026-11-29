@@ -239,7 +239,25 @@ impl LibraryWorkspace {
                 el.child(self.render_column_picker_popover(p, locale, cx))
             })
             .child(self.render_batch_bar(p, locale, cx))
-            .when_some(self.last_batch_banner.clone(), |el, (kind, msg)| {
+            .when_some(self.last_batch_banner.as_ref(), |el, result| {
+                let (kind, msg) = match result {
+                    super::BatchResult::Actions(summary) => (
+                        if summary.has_failures() {
+                            BannerKind::Warning
+                        } else {
+                            BannerKind::Success
+                        },
+                        summary.format_message(locale),
+                    ),
+                    super::BatchResult::Export(path) => (
+                        BannerKind::Success,
+                        format!(
+                            "{}: {}",
+                            I18n::t(locale, "library", "export"),
+                            path.display()
+                        ),
+                    ),
+                };
                 let ent = entity.clone();
                 el.child(
                     StatusBanner::new("library-batch-result-banner", kind, msg)

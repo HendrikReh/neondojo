@@ -111,7 +111,7 @@ impl SaveDestinations {
             parts.push(I18n::t(locale, "settings", "applyInstallation"));
         }
         if self.my_player_profile {
-            parts.push(I18n::t(locale, "player-directory", "myProfileHelp"));
+            parts.push(I18n::t(locale, "virtual-player", "applyMyProfile"));
         }
         if parts.is_empty() {
             None

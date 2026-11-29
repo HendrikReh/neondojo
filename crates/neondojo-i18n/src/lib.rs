@@ -76,6 +76,21 @@ impl I18n {
         error.format(locale)
     }
 
+    /// Formats a match length in points, or the money-game label for an unbounded game.
+    #[must_use]
+    pub fn match_length(locale: Locale, points: i32) -> String {
+        if points > 0 {
+            Self::format(
+                locale,
+                "app",
+                "app.matchLength",
+                &[("count", Param::from(points))],
+            )
+        } else {
+            Self::t(locale, "app", "common.moneyGame").to_owned()
+        }
+    }
+
     /// Formats a point count (`"1 point"` / `"7 points"` / `"7 Punkte"`).
     #[must_use]
     pub fn format_points(locale: Locale, count: i64) -> String {
@@ -193,7 +208,7 @@ mod tests {
 
         let en_total: usize = en.values().map(BTreeMap::len).sum();
         let de_total: usize = de.values().map(BTreeMap::len).sum();
-        assert_eq!(en_total, 2222);
+        assert_eq!(en_total, 2271);
         assert_eq!(de_total, en_total);
 
         for (group, en_entries) in en {
@@ -749,6 +764,14 @@ mod tests {
             ),
             "24/21*/15"
         );
+    }
+
+    #[test]
+    fn match_lengths_follow_the_display_language() {
+        assert_eq!(I18n::match_length(Locale::De, 1), "1-Punkt-Match");
+        assert_eq!(I18n::match_length(Locale::De, 7), "7-Punkte-Match");
+        assert_eq!(I18n::match_length(Locale::En, 7), "7-point match");
+        assert_eq!(I18n::match_length(Locale::En, 0), "Money game");
     }
 
     #[test]
