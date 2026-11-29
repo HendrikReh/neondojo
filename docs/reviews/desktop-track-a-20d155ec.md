@@ -1,0 +1,107 @@
+# Track A measurement report — 20d155ec
+
+Measured on 29 November 2026 against **20d155ec87f87984a2dd525b43ce39526a6d5cb8**, the same source baseline for React and GPUI. This is an executed, qualified Track A run, not evidence for changing the [current client decision](gpui-client-retirement.md). [Evaluation checklist](desktop-client-evaluation.md).
+
+## Result and limits
+
+Both clients' measured scrolling, chart resizing and archived-board splitter interactions generally stayed near the 60 Hz refresh interval. No accepted active sample recorded a callback gap of 25 ms or more. The run found functional differences that prevent a complete performance comparison: native next-decision navigation opens Move notes at the first unrated cube event, native Library columns support click-to-widen rather than drag, and the native practice chart has fewer plotted points and no hover details.
+
+The cold-open medians were **416.5 ms GPUI** and **938.7 ms React**. These are observations under different machine load and presentation defaults, not a measured intrinsic speedup. Browser trials ran amid substantial unrelated compilation/engine activity. One-minute load averages reached approximately 179 during A2 on a 14-core machine; later native chart trials were near 3. Do not infer relative CPU efficiency or a performance winner from this run.
+
+## Reproduction and controls
+
+- Machine: Mac mini, Apple M4 Pro, 14 CPU / 20 GPU cores, 64 GiB RAM; macOS 27.0.1 (26A434). Display 3840 × 2160, 60 Hz; content viewport **1440 × 900 logical pixels**, scale 1. Chart trials resize to 1760 × 900 and back. Native GPUI screenshots capture content; the macOS Anki compositor capture confirms an outer frame of **1440 × 932** (32 px title bar). Browser measurements use a 1440 × 900 viewport; browser outer-frame dimensions were not retained.
+- Database: **`neondojo_e2e_eval_20d155ec_tracka`**, isolated on local PostgreSQL port 54329. No primary library writes or resets. PostgreSQL memory is excluded from both process groups. Engines and analysis jobs remain idle during measurement.
+- Fixture: `backend/tests/fixtures/WC2014.xg`, 10 games and 460 checker positions; 100 additional copies of `analysis-game1.sgf` with varied names/dates. Total **101 matches, 1,260 checker positions, 23 player profiles, 21 rated players, 30 completed similar-practice summaries**. Rating snapshots and practice summaries are explicitly synthetic valid backend records, not engine benchmark results. Atlas Track A has 100 rating-history points; each Evaluation Player has five matches.
+- Anki: imported `diagram.apkg`, deck **Parity external**, one HTML/media card. Question text “Parity diagram question”; packaged one-pixel PNG. React verified image decode at natural width 1. This is a minimal media workload, not a large/rich deck.
+- Profile: saved **Standard**, ID `20e7108c-7ec9-4847-8eb8-3d73d3e3122f`, English; active analysis engine GNUbg, no new analysis requested. WC2014 candidates are the imported XG result, not synthetic native ratings. BGBlitz archives present for both builds. GNUbg executable `/Users/hendrik/.local/bin/gnubg`, version **1.08.003 20261117**. Native footer confirms GNUbg connected and NeonGammon unavailable; no NeonGammon work is involved.
+- Builds: `./tools/build_local_desktop.sh` produced the release bundle; production Vite and release server built at the baseline. Browser version endpoint confirmed the full SHA; Chrome **158.0.8127.37**, headed private profile, isolated URL **http://127.0.0.1:18886**. The regular port-8787 service was left running and untouched.
+- One benchmark client runtime at a time. Browser uses its dedicated backend; native uses its existing in-process runtime/facade. Browser and native runtimes are restarted for each A1 sample. Filesystem/PostgreSQL caches are warm, so “cold” means fresh runtime, not cold disk/database.
+- Presentation defaults differ despite the shared saved profile: native Graphite Dark / Initial board, browser Light / Arrows. A1 uses Forest; A6 explicitly uses archived themes. These differences are retained in screenshots and limit controlled rendering comparisons.
+
+Match **`8ebc12e8-6947-4e55-9926-f97335970d6b`** is selected by Library query `WC2014`, all databases, no player/date restriction. A1 opens game 1's first 6–2 checker decision at score 0–0. Other analysis trials use **game 8, score 5–5**, starting checker UUID **`411d0c93-f6e4-419d-86ca-0f0ab6692411`**, GNU board ID `4HPwATDgc/ABMA`, Douglas to move 5–2. Imported best candidate `24/22 13/8`, equity +0.005. Full game/ply/UUID mappings are retained in `positions.json`. Browser A2 records all 50 row labels: checker plies 2–47 plus Double/Take/Double/Take in chronological order. Native A2 starts at the same first checker and stops before reaching that full sequence. Game 8 has **83 checker positions and 87 interleaved native history rows**, including four cube events.
+
+A4 starts with empty query and all 101 matches, page size 50 in both clients; sorts White and filters `Evaluation Player 01` to five results. A5 selects the real profile **Atlas Track A**, no search restriction, GNUbg 1-ply synthetic rating series; Study uses all seeded practice history, no selected-player restriction.
+
+## Measurements
+
+Each warm scenario has one excluded warm-up and three retained runs. Values below are **medians of the three per-run statistics**, not percentiles of pooled data. CPU percentages use one core as 100%.
+
+| Scenario | GPUI | React | Interpretation |
+| --- | --- | --- | --- |
+| A1 fresh-runtime Library → painted Analysis | **416.5 ms**; runs 583.8 / 416.5 / 222.2 | **938.7 ms**; runs 930.5 / 939.9 / 938.7 | First candidate ready plus rendered frame; host load/defaults differ |
+| A2 fifty next decisions | **Blocked**, not a valid fifty-decision measurement | p50 **16.7 ms**, p95 **17.5 ms**, main-thread CPU **39.3%** | Native stops at first cube event after checker ply 23; browser uses interleaved row controls |
+| A3 game-8 history scrolling | p50 **16.67 ms**, p95 **16.70 ms**, main CPU **24.6%** | p50 **16.7 ms**, p95 **16.8 ms**, renderer main CPU **2.0%** | Native 6 s boundary-reversing scroll; React 4 s frame-driven full-range traversal; not identical gesture cadence |
+| A4 Library column resize | **Continuous drag unavailable** | p95 **17.5 ms**, main CPU **13.4%** | Native handle increases width on click |
+| A4 White sort → ready/paint | **35.9 ms** | **160.0 ms** | Same dataset/page size, host and readiness methods differ |
+| A4 filter → ready/paint | **34.4 ms** from Search click | **389.3 ms** from text fill, including debounce | Text entry is outside native timer; do not compare as backend-query latency |
+| A5 player trend resize + pointer sweep | p95 **16.80 ms**, main CPU **31.4%** | p95 **17.6 ms**, main CPU **4.2%** | Same 100-point series; native frame-driven resize/sweep ~4 s, browser sequential resize/sweep ~8 s |
+| A5 practice chart resize + pointer sweep | p95 **16.84 ms**, main CPU **22.2%** | p95 **17.4 ms**, main CPU **2.7%** | Native 20 points/no hover details; browser 25 points/hover; not feature-equivalent |
+| A6 BG Earth board splitter drag | p95 **16.70 ms**, main CPU **26.0%** | p95 **17.2 ms**, main CPU **10.8%** | Requested 320 → 1200 → 320 width, ~4 s; viewport clamps apply, so this is not a verified 1200 px board case |
+
+For A3, `1000 / p95(frame interval)` is about **59.9 GPUI / 59.5 React FPS**. Worst recorded interval across the three accepted runs gives a callback FPS floor about **59.4 / 56.5**. These are callback-derived rates, not measured compositor presentation FPS. Browser scroll offsets prove 0 → 3506 → 0. Native offset changes and boundary reversal prove scrolling, but the timed sample ends 384 px below the top after repeated traversals. A separate endpoint check verifies **0 → −4130 → 0** and captures the bottom of the native list. Native A3 retains checker ply 23 after dismissing the A2 interruption; React begins at the starting checker. Selection does not change during either scroll. A separate ≥250-row single-game stress case was **not run**; this 460-position match spans ten games.
+
+A6 geometry was checked separately at 1440 and **2560 × 900**. React's reported board width clamps to **750 px** at 1440 and reaches **1200 px** at 2560. Native board-canvas widths were **300 → 1143 px** and **300 → 1180 px**, respectively; the native pane adds 20 px of padding, so the wide case reaches the requested **320 → 1200** pane widths. At 1440, native enlargement pushes the inspector/candidates outside the visible window, confirmed in the screenshot, whereas React reserves inspector space.
+
+Supplemental React wide-window timing with **BG Quantum** active is excluded: the first post-warm-up trial recorded 485 callbacks in about 4.04 seconds, including 243 zero-length intervals, indicating duplicate collection. The remaining two trials do not meet the three-valid-run requirement. The equivalent repeated native timing probe stalled in its observation/control harness before producing frame samples; it was stopped and excluded. The successful geometry checks are not substitutes for three valid paired wide timing runs. Default A6 results above remain qualified by the width clamps.
+
+### Archived themes
+
+Timing is tile selection → rendered Settings preview. React waits for image decode plus two animation frames; native uses the existing GPUI click helper's frame renders. Apply/save and dialog navigation are outside the timing. All archives were already discovered and previews warmed; this is **not first ZIP extraction/decode** latency. Native RSS is its app process; browser RSS sums its owned private browser processes. Deltas are net sampled changes, not allocation peaks or proof of zero retained GPU resources.
+
+| Theme | GPUI preview ms | React preview ms | GPUI net RSS Δ MiB | React net RSS Δ MiB |
+| --- | --- | --- | --- | --- |
+| BG Earth | 17.4 | 79.9 | 0.0 | +1.56 |
+| BG Moon | 17.3 | 69.7 | 0.0 | +4.00 |
+| BG Poseidon | 17.2 | 66.2 | 0.0 | +0.27 |
+| BG Quantum | 16.9 | 74.5 | 0.0 | +0.64 |
+
+### Idle resources
+
+Three independent 60-second observations per state, 61 samples at 1 Hz. The idle harness suspends command polling; browser animation sampling is disabled. Analysis runs visit Library, Analysis, Players and Study before settling on Analysis; Anki runs use a fresh runtime visiting Home/Study only. Therefore Anki and Analysis footprints also reflect different loaded workspace histories.
+
+| Client/state | Avg CPU % | Mean physical footprint MiB | Device GPU % | Mean host load (1 min) |
+| --- | --- | --- | --- | --- |
+| GPUI analysis | 0.30 | 234.3 | 0.39 | 3.1 |
+| React analysis | 0.46 | 465.7 | 0.33 | 131.4 |
+| GPUI anki | 0.38 | 122.5 | 0.30 | 3.0 |
+| React anki | 0.33 | 319.5 | 1.70 | 77.9 |
+
+These entries are medians of the three 60-second means; individual samples:
+
+- **React analysis** — 0.46% CPU / 465.7 MiB / 0.33% device GPU; 0.24% CPU / 458.5 MiB / 0.00% device GPU; 4.36% CPU / 514.9 MiB / 0.93% device GPU.
+- **React anki** — 0.61% CPU / 349.6 MiB / 1.70% device GPU; 0.33% CPU / 319.5 MiB / 2.05% device GPU; 0.26% CPU / 318.9 MiB / 1.31% device GPU.
+- **GPUI analysis** — 0.38% CPU / 236.7 MiB / 0.00% device GPU; 0.30% CPU / 234.3 MiB / 0.49% device GPU; 0.26% CPU / 234.3 MiB / 0.39% device GPU.
+- **GPUI anki** — 0.38% CPU / 143.9 MiB / 0.30% device GPU; 0.31% CPU / 122.5 MiB / 0.36% device GPU; 0.38% CPU / 122.5 MiB / 0.00% device GPU.
+
+Native Anki footprint settles during the first observation: app-only footprint falls from about 233 MiB initially to about 95 MiB after one minute; all three WebKit helpers stay included. Treat the first sample as containing cache/resource settling rather than proof of a stable allocation plateau.
+
+GPU samples are the **whole device's IORegistry utilization**, including unrelated applications. Per-process GPU utilization, Metal/Compositor presentation drops and Allocations peak/live-object analysis were **not obtained**. Physical footprint is Darwin `ri_phys_footprint`, not RSS or JS heap. Browser includes its private browser, tab renderers, GPU/network/storage helpers and the isolated backend. Native Anki includes the app and the three newly spawned launchd-parented WebKit GPU, WebContent and Networking helpers, identified by before/after process snapshots. Existing WebKit processes belonging to other apps are excluded. A7 is partial for per-app GPU attribution.
+
+## Bottlenecks and owning paths
+
+1. **Native navigation has a functional stop before a rendering limit.** At game 8's first cube offer (event 24, Double), `AnalysisWorkspace::step_move` in `crates/neondojo-desktop/src/workspaces/analysis/mod.rs` falls back to `open_move_notes_for` when the interleaved cube action has no review ID. The resulting Move notes modal captures subsequent Down keys. Last checker UUID is `d29d186a-e4f2-4bad-a1e2-bbb4d72be1ae`, board `ZpsBMiRwZ8YBRA`. Fifty dispatched keys are **not** fifty visited decisions; all native A2 frame samples are excluded. React's cube-action row handler can expose an unrated cube event in Analysis without that modal. This report does not change the behavior.
+2. **Native Library resize has a smaller interaction contract.** `crates/neondojo-desktop/src/workspaces/library/table.rs` attaches `on_click`/`adjust_width` to `library-resize-*`, with no pointer-drag handler. An automated pointer drag is therefore not a meaningful parity timing. Sorting/filtering use the existing facade and return the expected 101/5 result counts.
+3. **React cold open fans out to several endpoints.** In the first retained sample, request elapsed times included engines about 449 ms, configuration availability 281 ms, review decisions 314 ms, move assessments 263 ms and selected-position analysis result 211 ms. Requests overlap; do not sum them. These are HTTP elapsed durations under contention, not SQL execution times or evidence that a query needs an index. No `EXPLAIN` or database optimization was performed.
+4. **React stepping does more main-thread work than scrolling.** Median A2 metrics include roughly 387 ms script, 75 ms style and 25 ms layout over a 2.44 s trial; CDP dispatch itself contributes substantial task time. In contrast, the validated full-range scroll has zero measured layout/style duration. The separate Chrome trace identifies `ProxyMain::BeginMainFrame` about 86.5 ms across 240 frames, hit testing 16.9 ms and pre-paint 12.0 ms. These are nested inclusive durations and must not be summed as exclusive CPU. No >25 ms callback gap was observed.
+5. **Native practice history offers less interaction.** `render_loss_trend_chart` in `crates/neondojo-desktop/src/workspaces/study/history.rs` takes the latest 20 summaries and paints a static canvas. The browser's default chart shows 25 with hover detail. Preserve this workload distinction when interpreting A5 CPU and frame figures. The native Players trend does expose a selected/hovered-point detail.
+
+**Native Time Profiler:** a separate 12-second capture around a 10-second scroll retained 3,094 running-thread samples, 2,556 on the main thread, at nominal 1 ms sampling. Of the main samples, 1,370 (53.6%) include Taffy/layout work and 565 (22.1%) include text shaping/layout; these inclusive categories overlap. Leading leaf sites are GPUI `BoundsTree::insert` (219 samples) and Taffy flexbox layout (202). The observer/frame harness appears in 120 inclusive samples, so this is an instrumented workload. This points to layout, text and hit-bound maintenance as candidates for a targeted profile before attempting native scroll optimization. It does not establish GPU saturation or an exclusive 53.6% layout CPU cost. `native-profile-samples.xml` and `native-bottlenecks.json` retain the symbolicated evidence.
+
+## Evidence and verification
+
+Local, gitignored evidence is in **`local-data/reviews/desktop-eval-20d155ec/`**. `summary.json` retains every accepted run statistic, `manifest.json` identifies accepted/excluded inputs, and `harness/` contains the fixture seed scripts, process sampler, browser runner, native example and the small observer patch. Raw CPU timestamps from early browser Analysis idle samples require the Apple Silicon Mach timebase conversion **125/3 ns per tick**; the summary applies it. Later records explicitly declare normalized nanoseconds.
+
+The native probe is an **optimized release, live macOS GPUI AppShell**, with test-support observation enabled. It runs the actual board renderer and existing in-process backend; it is not a test that only finds a `BoardView`. Temporary observers expose loading/selection/row counts and use frame callbacks; pointer/key events go through the existing window event handling. The observer build differs from the production bundle by this instrumentation, so its overhead is part of the measurement. The production bundle was built successfully before adding observers. No permanent application behavior change is part of this report.
+
+Paired browser/native screenshots cover Analysis, player trend, practice history, archived-board views and the Anki card. The native Anki evidence includes a macOS compositor capture because GPUI render-to-image omits the separate WKWebView surface; that capture confirms the actual question is visible. Native A2's Move notes interruption is separately captured. Some native test-helper attempts failed because an element ID was not observed, and an early theme attempt clicked a partially clipped tile. Those are harness failures, not production crashes or valid timings. Both supplemental wide-window timing groups are excluded: React has a duplicate-callback trial, and the native probe stalled. Accepted theme trials scroll targets fully into view. Initial browser wheel trials that moved only 36 px, the initial Forest splitter trial, all warm-ups and all native A2 timings are excluded.
+
+Build verification: native release bundle, optimized release probe, release backend and production Vite build succeeded. The temporary source instrumentation is archived locally and removed from the final source diff. Documentation paths and `git diff --check` are checked after recording results. Full Rust/React regression suites were not rerun for this documentation-only final change.
+
+## Follow-up backlog from this run
+
+1. **P1:** Keep next-decision navigation inside Analysis for imported/unrated cube events; regression must traverse the recorded game-8 checker/cube sequence without opening a notes modal.
+2. **P2:** Implement continuous Library column dragging using the existing column-width state, and retain keyboard/click access.
+3. **P2:** Clamp native Analysis enlargement to preserve inspector access at the default window size; the recorded maximum hides candidates.
+4. **P2:** Align practice-chart point limits and hover detail before comparing equivalent A5 workloads.
+5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. Complete paired wide-window timing with a reliable native observer and run a ≥250-row single-game history case. Do not use this run alone to reopen the client choice.
