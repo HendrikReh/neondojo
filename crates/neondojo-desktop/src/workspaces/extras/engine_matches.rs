@@ -17,6 +17,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::engine_choices::strength_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
@@ -29,7 +30,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputEvent, InputState},
-    component::radio::RadioGroup,
+    component::radio::{Radio, RadioGroup},
     component::tooltip::Tooltip,
     div,
     prelude::FluentBuilder,
@@ -545,61 +546,52 @@ impl EngineSeriesSetupDialog {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let side = if is_a { &self.draft.a } else { &self.draft.b };
-        let title_key = if is_a { "engineA" } else { "engineB" };
-        let tag = if is_a { "a" } else { "b" };
-        let ent = cx.entity().clone();
+        let (title_key, engine_group, depth_group) = if is_a {
+            ("engineA", "duel-a-engine-group", "duel-a-strength-group")
+        } else {
+            ("engineB", "duel-b-engine-group", "duel-b-strength-group")
+        };
+        let eng_bar = RadioGroup::horizontal(engine_group)
+            .flex_none()
+            .selected_index(self.engines.iter().position(|eng| eng.id == side.engine_id))
+            .children(
+                self.engines
+                    .iter()
+                    .map(|eng| Radio::from(eng.name.clone()).disabled(!eng.available)),
+            )
+            .disabled(self.busy.is_busy())
+            .on_change(cx.listener(move |dlg, &index: &usize, _, cx| {
+                let side = if is_a {
+                    &mut dlg.draft.a
+                } else {
+                    &mut dlg.draft.b
+                };
+                side.engine_id.clone_from(&dlg.engines[index].id);
+                side.plies = 2;
+                cx.notify();
+            }));
+
         let depths = duel_depths_for_engine(&side.engine_id, &self.engines);
-
-        let mut eng_bar = div().h_flex().gap(px(6.0)).flex_wrap();
-        for eng in &self.engines {
-            let id_owned = eng.id.clone();
-            let active = side.engine_id == eng.id;
-            let ent_c = ent.clone();
-            eng_bar = eng_bar.child(
-                ActionButton::new(SharedString::from(format!("duel-{tag}-eng-{}", eng.id)))
-                    .label(eng.name.clone())
-                    .active(active)
-                    .disabled(!eng.available || self.busy.is_busy())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        let next_id = id_owned.clone();
-                        ent_c.update(cx, |dlg, cx| {
-                            let target = if is_a {
-                                &mut dlg.draft.a
-                            } else {
-                                &mut dlg.draft.b
-                            };
-                            target.engine_id = next_id;
-                            target.plies = 2;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
-
-        let mut depth_bar = div().h_flex().gap(px(6.0)).flex_wrap();
-        for depth in depths {
-            let active = side.plies == depth;
-            let ent_d = ent.clone();
-            depth_bar = depth_bar.child(
-                ActionButton::new(SharedString::from(format!("duel-{tag}-ply-{depth}")))
-                    .label(format_ply(locale, depth as u32))
-                    .active(active)
-                    .disabled(self.busy.is_busy())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_d.update(cx, |dlg, cx| {
-                            let target = if is_a {
-                                &mut dlg.draft.a
-                            } else {
-                                &mut dlg.draft.b
-                            };
-                            target.plies = depth;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let selected = depths.iter().position(|&depth| depth == side.plies);
+        let ent = cx.entity();
+        let depth_bar = strength_radios(
+            depth_group,
+            depths,
+            selected,
+            |depth| format_ply(locale, depth as u32),
+            move |depth, _, cx| {
+                ent.update(cx, |dlg, cx| {
+                    let side = if is_a {
+                        &mut dlg.draft.a
+                    } else {
+                        &mut dlg.draft.b
+                    };
+                    side.plies = depth;
+                    cx.notify();
+                });
+            },
+        )
+        .disabled(self.busy.is_busy());
 
         div()
             .v_flex()
@@ -2313,26 +2305,22 @@ impl Render for EngineMatchWorkspace {
 mod tests {
     use super::*;
 
-    #[gpui_kit::test]
-    fn series_setup_radios_preserve_lengths_and_set_duel_format_and_dice(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use gpui_kit::{WindowOptions, test::TestWindowExt};
+    use gpui_kit::{TestAppContext, WindowOptions, test::TestWindowExt};
 
-        let (window, dialog) = cx.update(|cx| {
+    fn open_series_setup(
+        cx: &mut TestAppContext,
+        draft: SeriesDraft,
+        engines: Vec<DuelEngineOption>,
+    ) -> (gpui_kit::AnyWindowHandle, Entity<EngineSeriesSetupDialog>) {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             crate::configure_app(crate::local_state::LocalUiState::default(), false, cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 let parent = cx.new(|cx| EngineMatchWorkspace::new(window, cx));
                 cx.new(|cx| {
                     EngineSeriesSetupDialog::new(
-                        SeriesDraft {
-                            match_length: "7".into(),
-                            block_games: "32".into(),
-                            count: "3".into(),
-                            ..SeriesDraft::default()
-                        },
-                        vec![],
+                        draft,
+                        engines,
                         false,
                         ModalBusyLock::new(false),
                         parent,
@@ -2342,7 +2330,119 @@ mod tests {
                 })
             })
             .unwrap()
-        });
+        })
+    }
+
+    #[gpui_kit::test]
+    fn duel_competitor_radios_use_each_engines_available_strengths(cx: &mut TestAppContext) {
+        let engines = vec![
+            DuelEngineOption {
+                id: "gnubg".into(),
+                name: "GNUbg".into(),
+                available: true,
+                plies: vec![1, 2, 3, 4, 5],
+            },
+            DuelEngineOption {
+                id: "bgsage".into(),
+                name: "NeonGammon".into(),
+                available: true,
+                plies: vec![2, 3, 4],
+            },
+        ];
+        let (window, dialog) = open_series_setup(cx, SeriesDraft::default(), engines);
+        cx.update_window(window, |_, window, cx| {
+            let a_engine = "duel-a-engine-group";
+            let a_strength = "duel-a-strength-group";
+            let b_engine = "duel-b-engine-group";
+            let b_strength = "duel-b-strength-group";
+            window.render_frame(cx);
+            window.within(a_strength).click(4usize, cx);
+            window.within(b_engine).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .within(b_engine)
+                    .find_by_label("NeonGammon")
+                    .checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window.within(b_strength).find_by_label("2-ply").checked(),
+                Some(true)
+            );
+            assert!(
+                window
+                    .within(b_strength)
+                    .try_find_by_label("1-ply")
+                    .is_none()
+            );
+            assert!(
+                window
+                    .within(b_strength)
+                    .try_find_by_label("5-ply")
+                    .is_none()
+            );
+            window.within(b_strength).click(2usize, cx);
+            window.render_frame(cx);
+            let req = dialog.read(cx).draft.to_create_request().unwrap();
+            assert_eq!((req.a.engine_id.as_str(), req.a.plies), ("gnubg", 5));
+            assert_eq!((req.b.engine_id.as_str(), req.b.plies), ("bgsage", 4));
+            dialog.update(cx, |dlg, cx| {
+                dlg.engines[1].available = false;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .within(a_engine)
+                    .find_by_label("NeonGammon")
+                    .disabled(),
+                Some(true)
+            );
+            window.within(a_engine).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(a_strength).find_by_label("5-ply").checked(),
+                Some(true)
+            );
+            dialog.update(cx, |dlg, cx| {
+                dlg.engines[1].available = true;
+                dlg.engines[1].plies.push(1);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.within(a_engine).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(a_strength).find_by_label("2-ply").checked(),
+                Some(true)
+            );
+            window.within(a_strength).click(0usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(a_strength).find_by_label("1-ply").checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window.within(b_strength).find_by_label("4-ply").checked(),
+                Some(true)
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn series_setup_radios_preserve_lengths_and_set_duel_format_and_dice(cx: &mut TestAppContext) {
+        let (window, dialog) = open_series_setup(
+            cx,
+            SeriesDraft {
+                match_length: "7".into(),
+                block_games: "32".into(),
+                count: "3".into(),
+                ..SeriesDraft::default()
+            },
+            vec![],
+        );
         cx.update_window(window, |_, window, cx| {
             let format = "duel-format-group";
             let dice = "duel-dice-group";
