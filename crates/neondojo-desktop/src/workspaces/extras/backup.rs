@@ -611,7 +611,7 @@ impl DatabaseBackupWorkspace {
         open_modal_dialog(
             window,
             cx,
-            ModalConfig::new(I18n::t(locale, "database-backup", "importTitle"))
+            ModalConfig::new(I18n::t(locale, "database-backup", "review"))
                 .size(ModalSize::Wide)
                 .busy_lock(busy),
             move |_: &mut Window, _: &mut App| body_dlg.clone().into_any_element(),
@@ -783,14 +783,6 @@ impl Render for DatabaseBackupWorkspace {
                         "importHelp",
                     )))
                     .child(
-                        StatusBanner::new(
-                            "backup-warning",
-                            BannerKind::Warning,
-                            I18n::t(locale, "database-backup", "warning"),
-                        )
-                        .palette(p),
-                    )
-                    .child(
                         div()
                             .h_flex()
                             .items_center()
@@ -906,20 +898,22 @@ impl Render for DatabaseBackupWorkspace {
                             )
                         },
                     )
-                    .child(
-                        div().pt(px(4.0)).child(
-                            ActionButton::new("backup-review-btn")
-                                .icon(ActionIconName::Import)
-                                .label(I18n::t(locale, "database-backup", "review"))
-                                .primary()
-                                .disabled(!compatible || exporting)
-                                .palette(p)
-                                .on_click(move |_, window, cx| {
-                                    review_ent
-                                        .update(cx, |ws, cx| ws.open_review_dialog(window, cx));
-                                }),
-                        ),
-                    ),
+                    .when(compatible, |this| {
+                        this.child(
+                            div().pt(px(8.0)).border_t_1().border_color(p.border).child(
+                                ActionButton::new("backup-review-btn")
+                                    .icon(ActionIconName::Import)
+                                    .label(I18n::t(locale, "database-backup", "review"))
+                                    .primary()
+                                    .disabled(exporting)
+                                    .palette(p)
+                                    .on_click(move |_, window, cx| {
+                                        review_ent
+                                            .update(cx, |ws, cx| ws.open_review_dialog(window, cx));
+                                    }),
+                            ),
+                        )
+                    }),
             )
     }
 }

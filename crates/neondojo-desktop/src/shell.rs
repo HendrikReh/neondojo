@@ -26,7 +26,7 @@ use crate::keybindings::{
     ShowProfileChanges, install_app_menus,
 };
 use crate::local_state::LocalUiState;
-use crate::settings::draft_guard::{SettingsCategory, default_profile_configuration};
+use crate::settings::draft_guard::SettingsCategory;
 use crate::settings::{AppliedSettingsEvent, SettingsDialogView, open_settings_dialog};
 use crate::theme::{
     NeonPalette, NeonPaletteId, NeonTheme, NeonTypographyExt, ResolvedMode, ThemeMode,
@@ -57,7 +57,6 @@ use gpui_kit::{
     px,
 };
 use neondojo::api::{VersionInfo, version_info};
-use neondojo::configuration::{ConfigurationState, InitializeConfiguration};
 use neondojo::runtime::CoreRuntime;
 use neondojo_i18n::{AppError, I18n, Locale, Param};
 use std::path::PathBuf;
@@ -71,39 +70,19 @@ pub const NEONGAMMON_MANUAL_URL: &str = "https://neondojo.org/docs/neongammon-ma
 type BootSnapshot = (
     Arc<CoreRuntime>,
     neondojo::facade::BackendFacade,
-    ConfigurationState,
+    neondojo::configuration::ConfigurationState,
 );
 
 async fn boot_core_and_snapshot(
     core_config: neondojo::runtime::CoreConfig,
-    local_state: LocalUiState,
+    desktop_defaults: neondojo::configuration::ProfileConfiguration,
 ) -> anyhow::Result<BootSnapshot> {
     let handle = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         handle.block_on(async move {
             let runtime = CoreRuntime::start(core_config).await?;
             let facade = runtime.facade();
-            let config_state = match facade.get_configuration().await {
-                Ok(state) => state,
-                Err(err) if err.body.code.as_deref() == Some("configuration_not_initialized") => {
-                    let (settings, book) =
-                        tokio::try_join!(facade.get_settings(), facade.get_opening_book())?;
-                    let configuration = default_profile_configuration(
-                        Locale::parse(&local_state.locale),
-                        local_state.appearance.theme,
-                        local_state.appearance.mode,
-                        &local_state,
-                    );
-                    facade
-                        .initialize_configuration(InitializeConfiguration {
-                            expected_settings_version: settings.version,
-                            expected_book_version: book.config.version,
-                            configuration,
-                        })
-                        .await?
-                }
-                Err(err) => return Err(err.into()),
-            };
+            let config_state = facade.configuration_for_startup(desktop_defaults).await?;
             Ok((Arc::new(runtime), facade, config_state))
         })
     })
@@ -444,6 +423,7 @@ pub struct AppShell {
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
     active_settings_view: Option<Entity<SettingsDialogView>>,
+    pending_settings_category: Option<SettingsCategory>,
     has_open_match: bool,
     last_dropped_files: Vec<PathBuf>,
     state_persist_path: Option<PathBuf>,
@@ -481,6 +461,7 @@ impl AppShell {
             open_popover: None,
             settings_modal_busy: ModalBusyLock::new(false),
             active_settings_view: None,
+            pending_settings_category: None,
             has_open_match: false,
             last_dropped_files: Vec::new(),
             state_persist_path,
@@ -552,13 +533,20 @@ impl AppShell {
             .detach();
         }
 
-        let local_state = cx.global::<LocalUiState>().clone();
-        let task = TokioBridge::spawn_read(cx, boot_core_and_snapshot(core_config, local_state));
+        let local = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
+        let defaults = crate::settings::draft_guard::default_profile_configuration(
+            Locale::parse(&local.locale),
+            local.appearance.theme,
+            local.appearance.mode,
+            &local,
+        );
+        let task = TokioBridge::spawn_write(cx, boot_core_and_snapshot(core_config, defaults));
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(result) = task.await else {
-                return;
-            };
+            let result = task
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|result| result);
             let _ = this.update_in(cx, |shell, window, cx| {
                 if let Some(mut app_ctx) = cx.try_global::<DesktopAppContext>().cloned() {
                     match result {
@@ -604,6 +592,24 @@ impl AppShell {
                             if let Some(study) = shell.workspaces.study.clone() {
                                 study.update(cx, |ws, cx| ws.set_theme_config(board_cfg, cx));
                             }
+                            if let Some(analysis) = shell.workspaces.analysis.as_ref()
+                                && analysis.read(cx).match_id.is_none()
+                                && let Some(sel) = cx
+                                    .try_global::<LocalUiState>()
+                                    .and_then(|state| state.workspace_selection)
+                            {
+                                shell.has_open_match = true;
+                                analysis.update(cx, |ws, cx| {
+                                    ws.open_match(
+                                        sel.match_id,
+                                        Some(sel.game_no),
+                                        sel.position_id,
+                                        sel.decision_no,
+                                        window,
+                                        cx,
+                                    )
+                                });
+                            }
                             crate::i18n::set_locale(locale, cx);
                             shell.apply_appearance(palette_id, mode, window, cx);
                             if let Some(lib) = shell.workspaces.library.clone() {
@@ -614,6 +620,9 @@ impl AppShell {
                                 shell
                                     .workspaces
                                     .set_visible(WorkspaceId::Positions, true, cx);
+                            }
+                            if let Some(category) = shell.pending_settings_category.take() {
+                                shell.open_settings_modal_at(category, window, cx);
                             }
                             shell.sync_menus(cx);
                         }
@@ -1027,7 +1036,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_workspace(WorkspaceId::Library, window, cx);
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: !directories,
             directories,
@@ -1142,6 +1150,17 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.open_popover = None;
+        if let Some(app) = cx.try_global::<DesktopAppContext>() {
+            if app.connection.is_connecting() {
+                self.pending_settings_category = Some(category);
+                return;
+            }
+            if app.connection.failure().is_some() {
+                self.pending_settings_category = Some(category);
+                self.open_database_connection_dialog(window, cx);
+                return;
+            }
+        }
         let facade = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade());
@@ -1574,8 +1593,40 @@ impl AppShell {
         }
     }
 
+    fn resume_analysis(
+        &mut self,
+        selection: crate::local_state::WorkspaceSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A newly mounted Analysis restores this selection in its constructor.
+        let mounted = self.workspaces.analysis.clone();
+        self.has_open_match = true;
+        self.select_workspace(WorkspaceId::Analysis, window, cx);
+        if let Some(analysis) = mounted {
+            analysis.update(cx, |ws, cx| {
+                ws.open_match(
+                    selection.match_id,
+                    Some(selection.game_no),
+                    selection.position_id,
+                    selection.decision_no,
+                    window,
+                    cx,
+                )
+            });
+        }
+    }
+
     fn render_home(&self, p: NeonPalette, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
+        let selection = cx
+            .try_global::<LocalUiState>()
+            .and_then(|state| state.workspace_selection);
+        let connecting = cx.try_global::<DesktopAppContext>().is_some_and(|ctx| {
+            ctx.connection.is_connecting() || ctx.connection.failure().is_some()
+        });
+        let shell_browse = cx.entity();
+        let shell_resume = cx.entity();
         let shell_drop = cx.entity();
         let shell_play = cx.entity();
         let shell_analysis = cx.entity();
@@ -1621,7 +1672,13 @@ impl AppShell {
                             .child(
                                 div().v_flex().flex_1().min_w(px(0.0)).child(
                                     MatchDropZone::new("home-match-drop-zone")
+                                        .subtitle(I18n::t(locale, "app", "app.importPlain"))
                                         .palette(p)
+                                        .on_browse(move |_, window, cx| {
+                                            shell_browse.update(cx, |shell, cx| {
+                                                shell.prompt_import_paths(false, window, cx)
+                                            });
+                                        })
                                         .on_drop_batch(move |batch, window, cx| {
                                             shell_drop.update(cx, |shell, cx| {
                                                 shell.handle_dropped_matches(batch, window, cx);
@@ -1645,12 +1702,47 @@ impl AppShell {
                                         "workspace",
                                         "quickStart",
                                     )))
+                                    .when_some(selection, |card, sel| {
+                                        let label = sel.ply.map_or_else(
+                                            || {
+                                                I18n::t(locale, "workspace", "resumeAnalysis")
+                                                    .to_owned()
+                                            },
+                                            |ply| {
+                                                I18n::format(
+                                                    locale,
+                                                    "workspace",
+                                                    "resumeMove",
+                                                    &[
+                                                        (
+                                                            "game",
+                                                            Param::from(i64::from(sel.game_no)),
+                                                        ),
+                                                        ("move", Param::from(i64::from(ply))),
+                                                    ],
+                                                )
+                                            },
+                                        );
+                                        card.child(
+                                            ActionButton::new("home-resume-analysis")
+                                                .icon(ActionIconName::Analysis)
+                                                .label(label)
+                                                .primary()
+                                                .disabled(connecting)
+                                                .palette(p)
+                                                .on_click(move |_, window, cx| {
+                                                    shell_resume.update(cx, |shell, cx| {
+                                                        shell.resume_analysis(sel, window, cx);
+                                                    });
+                                                }),
+                                        )
+                                    })
                                     .child(
                                         ActionButton::new("home-quick-play")
                                             .icon(ActionIconName::Play)
                                             .label(I18n::t(locale, "workspace", "playComputer"))
                                             .shortcut("Cmd+1")
-                                            .primary()
+                                            .when(selection.is_none(), |button| button.primary())
                                             .palette(p)
                                             .on_click(move |_, window, cx| {
                                                 shell_play.update(cx, |s, cx| {
@@ -1697,7 +1789,7 @@ impl AppShell {
                                     .child(
                                         ActionButton::new("home-quick-library")
                                             .icon(ActionIconName::Database)
-                                            .label(I18n::t(locale, "workspace", "database"))
+                                            .label(I18n::t(locale, "workspace", "openMatch"))
                                             .shortcut("Cmd+5")
                                             .palette(p)
                                             .on_click(move |_, window, cx| {
@@ -2025,9 +2117,17 @@ mod tests {
             (ConfigurationLocale::De, ConfigurationLocale::En),
         ] {
             let core = CoreConfig::new((*pool.connect_options()).clone());
-            let (runtime, facade, state) = boot_core_and_snapshot(core, LocalUiState::default())
-                .await
-                .unwrap();
+            let local = LocalUiState {
+                board_theme: "retired-board".into(),
+                ..LocalUiState::default()
+            };
+            let defaults = crate::settings::draft_guard::default_profile_configuration(
+                Locale::En,
+                local.appearance.theme,
+                local.appearance.mode,
+                &local,
+            );
+            let (runtime, facade, state) = boot_core_and_snapshot(core, defaults).await.unwrap();
             assert_eq!(state.current_configuration.general.locale, expected);
             assert_eq!(state.active_profile.name, "Standard");
             assert_eq!(

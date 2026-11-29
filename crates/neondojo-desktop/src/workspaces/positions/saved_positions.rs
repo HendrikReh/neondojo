@@ -926,7 +926,7 @@ impl SavedPositionsView {
         cx.notify();
     }
 
-    fn active_preview(&self) -> Option<&PositionBrowserHit> {
+    pub(super) fn active_preview(&self) -> Option<&PositionBrowserHit> {
         self.preview_id
             .and_then(|id| self.items.iter().find(|h| h.position.id == id))
             .or_else(|| self.items.first())
@@ -1005,12 +1005,16 @@ impl SavedPositionsView {
         };
         let weak = cx.weak_entity();
         self.search_task = Some(cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = weak.update(cx, |view, cx| {
                 view.loading = false;
-                match res {
+                let result = match res {
+                    Ok(res) => res.map_err(|err| format_domain_error(current_locale(cx), &err)),
+                    Err(_) => {
+                        Err(I18n::t(current_locale(cx), "app", "error.invalidResponse").to_string())
+                    }
+                };
+                match result {
                     Ok(page_data) => {
                         view.total = page_data.total.unwrap_or(page_data.items.len() as i64);
                         view.items = page_data.items;
@@ -1022,8 +1026,7 @@ impl SavedPositionsView {
                         view.sync_preview_board(cx);
                     }
                     Err(err) => {
-                        let locale = current_locale(cx);
-                        view.load_error = Some(format_domain_error(locale, &err).into());
+                        view.load_error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -1959,6 +1962,22 @@ impl SavedPositionsView {
         let active_cols = self.table_layout.active_columns();
 
         // Toolbar above table
+        let loading = self.loading
+            || (!self.loaded_once
+                && cx
+                    .try_global::<DesktopAppContext>()
+                    .is_some_and(|app| app.connection.is_connecting()));
+        let result_count = if loading {
+            pb("loading").to_owned()
+        } else {
+            I18n::format(
+                locale,
+                "position-browser",
+                "resultCount",
+                &[("count", Param::from(self.total))],
+            )
+        };
+
         let toolbar = div()
             .h_flex()
             .flex_wrap()
@@ -1971,14 +1990,13 @@ impl SavedPositionsView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().text_label().tabular_nums().text_color(p.muted).child(
-                        I18n::format(
-                            locale,
-                            "position-browser",
-                            "resultCount",
-                            &[("count", Param::from(self.total))],
-                        ),
-                    ))
+                    .child(
+                        div()
+                            .text_label()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .child(result_count),
+                    )
                     .when(sel_count > 0, |this| {
                         let ent_add = ent.clone();
                         let ent_rm = ent.clone();
@@ -2160,7 +2178,7 @@ impl SavedPositionsView {
             .child({
                 let ent_def = ent.clone();
                 ActionButton::new("saved-col-reset-defaults")
-                    .label(lib("resetColumns"))
+                    .label(lib("defaultColumns"))
                     .variant(ActionButtonVariant::Ghost)
                     .palette(p)
                     .on_click(move |_, _, cx| {
@@ -2636,7 +2654,10 @@ impl SavedPositionsView {
             );
         }
 
-        if self.items.is_empty() && !self.loading {
+        if self.items.is_empty() {
+            if loading || self.load_error.is_some() {
+                return wrapper;
+            }
             let has_filters = !SavedFilterDraft::from_definition(&self.definition)
                 .build_chips(locale, &self.databases)
                 .is_empty();

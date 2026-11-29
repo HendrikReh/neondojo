@@ -5,7 +5,7 @@
 //! cancels or drops running match/game/position analysis tracking, live
 //! `watch_job_events` subscriptions, or the 1-second monotonic ETA estimator.
 
-use super::state::{MonotonicRemainingTimer, TimerPhase, format_eta_ms, run_facade};
+use super::state::{MonotonicRemainingTimer, TimerPhase, format_eta_ms};
 use crate::app_context::DesktopAppContext;
 use crate::tokio_bridge::TokioBridge;
 use crate::workspaces::analysis_choices::{
@@ -28,15 +28,27 @@ use uuid::Uuid;
 /// Events emitted by [`MatchAnalysisJobEntity`] to [`super::AnalysisWorkspace`].
 #[derive(Debug, Clone)]
 pub enum AnalysisJobEvent {
+    CalculationEngineChanged,
     /// A match or game job transitioned (progress, completed, failed, cancelled).
-    MatchJobUpdated { match_id: Uuid, job: Job },
+    MatchJobUpdated {
+        match_id: Uuid,
+        job: Job,
+    },
     /// A single-position checker analysis job transitioned.
-    PositionAnalysisJobUpdated { position_id: Uuid, job: Job },
+    PositionAnalysisJobUpdated {
+        position_id: Uuid,
+        job: Job,
+    },
     /// A dice-equity job transitioned.
     DiceJobUpdated {
         position_id: Uuid,
         engine: MatchAnalysisEngine,
         job: Job,
+    },
+    DiceSubmissionFailed {
+        position_id: Uuid,
+        engine: MatchAnalysisEngine,
+        message: String,
     },
     /// A job submission or cancellation failed.
     Error(String),
@@ -159,13 +171,10 @@ impl MatchAnalysisJobEntity {
         };
         let facade_clone = facade.clone();
         let initial_selection = (self.options.engine, self.options.plies);
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                let engines = facade_clone.list_engines().await?;
-                let settings = facade_clone.get_settings().await.ok();
-                Ok((engines, settings))
-            })
-            .await
+        let read = TokioBridge::read(cx, move || async move {
+            let engines = facade_clone.list_engines().await?;
+            let settings = facade_clone.get_settings().await.ok();
+            Ok::<_, neondojo::domain_error::DomainError>((engines, settings))
         });
 
         cx.spawn(async move |this, cx| {
@@ -173,6 +182,7 @@ impl MatchAnalysisJobEntity {
                 return;
             };
             let _ = this.update(cx, |state, cx| {
+                let previous_engine = state.options.engine;
                 state.engines = engines;
                 if (state.options.engine, state.options.plies) == initial_selection
                     && let Some(s) = settings
@@ -185,6 +195,9 @@ impl MatchAnalysisJobEntity {
                     state.options.plies = s.analysis_plies;
                 }
                 state.options.clamp_depth(&state.engines);
+                if previous_engine != state.options.engine {
+                    cx.emit(AnalysisJobEvent::CalculationEngineChanged);
+                }
                 if let Some((match_id, game_no)) = state.estimate_scope {
                     state.refresh_estimate(match_id, game_no, cx);
                 }
@@ -221,12 +234,16 @@ impl MatchAnalysisJobEntity {
         current_game_no: Option<i32>,
         cx: &mut Context<Self>,
     ) {
+        let previous_engine = self.options.engine;
         self.options = AnalysisLaunchOptions {
             engine,
             plies,
             scope_current_game,
         };
         self.options.clamp_depth(&self.engines);
+        if previous_engine != engine {
+            cx.emit(AnalysisJobEvent::CalculationEngineChanged);
+        }
         cx.notify();
         if let Some(mid) = match_id {
             self.refresh_estimate(
@@ -267,20 +284,17 @@ impl MatchAnalysisJobEntity {
         let engine_id = engine_id(self.options.engine).to_string();
         let plies = self.options.plies;
 
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                facade
-                    .estimate_analysis_time(
-                        match_id,
-                        EstimateQuery {
-                            plies: Some(plies),
-                            game_no,
-                            engine_id: Some(engine_id),
-                        },
-                    )
-                    .await
-            })
-            .await
+        let read = TokioBridge::read(cx, move || async move {
+            facade
+                .estimate_analysis_time(
+                    match_id,
+                    EstimateQuery {
+                        plies: Some(plies),
+                        game_no,
+                        engine_id: Some(engine_id),
+                    },
+                )
+                .await
         });
 
         self.estimate_task = Some(cx.spawn(async move |this, cx| {
@@ -303,9 +317,8 @@ impl MatchAnalysisJobEntity {
         else {
             return;
         };
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move { facade.list_match_analysis_jobs(match_id, None).await })
-                .await
+        let read = TokioBridge::read(cx, move || async move {
+            facade.list_match_analysis_jobs(match_id, None).await
         });
 
         cx.spawn(async move |this, cx| {
@@ -357,9 +370,8 @@ impl MatchAnalysisJobEntity {
             plies: Some(plies),
         };
 
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move { facade.create_match_analysis(match_id, request).await })
-                .await
+        let write = TokioBridge::write(cx, move || async move {
+            facade.create_match_analysis(match_id, request).await
         });
 
         cx.spawn(async move |this, cx| {
@@ -397,13 +409,21 @@ impl MatchAnalysisJobEntity {
         plies: Option<i32>,
         cx: &mut Context<Self>,
     ) {
+        let submission_error = move |message| match kind {
+            PositionJobKind::Dice => AnalysisJobEvent::DiceSubmissionFailed {
+                position_id,
+                engine,
+                message,
+            },
+            PositionJobKind::Analysis => AnalysisJobEvent::Error(message),
+        };
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
         else {
             let msg = "Backend not connected".to_string();
             self.last_error = Some(msg.clone());
-            cx.emit(AnalysisJobEvent::Error(msg));
+            cx.emit(submission_error(msg));
             cx.notify();
             return;
         };
@@ -412,11 +432,11 @@ impl MatchAnalysisJobEntity {
             position_id,
             kind,
             engine_id: Some(engine),
-            plies,
+            plies: plies.or(Some(self.options.plies)),
         };
 
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move { facade.create_position_job(request).await }).await
+        let write = TokioBridge::write(cx, move || async move {
+            facade.create_position_job(request).await
         });
 
         cx.spawn(async move |this, cx| {
@@ -443,12 +463,12 @@ impl MatchAnalysisJobEntity {
                     Ok(Err(err)) => {
                         let msg = err.to_string();
                         state.last_error = Some(msg.clone());
-                        cx.emit(AnalysisJobEvent::Error(msg));
+                        cx.emit(submission_error(msg));
                     }
                     Err(err) => {
                         let msg = format!("Position job interrupted: {err}");
                         state.last_error = Some(msg.clone());
-                        cx.emit(AnalysisJobEvent::Error(msg));
+                        cx.emit(submission_error(msg));
                     }
                 }
                 cx.notify();
@@ -468,9 +488,7 @@ impl MatchAnalysisJobEntity {
         self.cancelling_jobs.insert(job_id, true);
         cx.notify();
 
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move { facade.cancel_job(job_id).await }).await
-        });
+        let write = TokioBridge::write(cx, move || async move { facade.cancel_job(job_id).await });
 
         cx.spawn(async move |this, cx| {
             let res = write.await;
@@ -616,8 +634,8 @@ impl MatchAnalysisJobEntity {
         else {
             return;
         };
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move { facade.job_remaining_time(job_id).await }).await
+        let read = TokioBridge::read(cx, move || async move {
+            facade.job_remaining_time(job_id).await
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(sample)) = read.await else {
@@ -647,19 +665,14 @@ impl MatchAnalysisJobEntity {
         };
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Job>();
-        let tokio_handle = TokioBridge::handle(cx);
-        let watcher_facade = facade.clone();
-        let stream_handle = tokio_handle.spawn(async move {
-            let stream_res =
-                run_facade(move || async move { watcher_facade.watch_job_events(job_id, 0).await })
-                    .await;
+        let reader = TokioBridge::read(cx, move || async move {
+            let stream_res = facade.watch_job_events(job_id, 0).await;
             let Ok(stream) = stream_res else {
                 return;
             };
             futures_util::pin_mut!(stream);
             while let Some(_event) = stream.next().await {
-                let f = facade.clone();
-                if let Ok(job) = run_facade(move || async move { f.get_job(job_id).await }).await {
+                if let Ok(job) = facade.get_job(job_id).await {
                     let terminal = matches!(job.status.as_str(), "completed" | "failed");
                     let _ = tx.send(job);
                     if terminal {
@@ -670,6 +683,7 @@ impl MatchAnalysisJobEntity {
         });
 
         let gpui_task = cx.spawn(async move |this, cx| {
+            let _reader = reader;
             while let Some(job) = rx.recv().await {
                 let terminal = matches!(job.status.as_str(), "completed" | "failed");
                 let ok = this
@@ -685,7 +699,6 @@ impl MatchAnalysisJobEntity {
                     break;
                 }
             }
-            stream_handle.abort();
         });
 
         self.watch_tasks.insert(job_id, gpui_task);

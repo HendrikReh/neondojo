@@ -80,6 +80,7 @@ pub struct ModalConfig {
     pub keyboard_closable: bool,
     pub busy: ModalBusyLock,
     pub palette: Option<NeonPalette>,
+    on_request_close: Option<ModalCloseCallback>,
 }
 
 impl ModalConfig {
@@ -94,6 +95,7 @@ impl ModalConfig {
             keyboard_closable: true,
             busy: ModalBusyLock::new(false),
             palette: None,
+            on_request_close: None,
         }
     }
 
@@ -132,6 +134,12 @@ impl ModalConfig {
         self
     }
 
+    /// Delegate Escape, backdrop and header close to a view with unsaved edits.
+    pub fn on_request_close(mut self, callback: ModalCloseCallback) -> Self {
+        self.on_request_close = Some(callback);
+        self
+    }
+
     pub fn palette(mut self, palette: NeonPalette) -> Self {
         self.palette = Some(palette);
         self
@@ -162,8 +170,20 @@ pub fn open_modal_dialog<B, F>(
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
         let is_busy = config.busy.is_busy();
-        let busy_cancel = config.busy.clone();
-        let busy_close_btn = config.busy.clone();
+        let busy = config.busy.clone();
+        let request_close = config.on_request_close.clone();
+        let allow_close = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if busy.is_busy() {
+                return false;
+            }
+            if let Some(request) = &request_close {
+                request(event, window, cx);
+                return false;
+            }
+            true
+        };
+        let close_header = allow_close.clone();
+        let confirm = allow_close.clone();
 
         let header = div()
             .h_flex()
@@ -204,8 +224,8 @@ pub fn open_modal_dialog<B, F>(
                         .compact()
                         .palette(palette)
                         .disabled(is_busy)
-                        .on_click(move |_, window, cx| {
-                            if !busy_close_btn.is_busy() {
+                        .on_click(move |event, window, cx| {
+                            if close_header(event, window, cx) {
                                 window.close_dialog(cx);
                             }
                         }),
@@ -226,7 +246,8 @@ pub fn open_modal_dialog<B, F>(
             .entrance(DialogEntrance::None)
             .keyboard(config.keyboard_closable)
             .overlay_closable(config.overlay_closable)
-            .on_cancel(move |_, _, _| !busy_cancel.is_busy())
+            .on_ok(confirm)
+            .on_cancel(allow_close)
             .child(
                 div()
                     .v_flex()

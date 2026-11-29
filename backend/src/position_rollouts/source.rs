@@ -224,6 +224,7 @@ impl Source {
             let seed = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) & 0x3fff_ffff;
             stream_seeds.push(seed | ((index as u32) << 30));
         }
+        let settings = request.subject.settings();
         Ok(LocalRolloutResult {
             subject: request.subject,
             occurrence_id: self.occurrence_id,
@@ -241,9 +242,9 @@ impl Source {
             truncation_plies: request.truncation_plies,
             seed: request.seed,
             stream_seeds,
-            checker_plies: 1,
-            cube_plies: 1,
-            bearoff_db: false,
+            checker_plies: settings.decision_plies,
+            cube_plies: settings.decision_plies,
+            bearoff_db: settings.bearoff_db,
             cube_enabled,
             beaver: beaver && cube_enabled && context.away1 == 0,
             max_cube_value,

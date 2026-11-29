@@ -109,7 +109,11 @@ impl ErrorThresholds {
         sql.push(" ELSE 'none' END ELSE 'none' END");
     }
 
-    pub(crate) fn classify(self, loss: f64) -> crate::model::MoveSeverity {
+    /// Grades a finite normalized equity loss using the configured inclusive boundaries.
+    pub fn classify(self, loss: f64) -> crate::model::MoveSeverity {
+        if !loss.is_finite() {
+            return crate::model::MoveSeverity::None;
+        }
         self.bands()
             .into_iter()
             .find(|&(_, minimum)| loss >= minimum)
@@ -613,6 +617,23 @@ pub struct ConfigurationDoc;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn severity_uses_inclusive_thresholds_for_finite_equity_loss() {
+        use crate::model::MoveSeverity::*;
+        let thresholds = ErrorThresholds::default();
+        for (loss, grade) in [
+            (0.0, None),
+            (thresholds.questionable, Doubtful),
+            (thresholds.error, Bad),
+            (thresholds.blunder, Blunder),
+            (thresholds.large_blunder, VeryBad),
+            (f64::INFINITY, None),
+            (f64::NAN, None),
+        ] {
+            assert_eq!(thresholds.classify(loss), grade);
+        }
+    }
+
     #[test]
     fn configuration_errors_keep_their_code_and_issues_as_api_errors() {
         let body = |error: ConfigurationError| {

@@ -3,8 +3,7 @@
 
 use crate::local_state::LocalUiState;
 use crate::review::cube_details::{CubeEquityUnit, CubeEvaluationData};
-use crate::tokio_bridge::{ReadTask, TokioBridge};
-use gpui_kit::{App, BorrowAppContext, Task, Window};
+use gpui_kit::{App, BorrowAppContext, Window};
 use std::collections::btree_map::Entry;
 use std::rc::Rc;
 
@@ -35,8 +34,6 @@ use neondojo_board::{
 };
 use neondojo_i18n::{I18n, Locale, Param, format_int};
 use std::collections::{BTreeMap, BTreeSet};
-use std::future::Future;
-use tokio::task::JoinError;
 use uuid::Uuid;
 
 /// Sentinel deck ID representing all cards across the collection.
@@ -111,10 +108,7 @@ impl StudyTab {
             Self::Flashcards => I18n::t(locale, "study", "cards"),
             Self::Reports => I18n::t(locale, "study", "reports"),
             Self::Mistakes => I18n::t(locale, "study", "mistakes"),
-            Self::History => match locale {
-                Locale::De => "Übungsverlauf",
-                Locale::En => "Practice History",
-            },
+            Self::History => I18n::t(locale, "position-browser", "practiceHistory"),
         }
     }
 }
@@ -265,40 +259,6 @@ pub fn update_local_ui_state(cx: &mut App, mutate: impl FnOnce(&mut LocalUiState
             }
         }
     }
-}
-
-/// Spawns an abortable backend read wrapped inside `tokio::task::spawn_blocking`
-/// + `Handle::block_on` to avoid cross-crate SQLx HRTB `Send` inference issues.
-pub fn spawn_facade_read<F, Fut, R>(cx: &App, make_fut: F) -> ReadTask<R>
-where
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let handle = TokioBridge::handle(cx);
-    TokioBridge::spawn_read(cx, async move {
-        let h = handle.clone();
-        tokio::task::spawn_blocking(move || h.block_on(make_fut()))
-            .await
-            .expect("facade read task panicked")
-    })
-}
-
-/// Spawns a non-abortable backend write wrapped inside `tokio::task::spawn_blocking`
-/// + `Handle::block_on` to avoid cross-crate SQLx HRTB `Send` inference issues.
-pub fn spawn_facade_write<F, Fut, R>(cx: &App, make_fut: F) -> Task<Result<R, JoinError>>
-where
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let handle = TokioBridge::handle(cx);
-    TokioBridge::spawn_write(cx, async move {
-        let h = handle.clone();
-        tokio::task::spawn_blocking(move || h.block_on(make_fut()))
-            .await
-            .expect("facade write task panicked")
-    })
 }
 
 /// Converts a backend [`Position`] into a [`BoardPosition`] for [`neondojo_board::BoardView`].

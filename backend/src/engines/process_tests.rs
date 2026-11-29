@@ -1398,7 +1398,8 @@ async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
         .unwrap();
     let engine = SageEngine::new(snapshot).unwrap();
     let board = super::super::context::to_sage(&crate::backgammon::initial_board(), 0);
-    let mut request = json!({"operation":"rollout_cube","trials":36,"truncation_plies":2,"seed":47,
+    let mut request = json!({"operation":"rollout_cube","decision_plies":1,"bearoff_db":false,
+        "trials":36,"truncation_plies":2,"seed":47,
         "board":board,"beaver":true,"cube_enabled":true,"max_cube_value":8,
         "context":{"away1":0,"away2":0,"is_crawford":false,"jacoby":true,"cube_value":2,"cube_owner":"player"}});
     let result = engine
@@ -1409,6 +1410,22 @@ async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
     assert!(result.equities[1] < 0. && result.errors[1].unwrap() > 0.);
     assert_eq!(result.equities[3], 2. * result.equities[1]);
     assert_eq!(result.errors[3], Some(2. * result.errors[1].unwrap()));
+    // The starting board is symmetric. As a post-move board with opposite
+    // ownership it leads to the same opponent pre-roll decision and dice.
+    let mut checker = request.clone();
+    checker["operation"] = json!("rollout_checker");
+    checker["context"]["cube_owner"] = json!("opponent");
+    let post = engine.rollout(checker, |_| async { Ok(()) }).await.unwrap();
+    let optimal = if result.equities[0] >= result.equities[3] {
+        0
+    } else {
+        3
+    };
+    assert_eq!(post.equities, [-result.equities[optimal]]);
+    assert_eq!(post.errors, [result.errors[optimal]]);
+    let mut probabilities = result.probabilities;
+    probabilities.rotate_left(3);
+    assert_eq!(post.probabilities, probabilities);
     request["max_cube_value"] = json!(4);
     let result = engine
         .rollout(request.clone(), |_| async { Ok(()) })

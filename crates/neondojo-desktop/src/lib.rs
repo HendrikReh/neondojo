@@ -171,6 +171,60 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn home_browses_for_files_and_resumes_the_saved_move(cx: &mut gpui_kit::TestAppContext) {
+        let selection = crate::local_state::WorkspaceSelection {
+            match_id: uuid::Uuid::new_v4(),
+            game_no: 3,
+            position_id: Some(uuid::Uuid::new_v4()),
+            ply: Some(42),
+            decision_no: None,
+        };
+        let (window, shell) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                configure_app(
+                    LocalUiState {
+                        workspace_selection: Some(selection),
+                        ..LocalUiState::default()
+                    },
+                    false,
+                    cx,
+                );
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| AppShell::new(None, window, cx))
+                })
+            })
+            .unwrap();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("home-match-drop-zone", cx);
+        })
+        .unwrap();
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.files && options.multiple && !options.directories);
+            None
+        });
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            assert_eq!(shell.read(cx).active_view(), AppView::Home);
+            window.click("home-resume-analysis", cx);
+            assert_eq!(
+                shell.read(cx).active_view(),
+                AppView::Workspace(WorkspaceId::Analysis)
+            );
+            let analysis = shell.read(cx).analysis_workspace().unwrap();
+            assert_eq!(analysis.read(cx).match_id, Some(selection.match_id));
+            assert_eq!(analysis.read(cx).current_game_no, Some(selection.game_no));
+            assert_eq!(
+                analysis.read(cx).active_checker_position_id(),
+                selection.position_id
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     async fn workspace_navigation_clicks_shortcuts_lazy_mount_and_app_reset(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -290,14 +344,15 @@ mod tests {
             window.render_frame(cx);
             window.click("header-settings-button", cx);
             window.render_frame(cx);
-            assert!(window.find("settings-modal-body").visible());
-            assert!(window.try_find("settings-locale-de").is_none());
+            assert!(!window.has_active_dialog(cx));
         })
         .unwrap();
         cx.update(|cx| cx.global_mut::<DesktopAppContext>().set_failed("offline"));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            assert!(window.find("settings-locale-de").visible());
+            window.click("header-settings-button", cx);
+            window.render_frame(cx);
+            assert!(window.find("db-bootstrap-dialog-body").visible());
         })
         .unwrap();
     }
@@ -435,8 +490,13 @@ mod tests {
             window.click("settings-cat-analysis", cx);
             window.render_frame(cx);
 
-            // Attempting to close while dirty opens stacked SettingsDraftGuardDialog
-            window.click("settings-modal-done", cx);
+            // Escape and the header close button preserve dirty drafts as well.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.find("settings-draft-guard-body").visible());
+            window.click("draft-guard-keep", cx);
+            window.render_frame(cx);
+            window.click("modal-close-button", cx);
             window.render_frame(cx);
             assert!(window.find("settings-draft-guard-body").visible());
 
@@ -649,6 +709,44 @@ mod tests {
             write_completed.load(Ordering::SeqCst),
             "dropped write task must complete"
         );
+    }
+
+    #[gpui_kit::test]
+    async fn dropping_a_started_facade_read_drops_its_future_and_writes_finish(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use std::sync::mpsc;
+        let deadline = Duration::from_secs(3);
+        cx.update(|cx| TokioBridge::init(cx).unwrap());
+        let (started, start) = mpsc::channel();
+        let (alive, finished) = mpsc::channel::<()>();
+        let read = cx.update(|cx| {
+            TokioBridge::read(cx, move || async move {
+                let local = std::rc::Rc::new(alive);
+                started.send(()).unwrap();
+                std::future::pending::<()>().await;
+                drop(local);
+            })
+        });
+        start.recv_timeout(deadline).unwrap();
+        drop(read);
+        assert_eq!(
+            finished.recv_timeout(deadline),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+
+        let (release, released) = tokio::sync::oneshot::channel();
+        let (committed, completion) = mpsc::channel();
+        let write = cx.update(|cx| {
+            TokioBridge::write(cx, move || async move {
+                let local = std::rc::Rc::new(committed);
+                released.await.unwrap();
+                local.send(()).unwrap();
+            })
+        });
+        drop(write);
+        release.send(()).unwrap();
+        completion.recv_timeout(deadline).unwrap();
     }
 
     #[gpui_kit::test]

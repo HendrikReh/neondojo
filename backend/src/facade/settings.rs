@@ -4,7 +4,7 @@ use super::BackendFacade;
 use crate::{
     configuration::{
         self, ConfigurationAvailability, ConfigurationProfile, ConfigurationState,
-        InitializeConfiguration, RestoreConfiguration, UpdateConfiguration,
+        InitializeConfiguration, ProfileConfiguration, RestoreConfiguration, UpdateConfiguration,
     },
     domain_error::DomainError,
     opening_book::{self, BookConfigWrite, BookSettings, BookStatus, xg_book::XgBookStatus},
@@ -21,6 +21,28 @@ impl BackendFacade {
     pub async fn get_configuration(&self) -> Result<ConfigurationState, DomainError> {
         let _guard = self.db_access_guard()?;
         Ok(configuration::store::read(&self.state.pool).await?)
+    }
+
+    /// Read the active profile, adopting installation settings only on first launch.
+    pub async fn configuration_for_startup(
+        &self,
+        desktop_defaults: ProfileConfiguration,
+    ) -> Result<ConfigurationState, DomainError> {
+        let _guard = self.db_access_guard()?;
+        match configuration::store::read(&self.state.pool).await {
+            Err(error)
+                if error.0 == axum::http::StatusCode::CONFLICT
+                    && error.1.code.as_deref() == Some("configuration_not_initialized") =>
+            {
+                Ok(configuration::store::initialize_from_legacy(
+                    &self.state,
+                    desktop_defaults,
+                    None,
+                )
+                .await?)
+            }
+            result => Ok(result?),
+        }
     }
 
     pub async fn save_configuration(

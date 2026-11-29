@@ -113,6 +113,21 @@ The Ready query looked up the explicit selection once for each of 10,000 matches
 
 In the default PostgreSQL suite, `review_decisions::review_query_plans_use_the_current_page_parameters` also checks that paginated match review queries keep parameter-specific query plans rather than caching a generic prepared statement across filters and page modes.
 
+### NeonGammon checker rollout reference
+
+Export the maintenance `DATABASE_URL` and set `NEONDOJO_SAGE_PYTHON` to the verified 4.0.0 interpreter. This test runs both checker comparisons through the local job worker. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
+
+```sh
+cargo test -p neondojo --test integration position_rollouts::checker_comparison_issue_54 -- --ignored --nocapture
+```
+
+The [SGF fixture](../../backend/tests/fixtures/rollout-54.sgf) reproduces `xs7BgCGY88gDQA:cAmvAAAAAAAE`. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.
+
+| First move minus second move | 1,296 games per candidate | 20,736 games per candidate |
+| --- | --- | --- |
+| `bar/16` − `bar/22 13/7` | +0.34016 [+0.29218, +0.38814] | +0.35741 [+0.34572, +0.36910] |
+| `bar/22 13/7` − `bar/22 8/2` | −0.01953 [−0.07450, +0.03543] | +0.01558 [+0.00247, +0.02869] |
+
 ### GNUbg executable verification
 
 On macOS, point `GNUBG_BIN` at a native GNUbg binary with its evaluation weights available. This opt-in benchmark measures the executable identity check on its own and the complete version and 1-ply position probe with and without a saved engine version.

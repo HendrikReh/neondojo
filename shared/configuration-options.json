@@ -33,6 +33,10 @@
     "bgblitz:gp-tan",
     "bgblitz:wycliffe_purple"
   ],
+  "position_rollouts": {
+    "checker": { "default_trials": 1296, "max_trials": 20736, "truncation_plies": null, "decision_plies": 2, "bearoff_db": true },
+    "cube": { "default_trials": 360, "max_trials": 1296, "truncation_plies": 5, "decision_plies": 1, "bearoff_db": false }
+  },
   "analysis_board_width": {
     "min": 320,
     "max": 1680

@@ -1,3 +1,4 @@
+import options from '../../../../../shared/configuration-options.json' with { type: 'json' };
 import { useEffect, useState } from 'react';
 import type { components } from '../../../generated-api';
 import {
@@ -13,6 +14,7 @@ import {
 import { useIsMounted } from '../../../shared/hooks/useIsMounted';
 import { watchJob } from '../../../shared/jobs/job-watch';
 import { useI18n } from '../../../shared/i18n/i18n';
+import type { PreviewCandidate } from '../../../shared/review/candidate-preview';
 import LibraryDialog from '../../../shared/ui/LibraryDialog';
 import { startingPair } from './local-rollout-options';
 import {
@@ -38,7 +40,7 @@ interface Props {
   players?: Pick<Match, 'white' | 'black'>;
   played?: string;
   ranked?: readonly string[];
-  onPreview?: (notation: string, rank: number) => void;
+  onPreview?: (candidate: PreviewCandidate) => void;
 }
 
 export function LocalRolloutAction(props: Props) {
@@ -194,9 +196,15 @@ function LocalRolloutDialog({
   const [retry, setRetry] = useState(0);
   const [first, setFirst] = useState<number>();
   const [other, setOther] = useState<number>();
-  const [trials, setTrials] = useState('360');
-  const [halfMoves, setHalfMoves] = useState('5');
-  const [full, setFull] = useState(false);
+  const settings = options.position_rollouts[subject];
+  const [trials, setTrials] = useState(String(settings.default_trials));
+  const [halfMoves, setHalfMoves] = useState(
+    String(
+      settings.truncation_plies ??
+        options.position_rollouts.cube.truncation_plies,
+    ),
+  );
+  const [full, setFull] = useState(settings.truncation_plies === null);
   const [seed, setSeed] = useState('1');
   const checker = subject === 'checker';
   const key = checker ? 'position_id' : 'move_id';
@@ -393,7 +401,7 @@ function LocalRolloutDialog({
                   type="number"
                   required
                   min={36}
-                  max={1296}
+                  max={settings.max_trials}
                   value={trials}
                   onChange={(e) => setTrials(e.target.value)}
                 />
@@ -531,7 +539,7 @@ function LocalRolloutDialog({
                       onPreview &&
                       ((notation, rank) => {
                         onClose();
-                        onPreview(notation, rank);
+                        onPreview({ notation, rank, source: l('local') });
                       })
                     }
                   />

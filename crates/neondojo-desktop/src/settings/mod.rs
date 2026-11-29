@@ -58,7 +58,6 @@ use gpui_kit::{
 use neondojo::configuration::{
     ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection,
     ConfigurationEngine, ConfigurationProfile, RestoreConfiguration, UpdateConfiguration,
-    differences,
 };
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
@@ -340,21 +339,6 @@ impl SettingsDialogView {
         }
 
         let mut subscriptions = Vec::new();
-        let waiting_for_backend = app_ctx.is_some_and(|ctx| ctx.connection.is_connecting());
-        if waiting_for_backend {
-            subscriptions.push(cx.observe_global_in::<DesktopAppContext>(
-                window,
-                |view, window, cx| {
-                    let ctx = cx.global::<DesktopAppContext>();
-                    if view.facade.is_none() && view.loading && !ctx.connection.is_connecting() {
-                        view.facade = ctx.facade();
-                        view.loading = false;
-                        view.load_from_backend(window, cx);
-                        cx.notify();
-                    }
-                },
-            ));
-        }
         subscriptions.push(cx.subscribe_in(
             &player_name_input,
             window,
@@ -408,7 +392,7 @@ impl SettingsDialogView {
             preview_board,
             open_board_picker: None,
             busy,
-            loading: waiting_for_backend,
+            loading: false,
             saving: false,
             checking_gnubg: false,
             verifying_sage: false,
@@ -609,9 +593,9 @@ impl SettingsDialogView {
             }
             GuardedDestination::Profiles => {
                 self.category = SettingsCategory::Profiles;
-                self.recompute_profile_differences();
                 cx.notify();
             }
+            GuardedDestination::SwitchProfile(id) => self.activate_profile(id, window, cx),
             GuardedDestination::OpeningBook => {
                 let book = &self.draft.draft_config.opening_book;
                 let provider = match book.provider {
@@ -629,16 +613,6 @@ impl SettingsDialogView {
                     book.xg_path.clone(),
                 );
             }
-        }
-    }
-
-    fn recompute_profile_differences(&mut self) {
-        if let Some(active) = self
-            .profiles
-            .iter()
-            .find(|p| Some(p.id) == self.active_profile_id)
-        {
-            self.profile_differences = differences(&active.configuration, &self.draft.draft_config);
         }
     }
 
@@ -924,11 +898,35 @@ impl SettingsDialogView {
             expected_target_revision: target.revision,
             expected_source_revision: self.active_profile_revision,
             source_action: ProfileSourceAction::Keep,
-            current_configuration: self.draft.draft_config.clone(),
+            current_configuration: self.draft.saved_config.clone(),
         };
-        self.run_profile_mutation(window, cx, async move {
-            facade.activate_profile(id, input).await
-        });
+        if self.profile_differences.is_empty() {
+            self.run_profile_mutation(window, cx, async move {
+                facade.activate_profile(id, input).await
+            });
+            return;
+        }
+
+        let choice = profiles::confirm_profile_switch(&target.name, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(source_action) = choice.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.run_profile_mutation(window, cx, async move {
+                    facade
+                        .activate_profile(
+                            id,
+                            ActivateConfigurationProfile {
+                                source_action,
+                                ..input
+                            },
+                        )
+                        .await
+                });
+            });
+        })
+        .detach();
     }
 
     fn overwrite_profile(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -1072,6 +1070,7 @@ impl Render for SettingsDialogView {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
         let system_dark = ResolvedMode::from_window_appearance(window.appearance()).is_dark();
+        let pane_height = (f32::from(window.viewport_size().height) - 240.0).clamp(180.0, 620.0);
         let apply_label = I18n::t(locale, "profile", "apply");
         let disabled = self.saving || self.verifying_sage;
         let entity = cx.entity();
@@ -1483,7 +1482,13 @@ impl Render for SettingsDialogView {
                     on_activate: Rc::new({
                         let ent = entity.clone();
                         move |id, window, cx| {
-                            ent.update(cx, |v, cx| v.activate_profile(id, window, cx));
+                            ent.update(cx, |v, cx| {
+                                v.request_destination(
+                                    GuardedDestination::SwitchProfile(id),
+                                    window,
+                                    cx,
+                                )
+                            });
                         }
                     }),
                     on_overwrite: Rc::new({
@@ -1537,8 +1542,7 @@ impl Render for SettingsDialogView {
                     .h_flex()
                     .items_start()
                     .gap(px(18.0))
-                    .min_h(px(500.0))
-                    .max_h(px(620.0))
+                    .h(px(pane_height))
                     .child(sidebar)
                     .child(
                         div()
@@ -1546,9 +1550,9 @@ impl Render for SettingsDialogView {
                             .v_flex()
                             .flex_1()
                             .min_w(px(0.0))
-                            .max_h(px(620.0))
+                            .max_h(px(pane_height))
                             .when(self.category == SettingsCategory::Board, |this| {
-                                this.h(px(620.0)).overflow_hidden()
+                                this.h(px(pane_height)).overflow_hidden()
                             })
                             .when(self.category != SettingsCategory::Board, |this| {
                                 this.overflow_y_scroll().pr(px(4.0))
@@ -1682,9 +1686,15 @@ pub fn open_settings_dialog(
         )
     });
 
+    let close_view = view.clone();
     let config = ModalConfig::new(crate::i18n::UiText::localized("settings", "title"))
         .subtitle(crate::i18n::UiText::localized("settings", "description"))
         .size(ModalSize::Custom(1040.0))
+        .on_request_close(Rc::new(move |_, window, cx| {
+            close_view.update(cx, |view, cx| {
+                view.request_destination(GuardedDestination::Close, window, cx)
+            });
+        }))
         .busy_lock(busy);
 
     let view_for_body = view.clone();

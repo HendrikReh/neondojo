@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import {
   candidateEquityDifference,
   candidateLoss,
-  isPlayedCandidate,
+  candidateBoardKey,
   nativeCheckerCandidates,
 } from './candidate-comparison';
 
@@ -67,8 +67,10 @@ test('played markers recognize equivalent legal notation and reject unprojectabl
   const board = Array<number>(26).fill(0);
   board[24] = 1;
   const position = { board, dice: [6, 5], player: 0, notation: '24/18/13' };
-  expect(isPlayedCandidate('24/13', position.notation, position)).toBe(true);
-  expect(isPlayedCandidate('24/14', position.notation, position)).toBe(false);
-  expect(isPlayedCandidate('24/13', position.notation)).toBe(false);
-  expect(isPlayedCandidate('24/18/13', position.notation)).toBe(true);
+  const played = candidateBoardKey(position, position.notation);
+  expect(candidateBoardKey(position, '24/13')).toBe(played);
+  expect(candidateBoardKey(position, '24/14')).not.toBe(played);
+  const text = candidateBoardKey(undefined, position.notation);
+  expect(candidateBoardKey(undefined, '24/13')).not.toBe(text);
+  expect(candidateBoardKey(undefined, ' 24/18/13 ')).toBe(text);
 });

@@ -143,6 +143,19 @@ pub(crate) async fn initialize(
     state_ref: &AppState,
     input: InitializeConfiguration,
 ) -> Result<ConfigurationState> {
+    initialize_from_legacy(
+        state_ref,
+        input.configuration,
+        Some((input.expected_settings_version, input.expected_book_version)),
+    )
+    .await
+}
+
+pub(crate) async fn initialize_from_legacy(
+    state_ref: &AppState,
+    mut config: ProfileConfiguration,
+    expected_versions: Option<(i64, i64)>,
+) -> Result<ConfigurationState> {
     let mut tx = begin(state_ref).await?;
     if initialized(&mut tx).await? {
         let result = state(&mut tx).await?;
@@ -157,9 +170,10 @@ pub(crate) async fn initialize(
         sqlx::query_as("SELECT * FROM opening_book_settings WHERE singleton=true FOR UPDATE")
             .fetch_one(&mut *tx)
             .await?;
-    revision(input.expected_settings_version, app.version)?;
-    revision(input.expected_book_version, book.version)?;
-    let mut config = input.configuration;
+    if let Some((settings_version, book_version)) = expected_versions {
+        revision(settings_version, app.version)?;
+        revision(book_version, book.version)?;
+    }
     ProfileSettings::from(&app).apply(&mut config);
     config.opening_book = ConfigurationBook::from(&book);
     let mut warnings = vec![];
