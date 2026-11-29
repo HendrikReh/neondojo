@@ -11,10 +11,12 @@ use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    Window,
+    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, Window,
     base::StyledExt,
-    component::input::{Input, InputState},
+    component::{
+        input::{Input, InputState},
+        radio::{Radio, RadioGroup},
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -294,6 +296,7 @@ pub fn render_engines_section(
                     "gnubg-analysis-threads",
                     I18n::t(locale, "settings", "gnubgAnalysisThreads"),
                     draft.draft_host.gnubg_threads,
+                    draft.saved_host.gnubg_threads,
                     engine_min_threads("gnubg"),
                     max_threads,
                     engine_default_threads("gnubg", "analysis"),
@@ -307,6 +310,7 @@ pub fn render_engines_section(
                     "gnubg-play-threads",
                     I18n::t(locale, "settings", "gnubgPlayThreads"),
                     draft.draft_host.gnubg_play_threads,
+                    draft.saved_host.gnubg_play_threads,
                     engine_min_threads("gnubg"),
                     max_threads,
                     engine_default_threads("gnubg", "play"),
@@ -320,6 +324,7 @@ pub fn render_engines_section(
                     "sage-analysis-threads",
                     I18n::t(locale, "settings", "sageAnalysisThreads"),
                     draft.draft_host.open_sage_threads,
+                    draft.saved_host.open_sage_threads,
                     engine_min_threads("bgsage"),
                     max_threads,
                     engine_default_threads("bgsage", "analysis"),
@@ -333,6 +338,7 @@ pub fn render_engines_section(
                     "sage-play-threads",
                     I18n::t(locale, "settings", "sagePlayThreads"),
                     draft.draft_host.open_sage_play_threads,
+                    draft.saved_host.open_sage_play_threads,
                     engine_min_threads("bgsage"),
                     max_threads,
                     engine_default_threads("bgsage", "play"),
@@ -346,6 +352,7 @@ pub fn render_engines_section(
                     "parallel-analysis-jobs",
                     I18n::t(locale, "settings", "parallelAnalysisJobs"),
                     draft.draft_host.parallel_analysis_jobs,
+                    draft.saved_host.parallel_analysis_jobs,
                     min_jobs,
                     max_jobs,
                     default_jobs,
@@ -365,9 +372,10 @@ pub fn render_engines_section(
 
 #[allow(clippy::too_many_arguments)]
 fn render_thread_selector(
-    id_prefix: &'static str,
+    group_id: &'static str,
     label: &'static str,
     current: Option<i32>,
+    saved: Option<i32>,
     min_val: i32,
     max_val: i32,
     default_val: i32,
@@ -385,37 +393,33 @@ fn render_thread_selector(
         &[("count", Param::from(default_val))],
     );
 
-    let mut row = div().flex().flex_row().flex_wrap().gap(px(4.0)).child({
-        let on_pick = on_pick.clone();
-        ActionButton::new(SharedString::from(format!("{id_prefix}-default")))
-            .label(default_label)
-            .active(current.is_none())
-            .disabled(disabled)
-            .palette(palette)
-            .on_click(move |_, window, cx| on_pick(field, None, window, cx))
-    });
-
-    // Offer compact power-of-2 / sequential choices within [min_val, max_val]
-    let candidates: Vec<i32> = if max_val <= 8 {
-        (min_val..=max_val).collect()
+    let range = min_val..=max_val;
+    let mut counts: Vec<i32> = if max_val <= 8 {
+        range.clone().collect()
     } else {
         [1, 2, 4, 6, 8, 12, 16]
             .into_iter()
-            .filter(|&v| v >= min_val && v <= max_val)
+            .filter(|count| range.contains(count))
             .collect()
     };
-
-    for val in candidates {
-        let on_pick = on_pick.clone();
-        row = row.child(
-            ActionButton::new(SharedString::from(format!("{id_prefix}-{val}")))
-                .label(val.to_string())
-                .active(current == Some(val))
-                .disabled(disabled)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_pick(field, Some(val), window, cx)),
-        );
+    if let Some(saved) = saved
+        && let Err(index) = counts.binary_search(&saved)
+    {
+        counts.insert(index, saved);
     }
+
+    let choices: Vec<_> = std::iter::once(None)
+        .chain(counts.into_iter().map(Some))
+        .collect();
+    let row = RadioGroup::horizontal(group_id)
+        .flex_none()
+        .selected_index(choices.iter().position(|&value| value == current))
+        .children(choices.iter().map(|choice| match choice {
+            None => Radio::new("default").label(default_label.clone()),
+            Some(count) => Radio::from(count.to_string()).disabled(!range.contains(count)),
+        }))
+        .disabled(disabled)
+        .on_change(move |&index, window, cx| on_pick(field, choices[index], window, cx));
 
     div()
         .v_flex()

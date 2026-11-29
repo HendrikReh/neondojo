@@ -27,6 +27,77 @@ fn open_settings(
 }
 
 #[gpui_kit::test]
+fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Engines);
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |view, cx| {
+            view.draft.saved_host.gnubg_threads = Some(3);
+            view.draft.saved_host.open_sage_threads = Some(32);
+            view.draft.draft_host = view.draft.saved_host.clone();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within("gnubg-analysis-threads")
+                .find_by_label("3")
+                .checked(),
+            Some(true)
+        );
+        let old_limit = window.within("sage-analysis-threads").find_by_label("32");
+        assert_eq!(old_limit.checked(), Some(true));
+        assert_eq!(old_limit.disabled(), Some(true));
+        let groups = [
+            ("gnubg-analysis-threads", "1"),
+            ("gnubg-play-threads", "1"),
+            ("sage-analysis-threads", "2"),
+            ("sage-play-threads", "2"),
+            ("parallel-analysis-jobs", "1"),
+        ];
+        for (group, first_count) in groups {
+            window.within(group).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(group).find_by_label(first_count).checked(),
+                Some(true)
+            );
+        }
+        let draft = &settings.read(cx).draft;
+        assert_eq!(draft.saved_host.gnubg_threads, Some(3));
+        assert_eq!(draft.saved_host.parallel_analysis_jobs, None);
+        window.click("settings-modal-apply", cx);
+        let host = &settings.read(cx).draft.saved_host;
+        assert_eq!(host.gnubg_threads, Some(1));
+        assert_eq!(host.gnubg_play_threads, Some(1));
+        assert_eq!(host.open_sage_threads, Some(2));
+        assert_eq!(host.open_sage_play_threads, Some(2));
+        assert_eq!(host.parallel_analysis_jobs, Some(1));
+
+        window.render_frame(cx);
+        window.within("parallel-analysis-jobs").click(0usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within("parallel-analysis-jobs")
+                .find_by_label("Default (1)")
+                .checked(),
+            Some(true)
+        );
+        assert_eq!(
+            settings.read(cx).draft.saved_host.parallel_analysis_jobs,
+            Some(1)
+        );
+        window.click("settings-modal-apply", cx);
+        assert_eq!(
+            settings.read(cx).draft.saved_host.parallel_analysis_jobs,
+            None
+        );
+        assert!(!settings.read(cx).draft.is_dirty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn playing_switches_show_profile_values_and_save_on_apply(cx: &mut TestAppContext) {
     let (window, settings) = open_settings(cx, SettingsCategory::Play);
     cx.update_window(window, |_, window, cx| {
