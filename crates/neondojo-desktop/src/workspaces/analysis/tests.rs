@@ -24,7 +24,7 @@ use crate::configure_app;
 use crate::local_state::LocalUiState;
 use crate::tokio_bridge::TokioBridge;
 use chrono::Utc;
-use gpui_kit::{AppContext, TestAppContext, WindowOptions, test::TestWindowExt};
+use gpui_kit::{AppContext, Role, TestAppContext, WindowOptions, test::TestWindowExt};
 use neondojo::{
     analysis_catalog::{AnalysisCatalogEntry, SelectedPositionAnalysis},
     analysis_timing::{AnalysisRemainingTime, RemainingTimeBasis, RemainingTimeState},
@@ -37,6 +37,7 @@ use neondojo::{
     move_assessments::AssessmentSource,
     move_catalog::StoredMove,
     review_decisions::ReviewDecision,
+    settings::EngineInfo,
 };
 use neondojo_board::BoardViewMode;
 use neondojo_rules::backgammon::initial_board;
@@ -1013,20 +1014,8 @@ async fn catalog_pages_follow_checker_navigation_and_reject_stale_continuations(
     .unwrap();
 }
 
-#[gpui_kit::test]
-fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppContext) {
-    use gpui_kit::Role;
-    use neondojo::settings::EngineInfo;
-
-    init_headless_test_env(cx);
-    let (window, workspace) = cx.update(|cx| {
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| AnalysisWorkspace::new(window, cx))
-        })
-        .unwrap()
-    });
-    let match_id = Uuid::new_v4();
-    let engine_info = |id: &str, name: &str, plies: Vec<i32>| EngineInfo {
+fn engine_info(id: &str, name: &str, plies: Vec<i32>) -> EngineInfo {
+    EngineInfo {
         id: id.into(),
         name: name.into(),
         available: true,
@@ -1035,7 +1024,32 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         fork: None,
         difficulty_presets: None,
         max_parallel_threads: None,
-    };
+    }
+}
+
+fn assert_depth_radios(
+    window: &mut gpui_kit::Window,
+    group: &'static str,
+    expected: &[(&str, bool)],
+) {
+    let radios = window.within(group).find_all_by_role(Role::RadioButton);
+    assert_eq!(radios.len(), expected.len());
+    for (radio, &(label, checked)) in radios.iter().zip(expected) {
+        assert_eq!(radio.label(), Some(label));
+        assert_eq!(radio.checked(), Some(checked));
+    }
+}
+
+#[gpui_kit::test]
+fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let match_id = Uuid::new_v4();
     cx.update_window(window, |_, window, cx| {
         let jobs = workspace.update(cx, |ws, cx| {
             ws.welcome_mode = false;
@@ -1067,14 +1081,6 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         window.render_frame(cx);
         let engines = "analysis-match-engine-group";
         let depths = "analysis-match-depth-group";
-        let assert_depths = |window: &mut gpui_kit::Window, expected: &[(&str, bool)]| {
-            let radios = window.within(depths).find_all_by_role(Role::RadioButton);
-            assert_eq!(radios.len(), expected.len());
-            for (radio, &(label, checked)) in radios.iter().zip(expected) {
-                assert_eq!(radio.label(), Some(label));
-                assert_eq!(radio.checked(), Some(checked));
-            }
-        };
         assert_eq!(
             window.within(engines).find_by_label("GNUbg").checked(),
             Some(true)
@@ -1103,10 +1109,10 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
             window.within(engines).find_by_label("NeonGammon").checked(),
             Some(true)
         );
-        assert_depths(window, &[("2-ply", false), ("4-ply", true)]);
+        assert_depth_radios(window, depths, &[("2-ply", false), ("4-ply", true)]);
         window.within(depths).click(0usize, cx);
         window.render_frame(cx);
-        assert_depths(window, &[("2-ply", true), ("4-ply", false)]);
+        assert_depth_radios(window, depths, &[("2-ply", true), ("4-ply", false)]);
         assert_eq!(jobs.read(cx).options.plies, 2);
         assert!(jobs.read(cx).options.scope_current_game);
         assert_eq!(
@@ -1115,8 +1121,9 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         );
         window.within(engines).click(0usize, cx);
         window.render_frame(cx);
-        assert_depths(
+        assert_depth_radios(
             window,
+            depths,
             &[
                 ("1-ply", false),
                 ("2-ply", true),
@@ -1142,6 +1149,103 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         window.click("opt-start-now", cx);
         assert!(workspace.read(cx).options_popover_open);
         assert!(!jobs.read(cx).busy_submitting);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext) {
+    use neondojo::api::PositionJobKind;
+
+    init_headless_test_env(cx);
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let position_id = Uuid::new_v4();
+    let engines = "recalc-engine-group";
+    let depths = "recalc-depth-group";
+    cx.update_window(window, |_, window, cx| {
+        let jobs = workspace.read(cx).job_controller.clone();
+        for kind in [PositionJobKind::Analysis, PositionJobKind::Dice] {
+            jobs.update(cx, |jobs, cx| {
+                jobs.engines = vec![
+                    engine_info("gnubg", "GNUbg", vec![1, 3, 4, 5]),
+                    engine_info("bgsage", "NeonGammon", vec![2, 4]),
+                ];
+                jobs.open_recalculate_dialog(
+                    position_id,
+                    kind,
+                    MatchAnalysisEngine::Bgsage,
+                    window,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            // The match default is GNUbg at 3-ply, but this position opens on NeonGammon.
+            assert_eq!(
+                window.within(engines).find_by_label("NeonGammon").checked(),
+                Some(true)
+            );
+            assert_depth_radios(window, depths, &[("2-ply", false), ("4-ply", true)]);
+            window.within(engines).click(0usize, cx);
+            window.render_frame(cx);
+            assert_depth_radios(
+                window,
+                depths,
+                &[
+                    ("1-ply", false),
+                    ("3-ply", false),
+                    ("4-ply", true),
+                    ("5-ply", false),
+                ],
+            );
+            window.within(depths).click(1usize, cx);
+            window.render_frame(cx);
+            window.within(engines).click(1usize, cx);
+            window.render_frame(cx);
+            assert_depth_radios(window, depths, &[("2-ply", false), ("4-ply", true)]);
+            window.within(depths).click(0usize, cx);
+            window.render_frame(cx);
+            assert_depth_radios(window, depths, &[("2-ply", true), ("4-ply", false)]);
+
+            jobs.update(cx, |jobs, cx| {
+                jobs.engines[0].available = false;
+                jobs.engines[1].plies.clear();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(window.within(engines).find(0usize).disabled(), Some(true));
+            assert_eq!(
+                window
+                    .within("recalc-dialog-body")
+                    .find_all_by_role(Role::RadioButton)
+                    .len(),
+                2
+            );
+            window.click("recalc-submit", cx);
+            window.render_frame(cx);
+            assert!(window.find("recalc-dialog-body").visible());
+            assert!(jobs.read(cx).last_error.is_none());
+            match kind {
+                PositionJobKind::Analysis => window.click("recalc-cancel", cx),
+                PositionJobKind::Dice => {
+                    jobs.update(cx, |jobs, cx| {
+                        jobs.engines[1].plies = vec![2, 4];
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                    assert_depth_radios(window, depths, &[("2-ply", true), ("4-ply", false)]);
+                    window.click("recalc-submit", cx);
+                }
+            }
+            window.render_frame(cx);
+            assert!(window.try_find("recalc-dialog-body").is_none());
+            assert_eq!(jobs.read(cx).options.engine, MatchAnalysisEngine::Gnubg);
+            assert_eq!(jobs.read(cx).options.plies, 3);
+        }
     })
     .unwrap();
 }

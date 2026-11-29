@@ -42,7 +42,10 @@ instead of recalculating; select **Dice equity** again or use
 
 The position pane shows each result with its source and recorded depth. To
 choose a depth and calculate again, use **Recalculate position …** or
-**Recalculate dice equity …** in the header's **Analysis options**.
+**Recalculate dice equity …** in the header's **Analysis options**. In either
+native dialog, click an engine to see its supported depths. A supported depth
+stays selected when you switch engines. Otherwise the highest supported depth
+is selected. Click **Calculate** to start the job for that position.
 
 **Analyze game** stays visible in the Analysis header and starts the selected
 game. Its options include the engine, depth and time estimate. Start a
