@@ -307,6 +307,18 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                             ),
                     ),
             );
+    } else if matches!(
+        props.active_target,
+        Some(ActiveBoardTarget::RecordedCube { .. })
+    ) {
+        let on_notes = props.callbacks.on_open_move_notes.clone();
+        root = root.child(
+            ActionButton::new("recorded-cube-notes")
+                .label(I18n::t(locale, "annotation", "moveNotes"))
+                .icon(ActionIconName::Notes)
+                .palette(p)
+                .on_click(move |ev, w, cx| on_notes(ev, w, cx)),
+        );
     }
 
     // Top controls row: Move steppers + Error navigation (E / Shift+E) + utility actions.

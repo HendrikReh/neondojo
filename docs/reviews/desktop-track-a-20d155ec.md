@@ -124,7 +124,7 @@ Both clients completed all 50 history actions at `f249e6fa66b437b64ff6e58eb280d9
 | 47 | Douglas Mayfield | Double | `7740be36-6030-4732-acf8-88e157d830d3` |
 | 48 | Akiko Yazawa | Take | `a067f0f7-10f4-4709-bc3c-8fa8ca2e34f7` |
 
-On the final revision the native Next move button visited all 50 expected occurrence IDs in source order. The four cube actions each opened their matching saved review. Clicking the first Double after returning to checker ply 23 reopened the same review with the list filters intact. In Chrome the paced replay checked the current-row attribute after every click. Both ended on Douglas Mayfield’s checker ply 47, `13/12* 12/9`, UUID `bba125ab-22a9-4970-a183-994a06148b50`. The first Double and the settled ply-47 board and candidates were captured in both clients. A desktop regression also covers an actual missing review, moving forward and backward without opening a dialog.
+On the final revision the native Next move button visited all 50 expected occurrence IDs in source order. The four cube actions each opened their matching saved review. Clicking the first Double after returning to checker ply 23 reopened the same review with the list filters intact. In Chrome the paced replay checked the current-row attribute after every click. Both ended on Douglas Mayfield’s checker ply 47, `13/12* 12/9`, UUID `bba125ab-22a9-4970-a183-994a06148b50`. The first Double and the settled ply-47 board and candidates were captured in both clients. A headless desktop regression also covers moving forward and backward when a review is absent from workspace state, without opening a dialog.
 
 The table pairs the foreground GPUI rerun with the previously recorded Chrome runs on the same revision, `f249e6fa`, and isolated database. Both clients used a 1440 × 900 logical viewport at 60 Hz. Each row excludes one warm-up and reports the median of three per-run statistics.
 
@@ -138,6 +138,10 @@ macOS confirmed the GPUI probe was frontmost before each accepted run. GPUI repo
 Chrome used row clicks with a 16 ms pause and waited for final candidates inside its timer. GPUI dispatched one Down per callback for 50 callbacks, observed 10 more intervals, then verified final candidates outside its timer. One-minute host load ranged from 38.8 to 41.8 for Chrome and 4.0 to 4.7 for GPUI. These differences limit direct comparison of elapsed time and CPU. The gap counts describe display callbacks. Compositor drops were unmeasured.
 
 Both clients kept the Cube list scoped to inaccuracies across all games and both players while showing each selected zero-loss review. GPUI now shows “Not evaluated” only after a history lookup confirms a missing review. The desktop library suite passed all 150 tests. Desktop Clippy, workspace formatting, the production web build and the macOS app bundle build passed. The final checker board used GPUI’s Initial view and React’s Arrows view, as in the original baseline. The final evidence is in `local-data/reviews/desktop-a2-f249e6fa/`. It includes `foreground-gpui.json`, `fixed-a2-react.json`, `timing-summary.json`, source-move mappings, screenshots and the observer patch.
+
+### A2 merge verification
+
+The native replay was repeated after integrating main at `6e56b721`. The release probe used a disposable copy of the Track A database and verified all 50 source events in WC2014 game 8, including the four cube actions, through checker ply 47. The branch before the final corrections reproduced a wrong return to the checker after stepping backward onto the second Take. The corrected replay returned to the checker linked to that event. Switching the Cube list back to Inaccuracies preserved a cached cube review selected through the history. This replay verified the controls and occurrence IDs. The timing table above describes the earlier paired run.
 
 ## A4 Library column resizing
 

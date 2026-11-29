@@ -21,7 +21,7 @@ pub struct MoveAssessmentQuery {
     pub job_id: Option<Uuid>,
     pub analysis_id: Option<String>,
 }
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AssessmentSource {
     Native,
