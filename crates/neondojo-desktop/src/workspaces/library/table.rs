@@ -204,6 +204,7 @@ impl LibraryWorkspace {
                     .child({
                         let ent = entity.clone();
                         ActionButton::new("library-columns-picker-btn")
+                            .tab_stop()
                             .icon(ActionIconName::Settings)
                             .label(I18n::t(locale, "library", "columns"))
                             .active(self.show_column_picker)
@@ -293,8 +294,36 @@ impl LibraryWorkspace {
             let ent_toggle = entity.clone();
             let ent_left = entity.clone();
             let ent_right = entity.clone();
-            let ent_shrink = entity.clone();
-            let ent_grow = entity.clone();
+            let width_button = |action: &str, label: &str, symbol: &'static str, delta: i32| {
+                let owner = entity.clone();
+                div()
+                    .id(SharedString::from(format!(
+                        "library-col-{action}-{}",
+                        col.id()
+                    )))
+                    .test_support()
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label(I18n::format(
+                        locale,
+                        "library",
+                        label,
+                        &[("column", col.picker_label(locale).into())],
+                    ))
+                    .tab_index(0)
+                    .focus_visible(move |style| style.bg(p.accent).text_color(p.surface))
+                    .px(px(3.0))
+                    .text_meta()
+                    .text_color(p.muted)
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        owner.update(cx, |this, cx| {
+                            this.columns.adjust_width(col, delta);
+                            this.persist_library_prefs(cx);
+                            cx.notify();
+                        });
+                    })
+                    .child(symbol)
+            };
 
             list = list.child(
                 div()
@@ -391,25 +420,7 @@ impl LibraryWorkspace {
                             })
                             .child("→"),
                     )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "library-col-shrink-{}",
-                                col.id()
-                            )))
-                            .px(px(3.0))
-                            .text_meta()
-                            .text_color(p.muted)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                ent_shrink.update(cx, |this, cx| {
-                                    this.columns.adjust_width(col, -RESIZE_STEP_PX);
-                                    this.persist_library_prefs(cx);
-                                    cx.notify();
-                                });
-                            })
-                            .child("−"),
-                    )
+                    .child(width_button("shrink", "narrowColumn", "−", -RESIZE_STEP_PX))
                     .child(
                         div()
                             .text_micro()
@@ -417,22 +428,7 @@ impl LibraryWorkspace {
                             .text_color(p.muted)
                             .child(format!("{width}")),
                     )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("library-col-grow-{}", col.id())))
-                            .px(px(3.0))
-                            .text_meta()
-                            .text_color(p.muted)
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                ent_grow.update(cx, |this, cx| {
-                                    this.columns.adjust_width(col, RESIZE_STEP_PX);
-                                    this.persist_library_prefs(cx);
-                                    cx.notify();
-                                });
-                            })
-                            .child("+"),
-                    ),
+                    .child(width_button("grow", "widenColumn", "+", RESIZE_STEP_PX)),
             );
         }
 
