@@ -160,18 +160,70 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
         });
         window.render_frame(cx);
         assert_eq!(window.within(engines).find(1usize).disabled(), Some(true));
-        assert_eq!(
+        assert!(
             window
                 .within("play-setup-form")
                 .find_all_by_role(gpui_kit::Role::RadioButton)
-                .len(),
-            2
+                .iter()
+                .all(|radio| !radio.path().contains(&strengths.into()))
         );
         let ws = play.read(cx);
         assert!(ws.setup_choices.to_create_request(&ws.engines).is_none());
         window.within(engines).click(0usize, cx);
         window.render_frame(cx);
         assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "1-ply");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn new_match_mode_radios_select_from_their_visible_descriptions(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let group = "play-setup-mode-group";
+    cx.update_window(window, |_, window, cx| {
+        for locale in Locale::LANGUAGES {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            for &(selected, _, help_key) in PLAY_MODES {
+                window.within(group).click(help_key, cx);
+                window.render_frame(cx);
+                let radios = window
+                    .within(group)
+                    .find_all_by_role(gpui_kit::Role::RadioButton);
+                assert_eq!(radios.len(), 4);
+                for (radio, &(mode, key, help)) in radios.iter().zip(PLAY_MODES) {
+                    assert_eq!(radio.label(), Some(I18n::t(locale, "play-mode", key)));
+                    assert_eq!(
+                        radio.description(),
+                        Some(I18n::t(locale, "play-mode", help))
+                    );
+                    assert!(window.within(group).find(help).visible());
+                    assert_eq!(radio.checked(), Some(mode == selected));
+                }
+                let ws = play.read(cx);
+                let request = ws.setup_choices.to_create_request(&ws.engines).unwrap();
+                assert_eq!(request.play_mode, Some(selected));
+                assert_eq!(
+                    window.try_find("play-setup-training-auto").is_some(),
+                    selected == PlayMode::Training
+                );
+            }
+        }
+        play.update(cx, |ws, cx| {
+            ws.session_entity.update(cx, |session, _| {
+                assert!(session.acquire_test_mutation_lock())
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        for radio in window
+            .within(group)
+            .find_all_by_role(gpui_kit::Role::RadioButton)
+        {
+            assert_eq!(radio.disabled(), Some(true));
+        }
+        window.within(group).click("competitionHelp", cx);
+        assert_eq!(play.read(cx).setup_choices.mode, PlayMode::Tutor);
     })
     .unwrap();
 }

@@ -20,10 +20,11 @@ use crate::ui::engine_choices::{
 use crate::ui::icons::ActionIconName;
 use crate::workspaces::play::dialogs::{PlayArgCallback, PlayVoidCallback};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    AnyElement, App, ClickEvent, Entity, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
     base::StyledExt,
     component::input::{Input, InputState},
+    component::radio::{Radio, RadioGroup},
     div,
     prelude::FluentBuilder,
     px,
@@ -347,63 +348,30 @@ pub fn render_play_setup_form(
         );
     }
 
-    let mut mode_col = div().v_flex().gap(px(6.0));
-    for &(mode, key, help_key) in PLAY_MODES {
-        let on_mode = cb.on_mode.clone();
-        let active = choices.mode == mode;
-        mode_col = mode_col.child(
-            div()
-                .id(SharedString::from(format!("play-setup-mode-{key}")))
-                .test_support()
-                .h_flex()
-                .items_start()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(if active { p.accent } else { p.border })
-                .bg(if active { p.selected } else { p.surface_alt })
-                .when(!busy, |this| {
-                    this.cursor_pointer()
-                        .tab_index(0)
-                        .focus_visible(move |style| style.border_color(p.accent).border_2())
-                        .on_click(move |_: &ClickEvent, window, cx| on_mode(mode, window, cx))
-                })
+    let mode_group = RadioGroup::vertical("play-setup-mode-group")
+        .flex_none()
+        .selected_index(
+            PLAY_MODES
+                .iter()
+                .position(|&(mode, _, _)| mode == choices.mode),
+        )
+        .children(PLAY_MODES.iter().map(|&(_, key, help_key)| {
+            let description = I18n::t(locale, "play-mode", help_key);
+            Radio::new(key)
+                .w_full()
+                .label(I18n::t(locale, "play-mode", key))
+                .aria_description(description)
                 .child(
                     div()
-                        .mt(px(3.0))
-                        .w(px(10.0))
-                        .h(px(10.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(if active { p.accent } else { p.control_border })
-                        .bg(if active { p.accent } else { p.surface })
-                        .flex_shrink_0(),
+                        .id(help_key)
+                        .test_support()
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(description),
                 )
-                .child(
-                    div()
-                        .v_flex()
-                        .gap(px(2.0))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            div()
-                                .text_label()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
-                                .child(I18n::t(locale, "play-mode", key)),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .text_meta()
-                                .text_color(p.muted)
-                                .child(I18n::t(locale, "play-mode", help_key)),
-                        ),
-                ),
-        );
-    }
+        }))
+        .disabled(busy)
+        .on_change(move |&index, window, cx| (cb.on_mode)(PLAY_MODES[index].0, window, cx));
 
     let analysis_engine_name = if choices.analysis_engine == "bgsage" {
         "NeonGammon"
@@ -527,7 +495,7 @@ pub fn render_play_setup_form(
                         "play-mode",
                         "mode",
                     )))
-                    .child(mode_col)
+                    .child(mode_group)
                     .when(choices.mode == PlayMode::Tutor, |this| {
                         this.child(div().text_meta().tabular_nums().text_color(p.muted).child(
                             format!(
