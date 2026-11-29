@@ -18,9 +18,11 @@ use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
 };
+use crate::workspaces::positions::practice_chart::SimilarPracticeChartView;
 use gpui_kit::{
-    App, FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder, PathStyle,
-    SharedString, StatefulInteractiveElement, StrokeOptions, Styled, TestSupportExt,
+    App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    PathBuilder, PathStyle, SharedString, StatefulInteractiveElement, StrokeOptions, Styled,
+    TestSupportExt,
     base::{StyledExt, Table, TableCaption},
     canvas, div, fill, point,
     prelude::FluentBuilder,
@@ -28,7 +30,7 @@ use gpui_kit::{
 };
 use neondojo::learning::TransferSummary;
 use neondojo::recurring_mistakes::MistakePracticeDay;
-use neondojo::similar_positions::SimilarPracticeSummary;
+use neondojo::similar_positions::SimilarPracticeHistory;
 use neondojo_i18n::{
     I18n, format_datetime_short_local, format_decimal, format_int, format_naive_date_medium,
     format_percent,
@@ -46,7 +48,7 @@ pub enum SelectedHistoryEntry {
 /// Interactive state for Study → Practice History.
 pub struct PracticeHistoryState {
     pub mistake_days: Vec<MistakePracticeDay>,
-    pub similar_rounds: Vec<SimilarPracticeSummary>,
+    pub similar_chart: Entity<SimilarPracticeChartView>,
     pub similar_next_cursor: Option<Uuid>,
     pub transfer_rounds: Vec<TransferSummary>,
     pub loading: bool,
@@ -55,17 +57,11 @@ pub struct PracticeHistoryState {
     pub selected: Option<SelectedHistoryEntry>,
 }
 
-impl Default for PracticeHistoryState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl PracticeHistoryState {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut App) -> Self {
         Self {
             mistake_days: Vec::new(),
-            similar_rounds: Vec::new(),
+            similar_chart: cx.new(SimilarPracticeChartView::new),
             similar_next_cursor: None,
             transfer_rounds: Vec::new(),
             loading: false,
@@ -73,6 +69,17 @@ impl PracticeHistoryState {
             error: None,
             selected: None,
         }
+    }
+
+    pub fn apply_similar_page(&mut self, page: SimilarPracticeHistory, append: bool, cx: &mut App) {
+        self.similar_next_cursor = page.next_cursor;
+        self.similar_chart.update(cx, |chart, cx| {
+            if append {
+                chart.append_items(page.items, cx);
+            } else {
+                chart.set_items(page.items, cx);
+            }
+        });
     }
 }
 
@@ -115,6 +122,7 @@ pub fn render_practice_history(
     let on_ref = cb.on_refresh.clone();
 
     let header_title = I18n::t(locale, "position-browser", "practiceHistory");
+    let similar_rounds = state.similar_chart.read(cx).items();
 
     let mut root = div()
         .id("study-history-panel")
@@ -156,7 +164,7 @@ pub fn render_practice_history(
 
     if state.loading
         && state.mistake_days.is_empty()
-        && state.similar_rounds.is_empty()
+        && similar_rounds.is_empty()
         && state.transfer_rounds.is_empty()
     {
         return root.child(
@@ -169,7 +177,7 @@ pub fn render_practice_history(
     }
 
     let empty_all = state.mistake_days.is_empty()
-        && state.similar_rounds.is_empty()
+        && similar_rounds.is_empty()
         && state.transfer_rounds.is_empty();
 
     if empty_all {
@@ -191,27 +199,19 @@ pub fn render_practice_history(
     // Left column: Trend Chart + Tables
     let mut left_col = div().v_flex().gap(px(14.0)).flex_1().min_w(px(380.0));
 
-    // Native GPUI `canvas()` trend chart of recent average equity loss
-    let chart_points: Vec<f64> = if !state.similar_rounds.is_empty() {
-        state
-            .similar_rounds
-            .iter()
-            .take(20)
-            .rev()
-            .map(|r| r.average_equity_loss.max(0.0))
-            .collect()
+    if !similar_rounds.is_empty() {
+        left_col = left_col.child(state.similar_chart.clone());
     } else {
-        state
+        let chart_points: Vec<f64> = state
             .mistake_days
             .iter()
             .take(20)
             .rev()
             .map(|d| d.average_equity_loss.max(0.0))
-            .collect()
-    };
-
-    if chart_points.len() >= 2 {
-        left_col = left_col.child(render_loss_trend_chart(chart_points, palette, cx));
+            .collect();
+        if chart_points.len() >= 2 {
+            left_col = left_col.child(render_mistake_loss_trend_chart(chart_points, palette, cx));
+        }
     }
 
     // 1. Recurring Mistake Practice History Table
@@ -295,7 +295,7 @@ pub fn render_practice_history(
     }
 
     // 2. Similar Positions Practice History Table
-    if !state.similar_rounds.is_empty() {
+    if !similar_rounds.is_empty() {
         let columns = [
             (
                 Fill(70.),
@@ -318,10 +318,10 @@ pub fn render_practice_history(
                 neondojo_i18n::Locale::En => "Similar Positions Practice",
             },
             &columns,
-            state.similar_rounds.len(),
+            similar_rounds.len(),
             palette,
         );
-        for (idx, round) in state.similar_rounds.iter().enumerate() {
+        for (idx, round) in similar_rounds.iter().enumerate() {
             let rid = round.id;
             let active = state.selected == Some(SelectedHistoryEntry::SimilarRound(rid));
             let on_sel = cb.on_select.clone();
@@ -444,7 +444,11 @@ pub fn render_practice_history(
     )
 }
 
-fn render_loss_trend_chart(points: Vec<f64>, palette: NeonPalette, cx: &App) -> impl IntoElement {
+fn render_mistake_loss_trend_chart(
+    points: Vec<f64>,
+    palette: NeonPalette,
+    cx: &App,
+) -> impl IntoElement {
     let locale = current_locale(cx);
     let max_val = points.iter().copied().fold(0.05_f64, f64::max);
     let accent = palette.accent;
@@ -632,7 +636,13 @@ fn render_history_detail_panel(
             }
         }
         SelectedHistoryEntry::SimilarRound(id) => {
-            if let Some(round) = state.similar_rounds.iter().find(|r| r.id == *id) {
+            if let Some(round) = state
+                .similar_chart
+                .read(cx)
+                .items()
+                .iter()
+                .find(|r| r.id == *id)
+            {
                 card = card
                     .child(detail_kv(
                         I18n::t(locale, "study", "date"),

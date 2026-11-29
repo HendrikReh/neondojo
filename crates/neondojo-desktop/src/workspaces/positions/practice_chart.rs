@@ -11,7 +11,7 @@
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, tabular_nums_features};
 use crate::ui::action_button::ActionButton;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use gpui_kit::{
     App, BorderStyle, Bounds, Context, Corners, FocusHandle, Focusable, Font, FontWeight, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
@@ -185,7 +185,7 @@ impl ChartLayout {
         let fmt_ts = |dt: DateTime<Utc>| {
             if first_day == last_day {
                 if duration_ms < 60_000 {
-                    format_datetime_medium_with_seconds(locale, dt)
+                    format_datetime_medium_with_seconds(locale, dt.with_timezone(&Local))
                 } else {
                     format_datetime_medium_local(locale, dt)
                 }
@@ -299,6 +299,15 @@ impl SimilarPracticeChartView {
         {
             self.hovered_id = None;
         }
+        cx.notify();
+    }
+
+    pub fn items(&self) -> &[SimilarPracticeSummary] {
+        &self.items
+    }
+
+    pub fn append_items(&mut self, items: Vec<SimilarPracticeSummary>, cx: &mut Context<Self>) {
+        self.items.extend(items);
         cx.notify();
     }
 
@@ -553,7 +562,8 @@ impl Render for SimilarPracticeChartView {
                     "practiceRoundInitial"
                 },
             );
-            let ts = format_datetime_medium_with_seconds(locale, pt.completed_at);
+            let ts =
+                format_datetime_medium_with_seconds(locale, pt.completed_at.with_timezone(&Local));
             let loss_str = format_decimal(locale, pt.average_equity_loss, 3, 6);
             let moves_str = format!(
                 "{}/{}",
