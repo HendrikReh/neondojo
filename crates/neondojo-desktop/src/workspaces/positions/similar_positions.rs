@@ -26,7 +26,10 @@ use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
-use crate::ui::table;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use chrono::{DateTime, Utc};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
@@ -678,24 +681,31 @@ impl SimilarPositionsView {
         } else {
             section = section.child(self.chart.clone());
 
-            let mut hist_table = table::root("similar-history-table", p)
-                .accessibility_label(pb("practiceHistory"))
-                .row_count(self.history.len() + 1)
-                .column_count(5)
-                .child(
-                    table::header("similar-history-head", p)
-                        .child(table::head(1).w(px(180.0)).child(pb("practiceCompletedAt")))
-                        .child(table::head(2).w(px(90.0)).child("Type"))
-                        .child(table::head(3).w(px(110.0)).child(pb("practiceScoredMoves")))
-                        .child(table::head(4).w(px(90.0)).child("Missed"))
-                        .child(
-                            table::head(5)
-                                .flex_1()
-                                .text_right()
-                                .child(pb("practiceAverageLoss")),
-                        ),
-                );
-
+            let columns = [
+                (Fixed(180.), pb("practiceCompletedAt")),
+                (Fixed(90.), "Type"),
+                (Fixed(110.), pb("practiceScoredMoves")),
+                (Fixed(90.), "Missed"),
+                (Fill(85.), pb("practiceAverageLoss")),
+            ];
+            let cell = table::cells(&columns);
+            let mut hist_table = table::sized(
+                "similar-history-table",
+                p,
+                columns.map(|(width, _)| width),
+                6.,
+            )
+            .accessibility_label(pb("practiceHistory"))
+            .row_count(self.history.len() + 1)
+            .column_count(columns.len())
+            .child(table::header("similar-history-head", p).children(
+                columns.iter().enumerate().map(|(i, (width, label))| {
+                    width
+                        .apply(table::head(i + 1))
+                        .when(i == 4, |head| head.text_right())
+                        .child(*label)
+                }),
+            ));
             for (row_index, round) in self.history.iter().enumerate() {
                 let kind_lbl = pb(if round.is_retry {
                     "practiceRoundRetry"
@@ -710,14 +720,9 @@ impl SimilarPositionsView {
                     )
                     .tabular_nums()
                     .text_color(p.text)
+                    .child(cell(1).child(format_datetime_medium_local(locale, round.completed_at)))
                     .child(
-                        table::cell(1)
-                            .w(px(180.0))
-                            .child(format_datetime_medium_local(locale, round.completed_at)),
-                    )
-                    .child(
-                        table::cell(2)
-                            .w(px(90.0))
+                        cell(2)
                             .text_color(if round.is_retry {
                                 p.warning_text
                             } else {
@@ -725,26 +730,21 @@ impl SimilarPositionsView {
                             })
                             .child(kind_lbl),
                     )
-                    .child(table::cell(3).w(px(110.0)).child(format!(
+                    .child(cell(3).child(format!(
                         "{} / {}",
                         format_int(locale, i64::from(round.scored_moves)),
                         format_int(locale, i64::from(round.total_positions))
                     )))
+                    .child(cell(4).child(format_int(locale, i64::from(round.missed_moves))))
                     .child(
-                        table::cell(4)
-                            .w(px(90.0))
-                            .child(format_int(locale, i64::from(round.missed_moves))),
-                    )
-                    .child(
-                        table::cell(5)
-                            .flex_1()
+                        cell(5)
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(format_decimal(locale, round.average_equity_loss, 3, 6)),
                     ),
                 );
             }
-            section = section.child(hist_table);
+            section = section.child(table::scroll("similar-history-scroll", hist_table));
 
             if let Some(cursor) = self.history_next_cursor {
                 let ent_more = ent.clone();
@@ -947,32 +947,34 @@ impl Render for SimilarPositionsView {
             let active_id = self.active_preview().map(|h| h.position.id);
 
             let columns = [
-                (pb("groupMatch"), 170.0),
-                (pb("player"), 110.0),
-                (pb("gameNumber"), 56.0),
-                (pb("moveNumber"), 56.0),
-                (ds("score"), 110.0),
-                (ds("cube"), 90.0),
-                (ds("played"), 100.0),
-                (ds("loss"), 76.0),
-                (pb("checkerDistance"), 80.0),
+                (Fill(170.), pb("groupMatch")),
+                (Fixed(110.), pb("player")),
+                (Fixed(56.), pb("gameNumber")),
+                (Fixed(56.), pb("moveNumber")),
+                (Fixed(110.), ds("score")),
+                (Fixed(90.), ds("cube")),
+                (Fixed(100.), ds("played")),
+                (Fixed(76.), ds("loss")),
+                (Fixed(80.), pb("checkerDistance")),
             ];
             let header = table::header("similar-results-head", p).gap_0().children(
-                columns.iter().enumerate().map(|(i, &(label, width))| {
-                    table::head(i + 1)
-                        .w(px(width))
-                        .flex_shrink_0()
-                        .when(i + 1 == columns.len(), |cell| cell.text_right())
-                        .child(label)
+                columns.iter().enumerate().map(|(i, (width, label))| {
+                    width
+                        .apply(table::head(i + 1))
+                        .when(i + 1 == columns.len(), |head| head.text_right())
+                        .child(*label)
                 }),
             );
-            // Include the row padding and table border in the horizontal scroll extent.
-            let content_width = columns.iter().map(|(_, width)| width).sum::<f32>() + 18.0;
-            let results = table::root("similar-results-table", p)
+            let results =
+                table::sized(
+                    "similar-results-table",
+                    p,
+                    columns.map(|(width, _)| width),
+                    0.,
+                )
                 .accessibility_label(pb("similar"))
                 .row_count(page_rows.len() + 1)
                 .column_count(columns.len())
-                .min_w(px(content_width))
                 .child(header)
                 .children(page_rows.iter().enumerate().map(|(row_index, hit)| {
                     let hit_id = hit.position.id;
@@ -1047,11 +1049,10 @@ impl Render for SimilarPositionsView {
                         });
                     })
                     .children(columns.iter().zip(values).enumerate().map(
-                        |(i, ((_, width), value))| {
+                        |(i, ((width, _), value))| {
                             let value = SharedString::from(value);
-                            table::cell(i + 1)
-                                .w(px(*width))
-                                .flex_shrink_0()
+                            width
+                                .apply(table::cell(i + 1))
                                 .truncate()
                                 .when(i + 1 == columns.len(), |cell| {
                                     cell.text_right().font_weight(FontWeight::SEMIBOLD)
@@ -1061,13 +1062,12 @@ impl Render for SimilarPositionsView {
                         },
                     ))
                 }));
-            let mut table = div().v_flex().flex_1().min_w(px(0.0)).gap(px(8.0)).child(
-                div()
-                    .id("similar-results-table-scroll")
-                    .w_full()
-                    .overflow_x_scroll()
-                    .child(results),
-            );
+            let mut table = div()
+                .v_flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap(px(8.0))
+                .child(table::scroll("similar-results-table-scroll", results));
 
             let ent_pg = ent.clone();
             table = table.child(

@@ -2665,14 +2665,7 @@ impl SavedPositionsView {
             );
         } else {
             wrapper = wrapper
-                .child(
-                    div()
-                        .id("saved-positions-table-scroll")
-                        .test_support()
-                        .w_full()
-                        .overflow_x_scroll()
-                        .child(results),
-                )
+                .child(table::scroll("saved-positions-table-scroll", results))
                 .child(
                     div()
                         .h_flex()

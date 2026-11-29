@@ -1709,14 +1709,7 @@ impl DecisionSearchView {
             );
         } else {
             container = container
-                .child(
-                    div()
-                        .id("decision-search-table-scroll")
-                        .test_support()
-                        .w_full()
-                        .overflow_x_scroll()
-                        .child(results),
-                )
+                .child(table::scroll("decision-search-table-scroll", results))
                 .child(
                     div().h_flex().justify_end().child(
                         NumberedSearchPagination::new(
