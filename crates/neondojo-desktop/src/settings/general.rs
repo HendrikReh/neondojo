@@ -58,7 +58,7 @@ pub fn render_general_section(
     let mut my_profile_row = div().flex().flex_row().flex_wrap().gap(px(6.0)).child({
         let on_pick = on_my_profile.clone();
         ActionButton::new("settings-my-profile-none")
-            .label(I18n::t(locale, "profile", "empty"))
+            .label(I18n::t(locale, "virtual-player", "myProfileNone"))
             .active(draft.draft_my_player_profile.is_none())
             .disabled(disabled)
             .palette(palette)
@@ -137,12 +137,12 @@ pub fn render_general_section(
                         .text_panel()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.text)
-                        .child(I18n::t(locale, "player-directory", "myProfile")),
+                        .child(I18n::t(locale, "virtual-player", "myProfile")),
                 )
                 .child(my_profile_row)
                 .child(div().text_meta().text_color(palette.muted).child(I18n::t(
                     locale,
-                    "player-directory",
+                    "virtual-player",
                     "myProfileHelp",
                 ))),
         )

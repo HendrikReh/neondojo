@@ -171,6 +171,60 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn home_browses_for_files_and_resumes_the_saved_move(cx: &mut gpui_kit::TestAppContext) {
+        let selection = crate::local_state::WorkspaceSelection {
+            match_id: uuid::Uuid::new_v4(),
+            game_no: 3,
+            position_id: Some(uuid::Uuid::new_v4()),
+            ply: Some(42),
+            decision_no: None,
+        };
+        let (window, shell) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                configure_app(
+                    LocalUiState {
+                        workspace_selection: Some(selection),
+                        ..LocalUiState::default()
+                    },
+                    false,
+                    cx,
+                );
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| AppShell::new(None, window, cx))
+                })
+            })
+            .unwrap();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("home-match-drop-zone", cx);
+        })
+        .unwrap();
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.files && options.multiple && !options.directories);
+            None
+        });
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            assert_eq!(shell.read(cx).active_view(), AppView::Home);
+            window.click("home-resume-analysis", cx);
+            assert_eq!(
+                shell.read(cx).active_view(),
+                AppView::Workspace(WorkspaceId::Analysis)
+            );
+            let analysis = shell.read(cx).analysis_workspace().unwrap();
+            assert_eq!(analysis.read(cx).match_id, Some(selection.match_id));
+            assert_eq!(analysis.read(cx).current_game_no, Some(selection.game_no));
+            assert_eq!(
+                analysis.read(cx).active_checker_position_id(),
+                selection.position_id
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     async fn workspace_navigation_clicks_shortcuts_lazy_mount_and_app_reset(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -399,8 +453,13 @@ mod tests {
             window.click("settings-cat-analysis", cx);
             window.render_frame(cx);
 
-            // Attempting to close while dirty opens stacked SettingsDraftGuardDialog
-            window.click("settings-modal-done", cx);
+            // Escape and the header close button preserve dirty drafts as well.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.find("settings-draft-guard-body").visible());
+            window.click("draft-guard-keep", cx);
+            window.render_frame(cx);
+            window.click("modal-close-button", cx);
             window.render_frame(cx);
             assert!(window.find("settings-draft-guard-body").visible());
 

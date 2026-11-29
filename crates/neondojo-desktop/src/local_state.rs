@@ -48,6 +48,11 @@ pub struct WorkspaceSelection {
     pub game_no: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position_id: Option<Uuid>,
+    /// Displayed move number. Older state files only carry the exact position ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ply: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_no: Option<i32>,
 }
 
 /// Independent Analysis board pane widths per sub-tab (`320..=1680` px).
@@ -379,6 +384,8 @@ mod tests {
                 match_id,
                 game_no: 3,
                 position_id: Some(pos_id),
+                ply: Some(12),
+                decision_no: None,
             }),
             analysis_board_widths: AnalysisBoardWidths {
                 default_width: Some(120), // clamped to 320

@@ -420,12 +420,16 @@ impl AnalysisWorkspace {
             rolls_load_task: None,
         };
 
-        if let Some(sel) = saved_selection {
+        if let Some(sel) = saved_selection
+            && !cx.try_global::<DesktopAppContext>().is_some_and(|ctx| {
+                ctx.connection.is_connecting() || ctx.connection.failure().is_some()
+            })
+        {
             ws.open_match(
                 sel.match_id,
                 Some(sel.game_no),
                 sel.position_id,
-                None,
+                sel.decision_no,
                 window,
                 cx,
             );
@@ -545,7 +549,8 @@ impl AnalysisWorkspace {
             }
         }
 
-        self.persist_workspace_selection(cx);
+        // Persist after the requested target resolves. A pending open must not
+        // replace the last confirmed move or cube decision on disk.
         cx.notify();
     }
 
@@ -809,13 +814,22 @@ impl AnalysisWorkspace {
             return;
         };
         let game_no = self.current_game_no.unwrap_or(1).max(1);
-        let position_id = self.active_checker_position_id();
+        let (position_id, decision_no, ply) = match self.active_target.as_ref() {
+            Some(ActiveBoardTarget::Cube { decision_no, .. }) => (None, Some(*decision_no), None),
+            _ => (
+                self.active_checker_position_id(),
+                None,
+                self.active_position().map(|pos| pos.ply),
+            ),
+        };
         if cx.has_global::<LocalUiState>() {
             cx.update_global::<LocalUiState, _>(|state, _| {
                 state.workspace_selection = Some(WorkspaceSelection {
                     match_id,
                     game_no,
                     position_id,
+                    ply,
+                    decision_no,
                 });
                 #[cfg(not(test))]
                 {
@@ -1213,6 +1227,7 @@ impl AnalysisWorkspace {
             return_position_id: return_position_id.or_else(|| self.active_checker_position_id()),
         };
         self.set_board_target(Some(target), window, cx);
+        self.persist_workspace_selection(cx);
         self.preview.reset();
         self.sync_board(cx);
         if self.active_tab == AnalysisDetailTab::Notes {
