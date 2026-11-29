@@ -936,13 +936,20 @@ fn render_compare_subtab(
         list.first()
             .is_some_and(|first| list.iter().any(|c| c.unit != first.unit))
     });
-    let engine_width = px(130.);
+    let min_engine_width = px(130.);
+    let engine_column = |si: usize| {
+        div()
+            .v_flex()
+            .w(min_engine_width)
+            .flex_shrink_0()
+            .when(!props.compare_slots[si].is_empty(), |col| col.flex_grow(1.))
+    };
     let mut table = div()
         .id("analysis-compare-matrix")
         .test_support()
         .v_flex()
-        .self_start()
-        .w(move_width + engine_width * 3. + px(36.))
+        .w(move_width + min_engine_width * 3. + px(36.))
+        .min_w_full()
         .flex_shrink_0()
         .rounded(px(6.0))
         .border_1()
@@ -983,10 +990,7 @@ fn render_compare_subtab(
                                 }
                             });
                             let on_sort = props.callbacks.on_toggle_compare_sort_delta.clone();
-                            div()
-                                .w(engine_width)
-                                .flex_shrink_0()
-                                .v_flex()
+                            engine_column(si)
                                 .child(
                                     div()
                                         .h_flex()
@@ -1018,14 +1022,10 @@ fn render_compare_subtab(
                                             )
                                         }),
                                 )
-                                .when_some(source, |el, unit| {
-                                    el.child(div().text_micro().child(unit))
-                                })
-                                .child(
-                                    div()
-                                        .text_micro()
-                                        .child(format!("{rank_label} · {equity_label}")),
-                                )
+                                .child(div().text_micro().child(match source {
+                                    Some(unit) => format!("{rank_label} · {equity_label} ({unit})"),
+                                    None => format!("{rank_label} · {equity_label}"),
+                                }))
                         }),
                 ),
         );
@@ -1091,12 +1091,9 @@ fn render_compare_subtab(
                         }),
                 )
                 .children(row.slots.iter().enumerate().map(|(si, slot)| {
-                    let cell = div()
+                    let cell = engine_column(si)
                         .id(SharedString::from(format!("compare-cell-{ix}-{si}")))
-                        .test_support()
-                        .v_flex()
-                        .w(engine_width)
-                        .flex_shrink_0();
+                        .test_support();
                     let Some(candidate) = slot else {
                         return cell
                             .text_color(p.muted)
@@ -1120,50 +1117,23 @@ fn render_compare_subtab(
                     let rank_text = rank.map_or_else(|| "—".into(), |r| format!("#{r}{arrow}"));
                     let on_preview = props.callbacks.on_compare_preview.clone();
                     let raw_path = preview.route.clone();
-                    cell.tab_index(0)
-                        .role(gpui_kit::accesskit::Role::Button)
-                        .aria_label(preview.caption())
-                        .aria_selected(selected)
-                        .border_1()
-                        .border_color(if selected { p.accent } else { p.surface })
-                        .focus_visible(move |style| style.border_2().border_color(p.accent))
-                        .when(selected, |el| {
-                            el.bg(p.selected).child(
-                                div().text_micro().text_color(p.accent).child(I18n::t(
-                                    locale,
-                                    "candidate",
-                                    "preview",
-                                )),
-                            )
-                        })
-                        .cursor_pointer()
-                        .tooltip(move |w, cx| Tooltip::new(raw_path.clone()).build(w, cx))
-                        .on_click(move |_, w, cx| {
-                            cx.stop_propagation();
-                            on_preview(preview.clone(), w, cx)
-                        })
+                    let metrics = div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(px(8.))
                         .child(
                             div()
                                 .h_flex()
                                 .items_center()
                                 .gap(px(5.))
+                                .flex_shrink_0()
                                 .child(field("rank", rank_text).text_color(p.muted))
                                 .child(
                                     field("equity", candidate.equity_text(locale, 6))
                                         .font_weight(FontWeight::MEDIUM),
                                 ),
                         )
-                        .when_some(candidate.rollout, |el, (id, slot)| {
-                            el.child(super::rollouts::imported_button(
-                                id,
-                                Some(slot),
-                                candidate_notation(locale, pos, &candidate.notation),
-                                locale,
-                            ))
-                        })
-                        .when(mixed_units[si], |el| {
-                            el.child(div().text_micro().child(candidate.unit_label(locale)))
-                        })
                         .child(
                             field(
                                 "loss",
@@ -1178,6 +1148,7 @@ fn render_compare_subtab(
                                 ),
                             )
                             .text_micro()
+                            .whitespace_nowrap()
                             .text_color(p.muted),
                         )
                         .child(
@@ -1198,8 +1169,44 @@ fn render_compare_subtab(
                                     ),
                                 )
                                 .text_micro()
+                                .whitespace_nowrap()
                                 .text_color(p.muted),
                             )
+                        });
+                    cell.self_stretch()
+                        .tab_index(0)
+                        .role(gpui_kit::accesskit::Role::Button)
+                        .aria_label(preview.caption())
+                        .aria_selected(selected)
+                        .border_1()
+                        .border_color(if selected { p.accent } else { p.surface })
+                        .focus_visible(move |style| style.border_2().border_color(p.accent))
+                        .cursor_pointer()
+                        .tooltip(move |w, cx| Tooltip::new(raw_path.clone()).build(w, cx))
+                        .on_click(move |_, w, cx| {
+                            cx.stop_propagation();
+                            on_preview(preview.clone(), w, cx)
+                        })
+                        .child(metrics)
+                        .when(selected, |el| {
+                            el.bg(p.selected).child(
+                                div().text_micro().text_color(p.accent).child(I18n::t(
+                                    locale,
+                                    "candidate",
+                                    "preview",
+                                )),
+                            )
+                        })
+                        .when_some(candidate.rollout, |el, (id, slot)| {
+                            el.child(super::rollouts::imported_button(
+                                id,
+                                Some(slot),
+                                candidate_notation(locale, pos, &candidate.notation),
+                                locale,
+                            ))
+                        })
+                        .when(mixed_units[si], |el| {
+                            el.child(div().text_micro().child(candidate.unit_label(locale)))
                         })
                 })),
         );
@@ -1212,6 +1219,7 @@ fn render_compare_subtab(
         .child(
             div()
                 .id("analysis-compare-scroll")
+                .test_support()
                 .max_w_full()
                 .overflow_x_scroll()
                 .child(table),
