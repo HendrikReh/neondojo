@@ -23,6 +23,7 @@ use gpui_kit::{
     component::{
         IndexPath, Size,
         input::{Input, InputState},
+        radio::RadioGroup,
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
     },
@@ -447,36 +448,23 @@ impl LibraryWorkspace {
         let entity = cx.entity();
         let notes = &self.notes_search;
 
-        let kind_options: [(Option<AnnotationKind>, &str, &str); 3] = [
-            (None, "all", I18n::t(locale, "annotation", "allKinds")),
-            (
-                Some(AnnotationKind::Match),
-                "match",
-                I18n::t(locale, "annotation", "matches"),
-            ),
-            (
-                Some(AnnotationKind::Position),
-                "position",
-                I18n::t(locale, "annotation", "positions"),
-            ),
+        let kinds = [
+            (None, "allKinds"),
+            (Some(AnnotationKind::Match), "matches"),
+            (Some(AnnotationKind::Position), "positions"),
         ];
-
-        let mut kind_row = div().h_flex().gap(px(4.0));
-        for (kind_opt, slug, label) in kind_options {
-            let ent = entity.clone();
-            kind_row = kind_row.child(
-                ActionButton::new(SharedString::from(format!("library-notes-kind-{slug}")))
-                    .label(label)
-                    .active(notes.kind == kind_opt)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |this, cx| {
-                            this.notes_search.kind = kind_opt;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let kind_row = RadioGroup::horizontal("library-notes-kind-group")
+            .flex_none()
+            .selected_index(kinds.iter().position(|(kind, _)| *kind == notes.kind))
+            .children(
+                kinds
+                    .iter()
+                    .map(|(_, key)| I18n::t(locale, "annotation", key)),
+            )
+            .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                view.notes_search.kind = kinds[index].0;
+                cx.notify();
+            }));
 
         let total_pages = notes
             .total

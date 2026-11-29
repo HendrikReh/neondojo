@@ -771,6 +771,29 @@ async fn headless_offline_render_and_mutually_exclusive_accordion_panels(
         );
         assert!(window.find("library-panel-notes").visible());
 
+        let kinds = "library-notes-kind-group";
+        assert_eq!(
+            window
+                .within(kinds)
+                .find_by_label("All note types")
+                .checked(),
+            Some(true)
+        );
+        for (index, label, kind) in [
+            (1usize, "Matches", Some(AnnotationKind::Match)),
+            (2, "Positions", Some(AnnotationKind::Position)),
+            (0, "All note types", None),
+        ] {
+            window.within(kinds).click(index, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(kinds).find_by_label(label).checked(),
+                Some(true)
+            );
+            assert_eq!(workspace.read(cx).notes_search.kind, kind);
+            assert!(!workspace.read(cx).notes_search.searched);
+        }
+
         // Switch to Position ID panel
         window.click("library-panel-toggle-position", cx);
         window.render_frame(cx);
@@ -1093,6 +1116,46 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
         })
         .unwrap();
     }
+}
+
+#[gpui_kit::test]
+fn edit_result_radios_show_the_saved_result_and_cancel_discards_changes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let source = Uuid::new_v4();
+    let (window, _) = open_library_for_batch_action(
+        cx,
+        vec![sample_database(source, "Source", false, false, 1)],
+        source,
+    );
+    cx.update_window(window, |_, window, cx| {
+        let group = "library-edit-result-group";
+        window.render_frame(cx);
+        window.click("library-batch-edit-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("White won").checked(),
+            Some(true)
+        );
+        let labels = ["Unknown", "Ongoing", "White won", "Black won", "Draw"];
+        for (index, label) in labels.iter().enumerate() {
+            window.within(group).click(index, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(group).find_by_label(label).checked(),
+                Some(true)
+            );
+        }
+        window.click("library-edit-match-cancel", cx);
+        window.render_frame(cx);
+        window.click("library-batch-edit-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("White won").checked(),
+            Some(true)
+        );
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

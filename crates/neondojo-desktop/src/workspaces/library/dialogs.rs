@@ -527,25 +527,19 @@ impl Render for EditMatchMetadataView {
             ("black_won", I18n::t(locale, "library", "blackWon")),
             ("draw", I18n::t(locale, "library", "draw")),
         ];
-        let mut state_row = div().h_flex().flex_wrap().gap(px(4.0));
-        for (val, label) in states {
-            let ent = ent.clone();
-            let val_s = val.to_string();
-            state_row = state_row.child(
-                ActionButton::new(SharedString::from(format!("library-edit-result-{val}")))
-                    .label(label)
-                    .active(self.result_state == val)
-                    .disabled(busy)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        let v = val_s.clone();
-                        ent.update(cx, |view, cx| {
-                            view.result_state = v;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let state_row = RadioGroup::horizontal("library-edit-result-group")
+            .flex_none()
+            .selected_index(
+                states
+                    .iter()
+                    .position(|(value, _)| *value == self.result_state),
+            )
+            .children(states.map(|(_, label)| label))
+            .disabled(busy)
+            .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                view.result_state = states[index].0.to_owned();
+                cx.notify();
+            }));
 
         div()
             .id("library-edit-match-modal")
