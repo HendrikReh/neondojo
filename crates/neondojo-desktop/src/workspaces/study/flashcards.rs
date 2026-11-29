@@ -563,7 +563,7 @@ pub fn render_flashcards_browser(
     let mut left_actions = div().h_flex().flex_wrap().items_center().gap(px(6.0));
     // The all-cards collection follows the same FSRS recommendation as Overview.
     let review_deck = if state.selected_deck == ALL_CARDS_DECK {
-        recommended_deck
+        recommended_deck.filter(|id| state.decks.iter().any(|deck| deck.id == *id))
     } else {
         selected_deck.map(|deck| deck.id)
     };
