@@ -2,7 +2,7 @@
 
 Measured on 29 November 2026 against **20d155ec87f87984a2dd525b43ce39526a6d5cb8**, the same source baseline for React and GPUI. This is an executed, qualified Track A run, not evidence for changing the [current client decision](gpui-client-retirement.md). [Evaluation checklist](desktop-client-evaluation.md).
 
-Later runs verified [A2 history navigation](#a2-follow-up-on-29-november-2026), [A4 Library column resizing](#a4-library-column-resizing), [A5 practice history](#a5-practice-history-hover-comparison) and the [A6 Analysis board splitter](#a6-analysis-board-splitter). The original measurements below describe the baseline.
+Later runs verified [A2 history navigation](#a2-follow-up-on-29-november-2026), [A4 Library column resizing](#a4-library-column-resizing), [A5 practice history](#a5-practice-history-hover-comparison) and the [A6 Analysis board splitter](#a6-analysis-board-splitter). The [wide A6 timing](#a6-wide-window-splitter-timing) repeated the full 320–1200 px drag after the splitter fix. The original measurements below describe the baseline.
 
 ## Result and limits
 
@@ -106,7 +106,7 @@ Build verification: native release bundle, optimized release probe, release back
 2. **P2 (resolved in the [A4 follow-up](#a4-library-column-resizing)):** Implement continuous Library column dragging using the existing column-width state, and retain keyboard/click access.
 3. **P2 (resolved in the [A6 splitter follow-up](#a6-analysis-board-splitter)):** Preserve inspector and candidate access when enlarging the native Analysis board at the default window size.
 4. **P2 (resolved in the [A5 hover comparison](#a5-practice-history-hover-comparison)):** Align the loaded practice rounds and their hover values with React.
-5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. Complete paired wide-window timing with a reliable native observer and run a ≥250-row single-game history case. Do not use this run alone to reopen the client choice.
+5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. The [paired wide-window timing](#a6-wide-window-splitter-timing) is complete. Run a ≥250-row single-game history case. Do not use this run alone to reopen the client choice.
 
 
 ## A2 follow-up on 29 November 2026
@@ -175,7 +175,7 @@ The comparison used the production React build and the release GPUI AppShell on 
 
 Before the fix, the same native drag grew the board from 320 to 1160 px. The inspector began at x=1438 and both candidate labels began at x=1483. The board-width controller applied its space allowance only to the automatic default. Dragging, keyboard edits and restored preferences could use the full configured maximum of 1680 px. React’s `useAnalysisBoardResize` reserves inspector space when measuring the grid. GPUI now subtracts its 272 px move history, 6 px splitter and 400 px inspector allowance when resolving or editing a width. Window resizing leaves the saved per-tab preference intact.
 
-The focused regression failed on the old saved-width path and passed with the fix. A headless GPUI regression also drags to the window edge and checks that the inspector contains both corners of the second move label. All 156 desktop library tests, desktop Clippy, workspace formatting, the React production build and the macOS app bundle build passed. The live GPUI check measured the painted panes in a frontmost window and confirmed the candidate click through the board’s preview caption. Chrome confirmed the same move through its selected row. The clients retain their existing keyboard increments and layout. Additional outcome columns extend beyond the visible part of each table at maximum board width. These checks cover geometry and interaction. The paired wide-window timing remains open.
+The focused regression failed on the old saved-width path and passed with the fix. A headless GPUI regression also drags to the window edge and checks that the inspector contains both corners of the second move label. All 156 desktop library tests, desktop Clippy, workspace formatting, the React production build and the macOS app bundle build passed. The live GPUI check measured the painted panes in a frontmost window and confirmed the candidate click through the board’s preview caption. Chrome confirmed the same move through its selected row. The clients retain their existing keyboard increments and layout. Additional outcome columns extend beyond the visible part of each table at maximum board width. These checks cover geometry and interaction. The subsequent [wide-window run](#a6-wide-window-splitter-timing) measured the full drag.
 
 Local evidence is in `local-data/reviews/desktop-a6-13c5794f/`, including the pre-fix capture, paired peak and selected-candidate screenshots, measured bounds, native observer and tested source patch.
 
@@ -209,3 +209,20 @@ The native replay compared local main at `616e7edc` with the Study chart change.
 Frame percentiles and CPU are medians of three runs. Gaps are totals across retained runs. The one-minute host-load readings ranged from 15.5 to 26.8 before and 27.5 to 32.3 after, which limits comparison of CPU values. These measurements describe GPUI callback intervals and main-thread CPU. The earlier browser measurements remain the browser reference. The native replay did not measure compositor presentation or GPU attribution.
 
 Local evidence in `local-data/reviews/desktop-a5-practice-parity/` contains the two sets of raw samples, the replay driver and screenshots of the baseline, older-round hover and appended page.
+
+## A6 wide-window splitter timing
+
+Both clients completed the **320 → 1200 → 320 px** board-pane drag at **2560 × 900** on merged revision `48a725a1e958840a79cc636175579a0f4521bd43`. Every retained run recorded the peak and the return to minimum in rendered layout, with all 241 callbacks active and 240 positive intervals. Clicking the second candidate, `13/11 13/8`, before the run gave both boards the same arrow preview. The inspector and selected candidate remained visible at the peak in the separate screenshots.
+
+| Client | Callback p50 | Callback p95 | Main-thread CPU | Callback intervals ≥25 ms | Elapsed per retained run |
+| --- | ---: | ---: | ---: | ---: | --- |
+| GPUI | 16.67 ms | 16.70 ms | 24.5% | 0 / 720 | 4.00 / 4.00 / 4.00 s |
+| React | 16.70 ms | 17.30 ms | 30.9% | 0 / 720 | 4.00 / 4.00 / 4.00 s |
+
+The macOS run used the M4 Pro and a 60 Hz display at scale 1. Both clients opened WC2014 game 8 at 5–5, checker occurrence `411d0c93-f6e4-419d-86ca-0f0ab6692411`, from an unrestricted Library search for `WC2014`. A disposable copy of the Track A fixture contained 101 matches and 1,260 checker positions. Both used the English Standard profile, BG Earth artwork and the imported XG analysis. The fixture had no queued or running analysis jobs before or after the replay.
+
+Each trial started a fresh client, completed one untimed setup and one excluded warm-up sweep, then measured one out-and-back sweep. Pair order was GPUI/React, React/GPUI, GPUI/React. Each retained sweep produced 121 distinct pane widths. The release GPUI observer and headed Chrome 158.0.8127.37 delivered one synthetic pointer move per display callback, 120 steps in each direction, through the respective splitter handlers. Each run used a single callback chain. The observer sampled the native pane bounds or the browser board panel’s DOM bounds each frame. Screenshots came from a separate drag after timing.
+
+Reported percentiles and CPU are medians of three per-run values. The gap count totals the three retained runs per client. GPUI CPU uses the macOS main-thread clock and React uses the Chrome renderer main-thread clock. One-minute host load ranged from 9.5–18.2 for GPUI and 8.8–15.7 for React. At peak width the GPUI canvas frame measured 1180 × 556 px and the React board SVG element measured 1178 × 327 px. The inspectors retained 1082 px and 960 px respectively. The different board framing, shell appearance and host load limit CPU comparisons. Callback timing includes the observers and leaves compositor presentation and per-app GPU usage unmeasured.
+
+Local evidence is in `local-data/reviews/desktop-a6-wide-48a725a1/`, including per-frame widths and intervals for the warm-ups and retained runs, CPU samples, peak screenshots and the replay drivers.
