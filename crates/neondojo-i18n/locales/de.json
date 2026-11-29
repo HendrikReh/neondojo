@@ -160,6 +160,17 @@
     "all": "Alle analysierten Entscheidungen"
   },
   "analysis-catalog": {
+    "cubeOnly": "Nur Cube-Entscheidungen",
+    "noGames": "Keine Spiele",
+    "currentGame": "Aktuelles Spiel",
+    "chooseDepth": "Engine und Suchtiefe auswählen",
+    "calculate": "Berechnen",
+    "start": "Starten",
+    "deleteNamed": "„{name}“ dauerhaft löschen?",
+    "matchRevision": "Match-Revision #{revision}",
+    "studyReport": "Lernbericht",
+    "analyze": "Analysieren",
+    "analyzeAtDepth": "Analysieren ({engine} {depth})",
     "analysis": "Angezeigte Analyse",
     "automatic": "Automatisch",
     "native": "Berechnet",
@@ -288,6 +299,15 @@
     "caveat": "Ohne Warteschlange; die Dauer hängt von der Komplexität der Stellungen ab."
   },
   "annotation": {
+    "moveNotesGame": "Zugnotizen · Spiel {game}",
+    "event": "Ereignis Nr. {number}/{total}",
+    "noMoves": "Für dieses Spiel sind keine Züge aufgezeichnet.",
+    "emptyTag": "Gib einen Tag ein.",
+    "saveInterrupted": "Das Speichern der Notizen wurde unterbrochen.",
+    "draftConflict": "Diese Notizen wurden an anderer Stelle geändert. Dein Entwurf bleibt erhalten.",
+    "overwriteDraft": "Mit meinem Entwurf überschreiben",
+    "draftRetained": "Dein Entwurf bleibt beim Wechsel der Ansicht erhalten.",
+    "moveNotes": "Zugnotizen",
     "eyebrow": "Deine Notizen",
     "scopeLabel": "Notizen für",
     "matchTitle": "Tags & Kommentar zum Match",
@@ -339,6 +359,27 @@
     "filterByTag": "Nach Tag „{tag}“ suchen"
   },
   "app": {
+    "analysis.confirmClearDice": "Das gespeicherte Würfel-Equity-Ergebnis für alle 21 Würfe dieser Stellung löschen? Das Ergebnis bleibt gelöscht, bis du es erneut berechnest.",
+    "database.connection": "PostgreSQL-Verbindung",
+    "database.connectionHelp": "NeonDojo konnte keine Verbindung zu PostgreSQL herstellen. Aktualisiere die Verbindungsadresse und versuche es erneut.",
+    "menu.about": "Über NeonDojo",
+    "menu.services": "Dienste",
+    "menu.quit": "NeonDojo beenden",
+    "menu.file": "Ablage",
+    "menu.importFolder": "Match-Ordner importieren…",
+    "menu.exportMatch": "Aktuelles Match exportieren…",
+    "menu.backup": "Datenbank sichern…",
+    "menu.edit": "Bearbeiten",
+    "menu.undo": "Widerrufen",
+    "menu.redo": "Wiederholen",
+    "menu.cut": "Ausschneiden",
+    "menu.copy": "Kopieren",
+    "menu.paste": "Einsetzen",
+    "menu.selectAll": "Alles auswählen",
+    "menu.view": "Darstellung",
+    "menu.resetWidths": "Spaltenbreiten zurücksetzen",
+    "menu.window": "Fenster",
+    "menu.diagnostics": "Versionen und Diagnose",
     "games.choose": "Spiel auswählen",
     "games.previous": "Vorheriges Spiel",
     "games.next": "Nächstes Spiel",
@@ -769,6 +810,12 @@
     "scopeHint": "Jetzt lernen und Export verwenden das ausgewählte Deck."
   },
   "card-suggestion": {
+    "refresh": "Aktualisieren",
+    "previewHint": "Wähle ein Deck und klicke auf „Aktualisieren“, um die vorgeschlagenen Lernkarten zu sehen.",
+    "select": "Zum Auswählen klicken",
+    "deckCreated": "Deck erstellt",
+    "cardsAdded": "Hinzugefügt: {added} · Aktualisiert: {updated} · Insgesamt: {total}",
+    "suggestionsSaved": "Vorgeschlagene Karten hinzugefügt: {added} · Aktualisiert: {updated}",
     "suggest": "Positionen vorschlagen",
     "loading": "Positionen für dieses Match werden gesucht …",
     "noAnalysis": "Für dieses Match ist noch keine abgeschlossene lokale Analyse verfügbar.",
@@ -1154,6 +1201,8 @@
     "cardAnalysis": "Analyse der Lernkarte"
   },
   "library": {
+    "tooManyMatchTags": "Höchstens 30 Tags pro Match",
+    "resumePausedMatch": "Setze das pausierte Match fort, bevor du es kopierst, verschiebst oder löschst.",
     "analyzeSelection": "Ausgewählte Matches analysieren",
     "matchesToAnalyze": "Matches zur Analyse ({count})",
     "analysisUnavailable": "Matches ohne Analysemöglichkeit ({count})",
@@ -2307,7 +2356,7 @@
     "botMatches": "Deine NeonDojo-Partien gegen den Bot zählen, sobald dein NeonDojo-Spieler Mitglied ist. Für den PR zählen sie nur im Modus Competition ohne Lernhilfen.",
     "myProfile": "Mein Spielerprofil",
     "myProfileNone": "Keines",
-    "myProfileHelp": "Study, Meine wiederkehrenden Fehler, Alle analysierten Entscheidungen und die Spielerdatenbank beginnen mit diesem virtuellen Profil. Füge deinen NeonDojo-Spieler als Mitglied hinzu, damit deine Partien gegen den Bot dazuzählen.",
+    "myProfileHelp": "Lernen, Meine wiederkehrenden Fehler, Alle analysierten Entscheidungen und die Spielerdatenbank beginnen mit diesem virtuellen Profil. Füge deinen NeonDojo-Spieler als Mitglied hinzu, damit deine Partien gegen den Bot dazuzählen.",
     "myProfileUnavailable": "Virtuelle Profile konnten nicht geladen werden.",
     "applyMyProfile": "Mein Spielerprofil wird mit der Spielerdatenbank gespeichert."
   }

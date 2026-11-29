@@ -300,7 +300,7 @@ pub fn render_playing_section(
                         .child({
                             let on_dir = cb.on_direction.clone();
                             ActionButton::new("settings-bearoff-left")
-                                .label("← Left")
+                                .label(format!("← {}", I18n::t(locale, "profile", "left")))
                                 .active(
                                     draft.draft_config.appearance.bearoff_direction
                                         == ConfigurationDirection::Left,
@@ -313,7 +313,7 @@ pub fn render_playing_section(
                         })
                         .child(
                             ActionButton::new("settings-bearoff-right")
-                                .label("Right →")
+                                .label(format!("{} →", I18n::t(locale, "profile", "right")))
                                 .active(
                                     draft.draft_config.appearance.bearoff_direction
                                         == ConfigurationDirection::Right,

@@ -30,7 +30,7 @@ use neondojo::{
     databases::DatabaseMatch,
     model::{MatchGame, MatchSummary},
 };
-use neondojo_i18n::{I18n, format_naive_date_medium, format_pr};
+use neondojo_i18n::{I18n, Locale, Param, format_naive_date_medium, format_ply, format_pr};
 use uuid::Uuid;
 
 /// Callbacks wired from `AnalysisWorkspace` into `AnalysisHeaderBar`.
@@ -88,17 +88,13 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
     // 1. Top match summary row
     let title_text = props
         .match_summary
-        .map(|m| format!("{} vs {}", m.white, m.black))
-        .unwrap_or_else(|| "Analysis".to_string());
+        .map(|m| format!("{} – {}", m.white, m.black))
+        .unwrap_or_else(|| I18n::t(locale, "workspace", "analysis").to_owned());
 
     let mut meta_parts: Vec<String> = Vec::new();
     if let Some(meta) = props.match_meta {
         meta_parts.push(format!("#{}", meta.match_no));
-        if meta.match_length > 0 {
-            meta_parts.push(format!("{} pt", meta.match_length));
-        } else {
-            meta_parts.push(I18n::t(locale, "app", "common.moneyGame").to_string());
-        }
+        meta_parts.push(I18n::match_length(locale, meta.match_length));
         if let (Some(ws), Some(bs)) = (meta.white_score, meta.black_score) {
             meta_parts.push(format!("{ws}–{bs}"));
         }
@@ -115,18 +111,27 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
             meta_parts.push(pl.to_string());
         }
         if let Some(wpr) = meta.white_pr {
-            meta_parts.push(format!("W PR {}", format_pr(locale, wpr)));
+            meta_parts.push(format!(
+                "{} {}",
+                I18n::t(locale, "analysis-match-header", "whitePr"),
+                format_pr(locale, wpr)
+            ));
         }
         if let Some(bpr) = meta.black_pr {
-            meta_parts.push(format!("B PR {}", format_pr(locale, bpr)));
+            meta_parts.push(format!(
+                "{} {}",
+                I18n::t(locale, "analysis-match-header", "blackPr"),
+                format_pr(locale, bpr)
+            ));
         }
     } else if let Some(m) = props.match_summary {
-        if m.match_length > 0 {
-            meta_parts.push(format!("{} pt", m.match_length));
-        } else {
-            meta_parts.push(I18n::t(locale, "app", "common.moneyGame").to_string());
-        }
-        meta_parts.push(format!("{} pos", m.position_count));
+        meta_parts.push(I18n::match_length(locale, m.match_length));
+        meta_parts.push(I18n::format(
+            locale,
+            "position-browser",
+            "resultCount",
+            &[("count", m.position_count.into())],
+        ));
     }
 
     let import_warnings_count = props
@@ -184,7 +189,12 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                             .bg(p.warning_bg)
                             .text_micro()
                             .text_color(p.warning_text)
-                            .child(format!("{import_warnings_count} import notes")),
+                            .child(I18n::format(
+                                locale,
+                                "library",
+                                "importNotesCount",
+                                &[("count", Param::from(import_warnings_count))],
+                            )),
                     )
                 })
                 .child(
@@ -205,7 +215,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                     let cb = on_study.clone();
                     el.child(
                         ActionButton::new("analysis-open-study-report")
-                            .label("Study report")
+                            .label(I18n::t(locale, "analysis-catalog", "studyReport"))
                             .icon(ActionIconName::Cards)
                             .palette(p)
                             .on_click(move |_, w, cx| cb(mid, w, cx)),
@@ -215,7 +225,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                     ActionButton::new("analysis-import-drop-btn")
                         .icon(ActionIconName::Import)
                         .dense_nav()
-                        .tooltip("Import match…")
+                        .tooltip(format!("{}…", I18n::t(locale, "app", "app.importPlain")))
                         .palette(p)
                         .on_click(move |ev, w, cx| on_welcome(ev, w, cx)),
                 ),
@@ -223,6 +233,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
 
     // 2. Controls row: GameSelector + AnalysisCatalogSelect + Analyze actions + Inspector TextNavBar
     let game_selector = render_game_selector(
+        locale,
         props.games,
         props.current_game_no,
         props.game_menu_open,
@@ -254,16 +265,24 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 .allowed_plies(launch_opts.engine)
                 .contains(&launch_opts.plies)
             {
-                format!(
-                    "Analyze ({} {}-ply)",
-                    match launch_opts.engine {
-                        MatchAnalysisEngine::Gnubg => "GNUbg",
-                        MatchAnalysisEngine::Bgsage => "NeonGammon",
-                    },
-                    launch_opts.plies
+                let engine = match launch_opts.engine {
+                    MatchAnalysisEngine::Gnubg => "GNUbg",
+                    MatchAnalysisEngine::Bgsage => "NeonGammon",
+                };
+                I18n::format(
+                    locale,
+                    "analysis-catalog",
+                    "analyzeAtDepth",
+                    &[
+                        ("engine", Param::from(engine)),
+                        (
+                            "depth",
+                            Param::from(format_ply(locale, launch_opts.plies as u32)),
+                        ),
+                    ],
                 )
             } else {
-                "Analyze".to_string()
+                I18n::t(locale, "analysis-catalog", "analyze").to_string()
             };
             el.child(
                 ActionButton::new("analysis-start-btn")
@@ -279,7 +298,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                     .icon(ActionIconName::Settings)
                     .dense_nav()
                     .active(props.options_popover_open)
-                    .tooltip("Analysis options")
+                    .tooltip(I18n::t(locale, "app", "analysis.matchOptions"))
                     .palette(p)
                     .on_click(move |ev, w, cx| opts_cb(ev, w, cx)),
             )
@@ -291,9 +310,9 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
         .filter(|tab| source_available || tab.available_when_retained())
         .map(|tab| {
             let label = match tab {
-                AnalysisDetailTab::Overview => "Overview",
+                AnalysisDetailTab::Overview => I18n::t(locale, "study-overview", "tab"),
                 AnalysisDetailTab::Cube => I18n::t(locale, "analysis-source", "cube"),
-                AnalysisDetailTab::Statistics => "Statistics",
+                AnalysisDetailTab::Statistics => I18n::t(locale, "review-statistics", "tab"),
                 AnalysisDetailTab::Notes => I18n::t(locale, "workspace", "notes"),
                 AnalysisDetailTab::Cards => I18n::t(locale, "workspace", "cards"),
             };
@@ -361,6 +380,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
 
     if !active_jobs.is_empty() {
         root = root.child(render_active_jobs_strip(
+            locale,
             &active_jobs,
             jobs_state,
             &props.callbacks,
@@ -386,6 +406,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
 }
 
 fn render_game_selector(
+    locale: Locale,
     games: &[MatchGame],
     current_game_no: Option<i32>,
     menu_open: bool,
@@ -404,23 +425,24 @@ fn render_game_selector(
 
     let label = current
         .map(|g| {
-            let cube_only = if is_cube_only_game(g) {
-                " · cube only"
-            } else {
-                ""
-            };
-            let crawford = if g.crawford { " · Cr" } else { "" };
-            format!(
-                "Game {}/{} ({}–{}{}{})",
+            let mut label = format!(
+                "{} {}/{} ({}–{})",
+                I18n::t(locale, "library", "game"),
                 g.game_no,
                 games.len(),
                 g.white_score,
-                g.black_score,
-                crawford,
-                cube_only
-            )
+                g.black_score
+            );
+            if g.crawford {
+                label.push_str(" · Crawford");
+            }
+            if is_cube_only_game(g) {
+                label.push_str(" · ");
+                label.push_str(I18n::t(locale, "analysis-catalog", "cubeOnly"));
+            }
+            label
         })
-        .unwrap_or_else(|| "No games".to_string());
+        .unwrap_or_else(|| I18n::t(locale, "analysis-catalog", "noGames").to_owned());
 
     let on_prev = callbacks.on_select_game.clone();
     let on_next = callbacks.on_select_game.clone();
@@ -441,7 +463,7 @@ fn render_game_selector(
                         .icon(ActionIconName::Back)
                         .dense_nav()
                         .disabled(prev_game.is_none())
-                        .tooltip("Previous game")
+                        .tooltip(I18n::t(locale, "app", "games.previous"))
                         .palette(p)
                         .on_click(move |_, w, cx| {
                             if let Some(g) = prev_game {
@@ -462,7 +484,7 @@ fn render_game_selector(
                         .icon(ActionIconName::Next)
                         .dense_nav()
                         .disabled(next_game.is_none())
-                        .tooltip("Next game")
+                        .tooltip(I18n::t(locale, "app", "games.next"))
                         .palette(p)
                         .on_click(move |_, w, cx| {
                             if let Some(g) = next_game {
@@ -488,14 +510,21 @@ fn render_game_selector(
                         let gno = g.game_no;
                         let selected = current_game_no == Some(gno);
                         let cb = callbacks.on_select_game.clone();
-                        let tag = if is_cube_only_game(g) {
-                            format!("G{gno} ({}–{}, cube-only)", g.white_score, g.black_score)
-                        } else {
-                            format!(
-                                "G{gno} ({}–{}, {}m)",
-                                g.white_score, g.black_score, g.position_count
-                            )
-                        };
+                        let mut tag = I18n::format(
+                            locale,
+                            "app",
+                            "games.option",
+                            &[
+                                ("game", gno.into()),
+                                ("white", g.white_score.into()),
+                                ("black", g.black_score.into()),
+                                ("moves", g.position_count.into()),
+                            ],
+                        );
+                        if is_cube_only_game(g) {
+                            tag.push_str(" · ");
+                            tag.push_str(I18n::t(locale, "analysis-catalog", "cubeOnly"));
+                        }
                         ActionButton::new(SharedString::from(format!("game-pick-{gno}")))
                             .label(tag)
                             .active(selected)
@@ -522,14 +551,19 @@ fn render_catalog_selector(
     let locale = current_locale(cx);
     let current_label = match (selected_id, selected) {
         (None, Some(eff)) => format!(
-            "Auto ({}{})",
+            "{} ({}{})",
+            I18n::t(locale, "analysis-catalog", "automatic"),
             eff.engine,
             eff.depth
                 .as_deref()
                 .map(|d| format!(" · {d}"))
                 .unwrap_or_default()
         ),
-        (None, None) => format!("{}: None", I18n::t(locale, "analysis-catalog", "automatic")),
+        (None, None) => format!(
+            "{}: {}",
+            I18n::t(locale, "analysis-catalog", "automatic"),
+            I18n::t(locale, "profile", "empty")
+        ),
         (Some(_), Some(eff)) => format!(
             "{}{}",
             eff.engine,
@@ -570,12 +604,11 @@ fn render_catalog_selector(
                     .bg(p.surface_alt)
                     .border_1()
                     .border_color(p.border)
-                    .child(
-                        div()
-                            .text_micro()
-                            .text_color(p.muted)
-                            .child("Displayed analysis (zero cross-engine fallback)"),
-                    )
+                    .child(div().text_micro().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "analysis-catalog",
+                        "analysis",
+                    )))
                     .child(
                         ActionButton::new("catalog-opt-auto")
                             .label(I18n::t(locale, "analysis-catalog", "automatic"))
@@ -586,19 +619,39 @@ fn render_catalog_selector(
                     .children(items.iter().map(|entry| {
                         let eid = entry.id.clone();
                         let del_id = entry.id.clone();
-                        let label = format!(
-                            "{} · {} · {} ({}c / {}q)",
-                            entry.engine,
-                            entry.depth.as_deref().unwrap_or("—"),
-                            entry.scope,
-                            entry.checker_count,
-                            entry.cube_count
-                        );
+                        let engine = entry.engine.clone();
+                        let depth = entry.depth.clone().unwrap_or_else(|| "—".into());
+                        let scope = entry.scope.clone();
+                        let game = entry.game_no;
+                        let checker = entry.checker_count;
+                        let cube = entry.cube_count;
+                        let caption = move |locale| {
+                            let scope_label = if scope == "game" {
+                                I18n::format(
+                                    locale,
+                                    "analysis-catalog",
+                                    "game",
+                                    &[(
+                                        "number",
+                                        game.map_or_else(|| "—".into(), |n| n.to_string()).into(),
+                                    )],
+                                )
+                            } else {
+                                I18n::t(locale, "analysis-catalog", &scope).to_string()
+                            };
+                            let coverage = I18n::format(
+                                locale,
+                                "analysis-catalog",
+                                "coverage",
+                                &[("checker", checker.into()), ("cube", cube.into())],
+                            );
+                            format!("{engine} · {depth} · {scope_label} ({coverage})")
+                        };
+                        let label = caption(locale);
                         let is_sel = selected_id == Some(entry.id.as_str());
                         let can_delete = entry.source == "native";
                         let on_pick = callbacks.on_select_analysis.clone();
                         let on_del = callbacks.on_delete_analysis.clone();
-                        let entry_title = label.clone();
 
                         div()
                             .h_flex()
@@ -622,13 +675,13 @@ fn render_catalog_selector(
                                     .icon(ActionIconName::Delete)
                                     .dense_nav()
                                     .danger()
-                                    .tooltip("Delete analysis")
+                                    .tooltip(I18n::t(locale, "analysis-catalog", "deleteAnalysis"))
                                     .palette(p)
                                     .on_click(
                                         move |_, window, cx| {
                                             open_delete_analysis_confirm(
                                                 del_id.clone(),
-                                                entry_title.clone(),
+                                                caption.clone(),
                                                 source_revision,
                                                 on_del.clone(),
                                                 window,
@@ -643,7 +696,7 @@ fn render_catalog_selector(
                         box_el.child(
                             ActionButton::new("catalog-load-more")
                                 .label(if loading {
-                                    "Loading…"
+                                    I18n::t(locale, "analysis-catalog", "loading")
                                 } else {
                                     I18n::t(locale, "analysis-catalog", "more")
                                 })
@@ -658,13 +711,17 @@ fn render_catalog_selector(
 
 fn open_delete_analysis_confirm(
     analysis_id: String,
-    label: String,
+    caption: impl Fn(Locale) -> String + 'static,
     source_revision: i64,
     on_confirm: Action2Cb<String, i64>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let cfg = ModalConfig::new("Delete saved analysis").size(ModalSize::Compact);
+    let cfg = ModalConfig::new(crate::i18n::UiText::localized(
+        "analysis-catalog",
+        "deleteAnalysis",
+    ))
+    .size(ModalSize::Compact);
     open_modal_dialog(
         window,
         cx,
@@ -674,18 +731,18 @@ fn open_delete_analysis_confirm(
             div()
                 .v_flex()
                 .gap(px(8.0))
-                .child(
-                    div()
-                        .text_body()
-                        .text_color(p.text)
-                        .child(format!("Permanently delete \"{label}\"?")),
-                )
-                .child(
-                    div()
-                        .text_meta()
-                        .text_color(p.muted)
-                        .child(format!("Match revision #{source_revision}")),
-                )
+                .child(div().text_body().text_color(p.text).child(I18n::format(
+                    current_locale(cx),
+                    "analysis-catalog",
+                    "deleteNamed",
+                    &[("name", Param::from(caption(current_locale(cx))))],
+                )))
+                .child(div().text_meta().text_color(p.muted).child(I18n::format(
+                    current_locale(cx),
+                    "analysis-catalog",
+                    "matchRevision",
+                    &[("revision", Param::from(source_revision.to_string()))],
+                )))
                 .into_any_element()
         },
         Some(move |_w: &mut Window, cx: &mut App| {
@@ -698,13 +755,13 @@ fn open_delete_analysis_confirm(
                 .justify_end()
                 .child(
                     ActionButton::new("confirm-del-analysis-cancel")
-                        .label("Cancel")
+                        .label(I18n::t(current_locale(cx), "profile", "cancel"))
                         .palette(p)
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(
                     ActionButton::new("confirm-del-analysis-ok")
-                        .label("Delete")
+                        .label(I18n::t(current_locale(cx), "library", "delete"))
                         .danger_solid()
                         .palette(p)
                         .on_click(move |_, window, cx| {
@@ -731,30 +788,36 @@ fn render_options_popover(
     let allowed_plies = jobs.allowed_plies(options.engine);
     let can_start = jobs.can_start_match(options.engine, options.plies);
     let est_text = if jobs.estimate_loading {
-        "Estimating runtime…".to_string()
+        I18n::t(locale, "analysis-time-estimate", "loading").to_string()
     } else if let Some(est) = &jobs.estimate {
         if let Some(ms) = est.estimated_ms {
-            format!(
-                "Estimated ~{} ({} moves)",
-                format_eta_ms(ms),
-                est.position_count
-            )
+            let duration = I18n::format(
+                locale,
+                "analysis-time-estimate",
+                "estimate",
+                &[("duration", format_eta_ms(ms).into())],
+            );
+            let moves = I18n::format(
+                locale,
+                "analysis-time-estimate",
+                "moves",
+                &[
+                    ("moves", est.position_count.into()),
+                    ("plies", options.plies.into()),
+                ],
+            );
+            format!("{duration} · {moves}")
         } else {
-            match est.unavailable_reason {
-                Some(EstimateUnavailableReason::NoMatchingBenchmark) => {
-                    "No matching benchmark for this engine/depth".to_string()
-                }
-                Some(EstimateUnavailableReason::EngineUnavailable) => {
-                    "Selected engine is unavailable".to_string()
-                }
-                Some(EstimateUnavailableReason::NoCheckerMoves) => {
-                    "No checker moves in scope".to_string()
-                }
-                None => "Estimate unavailable".to_string(),
-            }
+            let key = match est.unavailable_reason {
+                Some(EstimateUnavailableReason::NoMatchingBenchmark) => "no_matching_benchmark",
+                Some(EstimateUnavailableReason::EngineUnavailable) => "engine_unavailable",
+                Some(EstimateUnavailableReason::NoCheckerMoves) => "no_checker_moves",
+                None => "unavailable",
+            };
+            I18n::t(locale, "analysis-time-estimate", key).to_string()
         }
     } else {
-        "Select engine & depth".to_string()
+        I18n::t(locale, "analysis-catalog", "chooseDepth").to_string()
     };
 
     let jc_engine = job_controller.clone();
@@ -785,7 +848,12 @@ fn render_options_popover(
                 .items_center()
                 .flex_wrap()
                 .gap(px(8.0))
-                .child(div().text_meta().text_color(p.muted).child("Engine:"))
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "profile", "engine")),
+                )
                 .child(
                     engine_radios(
                         "analysis-match-engine-group",
@@ -807,7 +875,12 @@ fn render_options_popover(
                     )
                     .disabled(jobs.busy_submitting),
                 )
-                .child(div().text_meta().text_color(p.muted).child("Depth:"))
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "profile", "plies")),
+                )
                 .child(
                     depth_radios(
                         "analysis-match-depth-group",
@@ -828,10 +901,15 @@ fn render_options_popover(
                     )
                     .disabled(jobs.busy_submitting),
                 )
-                .child(div().text_meta().text_color(p.muted).child("Scope:"))
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "profile", "scope")),
+                )
                 .child(
                     ActionButton::new("opt-scope-match")
-                        .label("Whole match")
+                        .label(I18n::t(locale, "analysis-catalog", "match"))
                         .active(!cur_scope_game)
                         .palette(p)
                         .on_click(move |_, _, cx| {
@@ -851,8 +929,17 @@ fn render_options_popover(
                     ActionButton::new("opt-scope-game")
                         .label(
                             current_game_no
-                                .map(|g| format!("Game {g}"))
-                                .unwrap_or_else(|| "Current game".to_string()),
+                                .map(|g| {
+                                    I18n::format(
+                                        locale,
+                                        "analysis-catalog",
+                                        "game",
+                                        &[("number", g.into())],
+                                    )
+                                })
+                                .unwrap_or_else(|| {
+                                    I18n::t(locale, "analysis-catalog", "currentGame").to_string()
+                                }),
                         )
                         .active(cur_scope_game)
                         .disabled(current_game_no.is_none())
@@ -888,7 +975,7 @@ fn render_options_popover(
                 .child(
                     ActionButton::new("opt-start-now")
                         .disabled(!can_start)
-                        .label("Start")
+                        .label(I18n::t(locale, "analysis-catalog", "start"))
                         .primary()
                         .palette(p)
                         .on_click(move |_, w, cx| on_start(cur_scope_game, w, cx)),
@@ -897,6 +984,7 @@ fn render_options_popover(
 }
 
 fn render_active_jobs_strip(
+    locale: Locale,
     active_jobs: &[&neondojo::model::Job],
     jobs_state: &MatchAnalysisJobEntity,
     callbacks: &HeaderCallbacks,
@@ -927,10 +1015,17 @@ fn render_active_jobs_strip(
                 .unwrap_or("GNUbg");
             let scope = job
                 .game_no
-                .map(|g| format!("Game {g}"))
-                .unwrap_or_else(|| format!("{}/{} games", job.completed_games, job.total_games));
+                .map(|g| I18n::format(locale, "analysis-catalog", "game", &[("number", g.into())]))
+                .unwrap_or_else(|| {
+                    format!(
+                        "{}/{} {}",
+                        job.completed_games,
+                        job.total_games,
+                        I18n::t(locale, "library", "games")
+                    )
+                });
             let eta = jobs_state
-                .remaining_label(jid)
+                .remaining_label(locale, jid)
                 .map(|s| format!(" · {s}"))
                 .unwrap_or_default();
             let cancelling = jobs_state
@@ -951,16 +1046,18 @@ fn render_active_jobs_strip(
                         .tabular_nums()
                         .text_color(p.text)
                         .child(format!(
-                            "Analyzing · {engine_label} {}-ply · {scope} · {}%{eta}",
-                            job.plies, job.progress
+                            "{} · {engine_label} {}-ply · {scope} · {}%{eta}",
+                            I18n::t(locale, "app", "matchAnalysis.running"),
+                            job.plies,
+                            job.progress
                         )),
                 )
                 .child(
                     ActionButton::new(SharedString::from(format!("cancel-job-{jid}")))
                         .label(if cancelling {
-                            "Cancelling…"
+                            I18n::t(locale, "benchmark", "cancelling")
                         } else {
-                            "Cancel"
+                            I18n::t(locale, "profile", "cancel")
                         })
                         .icon(ActionIconName::Cancel)
                         .danger()

@@ -316,6 +316,9 @@ export default {
     filterByTag: 'Search for tag “{tag}”',
   },
   app: {
+    'app.documentTitle': 'NeonDojo · Understand backgammon',
+    'app.documentDescription':
+      'Your local backgammon library and analysis with GNUbg.',
     'games.choose': 'Select game',
     'games.previous': 'Previous game',
     'games.next': 'Next game',
@@ -1201,6 +1204,9 @@ export default {
     cardAnalysis: 'Flashcard analysis',
   },
   library: {
+    tooManyMatchTags: 'At most 30 tags per match',
+    resumePausedMatch:
+      'Resume the paused match before copying, moving or deleting it',
     analyzeSelection: 'Analyze selected matches',
     matchesToAnalyze: 'Matches to analyze ({count})',
     analysisUnavailable: 'Matches unavailable for analysis ({count})',

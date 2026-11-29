@@ -16,7 +16,7 @@
 
 use crate::app_context::{BackendConnectionState, DesktopAppContext};
 use crate::events::WorkspaceEvent;
-use crate::i18n::{current_locale, format_error};
+use crate::i18n::current_locale;
 use crate::keybindings::{
     CTX_APP, GoHome, ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState, NewPlayMatch,
     OpenAbout, OpenDatabaseBackup, OpenNeonGammonManual, OpenSettings, OpenUserGuide,
@@ -225,51 +225,7 @@ pub struct AppResetEvent {
     pub reason: SharedString,
 }
 
-/// Text payload for an [`AppNotice`] supporting live re-translation on language switch.
-#[derive(Debug, Clone)]
-pub enum AppNoticeText {
-    Literal(SharedString),
-    Localized {
-        group: &'static str,
-        key: &'static str,
-    },
-    Error(AppError),
-}
-
-impl AppNoticeText {
-    pub fn resolve(&self, cx: &App) -> SharedString {
-        let locale = current_locale(cx);
-        match self {
-            Self::Literal(text) => text.clone(),
-            Self::Localized { group, key } => SharedString::from(I18n::t(locale, group, key)),
-            Self::Error(err) => SharedString::from(format_error(cx, err)),
-        }
-    }
-}
-
-impl From<SharedString> for AppNoticeText {
-    fn from(value: SharedString) -> Self {
-        Self::Literal(value)
-    }
-}
-
-impl From<String> for AppNoticeText {
-    fn from(value: String) -> Self {
-        Self::Literal(SharedString::from(value))
-    }
-}
-
-impl From<&'static str> for AppNoticeText {
-    fn from(value: &'static str) -> Self {
-        Self::Literal(SharedString::from(value))
-    }
-}
-
-impl From<AppError> for AppNoticeText {
-    fn from(value: AppError) -> Self {
-        Self::Error(value)
-    }
-}
+pub use crate::i18n::UiText as AppNoticeText;
 
 /// Global shell notice rendered in the `AppNotices` strip above workspace content.
 #[derive(Debug, Clone)]
@@ -704,7 +660,8 @@ impl AppShell {
                 .default_value(initial_url)
         });
         let shell_entity = cx.entity();
-        let config = ModalConfig::new("PostgreSQL Connection").size(ModalSize::Standard);
+        let config = ModalConfig::new(AppNoticeText::localized("app", "database.connection"))
+            .size(ModalSize::Standard);
         let input_for_body = url_input.clone();
         let input_for_footer = url_input;
 
@@ -719,12 +676,11 @@ impl AppShell {
                     .test_support()
                     .v_flex()
                     .gap(px(10.0))
-                    .child(
-                        div()
-                            .text_body()
-                            .text_color(p.muted)
-                            .child("NeonDojo could not connect to PostgreSQL. Update the connection URI saved in Application Support/NeonDojo/bootstrap.json and retry."),
-                    )
+                    .child(div().text_body().text_color(p.muted).child(I18n::t(
+                        current_locale(cx),
+                        "app",
+                        "database.connectionHelp",
+                    )))
                     .child(Input::new(&input_for_body).id("db-bootstrap-url-input"))
                     .into_any_element()
             },
@@ -1289,7 +1245,8 @@ impl AppShell {
 
     fn open_about_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let release = self.version.release;
-        let config = ModalConfig::new("About NeonDojo").size(ModalSize::Compact);
+        let config = ModalConfig::new(AppNoticeText::localized("app", "menu.about"))
+            .size(ModalSize::Compact);
         open_modal_dialog(
             window,
             cx,

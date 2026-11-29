@@ -367,6 +367,11 @@ mod tests {
             window.render_frame(cx);
             assert!(window.has_active_dialog(cx));
 
+            assert_eq!(
+                window.find("settings-my-profile").label(),
+                Some("My player profile")
+            );
+
             // Select German in General (must NOT mutate live locale until Apply)
             window.click("settings-locale-de", cx);
             window.render_frame(cx);
@@ -421,7 +426,27 @@ mod tests {
             );
             assert_eq!(WorkspaceId::Play.localized_label(Locale::De), "Spielen");
 
-            // Switch back to English via helper to confirm live sync
+            shell.update(cx, |s, cx| {
+                s.open_settings_modal_at(SettingsCategory::Play, window, cx);
+            });
+            for (locale, left, right) in [
+                (Locale::De, "← Links", "Rechts →"),
+                (Locale::En, "← Left", "Right →"),
+            ] {
+                set_locale(locale, cx);
+                window.render_frame(cx);
+                assert_eq!(window.find("settings-bearoff-left").label(), Some(left));
+                assert_eq!(window.find("settings-bearoff-right").label(), Some(right));
+            }
+            window.click("settings-cat-general", cx);
+            set_locale(Locale::De, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("settings-my-profile").label(),
+                Some("Mein Spielerprofil")
+            );
+            window.click("settings-modal-done", cx);
+
             set_locale(Locale::En, cx);
             assert_eq!(current_locale(cx), Locale::En);
 

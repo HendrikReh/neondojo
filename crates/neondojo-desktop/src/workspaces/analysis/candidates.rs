@@ -72,7 +72,7 @@ pub struct CheckerCallbacks {
 pub struct CheckerViewProps<'a> {
     pub active_subtab: CheckerSubTab,
     pub card_action: Option<gpui_kit::AnyElement>,
-    pub card_feedback: Option<&'a str>,
+    pub card_feedback: Option<&'a crate::i18n::UiText>,
     pub position: Option<&'a Position>,
     pub position_result: Option<&'a SelectedPositionAnalysis>,
     pub position_result_loading: bool,
@@ -549,7 +549,7 @@ fn render_candidates_subtab(
                     .test_support()
                     .text_meta()
                     .text_color(p.text)
-                    .child(feedback.to_owned()),
+                    .child(feedback.resolve(cx)),
             )
         })
         .child(table)
@@ -1593,7 +1593,8 @@ fn open_delete_dice_confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let cfg = ModalConfig::new("Delete dice equity").size(ModalSize::Compact);
+    let cfg = ModalConfig::new(crate::i18n::UiText::localized("app", "analysis.deleteDice"))
+        .size(ModalSize::Compact);
     open_modal_dialog(
         window,
         cx,
@@ -1603,7 +1604,11 @@ fn open_delete_dice_confirm(
             div()
                 .text_body()
                 .text_color(p.text)
-                .child("Delete the stored 21-roll dice equity result for this position? It will stay cleared until you manually calculate again.")
+                .child(I18n::t(
+                    current_locale(cx),
+                    "app",
+                    "analysis.confirmClearDice",
+                ))
                 .into_any_element()
         },
         Some(move |_w: &mut Window, cx: &mut App| {
@@ -1615,13 +1620,13 @@ fn open_delete_dice_confirm(
                 .justify_end()
                 .child(
                     ActionButton::new("confirm-del-dice-cancel")
-                        .label("Cancel")
+                        .label(I18n::t(current_locale(cx), "profile", "cancel"))
                         .palette(p)
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(
                     ActionButton::new("confirm-del-dice-ok")
-                        .label("Delete")
+                        .label(I18n::t(current_locale(cx), "library", "delete"))
                         .danger_solid()
                         .palette(p)
                         .on_click(move |_, window, cx| {

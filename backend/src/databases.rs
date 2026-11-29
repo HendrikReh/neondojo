@@ -275,6 +275,14 @@ impl LibraryAction {
     }
 }
 
+/// Application-level reasons a Library batch action could not update a match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryActionErrorCode {
+    TooManyTags,
+    PausedMatch,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct ActionItem {
     pub match_id: Uuid,
@@ -282,6 +290,8 @@ pub struct ActionItem {
     pub created_id: Option<Uuid>,
     pub existing_id: Option<Uuid>,
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<LibraryActionErrorCode>,
 }
 #[derive(Serialize, ToSchema)]
 pub struct ActionResponse {

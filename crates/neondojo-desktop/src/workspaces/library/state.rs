@@ -10,7 +10,8 @@ use gpui_kit::SharedString;
 use neondojo::annotations::{AnnotationHit, AnnotationKind, SearchQuery as AnnotationSearchQuery};
 use neondojo::databases::LibraryBulkJobStatus;
 use neondojo::databases::{
-    ActionResponse, Database, DatabaseMatch, LibraryOccurrence, LibraryQuery,
+    ActionResponse, Database, DatabaseMatch, LibraryActionErrorCode, LibraryOccurrence,
+    LibraryQuery,
 };
 use neondojo::duplicate_matches::DuplicateMatchGroup;
 use neondojo::model::{ImportWarning, ImportWarningKind, Job};
@@ -1122,7 +1123,13 @@ pub struct BatchActionSummary {
     pub succeeded: usize,
     pub failed: usize,
     pub status_counts: BTreeMap<String, usize>,
-    pub errors: Vec<String>,
+    errors: Vec<BatchError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BatchError {
+    Known(LibraryActionErrorCode),
+    Diagnostic(String),
 }
 
 impl BatchActionSummary {
@@ -1147,7 +1154,20 @@ impl BatchActionSummary {
             parts.push(format!("{label}: {count}"));
         }
         if !self.errors.is_empty() {
-            parts.push(self.errors.join("; "));
+            let details = self
+                .errors
+                .iter()
+                .map(|error| match error {
+                    BatchError::Known(LibraryActionErrorCode::TooManyTags) => {
+                        I18n::t(locale, "library", "tooManyMatchTags")
+                    }
+                    BatchError::Known(LibraryActionErrorCode::PausedMatch) => {
+                        I18n::t(locale, "library", "resumePausedMatch")
+                    }
+                    BatchError::Diagnostic(message) => message.as_str(),
+                })
+                .collect::<Vec<_>>();
+            parts.push(details.join("; "));
         }
         parts.join(" · ")
     }
@@ -1328,11 +1348,17 @@ impl LibrarySelectionState {
             } else {
                 summary.failed += 1;
                 failed_ids.insert(item.match_id);
-                if let Some(err) = &item.error
-                    && !err.trim().is_empty()
-                    && !summary.errors.contains(err)
+                let error = item.error_code.map(BatchError::Known).or_else(|| {
+                    item.error
+                        .as_ref()
+                        .filter(|s| !s.trim().is_empty())
+                        .cloned()
+                        .map(BatchError::Diagnostic)
+                });
+                if let Some(error) = error
+                    && !summary.errors.contains(&error)
                 {
-                    summary.errors.push(err.clone());
+                    summary.errors.push(error);
                 }
             }
         }

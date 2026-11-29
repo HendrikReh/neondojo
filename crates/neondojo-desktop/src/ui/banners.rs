@@ -1,12 +1,13 @@
 //! Status banners, empty/error states, and engine status dot indicators.
 
+use crate::i18n::t;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::{ActionIconName, action_icon};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, SharedString, Styled, TestSupportExt, Window, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window, base::StyledExt, div, prelude::FluentBuilder, px,
 };
 use std::rc::Rc;
 
@@ -113,6 +114,12 @@ impl RenderOnce for StatusBanner {
         div()
             .id(self.id)
             .test_support()
+            .role(if self.kind == BannerKind::Error {
+                gpui_kit::accesskit::Role::Alert
+            } else {
+                gpui_kit::accesskit::Role::Status
+            })
+            .aria_label(self.message.clone())
             .h_flex()
             .items_center()
             .justify_between()
@@ -156,7 +163,9 @@ impl RenderOnce for StatusBanner {
                     .gap(px(6.0))
                     .flex_shrink_0()
                     .when_some(self.on_retry, |this, handler| {
-                        let label = self.retry_label.unwrap_or_else(|| "Retry".into());
+                        let label = self
+                            .retry_label
+                            .unwrap_or_else(|| t(cx, "workspace", "retry").into());
                         this.child(
                             ActionButton::new("banner-retry")
                                 .label(label)
@@ -169,7 +178,7 @@ impl RenderOnce for StatusBanner {
                         this.child(
                             ActionButton::new("banner-dismiss")
                                 .icon(ActionIconName::Close)
-                                .tooltip("Dismiss")
+                                .tooltip(t(cx, "settings", "done"))
                                 .variant(ActionButtonVariant::Ghost)
                                 .dense_nav()
                                 .palette(p)
