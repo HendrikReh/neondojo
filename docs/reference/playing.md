@@ -10,12 +10,15 @@ For NeonGammon, the default strength is **2-ply** (including when switching to N
 
 In **New match**, select **NeonGammon** as the bot engine and choose a preset
 under **Playing strength**. Difficulty presets require the verified
-**NeonGammon 3.1.0** wheel; on `3.0.0` they are disabled in setup and rejected
-by the API with HTTP 422 (while 1-ply, 2-ply, and 2-ply + Top-2 remain
-available). The presets are **Beginner**, **Casual**, **Intermediate**, and
-**Full Strength**. Beginner, Casual, and Intermediate sample 1-ply checker
+**NeonGammon 3.1.0** wheel or a supported later release. In the native app,
+the engine and playing strength are one-click radio choices. The list shows
+only the depths and presets supported by the selected installation. On
+`3.0.0`, the native app offers ordinary strengths and 2-ply + Top-2, and
+the API rejects preset requests with HTTP 422. The presets are **Beginner**,
+**Casual**, **Intermediate**, and **Full Strength**. Beginner, Casual, and
+Intermediate sample 1-ply checker
 alternatives and close cube decisions. When the selected match length is 5
-points, the preset group shows **5-point PR** estimates of about **20.3**,
+points, the preset labels show **5-point PR** estimates of about **20.3**,
 **15.8**, **9.3**, and **1.0 PR**, respectively. All four presets were scored
 on the same 6,912 decisions against the same rollout reference.
 [Five-point preset PR benchmark](../open-sage-local.md#five-point-preset-pr-benchmark)

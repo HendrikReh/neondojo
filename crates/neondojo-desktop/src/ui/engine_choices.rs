@@ -5,9 +5,11 @@ use gpui_kit::{
     component::radio::{Radio, RadioGroup},
 };
 use neondojo::{
-    api::MatchAnalysisEngine, configuration::ConfigurationEngine, settings::EngineInfo,
+    api::MatchAnalysisEngine,
+    configuration::ConfigurationEngine,
+    settings::{EngineInfo, supports_top_two},
 };
-use neondojo_i18n::{I18n, Locale};
+use neondojo_i18n::{I18n, Locale, format_ply};
 use neondojo_rules::options::engine_depths;
 
 pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngine {
@@ -24,7 +26,10 @@ pub(crate) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
     }
 }
 
-fn engine_info(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> Option<&EngineInfo> {
+pub(crate) fn engine_info(
+    engines: &[EngineInfo],
+    engine: MatchAnalysisEngine,
+) -> Option<&EngineInfo> {
     engines.iter().find(|info| info.id == engine_id(engine))
 }
 
@@ -128,4 +133,55 @@ pub(crate) fn depth_radios(
         .selected_index(depths.iter().position(|&depth| depth == selected))
         .children(depths.iter().map(|depth| format!("{depth}-ply")))
         .on_change(move |index, window, cx| on_change(&depths[*index], window, cx))
+}
+
+/// A playing strength that can also be saved as a profile default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlyStrength {
+    Ply(i32),
+    TopTwo,
+}
+
+impl PlyStrength {
+    pub(crate) fn choices(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> Vec<Self> {
+        let mut choices = Vec::new();
+        for ply in EnginePurpose::Play.supported_depths(engines, engine) {
+            choices.push(Self::Ply(ply));
+            if supports_top_two(engine_id(engine), ply) {
+                choices.push(Self::TopTwo);
+            }
+        }
+        choices
+    }
+
+    pub(crate) fn profile_values(self) -> (i32, bool) {
+        match self {
+            Self::Ply(plies) => (plies, false),
+            Self::TopTwo => (2, true),
+        }
+    }
+
+    pub(crate) fn label(self, locale: Locale) -> String {
+        let (plies, top_two) = self.profile_values();
+        let label = format_ply(locale, plies as u32);
+        if top_two {
+            format!("{label} + {}", I18n::t(locale, "profile", "top_two"))
+        } else {
+            label
+        }
+    }
+}
+
+pub(crate) fn strength_radios<T: Copy + 'static>(
+    id: &'static str,
+    strengths: Vec<T>,
+    selected: Option<usize>,
+    label: impl Fn(T) -> String,
+    on_change: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> RadioGroup {
+    RadioGroup::horizontal(id)
+        .flex_none()
+        .selected_index(selected)
+        .children(strengths.iter().copied().map(label))
+        .on_change(move |&index, window, cx| on_change(strengths[index], window, cx))
 }

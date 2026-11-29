@@ -13,6 +13,10 @@
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::engine_choices::{
+    EnginePurpose, PlyStrength, analysis_engine, engine_id, engine_info, engine_radios,
+    strength_radios,
+};
 use crate::ui::icons::ActionIconName;
 use crate::workspaces::play::dialogs::{PlayArgCallback, PlayVoidCallback};
 use gpui_kit::{
@@ -24,52 +28,75 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::configuration::{ConfigurationEngine, ProfileConfiguration};
+use neondojo::api::MatchAnalysisEngine;
+use neondojo::configuration::ProfileConfiguration;
 use neondojo::engines::SageDifficulty;
 use neondojo::play::{CreatePlaySession, PlayMode, PlaySession};
-use neondojo::settings::EngineInfo;
-use neondojo_i18n::{I18n, Param, format_decimal, format_ply};
-use neondojo_rules::options::engine_depths;
+use neondojo::settings::{EngineInfo, supports_top_two};
+use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_ply};
 
 /// Supported point match lengths plus `0` for Money game (`PlaySetupForm.tsx:228`).
 pub const SETUP_MATCH_LENGTHS: &[i32] = &[0, 1, 3, 5, 7, 9, 11, 15, 21, 25];
 
-/// Calibrated 5-point PR benchmarks for the 4 NeonGammon opponent presets
-/// (`PlaySetupForm.tsx:21-30`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SagePresetInfo {
-    pub difficulty: SageDifficulty,
-    pub i18n_key: &'static str,
-    pub five_point_pr: f64,
-    pub checker_plies: i32,
+/// New Match adds calibrated opponent presets to the strengths available in Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MatchStrength {
+    Depth(PlyStrength),
+    Preset(SageDifficulty),
 }
 
-pub const SAGE_PRESETS: &[SagePresetInfo] = &[
-    SagePresetInfo {
-        difficulty: SageDifficulty::Beginner,
-        i18n_key: "beginner",
-        five_point_pr: 20.3,
-        checker_plies: 1,
-    },
-    SagePresetInfo {
-        difficulty: SageDifficulty::Casual,
-        i18n_key: "casual",
-        five_point_pr: 15.8,
-        checker_plies: 1,
-    },
-    SagePresetInfo {
-        difficulty: SageDifficulty::Intermediate,
-        i18n_key: "intermediate",
-        five_point_pr: 9.3,
-        checker_plies: 1,
-    },
-    SagePresetInfo {
-        difficulty: SageDifficulty::FullStrength,
-        i18n_key: "full_strength",
-        five_point_pr: 1.0,
-        checker_plies: 3,
-    },
-];
+impl MatchStrength {
+    fn choices(engines: &[EngineInfo], engine: MatchAnalysisEngine) -> Vec<Self> {
+        if !EnginePurpose::Play.engine_available(engines, engine) {
+            return vec![];
+        }
+        let mut choices: Vec<_> = PlyStrength::choices(engines, engine)
+            .into_iter()
+            .map(Self::Depth)
+            .collect();
+        if engine == MatchAnalysisEngine::Bgsage
+            && let Some(info) = engine_info(engines, engine)
+            && info.difficulty_presets == Some(true)
+        {
+            use SageDifficulty::{Beginner, Casual, FullStrength, Intermediate};
+            choices.extend(
+                [Beginner, Casual, Intermediate, FullStrength]
+                    .into_iter()
+                    .filter(|preset| {
+                        info.plies.contains(&preset.checker_plies())
+                            && (*preset != FullStrength || info.plies.contains(&2))
+                    })
+                    .map(Self::Preset),
+            );
+        }
+        choices
+    }
+
+    fn label(self, locale: Locale, match_length: i32) -> String {
+        let preset = match self {
+            Self::Depth(strength) => return strength.label(locale),
+            Self::Preset(preset) => preset,
+        };
+        let (key, five_point_pr) = match preset {
+            SageDifficulty::Beginner => ("beginner", 20.3),
+            SageDifficulty::Casual => ("casual", 15.8),
+            SageDifficulty::Intermediate => ("intermediate", 9.3),
+            SageDifficulty::FullStrength => ("full_strength", 1.0),
+        };
+        let mut label = I18n::t(locale, "play", key).to_string();
+        if preset == SageDifficulty::FullStrength {
+            label.push_str(" · ");
+            label.push_str(I18n::t(locale, "play", "fullStrengthDepth"));
+        }
+        if match_length == 5 {
+            label.push_str(&format!(
+                " · ≈ {} PR",
+                format_decimal(locale, five_point_pr, 1, 1)
+            ));
+        }
+        label
+    }
+}
 
 /// Localized play mode metadata.
 pub const PLAY_MODES: &[(PlayMode, &str, &str)] = &[
@@ -89,12 +116,9 @@ pub struct PlaySetupChoices {
     pub training_auto_analysis: bool,
     pub player_name: String,
     pub name_edited: bool,
-    pub bot_engine: String,
-    pub engine_edited: bool,
-    pub bot_plies: i32,
-    pub plies_edited: bool,
-    pub bot_top_two: bool,
-    pub bot_difficulty: Option<SageDifficulty>,
+    pub(super) bot_engine: MatchAnalysisEngine,
+    pub(super) strength: MatchStrength,
+    pub(super) bot_edited: bool,
     pub analysis_engine: String,
     pub analysis_plies: i32,
     pub bearoff_direction: String,
@@ -110,12 +134,9 @@ impl Default for PlaySetupChoices {
             training_auto_analysis: true,
             player_name: String::new(),
             name_edited: false,
-            bot_engine: "gnubg".to_string(),
-            engine_edited: false,
-            bot_plies: 1,
-            plies_edited: false,
-            bot_top_two: false,
-            bot_difficulty: None,
+            bot_engine: MatchAnalysisEngine::Gnubg,
+            strength: MatchStrength::Depth(PlyStrength::Ply(1)),
+            bot_edited: false,
             analysis_engine: "gnubg".to_string(),
             analysis_plies: 3,
             bearoff_direction: "right".to_string(),
@@ -126,21 +147,13 @@ impl Default for PlaySetupChoices {
 impl PlaySetupChoices {
     /// Seeds defaults from the confirmed [`ProfileConfiguration`].
     pub fn from_configuration(cfg: &ProfileConfiguration) -> Self {
-        let bot_engine = match cfg.play.engine {
-            ConfigurationEngine::Gnubg => "gnubg",
-            ConfigurationEngine::OpenSage => "bgsage",
-        };
-        let analysis_engine = match cfg.analysis.engine {
-            ConfigurationEngine::Gnubg => "gnubg",
-            ConfigurationEngine::OpenSage => "bgsage",
-        };
-        let depths = engine_depths(bot_engine, "play");
-        let bot_plies = if depths.contains(&cfg.play.plies) {
-            cfg.play.plies
-        } else {
-            depths.first().copied().unwrap_or(1)
-        };
-        let bot_top_two = bot_engine == "bgsage" && bot_plies == 2 && cfg.play.top_two;
+        let bot_engine = analysis_engine(&cfg.play.engine);
+        let strength =
+            if cfg.play.top_two && supports_top_two(engine_id(bot_engine), cfg.play.plies) {
+                PlyStrength::TopTwo
+            } else {
+                PlyStrength::Ply(cfg.play.plies)
+            };
         Self {
             human_player: cfg.play.human_player.clamp(0, 1),
             match_length: cfg.play.match_length.clamp(0, 25),
@@ -149,13 +162,10 @@ impl PlaySetupChoices {
             training_auto_analysis: cfg.play.training_auto_analysis,
             player_name: cfg.general.player_name.clone(),
             name_edited: false,
-            bot_engine: bot_engine.to_string(),
-            engine_edited: false,
-            bot_plies,
-            plies_edited: false,
-            bot_top_two,
-            bot_difficulty: None,
-            analysis_engine: analysis_engine.to_string(),
+            bot_engine,
+            strength: MatchStrength::Depth(strength),
+            bot_edited: false,
+            analysis_engine: engine_id(analysis_engine(&cfg.analysis.engine)).to_owned(),
             analysis_plies: cfg.analysis.plies,
             bearoff_direction: match cfg.appearance.bearoff_direction {
                 neondojo::configuration::ConfigurationDirection::Left => "left".to_string(),
@@ -164,80 +174,64 @@ impl PlaySetupChoices {
         }
     }
 
-    /// Switches bot engine (`"gnubg"` or `"bgsage"`), resetting preset/top-two cleanly.
-    pub fn select_engine(&mut self, engine: &str) {
-        if engine != "gnubg" && engine != "bgsage" {
-            return;
-        }
-        self.bot_engine = engine.to_string();
-        self.engine_edited = true;
-        let depths = engine_depths(engine, "play");
-        let preferred = if engine == "bgsage" { 2 } else { 1 };
-        self.bot_plies = if depths.contains(&preferred) {
-            preferred
-        } else {
-            depths.first().copied().unwrap_or(1)
-        };
-        self.plies_edited = false;
-        self.bot_top_two = false;
-        self.bot_difficulty = None;
+    fn preferred_strength(&self) -> MatchStrength {
+        MatchStrength::Depth(PlyStrength::Ply(match self.bot_engine {
+            MatchAnalysisEngine::Gnubg => 1,
+            MatchAnalysisEngine::Bgsage => 2,
+        }))
     }
 
-    /// Selects a raw ply strength (clears any named NeonGammon preset & `top_two`).
-    pub fn select_ply(&mut self, plies: i32) {
-        let depths = engine_depths(&self.bot_engine, "play");
-        if !depths.contains(&plies) {
-            return;
+    pub(super) fn select_engine(&mut self, engine: MatchAnalysisEngine, engines: &[EngineInfo]) {
+        if self.bot_engine != engine && EnginePurpose::Play.engine_available(engines, engine) {
+            self.bot_engine = engine;
+            self.bot_edited = true;
+            self.strength = self.preferred_strength();
+            self.reconcile_strength(engines);
         }
-        self.bot_plies = plies;
-        self.plies_edited = true;
-        self.bot_top_two = false;
-        self.bot_difficulty = None;
     }
 
-    /// Selects NeonGammon `2-ply + Top-2 (10 mEq)` — mutually exclusive with named presets.
-    pub fn select_top_two(&mut self) {
-        if self.bot_engine != "bgsage" {
-            return;
-        }
-        let depths = engine_depths("bgsage", "play");
-        if !depths.contains(&2) {
-            return;
-        }
-        self.bot_plies = 2;
-        self.plies_edited = true;
-        self.bot_top_two = true;
-        self.bot_difficulty = None;
-    }
-
-    /// Selects a NeonGammon named difficulty preset — mutually exclusive with `2-ply + Top-2`.
-    pub fn select_difficulty(&mut self, difficulty: SageDifficulty) {
-        if self.bot_engine != "bgsage" {
-            return;
-        }
-        self.bot_difficulty = Some(difficulty);
-        self.bot_top_two = false;
-        self.plies_edited = true;
-    }
-
-    /// Builds the backend [`CreatePlaySession`] payload obeying all preset/ply invariants.
-    pub fn to_create_request(&self) -> CreatePlaySession {
-        let human_name = self.name_edited.then(|| self.player_name.clone());
-        let (play_engine, play_plies, play_top_two, play_difficulty) =
-            if let Some(difficulty) = self.bot_difficulty.filter(|_| self.bot_engine == "bgsage") {
-                (Some("bgsage".to_string()), None, None, Some(difficulty))
-            } else if self.engine_edited || self.plies_edited || self.bot_top_two {
-                (
-                    Some(self.bot_engine.clone()),
-                    Some(self.bot_plies),
-                    Some(self.bot_top_two),
-                    None,
-                )
+    /// Keep a valid draft choice when the engine catalog arrives or changes.
+    pub(super) fn reconcile_strength(&mut self, engines: &[EngineInfo]) {
+        let strengths = MatchStrength::choices(engines, self.bot_engine);
+        if let Some(&first) = strengths.first()
+            && !strengths.contains(&self.strength)
+        {
+            let preferred = self.preferred_strength();
+            self.strength = if strengths.contains(&preferred) {
+                preferred
             } else {
-                (None, None, None, None)
+                first
             };
+            // An override lets this match use a supported alternative to a stale profile default.
+            self.bot_edited = true;
+        }
+    }
 
-        CreatePlaySession {
+    pub(super) fn select_strength(&mut self, strength: MatchStrength, engines: &[EngineInfo]) {
+        if MatchStrength::choices(engines, self.bot_engine).contains(&strength) {
+            self.strength = strength;
+            self.bot_edited = true;
+        }
+    }
+
+    pub(super) fn to_create_request(&self, engines: &[EngineInfo]) -> Option<CreatePlaySession> {
+        if !MatchStrength::choices(engines, self.bot_engine).contains(&self.strength) {
+            return None;
+        }
+        let human_name = self.name_edited.then(|| self.player_name.clone());
+        let bot_id = engine_id(self.bot_engine);
+        let (play_engine, play_plies, play_top_two, play_difficulty) = match self.strength {
+            MatchStrength::Preset(preset) => (Some(bot_id.to_owned()), None, None, Some(preset)),
+            MatchStrength::Depth(strength)
+                if self.bot_edited || strength == PlyStrength::TopTwo =>
+            {
+                let (plies, top_two) = strength.profile_values();
+                (Some(bot_id.to_owned()), Some(plies), Some(top_two), None)
+            }
+            MatchStrength::Depth(_) => (None, None, None, None),
+        };
+
+        Some(CreatePlaySession {
             play_mode: Some(self.mode),
             tutor_threshold: None,
             training_auto_analysis: Some(self.training_auto_analysis),
@@ -248,17 +242,15 @@ impl PlaySetupChoices {
             play_plies,
             play_top_two,
             play_difficulty,
-        }
+        })
     }
 }
 
 /// Callbacks for [`render_play_setup_form`].
 #[derive(Clone)]
 pub struct PlaySetupCallbacks {
-    pub on_engine: PlayArgCallback<&'static str>,
-    pub on_ply: PlayArgCallback<i32>,
-    pub on_top_two: PlayVoidCallback,
-    pub on_difficulty: PlayArgCallback<SageDifficulty>,
+    pub on_engine: PlayArgCallback<MatchAnalysisEngine>,
+    pub(super) on_strength: PlayArgCallback<MatchStrength>,
     pub on_human_player: PlayArgCallback<i32>,
     pub on_match_length: PlayArgCallback<i32>,
     pub on_mode: PlayArgCallback<PlayMode>,
@@ -285,131 +277,27 @@ pub fn render_play_setup_form(
 ) -> (AnyElement, AnyElement) {
     let locale = current_locale(cx);
     let p = palette;
-    let sage_info = engines.iter().find(|e| e.id == "bgsage");
-    let engine_available = |id: &str| {
-        engines
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.available)
-            .unwrap_or(true)
-    };
-    let bot_depths = engine_depths(&choices.bot_engine, "play");
-
-    let engine_row = div()
-        .h_flex()
-        .gap(px(8.0))
-        .child({
-            let avail = engine_available("gnubg");
-            let on_engine = cb.on_engine.clone();
-            ActionButton::new("play-setup-engine-gnubg")
-                .tab_stop()
-                .label(if avail {
-                    "GNUbg".to_string()
-                } else {
-                    format!("GNUbg — {}", I18n::t(locale, "settings", "unavailable"))
-                })
-                .active(choices.bot_engine == "gnubg")
-                .disabled(busy || (!avail && choices.bot_engine != "gnubg"))
-                .palette(p)
-                .on_click(move |_: &ClickEvent, window, cx| on_engine("gnubg", window, cx))
-        })
-        .child({
-            let avail = engine_available("bgsage");
-            let on_engine = cb.on_engine.clone();
-            ActionButton::new("play-setup-engine-bgsage")
-                .tab_stop()
-                .label(if avail {
-                    "NeonGammon".to_string()
-                } else {
-                    format!(
-                        "NeonGammon — {}",
-                        I18n::t(locale, "settings", "unavailable")
-                    )
-                })
-                .active(choices.bot_engine == "bgsage")
-                .disabled(busy || (!avail && choices.bot_engine != "bgsage"))
-                .palette(p)
-                .on_click(move |_: &ClickEvent, window, cx| on_engine("bgsage", window, cx))
-        });
-
-    let mut strength_block = div().v_flex().gap(px(6.0));
-    if choices.bot_engine == "bgsage" {
-        let preset_heading = if choices.match_length == 5 {
-            I18n::t(locale, "play", "difficultyFivePoint")
-        } else {
-            I18n::t(locale, "play", "difficultyPresets")
-        };
-        let mut preset_row = div().v_flex().gap(px(4.0));
-        for preset in SAGE_PRESETS {
-            let preset_disabled = sage_info.is_some_and(|info| {
-                !info.available
-                    || info.difficulty_presets == Some(false)
-                    || !info.plies.contains(&preset.checker_plies)
-            });
-            let mut label = I18n::t(locale, "play", preset.i18n_key).to_string();
-            if preset.difficulty == SageDifficulty::FullStrength {
-                label.push_str(" · ");
-                label.push_str(I18n::t(locale, "play", "fullStrengthDepth"));
-            }
-            if choices.match_length == 5 {
-                label.push_str(&format!(
-                    " · ≈ {} PR",
-                    format_decimal(locale, preset.five_point_pr, 1, 1)
-                ));
-            }
-            let diff = preset.difficulty;
-            let on_diff = cb.on_difficulty.clone();
-            preset_row = preset_row.child(
-                ActionButton::new(SharedString::from(format!(
-                    "play-setup-preset-{}",
-                    preset.i18n_key
-                )))
-                .tab_stop()
-                .label(label)
-                .active(choices.bot_difficulty == Some(diff))
-                .disabled(busy || preset_disabled)
-                .palette(p)
-                .on_click(move |_: &ClickEvent, window, cx| on_diff(diff, window, cx)),
-            );
-        }
-        strength_block = strength_block
-            .child(div().text_meta().text_color(p.muted).child(preset_heading))
-            .child(preset_row);
-    }
-
-    let mut depth_row = div().flex().flex_row().flex_wrap().gap(px(6.0));
-    for ply in &bot_depths {
-        let ply = *ply;
-        let on_ply = cb.on_ply.clone();
-        let active =
-            choices.bot_difficulty.is_none() && !choices.bot_top_two && choices.bot_plies == ply;
-        depth_row = depth_row.child(
-            ActionButton::new(SharedString::from(format!("play-setup-ply-{ply}")))
-                .tab_stop()
-                .label(format_ply(locale, ply.max(0) as u32))
-                .active(active)
-                .disabled(busy)
-                .palette(p)
-                .on_click(move |_: &ClickEvent, window, cx| on_ply(ply, window, cx)),
-        );
-    }
-    if choices.bot_engine == "bgsage" && bot_depths.contains(&2) {
-        let on_top_two = cb.on_top_two.clone();
-        depth_row = depth_row.child(
-            ActionButton::new("play-setup-top-two")
-                .tab_stop()
-                .label(format!(
-                    "{} + {}",
-                    format_ply(locale, 2),
-                    I18n::t(locale, "profile", "top_two")
-                ))
-                .active(choices.bot_difficulty.is_none() && choices.bot_top_two)
-                .disabled(busy)
-                .palette(p)
-                .on_click(move |_: &ClickEvent, window, cx| on_top_two(window, cx)),
-        );
-    }
-    strength_block = strength_block.child(depth_row);
+    let engine_row = engine_radios(
+        "play-setup-engine-group",
+        EnginePurpose::Play,
+        engines,
+        choices.bot_engine,
+        locale,
+        move |&engine, window, cx| (cb.on_engine)(engine, window, cx),
+    )
+    .disabled(busy);
+    let strengths = MatchStrength::choices(engines, choices.bot_engine);
+    let selected = strengths
+        .iter()
+        .position(|strength| *strength == choices.strength);
+    let strength_row = strength_radios(
+        "play-setup-strength-group",
+        strengths,
+        selected,
+        |strength| strength.label(locale, choices.match_length),
+        move |strength, window, cx| (cb.on_strength)(strength, window, cx),
+    )
+    .disabled(busy);
 
     let color_row = div()
         .h_flex()
@@ -570,7 +458,7 @@ pub fn render_play_setup_form(
                         .text_color(p.muted)
                         .child(I18n::t(locale, "play", "strength")),
                 )
-                .child(strength_block)
+                .child(strength_row)
                 .child(div().text_meta().text_color(p.muted).child(I18n::t(
                     locale,
                     "play",
@@ -705,7 +593,7 @@ pub fn render_play_setup_form(
                 .label(I18n::t(locale, "play", "start"))
                 .primary()
                 .shortcut("Cmd+Enter")
-                .disabled(busy)
+                .disabled(busy || selected.is_none())
                 .palette(p)
                 .on_click(move |_: &ClickEvent, window, cx| on_submit(window, cx)),
         )

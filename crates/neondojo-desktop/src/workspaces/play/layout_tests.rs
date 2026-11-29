@@ -5,6 +5,8 @@ use crate::theme::{NeonPaletteId, ThemeMode};
 use gpui_kit::{
     AnyWindowHandle, Bounds, TestAppContext, WindowBounds, WindowOptions, size, test::TestWindowExt,
 };
+use neondojo::api::MatchAnalysisEngine;
+use neondojo::engines::SageDifficulty;
 use neondojo_i18n::Locale;
 use std::{
     cell::Cell,
@@ -47,18 +49,146 @@ fn open_play(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<PlayWorkspace>
     })
 }
 
+fn neongammon_with_presets() -> EngineInfo {
+    EngineInfo {
+        id: "bgsage".into(),
+        name: "NeonGammon".into(),
+        plies: vec![1, 2, 3, 4],
+        difficulty_presets: Some(true),
+        available: true,
+        version: None,
+        fork: None,
+        max_parallel_threads: None,
+    }
+}
+
+#[gpui_kit::test]
+fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    cx.update_window(window, |_, window, cx| {
+        let engines = "play-setup-engine-group";
+        let strengths = "play-setup-strength-group";
+        let top_two = "2-ply + Top-2 re-evaluation (10 mEq)";
+        let full = "Full Strength · 3-ply checkers / 2-ply cube · ≈ 1.0 PR";
+        let assert_strengths = |window: &mut Window, labels: &[&str], checked: &str| {
+            let radios = window
+                .within(strengths)
+                .find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), labels.len());
+            for (radio, &label) in radios.iter().zip(labels) {
+                assert_eq!(radio.label(), Some(label));
+                assert_eq!(radio.checked(), Some(label == checked));
+            }
+        };
+        play.update(cx, |ws, cx| {
+            ws.engines = vec![neongammon_with_presets()];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "1-ply");
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        let all_strengths = [
+            "1-ply",
+            "2-ply",
+            top_two,
+            "Beginner · ≈ 20.3 PR",
+            "Casual · ≈ 15.8 PR",
+            "Intermediate · ≈ 9.3 PR",
+            full,
+        ];
+        assert_strengths(window, &all_strengths, "2-ply");
+        for (index, preset) in [
+            SageDifficulty::Beginner,
+            SageDifficulty::Casual,
+            SageDifficulty::Intermediate,
+            SageDifficulty::FullStrength,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            window.within(strengths).click(index + 3, cx);
+            window.render_frame(cx);
+            assert_strengths(window, &all_strengths, all_strengths[index + 3]);
+            let ws = play.read(cx);
+            let req = ws.setup_choices.to_create_request(&ws.engines).unwrap();
+            assert_eq!(req.play_engine.as_deref(), Some("bgsage"));
+            assert_eq!(
+                (req.play_difficulty, req.play_plies, req.play_top_two),
+                (Some(preset), None, None)
+            );
+        }
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &all_strengths, full);
+        window.within(strengths).click(2usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &all_strengths, top_two);
+        let ws = play.read(cx);
+        let req = ws.setup_choices.to_create_request(&ws.engines).unwrap();
+        assert_eq!(
+            (req.play_plies, req.play_top_two, req.play_difficulty),
+            (Some(2), Some(true), None)
+        );
+
+        play.update(cx, |ws, cx| {
+            ws.engines[0].plies = vec![2, 3, 4];
+            ws.setup_choices.reconcile_strength(&ws.engines);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_strengths(window, &["2-ply", top_two, full], top_two);
+        window.within(strengths).click(2usize, cx);
+        play.update(cx, |ws, cx| {
+            ws.engines[0].difficulty_presets = Some(false);
+            assert!(ws.setup_choices.to_create_request(&ws.engines).is_none());
+            ws.setup_choices.reconcile_strength(&ws.engines);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_strengths(window, &["2-ply", top_two], "2-ply");
+        let ws = play.read(cx);
+        let req = ws.setup_choices.to_create_request(&ws.engines).unwrap();
+        assert_eq!(
+            (req.play_plies, req.play_top_two, req.play_difficulty),
+            (Some(2), Some(false), None)
+        );
+
+        play.update(cx, |ws, cx| {
+            ws.engines[0].available = false;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.within(engines).find(1usize).disabled(), Some(true));
+        assert_eq!(
+            window
+                .within("play-setup-form")
+                .find_all_by_role(gpui_kit::Role::RadioButton)
+                .len(),
+            2
+        );
+        let ws = play.read(cx);
+        assert!(ws.setup_choices.to_create_request(&ws.engines).is_none());
+        window.within(engines).click(0usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "1-ply");
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 async fn new_match_shows_all_settings_and_keeps_actions_visible_when_resized(
     cx: &mut TestAppContext,
 ) {
     let (window, play) = open_play(cx);
+    cx.update(|cx| play.update(cx, |ws, _| ws.engines = vec![neongammon_with_presets()]));
     for locale in Locale::LANGUAGES {
-        for engine in ["gnubg", "bgsage"] {
+        for engine in [MatchAnalysisEngine::Gnubg, MatchAnalysisEngine::Bgsage] {
             for mode in [PlayMode::Training, PlayMode::Tutor] {
                 cx.update_window(window, |_, window, cx| {
                     crate::i18n::set_locale(locale, cx);
                     play.update(cx, |ws, cx| {
-                        ws.setup_choices.select_engine(engine);
+                        ws.setup_choices.select_engine(engine, &ws.engines);
                         ws.setup_choices.mode = mode;
                         cx.notify();
                     });
@@ -69,7 +199,7 @@ async fn new_match_shows_all_settings_and_keeps_actions_visible_when_resized(
                     let workspace = window.find("play-workspace").bounds();
                     assert!(
                         content.bottom() <= body.bottom() + px(1.),
-                        "{locale:?} {engine} {mode:?}: body {body:?}, content {content:?}"
+                        "{locale:?} {engine:?} {mode:?}: body {body:?}, content {content:?}"
                     );
                     assert!(start.top() >= body.bottom() && start.bottom() <= workspace.bottom());
                 })

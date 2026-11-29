@@ -10,16 +10,18 @@ use crate::settings::draft_guard::SettingsDraft;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::decimal_input::DecimalInput;
-use crate::ui::engine_choices::{EnginePurpose, analysis_engine, engine_id, engine_radios};
+use crate::ui::engine_choices::{
+    EnginePurpose, PlyStrength, analysis_engine, engine_radios, strength_radios,
+};
 use gpui_kit::{
     App, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window,
-    base::StyledExt, component::radio::RadioGroup, div, px,
+    base::StyledExt, div, px,
 };
 use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::ConfigurationDirection;
 use neondojo::play::PlayMode;
-use neondojo::settings::{EngineInfo, supports_top_two};
-use neondojo_i18n::{I18n, format_ply};
+use neondojo::settings::EngineInfo;
+use neondojo_i18n::I18n;
 use std::rc::Rc;
 
 pub type PlayEngineHandler = Rc<dyn Fn(MatchAnalysisEngine, &mut Window, &mut App) + 'static>;
@@ -66,33 +68,21 @@ pub fn render_playing_section(
     )
     .disabled(disabled);
 
-    let mut strengths = Vec::new();
-    for ply in EnginePurpose::Play.supported_depths(engines, engine) {
-        strengths.push((ply, false));
-        if supports_top_two(engine_id(engine), ply) {
-            strengths.push((ply, true));
-        }
-    }
-    let strength_row = RadioGroup::horizontal("settings-play-strength-group")
-        .flex_none()
-        .selected_index(
-            strengths
-                .iter()
-                .position(|&strength| strength == (play.plies, play.top_two)),
-        )
-        .children(strengths.iter().map(|&(ply, top_two)| {
-            let label = format_ply(locale, ply as u32);
-            if top_two {
-                format!("{label} + {}", I18n::t(locale, "profile", "top_two"))
-            } else {
-                label
-            }
-        }))
-        .disabled(disabled || !EnginePurpose::Play.engine_available(engines, engine))
-        .on_change(move |&index, window, cx| {
-            let (plies, top_two) = strengths[index];
+    let strengths = PlyStrength::choices(engines, engine);
+    let selected = strengths
+        .iter()
+        .position(|s| s.profile_values() == (play.plies, play.top_two));
+    let strength_row = strength_radios(
+        "settings-play-strength-group",
+        strengths,
+        selected,
+        |strength| strength.label(locale),
+        move |strength, window, cx| {
+            let (plies, top_two) = strength.profile_values();
             (cb.on_strength)(plies, top_two, window, cx);
-        });
+        },
+    )
+    .disabled(disabled || !EnginePurpose::Play.engine_available(engines, engine));
 
     let modes = [
         (PlayMode::Competition, "competition", "competitionHelp"),

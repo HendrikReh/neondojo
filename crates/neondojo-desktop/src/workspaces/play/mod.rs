@@ -546,10 +546,9 @@ impl PlayWorkspace {
                             inp.set_value(next_choices.player_name.clone(), window, cx);
                         });
                     }
-                    if !ws.setup_choices.engine_edited && !ws.setup_choices.plies_edited {
+                    if !ws.setup_choices.bot_edited {
                         ws.setup_choices.bot_engine = next_choices.bot_engine;
-                        ws.setup_choices.bot_plies = next_choices.bot_plies;
-                        ws.setup_choices.bot_top_two = next_choices.bot_top_two;
+                        ws.setup_choices.strength = next_choices.strength;
                     }
                     ws.setup_choices.analysis_engine = next_choices.analysis_engine;
                     ws.setup_choices.analysis_plies = next_choices.analysis_plies;
@@ -562,6 +561,7 @@ impl PlayWorkspace {
                         dice_theme: cfg.current_configuration.appearance.dice_theme.clone(),
                     };
                 }
+                ws.setup_choices.reconcile_strength(&ws.engines);
                 ws.push_stage_snapshot(cx);
                 cx.notify();
             });
@@ -1309,8 +1309,11 @@ impl PlayWorkspace {
     }
 
     fn start_setup_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.visible && self.setup_open && !self.is_ui_busy(cx) {
-            let request = self.setup_choices.to_create_request();
+        if self.visible
+            && self.setup_open
+            && !self.is_ui_busy(cx)
+            && let Some(request) = self.setup_choices.to_create_request(&self.engines)
+        {
             self.session_entity.update(cx, |session, cx| {
                 session.create_session(request, window, cx);
             });
@@ -1928,34 +1931,16 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |eng, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_engine(eng);
+                            ws.setup_choices.select_engine(eng, &ws.engines);
                             cx.notify();
                         });
                     })
                 },
-                on_ply: {
+                on_strength: {
                     let w = weak.clone();
-                    Rc::new(move |ply, _win, cx| {
+                    Rc::new(move |strength, _, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_ply(ply);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_top_two: {
-                    let w = weak.clone();
-                    Rc::new(move |_win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_top_two();
-                            cx.notify();
-                        });
-                    })
-                },
-                on_difficulty: {
-                    let w = weak.clone();
-                    Rc::new(move |diff, _win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_difficulty(diff);
+                            ws.setup_choices.select_strength(strength, &ws.engines);
                             cx.notify();
                         });
                     })
@@ -3373,32 +3358,43 @@ mod tests {
 
     #[test]
     fn setup_choices_enforce_preset_and_top_two_mutual_exclusion() {
+        use crate::ui::engine_choices::PlyStrength;
+        use neondojo::api::MatchAnalysisEngine;
+        use setup_dialog::MatchStrength;
+        let engines = [EngineInfo {
+            id: "bgsage".into(),
+            name: "NeonGammon".into(),
+            available: true,
+            plies: vec![1, 2, 3, 4],
+            difficulty_presets: Some(true),
+            version: None,
+            fork: None,
+            max_parallel_threads: None,
+        }];
         let mut choices = PlaySetupChoices::default();
-        choices.select_engine("bgsage");
-        choices.select_top_two();
-        assert!(choices.bot_top_two);
-        assert_eq!(choices.bot_plies, 2);
-        assert_eq!(choices.bot_difficulty, None);
-        let req1 = choices.to_create_request();
-        assert_eq!(req1.play_engine.as_deref(), Some("bgsage"));
-        assert_eq!(req1.play_plies, Some(2));
-        assert_eq!(req1.play_top_two, Some(true));
-        assert_eq!(req1.play_difficulty, None);
+        choices.select_engine(MatchAnalysisEngine::Bgsage, &engines);
+        let top_two = MatchStrength::Depth(PlyStrength::TopTwo);
+        choices.select_strength(top_two, &engines);
+        let req = choices.to_create_request(&engines).unwrap();
+        assert_eq!(req.play_engine.as_deref(), Some("bgsage"));
+        assert_eq!(
+            (req.play_plies, req.play_top_two, req.play_difficulty),
+            (Some(2), Some(true), None)
+        );
 
-        // Selecting a named difficulty clears `top_two` and `play_plies`.
-        choices.select_difficulty(SageDifficulty::Intermediate);
-        assert!(!choices.bot_top_two);
-        assert_eq!(choices.bot_difficulty, Some(SageDifficulty::Intermediate));
-        let req2 = choices.to_create_request();
-        assert_eq!(req2.play_engine.as_deref(), Some("bgsage"));
-        assert_eq!(req2.play_plies, None);
-        assert_eq!(req2.play_top_two, None);
-        assert_eq!(req2.play_difficulty, Some(SageDifficulty::Intermediate));
+        choices.select_strength(
+            MatchStrength::Preset(SageDifficulty::Intermediate),
+            &engines,
+        );
+        let req = choices.to_create_request(&engines).unwrap();
+        assert_eq!(req.play_engine.as_deref(), Some("bgsage"));
+        assert_eq!(
+            (req.play_plies, req.play_top_two, req.play_difficulty),
+            (None, None, Some(SageDifficulty::Intermediate))
+        );
 
-        // Selecting 2-ply + Top-2 clears the named difficulty preset.
-        choices.select_top_two();
-        assert!(choices.bot_top_two);
-        assert_eq!(choices.bot_difficulty, None);
+        choices.select_strength(top_two, &engines);
+        assert_eq!(choices.strength, top_two);
     }
 
     #[test]
