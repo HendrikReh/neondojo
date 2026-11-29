@@ -48,6 +48,7 @@ use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::icons::ActionIconName;
+use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::animation::{PlayAnimationEntity, PlayAnimationEvent};
 use crate::workspaces::play::board_dialog::{
     PlayBoardDialogProps, PlayBoardDialogState, render_play_board_dialog,
@@ -72,7 +73,7 @@ use crate::workspaces::play::session::{
     AcceptedSession, PlaySessionEntity, PlaySessionEvent, run_facade,
 };
 use crate::workspaces::play::setup_dialog::{
-    PLAY_MODES, PlaySetupCallbacks, PlaySetupChoices, render_play_setup_form,
+    PlaySetupCallbacks, PlaySetupChoices, render_play_setup_form,
 };
 use crate::workspaces::play::turn::PlayTurnEntity;
 use gpui_kit::{
@@ -1594,19 +1595,15 @@ impl PlayWorkspace {
             || money_finished
             || interruption.is_some();
 
-        let mut mode_buttons = div().h_flex().items_center().gap(px(4.0));
-        for &(mode, key, _) in PLAY_MODES {
-            mode_buttons = mode_buttons.child(
-                ActionButton::new(SharedString::from(format!("play-live-mode-{key}")))
-                    .label(I18n::t(locale, "play-mode", key))
-                    .active(session.play_mode == mode)
-                    .disabled(mode_disabled)
-                    .palette(p)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.switch_mode(mode, window, cx);
-                    })),
-            );
-        }
+        let mode_group = play_mode_radios(
+            "play-live-mode-group",
+            session.play_mode,
+            ModeDescriptions::LabelsOnly,
+            locale,
+            p,
+            mode_disabled,
+            cx.processor(Self::switch_mode),
+        );
 
         let can_resign = !paused
             && !matches!(session.phase, PlayPhase::GameOver | PlayPhase::MatchOver)
@@ -1690,7 +1687,7 @@ impl PlayWorkspace {
                     .items_center()
                     .flex_wrap()
                     .gap(px(8.0))
-                    .child(mode_buttons)
+                    .child(mode_group)
                     .when(session.play_mode == PlayMode::Tutor, |this| {
                         this.child(
                             div()
@@ -3603,6 +3600,11 @@ mod tests {
                 Some(PlayInterruption::Cube)
             );
             assert!(window.find("play-cube-dialog").visible());
+            let radios = window
+                .within("play-live-mode-group")
+                .find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), 4);
+            assert!(radios.iter().all(|radio| radio.disabled() == Some(true)));
             assert!(
                 window.try_find("play-cube-dialog-close").is_none(),
                 "non-dismissible Cube dialog must not expose a Close button"
@@ -3684,18 +3686,32 @@ mod tests {
             });
         });
 
-        // Stage 1 uncommitted step (`8/5`) synchronously.
+        // Reverse the dice and play just the 1 (`6/5`).
         cx.update_window(window, |_, window, cx| {
             let turn_ent = play.read(cx).turn_entity().clone();
             turn_ent.update(cx, |t, cx| {
-                let frame = t.click_point(8, &base_board, 0, true, false, cx);
+                assert!(t.swap_dice(true, false, false, cx));
+                let frame = t.click_point(6, &base_board, 0, true, false, cx);
                 assert!(frame.is_some());
             });
             window.render_frame(cx);
+            let group = window.within("play-live-mode-group");
+            let radios = group.find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), 4);
+            for (radio, label) in radios
+                .iter()
+                .zip(["Competition", "Training", "Coach", "Tutor"])
+            {
+                assert!(radio.visible());
+                assert_eq!(radio.label(), Some(label));
+                assert_eq!(radio.checked(), Some(label == "Coach"));
+                assert_ne!(radio.disabled(), Some(true));
+            }
+            window.within("play-live-mode-group").click(3usize, cx);
         })
-        .expect("stage local checker step");
+        .expect("select Tutor with a checker step staged");
 
-        // Live mode edit (`preserve_steps = true`) MUST preserve staged steps!
+        // Deliver the confirmed mode change to the headless workspace.
         let mut tutor_session = move_session;
         tutor_session.version += 1;
         tutor_session.play_mode = PlayMode::Tutor;
@@ -3708,10 +3724,17 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(
-                play.read(cx).turn_entity().read(cx).steps().len(),
-                1,
-                "live PlayMode update with preserve_steps=true must retain uncommitted steps"
+                window
+                    .within("play-live-mode-group")
+                    .find_by_label("Tutor")
+                    .checked(),
+                Some(true)
             );
+            let turn = play.read(cx).turn_entity().read(cx);
+            assert_eq!(turn.step_pairs(), [(6, 5)]);
+            assert_eq!(turn.dice(), [1, 3]);
+            assert_eq!(turn.used_dice(), [DieUsage::Used, DieUsage::Unused]);
+            assert!(turn.sources(true).contains(&8));
 
             // Enter history review and return to live board -> uncommitted step survives!
             play.update(cx, |ws, cx| {

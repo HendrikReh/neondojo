@@ -1,4 +1,4 @@
-//! Localized play mode choices for Settings and New Match.
+//! Localized play mode choices for Settings, New Match, and the live match bar.
 
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use gpui_kit::{
@@ -20,6 +20,7 @@ pub const PLAY_MODES: &[(PlayMode, &str, &str)] = &[
 
 #[derive(Clone, Copy)]
 pub(crate) enum ModeDescriptions {
+    LabelsOnly,
     Selected,
     All,
 }
@@ -43,7 +44,7 @@ pub(crate) fn play_mode_radios(
             .child(I18n::t(locale, "play-mode", key))
     };
     let group = match descriptions {
-        ModeDescriptions::Selected => RadioGroup::horizontal(id),
+        ModeDescriptions::LabelsOnly | ModeDescriptions::Selected => RadioGroup::horizontal(id),
         ModeDescriptions::All => RadioGroup::vertical(id),
     }
     .flex_none()
@@ -53,7 +54,7 @@ pub(crate) fn play_mode_radios(
             .label(I18n::t(locale, "play-mode", key))
             .aria_description(I18n::t(locale, "play-mode", help_key));
         match descriptions {
-            ModeDescriptions::Selected => radio,
+            ModeDescriptions::LabelsOnly | ModeDescriptions::Selected => radio,
             ModeDescriptions::All => radio.w_full().child(help(help_key)),
         }
     }))
@@ -66,6 +67,6 @@ pub(crate) fn play_mode_radios(
             .child(group)
             .children(selected_index.map(|index| help(PLAY_MODES[index].2)))
             .into_any_element(),
-        ModeDescriptions::All => group.into_any_element(),
+        ModeDescriptions::LabelsOnly | ModeDescriptions::All => group.into_any_element(),
     }
 }

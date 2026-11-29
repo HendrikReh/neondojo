@@ -2,6 +2,7 @@
 use super::*;
 use crate::keybindings::register_keybindings;
 use crate::theme::{NeonPaletteId, ThemeMode};
+use crate::ui::play_mode::PLAY_MODES;
 use gpui_kit::{
     AnyWindowHandle, Bounds, TestAppContext, WindowBounds, WindowOptions, size, test::TestWindowExt,
 };
