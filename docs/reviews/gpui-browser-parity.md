@@ -32,7 +32,7 @@ The four screenshot pairs use **1440 × 900 logical content pixels**. Playing an
 ## Remaining live checks
 
 - A full match against an installed NeonGammon opponent was outside this run. The isolated live match used GNUbg. The setup geometry tests used both engine choices.
-- Benchmark, engine duel, backup restore, and fresh training sessions were outside the seven-workspace navigation check. The larger-library cases below need targeted fixtures.
+- Match-analysis benchmarks, engine duels, backup restore, and fresh training sessions still need a live comparison. The play-turn benchmark follow-up is recorded below.
 
 ## Prioritized findings from the initial review
 
@@ -70,6 +70,30 @@ The [paired screenshots](gpui-player-and-match-parity.webp) show the resumed Ind
 - **Library progress.** A game or position job now refreshes its owning match, which can show **Partial** as soon as that result commits. The match row and bulk panel read the same database snapshot when both are visible. The PostgreSQL reconnect regression runs in the default backend CI suite.
 - **Notes.** The inspector and Move notes dialog share drafts by annotation target. Switching matches or closing the dialog preserves unsaved text, including a paste over the save limit. A delayed conflict response cannot replace another target’s draft.
 - **Positions.** A failed or unreadable result page clears its decision references, preview and deck actions. The bookmark button reads membership for the selected occurrence before choosing Save or Remove.
+
+## Extras → Play-turn latency
+
+Both clients ran from `a766a2ec` for reproduction and `d700b7a1` for verification. They opened the same isolated PostgreSQL database on the same Mac, one client runtime at a time. History was filtered to **Play-turn latency**, newest first. The selected engine was GNUbg 1.08.003. This benchmark is independent of player identity. The **Standard** configuration preset stored 1-ply. Applying 2-ply in Settings without updating the preset made 2-ply the effective depth.
+
+The fixture was `wc2014-checker-turns-v1`, protocol `gnubg-checker-turn-v2`, SHA-256 `a8a62033a61fc94cc9c7999bc16648ebd28acb3a75eeb8fdd126e6bcaba36230`. The first of 11 independent checkpoints is game 1, checker turn 1 of an 11-point match at 0–0. White has already rolled 6–2. Its GNUbg ID is `4HPwATDgc/ABMA:MAFrAQAAAAAE`. [Fixture](../../backend/src/benchmarks/play_turns_v1.json)
+
+| Confirmed gap | Baseline observation | Correction |
+| --- | --- | --- |
+| Effective depth | React selected 2-ply. GPUI displayed 1-ply and submitted a run that completed at 1-ply. | GPUI now calls `BackendFacade::get_settings`. React’s `GET /api/settings` and the facade both read the effective `AppSettings`. An explicit benchmark depth selection still takes precedence. |
+| Historical reference | For the same 126.44 ms result, React displayed the fixture ID, protocol, and checksum. GPUI omitted the ID. The German details also labeled the executable path with the English word “Path.” | The native row now shows the reference ID stored on the run next to its protocol and checksum. Its accessibility label uses the existing EN/DE catalog. Both clients show the executable path directly. |
+
+React submits `POST /api/benchmarks/play` and reloads history with `GET /api/benchmarks`. GPUI uses `start_play_benchmark` and `list_benchmarks` on the facade. Both enter the same backend queue with a `PlayBenchmarkRequest`. The worker restores each checkpoint through the Playing adapter, records completed turns, and stores elapsed time divided by completed turns in `BenchmarkRun.average_turn_ms`. The recorded `play_reference` identifies the workload shown in history. [React requests](../../web/src/workspaces/extras/useBenchmarkRuns.ts) · [Native workspace](../../crates/neondojo-desktop/src/workspaces/extras/benchmark.rs) · [Facade](../../backend/src/facade/extras.rs) · [Measurement](../../backend/src/benchmarks/play_latency.rs) · [Persisted mean](../../backend/src/benchmarks/runner.rs)
+
+| Run started in | Persisted run ID | Turns at 2-ply | React history | GPUI history |
+| --- | --- | --- | --- | --- |
+| React | `fead639a-d801-4488-8254-c45b7cd95c1f` | 11/11 | 129.92 ms | 129.92 ms |
+| GPUI | `1b688233-80ab-4115-8489-49ed6376d6a6` | 11/11 | 127.60 ms | 127.60 ms |
+
+Each result was reopened in the other client. Both showed **Completed** and the same fixture ID, protocol and SHA-256. German displayed decimal commas. English displayed decimal points. Running the measurements created zero library matches. React uses a depth dropdown and GPUI uses depth buttons.
+
+The native check used the production shell, real backend, and a native macOS window at 1440 × 900. A temporary driver dispatched pointer events to the rendered controls and captured the window’s Metal frames. The macOS console was locked, so physical mouse input on an unlocked desktop remains unverified. Paired screenshots and the run records are in `local-data/reviews/play-benchmark-a766a2ec/` in the feature checkout.
+
+The GPUI regression opens and closes a historical row and checks its recorded reference. It failed on the baseline and passed after the change. All 125 desktop tests, 13 backend benchmark tests (including seven opt-in cases), 14 React benchmark tests, and both play-turn Playwright tests passed. The feature-worktree release app built for Apple Silicon and passed strict code-signature verification.
 
 ## Prompt for the next migration pass
 
