@@ -78,8 +78,8 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
             caption,
             *preview,
             [
-                (I18n::t(locale, "ui-appearance", "move"), Fill(0.)),
-                (I18n::t(locale, "ui-appearance", "equity"), Fixed(76.)),
+                (Fill(0.), I18n::t(locale, "ui-appearance", "move")),
+                (Fixed(76.), I18n::t(locale, "ui-appearance", "equity")),
             ],
             rows.into_iter().map(|(mv, badge, fg, bg, eq)| {
                 [

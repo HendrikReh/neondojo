@@ -318,18 +318,18 @@ impl Render for RestoreReviewDialog {
             TargetCountsState::Ready(target) => {
                 let rows = compute_backup_diff(&self.contents, target);
                 let columns = [
-                    ("", Fill(0.)),
+                    (Fill(0.), ""),
                     (
+                        Fixed(90.),
                         I18n::t(locale, "database-backup", "backupColumn"),
-                        Fixed(90.),
                     ),
                     (
-                        I18n::t(locale, "database-backup", "targetColumn"),
                         Fixed(120.),
+                        I18n::t(locale, "database-backup", "targetColumn"),
                     ),
                     (
-                        I18n::t(locale, "database-backup", "differenceColumn"),
                         Fixed(90.),
+                        I18n::t(locale, "database-backup", "differenceColumn"),
                     ),
                 ];
                 table::summary(

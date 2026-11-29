@@ -402,10 +402,10 @@ impl RenderOnce for CubeDecisionDetailsView {
             if let Some(probs) = eval.probabilities {
                 let name = I18n::t(locale, "cube-context", "chances");
                 let columns = [
-                    (name, Fill(0.)),
-                    (I18n::t(locale, "cube-context", "win"), Fixed(64.)),
-                    (I18n::t(locale, "cube-context", "gammon"), Fixed(72.)),
-                    (I18n::t(locale, "cube-context", "backgammon"), Fixed(82.)),
+                    (Fill(0.), name),
+                    (Fixed(64.), I18n::t(locale, "cube-context", "win")),
+                    (Fixed(72.), I18n::t(locale, "cube-context", "gammon")),
+                    (Fixed(82.), I18n::t(locale, "cube-context", "backgammon")),
                 ];
                 let rows =
                     [self.player, 1 - self.player]

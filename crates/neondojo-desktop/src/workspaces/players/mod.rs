@@ -1489,13 +1489,13 @@ impl PlayersWorkspace {
                 );
 
             let columns = [
-                (Fill(0.), I18n::t(locale, "position-browser", "opponent")),
+                (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
                 (Fixed(72.), I18n::t(locale, "player-directory", "matches")),
                 (Fixed(90.), I18n::t(locale, "library", "result")),
                 (Fixed(76.), I18n::t(locale, "player-directory", "prColumn")),
             ];
             let cell = table::cells(&columns);
-            let mut tbl = table::root("opponents-table", p)
+            let mut tbl = table::sized("opponents-table", p, columns.map(|(width, _)| width), 6.)
                 .accessibility_label(I18n::t(locale, "player-directory", "opponentsOnMatchPage"))
                 .column_count(columns.len())
                 .row_count(opponents.len() + 1)
@@ -1548,7 +1548,7 @@ impl PlayersWorkspace {
                         ),
                 );
             }
-            section.child(tbl)
+            section.child(table::scroll("opponents-scroll", tbl))
         });
 
         // Match list with database filter + pagination
@@ -1615,7 +1615,7 @@ impl PlayersWorkspace {
 
         let columns = [
             (Fixed(96.), I18n::t(locale, "player-directory", "date")),
-            (Fill(0.), I18n::t(locale, "position-browser", "opponent")),
+            (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
             (
                 Fixed(86.),
                 I18n::t(locale, "player-directory", "matchFormat"),
@@ -1625,28 +1625,37 @@ impl PlayersWorkspace {
             (Fixed(90.), I18n::t(locale, "library", "actions")),
         ];
         let cell = table::cells(&columns);
-        let mut match_table = table::root("player-matches-table", p)
-            .accessibility_label(I18n::t(locale, "player-directory", "matches"))
-            .column_count(columns.len())
-            .row_count(self.matches.len() + 1)
-            .child(table::text_header("player-matches-header", p, &columns));
+        let mut match_table = table::sized(
+            "player-matches-table",
+            p,
+            columns.map(|(width, _)| width),
+            6.,
+        )
+        .accessibility_label(I18n::t(locale, "player-directory", "matches"))
+        .column_count(columns.len())
+        .row_count(self.matches.len() + 1)
+        .child(table::text_header("player-matches-header", p, &columns));
 
         if self.matches_loading && self.matches.is_empty() {
-            match_section = match_section.child(match_table).child(
-                div()
-                    .p(px(12.0))
-                    .text_body()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "loading")),
-            );
+            match_section = match_section
+                .child(table::scroll("player-matches-scroll", match_table))
+                .child(
+                    div()
+                        .p(px(12.0))
+                        .text_body()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "player-directory", "loading")),
+                );
         } else if self.matches.is_empty() {
-            match_section = match_section.child(match_table).child(
-                div()
-                    .p(px(12.0))
-                    .text_body()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "noMatches")),
-            );
+            match_section = match_section
+                .child(table::scroll("player-matches-scroll", match_table))
+                .child(
+                    div()
+                        .p(px(12.0))
+                        .text_body()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "player-directory", "noMatches")),
+                );
         } else {
             for (idx, m) in self.matches.iter().enumerate() {
                 let view = resolve_match_perspective(m);
@@ -1748,7 +1757,8 @@ impl PlayersWorkspace {
                     ),
                 );
             }
-            match_section = match_section.child(match_table);
+            match_section =
+                match_section.child(table::scroll("player-matches-scroll", match_table));
         }
 
         if matches_last_page > 1 {

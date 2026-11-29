@@ -26,6 +26,8 @@ impl ColumnWidth {
     }
 }
 
+const ROW_INSET: f32 = 8.;
+
 pub fn root(id: impl Into<ElementId>, p: NeonPalette) -> Table {
     Table::new(id)
         .v_flex()
@@ -43,7 +45,7 @@ pub fn sized(
     columns: impl IntoIterator<Item = ColumnWidth>,
     gap: f32,
 ) -> Table {
-    let mut width = 18.; // Two 1px borders and the 8px row inset on each side.
+    let mut width = 2. * (1. + ROW_INSET);
     for (i, column) in columns.into_iter().enumerate() {
         let (ColumnWidth::Fixed(min) | ColumnWidth::Fill(min)) = column;
         width += min + if i > 0 { gap } else { 0. };
@@ -93,7 +95,7 @@ pub fn row(id: impl Into<ElementId>, index: usize, p: NeonPalette) -> TableRow {
         .h_flex()
         .items_center()
         .gap(px(6.))
-        .px(px(8.))
+        .px(px(ROW_INSET))
         .py(px(5.))
         .border_b_1()
         .border_color(p.border)
@@ -112,17 +114,17 @@ pub fn cell(index: usize) -> TableCell {
 pub fn summary<const N: usize, E: IntoElement>(
     label: impl Into<SharedString>,
     palette: NeonPalette,
-    columns: [(&str, ColumnWidth); N],
+    columns: [(ColumnWidth, &'static str); N],
     rows: impl IntoIterator<Item = [E; N]>,
 ) -> kit::Table {
-    let header = kit::TableRow::new().children(columns.iter().map(|(label, width)| {
+    let header = kit::TableRow::new().children(columns.iter().map(|(width, label)| {
         width
             .apply(kit::TableHead::new().min_w_0())
             .text_table_heading()
-            .child(SharedString::from((*label).to_owned()))
+            .child(*label)
     }));
     let body = rows.into_iter().map(|row| {
-        kit::TableRow::new().children(columns.iter().zip(row).map(|((_, width), value)| {
+        kit::TableRow::new().children(columns.iter().zip(row).map(|((width, _), value)| {
             width
                 .apply(kit::TableCell::new().min_w_0())
                 .text_table()

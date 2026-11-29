@@ -1958,48 +1958,28 @@ impl EngineMatchWorkspace {
                     "noMatches",
                 )));
             } else {
-                let widths = [
-                    Fixed(120.),
-                    Fixed(55.),
-                    Fixed(90.),
-                    Fixed(65.),
-                    Fill(110.),
-                    Fixed(180.),
-                ];
-                let mut table = table::sized("engine-match-results", p, widths, 6.).child(
-                    table::header("headings", p)
-                        .child(widths[0].apply(table::head(1)).child(I18n::t(
-                            locale,
-                            "engine-match",
-                            series_unit_key(money_duel, paired),
-                        )))
-                        .child(widths[1].apply(table::head(2)).child(I18n::t(
-                            locale,
-                            "engine-match",
-                            "white",
-                        )))
-                        .child(widths[2].apply(table::head(3)).child(I18n::t(
+                let columns = [
+                    (
+                        Fixed(120.),
+                        I18n::t(locale, "engine-match", series_unit_key(money_duel, paired)),
+                    ),
+                    (Fixed(55.), I18n::t(locale, "engine-match", "white")),
+                    (
+                        Fixed(90.),
+                        I18n::t(
                             locale,
                             "engine-match",
                             if money_duel { "points" } else { "score" },
-                        )))
-                        .child(widths[3].apply(table::head(4)).child(I18n::t(
-                            locale,
-                            "engine-match",
-                            "games",
-                        )))
-                        .child(widths[4].apply(table::head(5)).child(I18n::t(
-                            locale,
-                            "engine-match",
-                            "seed",
-                        )))
-                        .child(widths[5].apply(table::head(6)).child(I18n::t(
-                            locale,
-                            "engine-match",
-                            "actions",
-                        ))),
-                );
-
+                        ),
+                    ),
+                    (Fixed(65.), I18n::t(locale, "engine-match", "games")),
+                    (Fill(110.), I18n::t(locale, "engine-match", "seed")),
+                    (Fixed(180.), I18n::t(locale, "engine-match", "actions")),
+                ];
+                let cell = table::cells(&columns);
+                let mut table =
+                    table::sized("engine-match-results", p, columns.map(|(w, _)| w), 6.)
+                        .child(table::text_header("headings", p, &columns));
                 for (row_index, m) in det.matches.iter().enumerate() {
                     let idx = m.match_index;
                     let is_return = paired && idx % 2 == 1;
@@ -2026,33 +2006,23 @@ impl EngineMatchWorkspace {
                     table = table.child(
                         table::row(("match", row_index), row_index + 2, p)
                             .text_color(p.text)
-                            .child(widths[0].apply(table::cell(1)).child(unit_label))
-                            .child(widths[1].apply(table::cell(2)).child(if is_return {
-                                "B"
-                            } else {
-                                "A"
-                            }))
-                            .child(widths[2].apply(table::cell(3)).child(format!(
+                            .child(cell(1).child(unit_label))
+                            .child(cell(2).child(if is_return { "B" } else { "A" }))
+                            .child(cell(3).child(format!(
                                 "{}–{}",
                                 format_int(locale, i64::from(m.score_a)),
                                 format_int(locale, i64::from(m.score_b))
                             )))
+                            .child(cell(4).child(format_int(locale, i64::from(m.games))))
                             .child(
-                                widths[3]
-                                    .apply(table::cell(4))
-                                    .child(format_int(locale, i64::from(m.games))),
-                            )
-                            .child(
-                                widths[4]
-                                    .apply(table::cell(5))
+                                cell(5)
                                     .mono_font()
                                     .text_meta()
                                     .text_color(p.muted)
                                     .child(m.seed.to_string()),
                             )
                             .child(
-                                widths[5]
-                                    .apply(table::cell(6))
+                                cell(6)
                                     .h_flex()
                                     .items_center()
                                     .gap(px(6.0))

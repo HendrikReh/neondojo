@@ -1002,7 +1002,7 @@ fn render_match_analysis_comparison(
         let table = table::summary(
             "Match analysis comparison",
             p,
-            [("", Fill(0.)), ("A", Fill(0.)), ("B", Fill(0.))],
+            [(Fill(0.), ""), (Fill(0.), "A"), (Fill(0.), "B")],
             (0..2).map(|idx| {
                 let pa = &sa.players[idx];
                 let pb = &sb.players[idx];

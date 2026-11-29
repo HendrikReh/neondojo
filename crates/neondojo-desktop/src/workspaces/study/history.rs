@@ -89,7 +89,7 @@ fn history_table(
     rows: usize,
     palette: NeonPalette,
 ) -> Table {
-    table::root(id, palette)
+    table::sized(id, palette, columns.iter().map(|(width, _)| *width), 6.)
         .accessibility_label(title)
         .row_count(rows + 1)
         .column_count(columns.len())
@@ -221,7 +221,7 @@ pub fn render_practice_history(
     if !state.mistake_days.is_empty() {
         let columns = [
             (Fixed(96.), I18n::t(locale, "study", "date")),
-            (Fill(0.), I18n::t(locale, "recurring-mistakes", "kind")),
+            (Fill(70.), I18n::t(locale, "recurring-mistakes", "kind")),
             (Fixed(85.), I18n::t(locale, "card-practice", "correct")),
             (
                 Fixed(80.),
@@ -294,14 +294,14 @@ pub fn render_practice_history(
                 ))),
             );
         }
-        left_col = left_col.child(table);
+        left_col = left_col.child(table::scroll("history-mistakes-scroll", table));
     }
 
     // 2. Similar Positions Practice History Table
     if !state.similar_rounds.is_empty() {
         let columns = [
             (
-                Fill(0.),
+                Fill(70.),
                 I18n::t(locale, "position-browser", "practiceCompletedAt"),
             ),
             (
@@ -363,7 +363,7 @@ pub fn render_practice_history(
             );
         }
 
-        left_col = left_col.child(table);
+        left_col = left_col.child(table::scroll("history-similar-scroll", table));
         if state.similar_next_cursor.is_some() {
             let on_more = cb.on_load_more_similar.clone();
             left_col = left_col.child(
@@ -381,7 +381,7 @@ pub fn render_practice_history(
     // 3. Transfer Practice History Table
     if !state.transfer_rounds.is_empty() {
         let columns = [
-            (Fill(0.), I18n::t(locale, "learning", "player")),
+            (Fill(70.), I18n::t(locale, "learning", "player")),
             (Fixed(68.), I18n::t(locale, "card-practice", "correct")),
         ];
         let cell = table::cells(&columns);
@@ -427,7 +427,7 @@ pub fn render_practice_history(
                 ),
             );
         }
-        left_col = left_col.child(table);
+        left_col = left_col.child(table::scroll("history-transfer-scroll", table));
     }
 
     // Right column: Drill-down detail panel

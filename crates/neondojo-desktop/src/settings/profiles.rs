@@ -234,9 +234,9 @@ pub fn render_profiles_section(
                     ),
             );
         let columns = [
-            (I18n::t(locale, "profile", "field"), Fill(0.)),
-            (I18n::t(locale, "profile", "saved"), Fixed(110.)),
-            (I18n::t(locale, "profile", "current"), Fixed(110.)),
+            (Fill(0.), I18n::t(locale, "profile", "field")),
+            (Fixed(110.), I18n::t(locale, "profile", "saved")),
+            (Fixed(110.), I18n::t(locale, "profile", "current")),
         ];
         panel
             .child(table::summary(

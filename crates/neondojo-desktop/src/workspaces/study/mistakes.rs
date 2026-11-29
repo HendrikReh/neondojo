@@ -468,7 +468,7 @@ pub fn render_recurring_mistakes(
 
     // Mistake Groups Table
     let columns = [
-        (Fill(0.), I18n::t(locale, "game-plan", "title")),
+        (Fill(80.), I18n::t(locale, "game-plan", "title")),
         (Fixed(140.), I18n::t(locale, "recurring-mistakes", "kind")),
         (
             Fixed(70.),
@@ -487,19 +487,25 @@ pub fn render_recurring_mistakes(
         (Fixed(92.), I18n::t(locale, "library", "actions")),
     ];
     let cell = table::cells(&columns);
-    let mut table =
-        table::root("study-mistakes-table", palette)
-            .accessibility_label(I18n::t(locale, "recurring-mistakes", "title"))
-            .column_count(columns.len())
-            .row_count(data.groups.len() + 1)
-            .child(table::header("mistakes-head", palette).children(
-                columns.iter().enumerate().map(|(idx, (width, label))| {
-                    width
-                        .apply(table::head(idx + 1))
-                        .when((2..=6).contains(&idx), |head| head.text_right())
-                        .child(*label)
-                }),
-            ));
+    let mut table = table::sized(
+        "study-mistakes-table",
+        palette,
+        columns.map(|(width, _)| width),
+        6.,
+    )
+    .accessibility_label(I18n::t(locale, "recurring-mistakes", "title"))
+    .column_count(columns.len())
+    .row_count(data.groups.len() + 1)
+    .child(
+        table::header("mistakes-head", palette).children(columns.iter().enumerate().map(
+            |(idx, (width, label))| {
+                width
+                    .apply(table::head(idx + 1))
+                    .when((2..=6).contains(&idx), |head| head.text_right())
+                    .child(*label)
+            },
+        )),
+    );
 
     for (idx, group) in data.groups.iter().enumerate() {
         let gp = group.game_plan;
@@ -571,7 +577,7 @@ pub fn render_recurring_mistakes(
         );
     }
 
-    root.child(table)
+    root.child(table::scroll("study-mistakes-scroll", table))
 }
 
 // ── Interactive `RecurringMistakePractice` Modal ─────────────────────────────

@@ -1309,21 +1309,14 @@ impl BenchmarkWorkspace {
             (Fixed(180.), col_range),
             (Fill(90.), I18n::t(locale, "benchmark", "details")),
         ];
-        let cell = |i: usize| columns[i].0.apply(table::cell(i + 1));
+        let cell = table::cells(&columns);
         let mut table = table::sized(
             "benchmark-comparison",
             p,
             columns.map(|(width, _)| width),
             6.,
         )
-        .child(
-            table::header("headings", p).children(
-                columns
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (w, label))| w.apply(table::head(i + 1)).child(*label)),
-            ),
-        );
+        .child(table::text_header("headings", p, &columns));
         for (index, row) in groups.into_iter().enumerate() {
             let run = &row.run;
             let run_id = run.id;
@@ -1356,16 +1349,16 @@ impl BenchmarkWorkspace {
                     .child(
                         table::row(("run", index), index + 2, p)
                             .text_color(p.text)
-                            .child(cell(0).font_weight(FontWeight::MEDIUM).child(engine_cell))
-                            .child(cell(1).child(format_ply(locale, run.plies as u32)))
+                            .child(cell(1).font_weight(FontWeight::MEDIUM).child(engine_cell))
+                            .child(cell(2).child(format_ply(locale, run.plies as u32)))
                             .child(
-                                cell(2)
+                                cell(3)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(format_benchmark_ms(locale, row.median)),
                             )
-                            .child(cell(3).text_color(p.muted).child(range_str))
+                            .child(cell(4).text_color(p.muted).child(range_str))
                             .child(
-                                cell(4).child(
+                                cell(5).child(
                                     ActionButton::new(SharedString::from(format!(
                                         "bench-cmp-details-{run_id}"
                                     )))
