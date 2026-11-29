@@ -6,7 +6,7 @@
 //! - Point match (1–25) vs Cubeless Money blocks (1–1,000), Paired vs Random dice,
 //!   optional UUID seed, and Repeat-series prefill
 //! - Live push updates via `facade.subscribe_engine_match_updates()`
-//! - Progress bar, 2-segment win-rate bar, 95% Student-t CI calculation,
+//! - Progress bar, 2-segment win-rate bar, backend-computed 95% confidence intervals,
 //!   gammon/backgammon shares, CPU & wall ms/move
 //! - Native macOS Save dialog (`cx.prompt_for_new_path`) for SGF export
 //! - Open in Analysis emitting [`EngineMatchEvent::OpenMatchInAnalysis`]
@@ -58,44 +58,11 @@ use uuid::Uuid;
 pub const MAX_MATCH_LENGTH: i32 = 25;
 pub const MAX_BLOCK_GAMES: i32 = 1000;
 pub const MAX_SERIES_COUNT: i32 = 1000;
-pub const MIN_UNITS_FOR_CI: usize = 20;
 
 /// Events emitted by [`EngineMatchWorkspace`] to [`super::ExtrasWorkspace`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineMatchEvent {
     OpenMatchInAnalysis(Uuid),
-}
-
-/// 0.975 quantile of Student's t distribution with `df` degrees of freedom
-/// (Cornish–Fisher expansion around the normal quantile, Abramowitz & Stegun 26.7.5).
-pub fn student_t_975(df: usize) -> f64 {
-    const Z: f64 = 1.959_963_984_540_054;
-    let n = df.max(1) as f64;
-    let z2 = Z * Z;
-    let g1 = (z2 + 1.0) * Z / 4.0;
-    let g2 = ((5.0 * z2 + 16.0) * z2 + 3.0) * Z / 96.0;
-    let g3 = (((3.0 * z2 + 19.0) * z2 + 17.0) * z2 - 15.0) * Z / 384.0;
-    let g4 = ((((79.0 * z2 + 776.0) * z2 + 1482.0) * z2 - 1920.0) * z2 - 945.0) * Z / 92_160.0;
-    Z + g1 / n + g2 / (n * n) + g3 / (n * n * n) + g4 / (n * n * n * n)
-}
-
-/// Two-sided 95% Student-t confidence interval for the sample mean of independent
-/// observations, clamped to `[min, max]`. Returns `None` for fewer than `min_samples`
-/// observations (or `< 2`).
-pub fn compute_student_t_ci_95(
-    values: &[f64],
-    min: f64,
-    max: f64,
-    min_samples: usize,
-) -> Option<[f64; 2]> {
-    let n = values.len();
-    if n < min_samples.max(2) {
-        return None;
-    }
-    let mean = values.iter().sum::<f64>() / n as f64;
-    let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-    let radius = student_t_975(n - 1) * (variance / n as f64).sqrt();
-    Some([(mean - radius).max(min), (mean + radius).min(max)])
 }
 
 /// Editable setup form state for starting or repeating an engine duel series.
@@ -1178,7 +1145,7 @@ impl EngineMatchWorkspace {
         update: impl FnOnce(BackendFacade) -> Fut + Send + 'static,
         cx: &mut Context<Self>,
     ) where
-        Fut: Future<Output = Result<Series, DomainError>>,
+        Fut: Future<Output = Result<Series, DomainError>> + 'static,
     {
         if self.action_busy {
             return;
@@ -2243,31 +2210,29 @@ impl Render for EngineMatchWorkspace {
         }
 
         // Right pane: series results
-        let right_pane = div()
-            .v_flex()
-            .gap(px(10.0))
-            .flex_1()
-            .min_w(px(0.0))
-            .child(div().text_panel().text_color(p.text).child(I18n::t(
-                locale,
-                "engine-match",
-                "results",
-            )))
-            .child(match &self.details {
-                Some(det) if Some(det.series.id) == active_id => {
+        let right_pane = active_id.map(|id| {
+            let results = match &self.details {
+                Some(det) if det.series.id == id => {
                     self.render_results(det, p, locale, cx).into_any_element()
                 }
-                _ if active_id.is_some() => div()
+                _ => div()
                     .text_body()
                     .text_color(p.muted)
                     .child(I18n::t(locale, "engine-match", "loading"))
                     .into_any_element(),
-                _ => div()
-                    .text_body()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "engine-match", "empty"))
-                    .into_any_element(),
-            });
+            };
+            div()
+                .v_flex()
+                .gap(px(10.0))
+                .flex_1()
+                .min_w(px(0.0))
+                .child(div().text_panel().text_color(p.text).child(I18n::t(
+                    locale,
+                    "engine-match",
+                    "results",
+                )))
+                .child(results)
+        });
 
         let retry_ent = entity.clone();
 
@@ -2296,7 +2261,7 @@ impl Render for EngineMatchWorkspace {
                     .items_start()
                     .gap(px(16.0))
                     .child(list_box)
-                    .child(right_pane),
+                    .children(right_pane),
             )
     }
 }
@@ -2304,37 +2269,6 @@ impl Render for EngineMatchWorkspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn student_t_975_and_ci_95_match_statistical_reference_values() {
-        // Known exact 95% two-sided t critical values: df=19 -> 2.0930, df=29 -> 2.0452
-        assert!((student_t_975(19) - 2.0930).abs() < 1e-3);
-        assert!((student_t_975(29) - 2.0452).abs() < 1e-3);
-        assert!((student_t_975(1000) - 1.9623).abs() < 1e-3);
-
-        // Fewer than 20 observations returns None when min_samples = 20.
-        let small = vec![0.5; 19];
-        assert_eq!(
-            compute_student_t_ci_95(&small, 0.0, 1.0, MIN_UNITS_FOR_CI),
-            None
-        );
-
-        // 20 paired observations alternating 0.5 and 1.0 (mean = 0.75, s ≈ 0.25649).
-        let obs: Vec<f64> = (0..20)
-            .map(|i| if i % 2 == 0 { 0.5 } else { 1.0 })
-            .collect();
-        let [lo, hi] = compute_student_t_ci_95(&obs, 0.0, 1.0, MIN_UNITS_FOR_CI).unwrap();
-        assert!(lo > 0.62 && lo < 0.64, "lo={lo}");
-        assert!(hi > 0.86 && hi < 0.88, "hi={hi}");
-        assert!(lo > 0.5, "excludes 50%");
-
-        // Clamping to [0.0, 1.0] works on extreme samples.
-        let extreme = vec![1.0; 20];
-        assert_eq!(
-            compute_student_t_ci_95(&extreme, 0.0, 1.0, MIN_UNITS_FOR_CI),
-            Some([1.0, 1.0])
-        );
-    }
 
     #[test]
     fn series_draft_validates_point_money_and_uuid_seed_and_prefills_repeat() {

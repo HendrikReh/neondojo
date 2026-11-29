@@ -1,6 +1,6 @@
 use super::{
     AnalysisDetailTab, AnalysisWorkspace, CheckerCandidate, CheckerSubTab, CompareEngineSlot,
-    DesktopAppContext, TokioBridge, extract_candidates, run_facade,
+    DesktopAppContext, TokioBridge, extract_candidates,
 };
 use gpui_kit::{Context, Task, Window};
 
@@ -64,26 +64,23 @@ impl AnalysisWorkspace {
         if missing.iter().all(Option::is_none) {
             return;
         }
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                let mut loaded = Vec::new();
-                let mut errors = Vec::new();
-                for (slot, id) in CompareEngineSlot::ALL.into_iter().zip(missing) {
-                    let Some(id) = id else { continue };
-                    match facade
-                        .get_position_analysis_result(position_id, Some(&id))
-                        .await
-                    {
-                        Ok(Some(result)) => {
-                            loaded.push((slot, extract_candidates(&result, player, Some(slot))))
-                        }
-                        Ok(None) => {}
-                        Err(error) => errors.push(format!("{}: {error}", slot.label())),
+        let read = TokioBridge::read(cx, move || async move {
+            let mut loaded = Vec::new();
+            let mut errors = Vec::new();
+            for (slot, id) in CompareEngineSlot::ALL.into_iter().zip(missing) {
+                let Some(id) = id else { continue };
+                match facade
+                    .get_position_analysis_result(position_id, Some(&id))
+                    .await
+                {
+                    Ok(Some(result)) => {
+                        loaded.push((slot, extract_candidates(&result, player, Some(slot))))
                     }
+                    Ok(None) => {}
+                    Err(error) => errors.push(format!("{}: {error}", slot.label())),
                 }
-                Ok((loaded, errors))
-            })
-            .await
+            }
+            (loaded, errors)
         });
         self.comparison.task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
@@ -95,7 +92,7 @@ impl AnalysisWorkspace {
                 }
                 ws.comparison.task = None;
                 match result {
-                    Ok(Ok((loaded, errors))) => {
+                    Ok((loaded, errors)) => {
                         for (slot, candidates) in loaded {
                             ws.compare_slots[slot as usize] = candidates;
                         }
@@ -103,7 +100,6 @@ impl AnalysisWorkspace {
                             ws.comparison.error = Some(errors.join(" · "));
                         }
                     }
-                    Ok(Err(error)) => ws.comparison.error = Some(error.to_string()),
                     Err(error) => ws.comparison.error = Some(error.to_string()),
                 }
                 if ws.comparison.error.is_some() {

@@ -68,9 +68,7 @@ use crate::workspaces::play::interruption::{
     board_array, compute_play_turn_status, is_money_game_finished, is_new_cube_offer,
     play_feedback_state, position_to_board_position, resolve_play_interruption,
 };
-use crate::workspaces::play::session::{
-    AcceptedSession, PlaySessionEntity, PlaySessionEvent, run_facade,
-};
+use crate::workspaces::play::session::{AcceptedSession, PlaySessionEntity, PlaySessionEvent};
 use crate::workspaces::play::setup_dialog::{
     PLAY_MODES, PlaySetupCallbacks, PlaySetupChoices, render_play_setup_form,
 };
@@ -520,19 +518,15 @@ impl PlayWorkspace {
             return;
         };
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let task = TokioBridge::spawn_read(cx, async move {
-            let res = run_facade(facade, |f| async move {
-                let engines = f.list_engines().await.unwrap_or_default();
-                let cfg = f.get_configuration().await.ok();
-                Ok((engines, cfg))
-            })
-            .await;
-            let _ = tx.send(res);
+        let task = TokioBridge::read(cx, move || async move {
+            let engines = facade.list_engines().await.unwrap_or_default();
+            let config = facade.get_configuration().await.ok();
+            let _ = tx.send((engines, config));
         });
         self._engines_read = Some(task);
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok((engines, cfg_state))) = rx.await else {
+            let Ok((engines, cfg_state)) = rx.await else {
                 return;
             };
             let _ = this.update_in(cx, |ws, window, cx| {
@@ -1038,10 +1032,11 @@ impl PlayWorkspace {
         let expected_len = session.history.len();
         self.review.mark_loading(session);
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let read_task = TokioBridge::spawn_read(cx, async move {
-            let res = run_facade(facade, move |f| async move {
+        let read_task = TokioBridge::read(cx, move || async move {
+            let res = async move {
+                let f = facade;
                 f.play_history(session_id, version).await
-            })
+            }
             .await;
             let _ = tx.send(res);
         });
@@ -1099,12 +1094,10 @@ impl PlayWorkspace {
             return;
         };
         let session_id = session.id;
-        let write_task = TokioBridge::spawn_write(
-            cx,
-            run_facade(facade, move |f| async move {
-                f.play_session_sgf(session_id).await
-            }),
-        );
+        let write_task = TokioBridge::write(cx, move || async move {
+            let f = facade;
+            f.play_session_sgf(session_id).await
+        });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = write_task.await else {
                 return;

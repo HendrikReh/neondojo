@@ -938,6 +938,7 @@ impl LibraryWorkspace {
                                         "library-dup-check-{g_idx}-{m_idx}"
                                     )),
                                     item,
+                                    None,
                                     locale,
                                     &entity,
                                 ))

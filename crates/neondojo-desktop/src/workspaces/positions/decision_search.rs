@@ -27,7 +27,7 @@ use crate::review::cube_details::{
     CubeDecisionDetailsView, CubeEquityUnit, CubeEvaluationData, format_cube_context_line,
 };
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
-use crate::review::severity::{SeverityStyle, classify_equity_loss};
+use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
@@ -38,6 +38,7 @@ use crate::ui::modal::{
 };
 use crate::ui::pagination::NumberedSearchPagination;
 use crate::ui::table;
+use crate::workspaces::scope_picker::{PlayerPicker, database_scope_picker};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
@@ -260,10 +261,11 @@ pub struct DecisionSearchView {
 
     // Reference data
     databases: Vec<Database>,
-    players: Vec<String>,
+    player_picker: PlayerPicker,
     error_thresholds: ErrorThresholds,
     metadata_task: Option<gpui_kit::Task<()>>,
     search_task: Option<gpui_kit::Task<()>>,
+    search_generation: u64,
 
     // Filters
     draft: DecisionFilterDraft,
@@ -390,10 +392,15 @@ impl DecisionSearchView {
             player_manually_chosen: false,
             auto_search_done: false,
             databases: Vec::new(),
-            players: Vec::new(),
+            player_picker: PlayerPicker::new(window, cx, |v, player, cx| {
+                v.player_manually_chosen = true;
+                v.draft.player = player;
+                cx.notify();
+            }),
             error_thresholds: thresholds,
             metadata_task: None,
             search_task: None,
+            search_generation: 0,
             draft: DecisionFilterDraft::default(),
             min_loss_input,
             max_loss_input,
@@ -603,14 +610,14 @@ impl DecisionSearchView {
                         view.initialized = true;
                         view.databases = databases;
                         view.error_thresholds = thresholds;
-                        view.players = players.players;
-                        if !view.players.contains(&view.draft.player) {
+                        if !players.players.contains(&view.draft.player) {
                             view.draft.player = if view.player_manually_chosen {
                                 String::new()
                             } else {
                                 players.resolved_player.unwrap_or_default()
                             };
                         }
+                        view.player_picker.set_players(players.players);
                         if !view.auto_search_done
                             && !view.player_manually_chosen
                             && !view.draft.player.is_empty()
@@ -703,9 +710,7 @@ impl DecisionSearchView {
         else {
             return;
         };
-        self.loading = true;
-        self.error = None;
-
+        let generation = self.begin_search();
         let Some(task) =
             spawn_facade_read(
                 cx,
@@ -718,24 +723,35 @@ impl DecisionSearchView {
         self.search_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
-                view.loading = false;
                 let locale = current_locale(cx);
                 let page = match result {
                     Ok(result) => result.map_err(|e| format_domain_error(locale, &e).into()),
                     Err(_) => Err(I18n::t(locale, "app", "error.invalidResponse").into()),
                 };
-                view.apply_search_page(page, cx);
+                view.apply_search_page(generation, page, cx);
                 cx.notify();
             });
         }));
         cx.notify();
     }
 
+    pub(super) fn begin_search(&mut self) -> u64 {
+        self.loading = true;
+        self.error = None;
+        self.search_generation += 1;
+        self.search_generation
+    }
+
     pub(super) fn apply_search_page(
         &mut self,
+        generation: u64,
         page: Result<DecisionSearchPage, SharedString>,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.search_generation {
+            return;
+        }
+        self.loading = false;
         let result = page.and_then(|page| {
             let items = page
                 .items
@@ -905,9 +921,10 @@ impl DecisionSearchView {
     }
 
     fn render_filter_bar(
-        &self,
+        &mut self,
         p: NeonPalette,
         locale: Locale,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let ent = cx.entity();
@@ -915,38 +932,9 @@ impl DecisionSearchView {
         let rm = |k: &'static str| I18n::t(locale, "recurring-mistakes", k);
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
 
-        // Player selector
-        let mut player_row = div()
-            .id("ds-player-list")
-            .max_h(px(90.0))
-            .overflow_y_scroll()
-            .h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(4.0))
-            .child(div().text_label().text_color(p.muted).child(rm("player")));
-        if self.players.is_empty() {
-            player_row =
-                player_row.child(div().text_meta().text_color(p.muted).child(rm("noPlayers")));
-        } else {
-            for pl in &self.players {
-                let pl_name = pl.clone();
-                let ent_pl = ent.clone();
-                player_row = player_row.child(
-                    ActionButton::new(SharedString::from(format!("ds-player-{pl_name}")))
-                        .label(pl_name.clone())
-                        .active(self.draft.player == pl_name)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_pl.update(cx, |v, cx| {
-                                v.player_manually_chosen = true;
-                                v.draft.player = pl_name.clone();
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-        }
+        let player_row =
+            self.player_picker
+                .render("ds-player", &self.draft.player, locale, p, window, cx);
 
         // Decision kind selector
         let mut kind_row = div()
@@ -1082,41 +1070,18 @@ impl DecisionSearchView {
 
         // Expandable More Filters (Database, Game Plan, Away, Opp Away, Cube Value, Cube Owner)
         let more_panel = self.more_filters_open.then(|| {
-            let mut db_row = div()
-                .h_flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(4.0))
-                .child(div().text_meta().text_color(p.muted).child(ds("database")))
-                .child({
-                    let ent_d = ent.clone();
-                    ActionButton::new("ds-db-all")
-                        .label(ds("allDatabases"))
-                        .active(self.draft.database_id.is_none())
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_d.update(cx, |v, cx| {
-                                v.draft.database_id = None;
-                                v.bootstrap_and_autosearch(cx);
-                            });
-                        })
-                });
-            for db in &self.databases {
-                let db_id = db.id;
-                let ent_d = ent.clone();
-                db_row = db_row.child(
-                    ActionButton::new(SharedString::from(format!("ds-db-{db_id}")))
-                        .label(db.name.clone())
-                        .active(self.draft.database_id == Some(db_id))
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_d.update(cx, |v, cx| {
-                                v.draft.database_id = Some(db_id);
-                                v.bootstrap_and_autosearch(cx);
-                            });
-                        }),
-                );
-            }
+            let db_row = database_scope_picker(
+                "ds-database",
+                &self.databases,
+                self.draft.database_id,
+                |v, db, cx| {
+                    v.draft.database_id = db;
+                    v.bootstrap_and_autosearch(cx);
+                    cx.notify();
+                },
+                window,
+                cx,
+            );
 
             let mut plan_row = div()
                 .h_flex()
@@ -1599,7 +1564,7 @@ impl DecisionSearchView {
                     }
                     DecisionTableColumn::Loss => {
                         let sev = SeverityStyle::resolve(
-                            classify_equity_loss(hit.equity_loss, self.error_thresholds),
+                            self.error_thresholds.classify(hit.equity_loss),
                             &p,
                         );
                         cell = cell.child(
@@ -1767,10 +1732,7 @@ impl DecisionSearchView {
             offered_by,
             true,
         );
-        let sev = SeverityStyle::resolve(
-            classify_equity_loss(hit.equity_loss, self.error_thresholds),
-            &p,
-        );
+        let sev = SeverityStyle::resolve(self.error_thresholds.classify(hit.equity_loss), &p);
 
         // Synchronous in-process MoveExplanation for checker mistakes (reusing crate::review)
         let explanation_view = if hit.kind == "checker" && hit.best != hit.played {
@@ -1978,7 +1940,7 @@ impl Render for DecisionSearchView {
             .gap(px(12.0))
             .w_full()
             .flex_1()
-            .child(self.render_filter_bar(p, locale, cx))
+            .child(self.render_filter_bar(p, locale, window, cx))
             .child(
                 div()
                     .h_flex()

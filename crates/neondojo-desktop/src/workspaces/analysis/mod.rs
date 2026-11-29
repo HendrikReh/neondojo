@@ -46,7 +46,7 @@ use self::state::{
     ActiveBoardTarget, AnalysisDetailTab, BoardWidthController, CheckerSubTab, CompareEngineSlot,
     CubeAutoSelectState, CubeFilterState, DiceTabState, DiceTransitionAction, InterleavedMoveRow,
     MOVE_LIST_PANE_WIDTH, MoveAssessmentSnapshot, MoveHistoryFilter, NoteDraft, NoteTargetKey,
-    NotesDraftCache, build_interleaved_move_rows, catalog_entry_engine, run_facade,
+    NotesDraftCache, build_interleaved_move_rows,
 };
 use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
@@ -414,12 +414,16 @@ impl AnalysisWorkspace {
             rolls_load_task: None,
         };
 
-        if let Some(sel) = saved_selection {
+        if let Some(sel) = saved_selection
+            && !cx.try_global::<DesktopAppContext>().is_some_and(|ctx| {
+                ctx.connection.is_connecting() || ctx.connection.failure().is_some()
+            })
+        {
             ws.open_match(
                 sel.match_id,
                 Some(sel.game_no),
                 sel.position_id,
-                None,
+                sel.decision_no,
                 window,
                 cx,
             );
@@ -539,7 +543,8 @@ impl AnalysisWorkspace {
             }
         }
 
-        self.persist_workspace_selection(cx);
+        // Persist after the requested target resolves. A pending open must not
+        // replace the last confirmed move or cube decision on disk.
         cx.notify();
     }
 
@@ -620,6 +625,15 @@ impl AnalysisWorkspace {
         cx: &mut Context<Self>,
     ) {
         match event {
+            AnalysisJobEvent::CalculationEngineChanged => {
+                if let Some(pid) = self.active_checker_position_id() {
+                    self.dice_state
+                        .reset_for_position(pid, self.calculation_engine(cx));
+                    self.selected_dice_cell = None;
+                    self.preview.hypothetical_dice = None;
+                    self.load_position_details(pid, window, cx);
+                }
+            }
             AnalysisJobEvent::MatchJobUpdated { match_id, job } => {
                 cx.emit(WorkspaceEvent::AnalysisJobChanged {
                     match_id: Some(*match_id),
@@ -660,17 +674,23 @@ impl AnalysisWorkspace {
                 cx.emit(WorkspaceEvent::AnalysisJobChanged {
                     match_id: self.match_id,
                 });
-                if self.active_checker_position_id() == Some(*position_id) {
+                if self.active_checker_position_id() == Some(*position_id)
+                    && self.calculation_engine(cx) == *engine
+                {
                     self.dice_state.on_job_update(*position_id, *engine, job);
                 }
             }
-            AnalysisJobEvent::Error(msg) => {
-                if let (Some(pid), CheckerSubTab::Dice) =
-                    (self.active_checker_position_id(), self.checker_subtab)
-                    && matches!(self.dice_state, DiceTabState::Submitting { .. })
+            AnalysisJobEvent::Error(msg)
+            | AnalysisJobEvent::DiceSubmissionFailed { message: msg, .. } => {
+                if let AnalysisJobEvent::DiceSubmissionFailed {
+                    position_id,
+                    engine,
+                    ..
+                } = event
+                    && matches!(&self.dice_state, DiceTabState::Submitting { position_id: pending, engine: requested } if pending == position_id && requested == engine)
                 {
-                    let eng = self.active_engine(cx);
-                    self.dice_state.on_failed(pid, eng, msg.clone());
+                    self.dice_state
+                        .on_failed(*position_id, *engine, msg.clone());
                 }
                 cx.emit(WorkspaceEvent::ShowNotice(make_notice(
                     "analysis-job-err",
@@ -684,11 +704,8 @@ impl AnalysisWorkspace {
 
     // ── Helper Accessors ─────────────────────────────────────────────────────
 
-    pub(crate) fn active_engine(&self, cx: &App) -> MatchAnalysisEngine {
-        self.catalog_selected
-            .as_ref()
-            .and_then(catalog_entry_engine)
-            .unwrap_or_else(|| self.job_controller.read(cx).options.engine)
+    pub(crate) fn calculation_engine(&self, cx: &App) -> MatchAnalysisEngine {
+        self.job_controller.read(cx).options.engine
     }
 
     pub(crate) fn player_names(&self) -> [SharedString; 2] {
@@ -795,13 +812,22 @@ impl AnalysisWorkspace {
             return;
         };
         let game_no = self.current_game_no.unwrap_or(1).max(1);
-        let position_id = self.active_checker_position_id();
+        let (position_id, decision_no, ply) = match self.active_target.as_ref() {
+            Some(ActiveBoardTarget::Cube { decision_no, .. }) => (None, Some(*decision_no), None),
+            _ => (
+                self.active_checker_position_id(),
+                None,
+                self.active_position().map(|pos| pos.ply),
+            ),
+        };
         if cx.has_global::<LocalUiState>() {
             cx.update_global::<LocalUiState, _>(|state, _| {
                 state.workspace_selection = Some(WorkspaceSelection {
                     match_id,
                     game_no,
                     position_id,
+                    ply,
+                    decision_no,
                 });
                 #[cfg(not(test))]
                 {
@@ -830,29 +856,23 @@ impl AnalysisWorkspace {
         };
         let epoch = self.match_epoch;
         let details_facade = facade.clone();
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                let (summary, games) =
-                    tokio::join!(facade.get_match(match_id), facade.match_games(match_id));
-                Ok((summary?, games.unwrap_or_default()))
-            })
-            .await
+        let read = TokioBridge::read(cx, move || async move {
+            let (summary, games) =
+                tokio::join!(facade.get_match(match_id), facade.match_games(match_id));
+            Ok::<_, neondojo::domain_error::DomainError>((summary?, games.unwrap_or_default()))
         });
 
-        let details = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                let (meta, warnings, decks) = tokio::join!(
-                    details_facade.get_match_metadata(match_id),
-                    details_facade.match_import_warnings(match_id),
-                    details_facade.list_decks(),
-                );
-                Ok((
-                    meta.ok(),
-                    warnings.unwrap_or_default(),
-                    decks.unwrap_or_default(),
-                ))
-            })
-            .await
+        let details = TokioBridge::read(cx, move || async move {
+            let (meta, warnings, decks) = tokio::join!(
+                details_facade.get_match_metadata(match_id),
+                details_facade.match_import_warnings(match_id),
+                details_facade.list_decks(),
+            );
+            (
+                meta.ok(),
+                warnings.unwrap_or_default(),
+                decks.unwrap_or_default(),
+            )
         });
         self.match_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok((summary, games))) = read.await else {
@@ -890,7 +910,7 @@ impl AnalysisWorkspace {
                 }
                 cx.notify();
             });
-            if let Ok(Ok((meta, warnings, decks))) = details.await {
+            if let Ok((meta, warnings, decks)) = details.await {
                 let _ = this.update(cx, |ws, cx| {
                     if ws.match_epoch != epoch {
                         return;
@@ -924,9 +944,10 @@ impl AnalysisWorkspace {
             return;
         };
         let epoch = self.game_epoch;
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move { facade.get_position(position_id).await }).await
-        });
+        let read = TokioBridge::read(
+            cx,
+            move || async move { facade.get_position(position_id).await },
+        );
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(pos)) = read.await else {
                 return;
@@ -1027,51 +1048,45 @@ impl AnalysisWorkspace {
         let analysis_id = self.catalog_selected_id.clone();
 
         let assessment_facade = facade.clone();
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                let positions = async {
-                    let mut all_positions = Vec::new();
-                    let mut cursor: Option<Uuid> = None;
-                    loop {
-                        let page = facade
-                            .list_positions(PositionQuery {
-                                database_id: None,
-                                match_id: Some(match_id),
-                                game_no: Some(game_no),
-                                position_id: None,
-                                after: cursor,
-                                limit: Some(100),
-                            })
-                            .await?;
-                        all_positions.extend(page.items);
-                        match page.next_cursor {
-                            Some(next) => cursor = Some(next),
-                            None => break,
-                        }
+        let read = TokioBridge::read(cx, move || async move {
+            let positions = async {
+                let mut all_positions = Vec::new();
+                let mut cursor: Option<Uuid> = None;
+                loop {
+                    let page = facade
+                        .list_positions(PositionQuery {
+                            database_id: None,
+                            match_id: Some(match_id),
+                            game_no: Some(game_no),
+                            position_id: None,
+                            after: cursor,
+                            limit: Some(100),
+                        })
+                        .await?;
+                    all_positions.extend(page.items);
+                    match page.next_cursor {
+                        Some(next) => cursor = Some(next),
+                        None => break,
                     }
-                    Ok::<_, neondojo::domain_error::DomainError>(all_positions)
-                };
-                let (positions, moves) =
-                    tokio::join!(positions, facade.get_move_catalog(match_id, game_no));
-                Ok((positions?, moves.ok()))
-            })
-            .await
+                }
+                Ok::<_, neondojo::domain_error::DomainError>(all_positions)
+            };
+            let (positions, moves) =
+                tokio::join!(positions, facade.get_move_catalog(match_id, game_no));
+            Ok::<_, neondojo::domain_error::DomainError>((positions?, moves.ok()))
         });
 
-        let assessments = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                assessment_facade
-                    .get_move_assessments(
-                        match_id,
-                        MoveAssessmentQuery {
-                            game_no,
-                            job_id: None,
-                            analysis_id,
-                        },
-                    )
-                    .await
-            })
-            .await
+        let assessments = TokioBridge::read(cx, move || async move {
+            assessment_facade
+                .get_move_assessments(
+                    match_id,
+                    MoveAssessmentQuery {
+                        game_no,
+                        job_id: None,
+                        analysis_id,
+                    },
+                )
+                .await
         });
         self.game_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok((positions, catalog_moves))) = read.await else {
@@ -1183,7 +1198,7 @@ impl AnalysisWorkspace {
         self.preview.reset();
         self.selected_dice_cell = None;
         self.copied_feedback = false;
-        let engine = self.active_engine(cx);
+        let engine = self.calculation_engine(cx);
         self.dice_state.reset_for_position(position_id, engine);
 
         self.sync_board(cx);
@@ -1210,6 +1225,7 @@ impl AnalysisWorkspace {
             return_position_id: return_position_id.or_else(|| self.active_checker_position_id()),
         };
         self.set_board_target(Some(target), window, cx);
+        self.persist_workspace_selection(cx);
         self.preview.reset();
         self.sync_board(cx);
         if self.active_tab == AnalysisDetailTab::Notes {
@@ -1276,8 +1292,7 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Dice jobs and comparisons use the match's displayed engine. On first open
-        // wait for the position-scoped catalog before starting engine-specific reads.
+        // The displayed result must resolve before loading its checker candidates.
         if !self.catalog_initialized && self.catalog_loading {
             self.position_result_loading = true;
             return;
@@ -1311,35 +1326,25 @@ impl AnalysisWorkspace {
         self.bookmarked = false;
 
         let analysis_id = self.catalog_selected_id.clone();
-        let active_engine = self.active_engine(cx);
+        let active_engine = self.calculation_engine(cx);
         self.compare_slots = Default::default();
         self.position_result = None;
 
         self.comparison = Default::default();
         let primary_facade = facade.clone();
         let requested_analysis = analysis_id.clone();
-        let primary = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                primary_facade
-                    .get_position_analysis_result(position_id, requested_analysis.as_deref())
-                    .await
-            })
-            .await
+        let primary = TokioBridge::read(cx, move || async move {
+            primary_facade
+                .get_position_analysis_result(position_id, requested_analysis.as_deref())
+                .await
         });
-        let details = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                let (bookmark, book, jobs) = tokio::join!(
-                    facade.get_position_bookmark(position_id),
-                    facade.lookup_opening_book_position(position_id),
-                    facade.list_position_jobs(position_id, Some(active_engine)),
-                );
-                Ok((
-                    bookmark.is_ok_and(|b| b.saved),
-                    book.ok(),
-                    jobs.unwrap_or_default(),
-                ))
-            })
-            .await
+        let details = TokioBridge::read(cx, move || async move {
+            let (bookmark, book, jobs) = tokio::join!(
+                facade.get_position_bookmark(position_id),
+                facade.lookup_opening_book_position(position_id),
+                facade.list_position_jobs(position_id, Some(active_engine)),
+            );
+            (bookmark.is_ok_and(|b| b.saved), book.ok(), jobs)
         });
         self.position_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = primary.await.ok().and_then(Result::ok).flatten();
@@ -1362,13 +1367,28 @@ impl AnalysisWorkspace {
                     return;
                 }
                 ws.opening_book_loading = false;
-                let Ok(Ok((bookmarked, book, pos_jobs))) = details else {
+                let Ok((bookmarked, book, pos_jobs)) = details else {
                     cx.notify();
                     return;
                 };
                 ws.bookmarked = bookmarked;
                 ws.opening_book = book;
 
+                let pos_jobs = match pos_jobs {
+                    Ok(jobs) => jobs,
+                    Err(error) => {
+                        ws.dice_state.on_failed(
+                            position_id,
+                            active_engine,
+                            crate::i18n::format_domain_error(
+                                crate::i18n::current_locale(cx),
+                                &error,
+                            ),
+                        );
+                        cx.notify();
+                        return;
+                    }
+                };
                 // Synchronize DiceTabState with any stored/running dice job for active_engine
                 if let Some(dice_job) = pos_jobs.iter().find(|j| j.kind == "dice") {
                     ws.dice_state
@@ -1457,9 +1477,8 @@ impl AnalysisWorkspace {
             return;
         };
         self.catalog_loading = true;
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move { facade.list_analysis_catalog(match_id, query).await })
-                .await
+        let read = TokioBridge::read(cx, move || async move {
+            facade.list_analysis_catalog(match_id, query).await
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1520,13 +1539,10 @@ impl AnalysisWorkspace {
             return;
         };
         self.catalog_menu_open = false;
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move {
-                facade
-                    .select_displayed_analysis(match_id, analysis_id)
-                    .await
-            })
-            .await
+        let write = TokioBridge::write(cx, move || async move {
+            facade
+                .select_displayed_analysis(match_id, analysis_id)
+                .await
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1569,13 +1585,10 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move {
-                facade
-                    .delete_analysis_entry(match_id, &analysis_id, source_revision)
-                    .await
-            })
-            .await
+        let write = TokioBridge::write(cx, move || async move {
+            facade
+                .delete_analysis_entry(match_id, &analysis_id, source_revision)
+                .await
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1639,22 +1652,19 @@ impl AnalysisWorkspace {
             page: target.is_none().then_some(1),
         };
         let epoch = self.game_epoch;
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                loop {
-                    let mut page = facade
-                        .list_review_decisions(match_id, query.clone())
-                        .await?;
-                    if target.is_none_or(|dno| {
-                        page.items.iter().any(|row| row.decision.decision_no == dno)
-                    }) || page.next_cursor.is_none()
-                    {
-                        return Ok(page);
-                    }
-                    query.after = page.next_cursor.take();
+        let read = TokioBridge::read(cx, move || async move {
+            loop {
+                let mut page = facade
+                    .list_review_decisions(match_id, query.clone())
+                    .await?;
+                if target
+                    .is_none_or(|dno| page.items.iter().any(|row| row.decision.decision_no == dno))
+                    || page.next_cursor.is_none()
+                {
+                    return Ok(page);
                 }
-            })
-            .await
+                query.after = page.next_cursor.take();
+            }
         });
         self.cube_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
@@ -1756,21 +1766,18 @@ impl AnalysisWorkspace {
         };
         self.statistics_loading = true;
         let analysis_id = self.catalog_selected_id.clone();
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                facade
-                    .get_match_statistics(
-                        match_id,
-                        CatalogStatisticsQuery {
-                            analysis_id,
-                            game_no: None,
-                        },
-                    )
-                    .await
-            })
-            .await
+        let read = TokioBridge::read(cx, move || async move {
+            facade
+                .get_match_statistics(
+                    match_id,
+                    CatalogStatisticsQuery {
+                        analysis_id,
+                        game_no: None,
+                    },
+                )
+                .await
         });
-        self.stats_load_task = Some(TokioBridge::spawn_read(cx, async move {}));
+        self.stats_load_task = Some(TokioBridge::read(cx, move || async move {}));
 
         cx.spawn(async move |this, cx| {
             let Ok(Ok(stats)) = read.await else {
@@ -1811,19 +1818,16 @@ impl AnalysisWorkspace {
         } else {
             self.compare_stats_b_id = Some(analysis_id.clone());
         }
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                facade
-                    .get_match_statistics(
-                        match_id,
-                        CatalogStatisticsQuery {
-                            analysis_id: Some(analysis_id),
-                            game_no: None,
-                        },
-                    )
-                    .await
-            })
-            .await
+        let read = TokioBridge::read(cx, move || async move {
+            facade
+                .get_match_statistics(
+                    match_id,
+                    CatalogStatisticsQuery {
+                        analysis_id: Some(analysis_id),
+                        game_no: None,
+                    },
+                )
+                .await
         });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(stats)) = read.await else {
@@ -1854,10 +1858,10 @@ impl AnalysisWorkspace {
         } else {
             None
         };
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move { facade.match_dice(match_id, game_no).await }).await
+        let read = TokioBridge::read(cx, move || async move {
+            facade.match_dice(match_id, game_no).await
         });
-        self.rolls_load_task = Some(TokioBridge::spawn_read(cx, async move {}));
+        self.rolls_load_task = Some(TokioBridge::read(cx, move || async move {}));
 
         cx.spawn(async move |this, cx| {
             let res = read.await;
@@ -1902,9 +1906,8 @@ impl AnalysisWorkspace {
             return;
         };
 
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move { facade.get_annotations(key.kind, key.target_id).await })
-                .await
+        let read = TokioBridge::read(cx, move || async move {
+            facade.get_annotations(key.kind, key.target_id).await
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1950,7 +1953,7 @@ impl AnalysisWorkspace {
         let match_id = self.match_id;
         cx.notify();
 
-        let write = TokioBridge::spawn_write(cx, state::save_note(facade, key, submitted));
+        let write = TokioBridge::write(cx, move || state::save_note(facade, key, submitted));
 
         cx.spawn_in(window, async move |this, cx| {
             let res = write.await;
@@ -2007,9 +2010,8 @@ impl AnalysisWorkspace {
             return;
         };
 
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move { facade.get_annotations(key.kind, key.target_id).await })
-                .await
+        let read = TokioBridge::read(cx, move || async move {
+            facade.get_annotations(key.kind, key.target_id).await
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -2071,20 +2073,17 @@ impl AnalysisWorkspace {
         self.card_suggestions_loading = true;
         cx.notify();
 
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade(move || async move {
-                facade
-                    .suggest_cards(
-                        deck_id,
-                        SuggestionQuery {
-                            match_id,
-                            player: None,
-                            min_loss: 0.04,
-                        },
-                    )
-                    .await
-            })
-            .await
+        let read = TokioBridge::read(cx, move || async move {
+            facade
+                .suggest_cards(
+                    deck_id,
+                    SuggestionQuery {
+                        match_id,
+                        player: None,
+                        min_loss: 0.04,
+                    },
+                )
+                .await
         });
 
         cx.spawn(async move |this, cx| {
@@ -2164,9 +2163,7 @@ impl AnalysisWorkspace {
         };
         self.cards_busy = true;
         cx.notify();
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move { facade.create_deck(name).await }).await
-        });
+        let write = TokioBridge::write(cx, move || async move { facade.create_deck(name).await });
 
         cx.spawn_in(window, async move |this, cx| {
             let res = write.await;
@@ -2274,9 +2271,10 @@ impl AnalysisWorkspace {
         self.checker_card_feedback = None;
         self.cards_busy = true;
         cx.notify();
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move { facade.add_cards(deck_id, req).await }).await
-        });
+        let write = TokioBridge::write(
+            cx,
+            move || async move { facade.add_cards(deck_id, req).await },
+        );
 
         cx.spawn(async move |this, cx| {
             let res = write.await;
@@ -2340,19 +2338,16 @@ impl AnalysisWorkspace {
             self.selected_suggestions.iter().copied().collect();
         self.cards_busy = true;
         cx.notify();
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move {
-                facade
-                    .save_suggested_cards(
-                        deck_id,
-                        SaveSuggestions {
-                            match_id,
-                            decisions,
-                        },
-                    )
-                    .await
-            })
-            .await
+        let write = TokioBridge::write(cx, move || async move {
+            facade
+                .save_suggested_cards(
+                    deck_id,
+                    SaveSuggestions {
+                        match_id,
+                        decisions,
+                    },
+                )
+                .await
         });
 
         cx.spawn(async move |this, cx| {
@@ -2515,15 +2510,12 @@ impl AnalysisWorkspace {
         let currently = self.bookmarked;
         self.bookmark_busy = true;
         cx.notify();
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move {
-                if currently {
-                    facade.unbookmark_position(pid).await.map(|()| false)
-                } else {
-                    facade.bookmark_position(pid).await.map(|b| b.saved)
-                }
-            })
-            .await
+        let write = TokioBridge::write(cx, move || async move {
+            if currently {
+                facade.unbookmark_position(pid).await.map(|()| false)
+            } else {
+                facade.bookmark_position(pid).await.map(|b| b.saved)
+            }
         });
         cx.spawn(async move |this, cx| {
             let res = write.await;
@@ -2541,10 +2533,16 @@ impl AnalysisWorkspace {
     }
 
     fn handle_dice_tab_selected(&mut self, cx: &mut Context<Self>) {
+        if self.position_result_loading
+            || self.opening_book_loading
+            || self.catalog_loading && !self.catalog_initialized
+        {
+            return;
+        }
         let Some(pid) = self.active_checker_position_id() else {
             return;
         };
-        let engine = self.active_engine(cx);
+        let engine = self.calculation_engine(cx);
         if let DiceTransitionAction::StartCalculation {
             position_id,
             engine,
@@ -2557,7 +2555,7 @@ impl AnalysisWorkspace {
     }
 
     fn delete_dice_job(&mut self, position_id: Uuid, job_id: Uuid, cx: &mut Context<Self>) {
-        let engine = self.active_engine(cx);
+        let engine = self.calculation_engine(cx);
         // Immediately mark DeletedAwaitingExplicitRequest so no re-render can auto-restart it
         self.dice_state.on_deleted(position_id, engine);
         self.selected_dice_cell = None;
@@ -2571,12 +2569,8 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        TokioBridge::spawn_write(cx, async move {
-            let _ =
-                run_facade(
-                    move || async move { facade.delete_position_job(position_id, job_id).await },
-                )
-                .await;
+        TokioBridge::write(cx, move || async move {
+            let _ = facade.delete_position_job(position_id, job_id).await;
         })
         .detach();
     }
@@ -2598,9 +2592,8 @@ impl AnalysisWorkspace {
         self.calculating_chances_for = Some(review_id.clone());
         cx.notify();
 
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move { facade.calculate_cube_chances(&pos, response).await })
-                .await
+        let write = TokioBridge::write(cx, move || async move {
+            facade.calculate_cube_chances(&pos, response).await
         });
 
         cx.spawn(async move |this, cx| {
@@ -3312,6 +3305,7 @@ impl Render for AnalysisWorkspace {
             .on_action(cx.listener(Self::on_splitter_reset))
             .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _w, cx| {
                 if ev.keystroke.key == "escape" && ws.board_widths.cancel_edit(ws.active_tab) {
+                    ws.dragging_splitter = false;
                     ws.persist_board_widths(cx);
                     cx.notify();
                 }
@@ -3372,7 +3366,7 @@ impl Render for AnalysisWorkspace {
                         Rc::new(move |_, w, cx| {
                             e.update(cx, |ws, cx| {
                                 if let Some(pid) = ws.active_checker_position_id() {
-                                    let eng = ws.active_engine(cx);
+                                    let eng = ws.calculation_engine(cx);
                                     ws.job_controller.update(cx, |jc, cx| {
                                         jc.open_recalculate_dialog(
                                             pid,
@@ -3450,7 +3444,7 @@ impl Render for AnalysisWorkspace {
                         Rc::new(move |_, _, cx| {
                             e.update(cx, |ws, cx| {
                                 if let Some(pid) = ws.active_checker_position_id() {
-                                    let eng = ws.active_engine(cx);
+                                    let eng = ws.calculation_engine(cx);
                                     if let DiceTransitionAction::StartCalculation {
                                         position_id,
                                         engine,
@@ -3476,7 +3470,7 @@ impl Render for AnalysisWorkspace {
                         Rc::new(move |_, w, cx| {
                             e.update(cx, |ws, cx| {
                                 if let Some(pid) = ws.active_checker_position_id() {
-                                    let eng = ws.active_engine(cx);
+                                    let eng = ws.calculation_engine(cx);
                                     ws.job_controller.update(cx, |jc, cx| {
                                         jc.open_recalculate_dialog(
                                             pid,
@@ -3529,7 +3523,7 @@ impl Render for AnalysisWorkspace {
                         position_result: self.position_result.as_ref(),
                         position_result_loading: self.position_result_loading,
                         preview: self.preview.candidate.as_ref(),
-                        active_engine: self.active_engine(cx),
+                        active_engine: self.calculation_engine(cx),
                         opening_book: self.opening_book.as_ref(),
                         opening_book_expanded: self.opening_book_expanded,
                         opening_book_loading: self.opening_book_loading,
@@ -3837,6 +3831,7 @@ impl Render for AnalysisWorkspace {
                         import_warnings: &self.import_warnings,
                         has_game_target: self.current_game_id.is_some(),
                         has_position_target: self.active_checker_position_id().is_some(),
+                        position: self.active_position(),
                         source_available,
                         callbacks: notes_callbacks,
                         palette: p,
@@ -3904,7 +3899,9 @@ impl Render for AnalysisWorkspace {
                         decks: &self.decks,
                         selected_deck_id: self.selected_deck_id,
                         new_deck_input: &self.new_deck_input,
-                        has_position: self.selected_checker_decision().is_some(),
+                        position: self
+                            .active_position()
+                            .filter(|pos| Some(pos.id) == self.selected_checker_decision()),
                         source_available,
                         busy: self.cards_busy,
                         status_message: self
@@ -3989,7 +3986,6 @@ impl Render for AnalysisWorkspace {
                     let dx = f32::from(ev.position.x) - ws.drag_start_x;
                     let target = (ws.drag_start_width + dx).round() as i32;
                     ws.board_widths.set_width(ws.active_tab, target);
-                    ws.persist_board_widths(cx);
                     cx.notify();
                 }
             }))

@@ -250,6 +250,34 @@ async fn clearing_unsorted_preserves_the_system_database_and_other_matches(pool:
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn editor_lifecycle_states_round_trip_with_independent_scores(pool: PgPool) {
+    let id = target(&pool, "Edit status").await;
+    let uri = format!("/api/matches/{id}/metadata");
+    for (version, state) in neondojo::databases::METADATA_RESULT_STATES
+        .iter()
+        .enumerate()
+    {
+        let (status, saved) = request(
+            &pool,
+            "PUT",
+            &uri,
+            Some(json!({
+                "version": version, "display_name": "Club final",
+                "result_state": state, "white_score": 3, "black_score": 2
+            })),
+        )
+        .await;
+        assert_eq!(status, 200, "{saved}");
+        let (status, reopened) = request(&pool, "GET", &uri, None).await;
+        assert_eq!(status, 200);
+        assert_eq!(reopened["result_state"], *state);
+        assert_eq!(reopened["display_name"], "Club final");
+        assert_eq!(reopened["white_score"], 3);
+        assert_eq!(reopened["black_score"], 2);
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn filters_metadata_and_scope_bound_cursor(pool: PgPool) {
     let a = target(&pool, "A").await;
     let b = target(&pool, "B").await;

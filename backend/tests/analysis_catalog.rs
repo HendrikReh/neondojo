@@ -969,11 +969,12 @@ mod library_job_watcher {
     ) {
         tokio::time::timeout(Duration::from_secs(6), async {
             while let Some(snapshot) = rx.recv().await {
-                if snapshot
-                    .bulk
-                    .iter()
-                    .any(|job| job.id == job_id && job.status == status && job.progress == progress)
-                {
+                if snapshot.bulk.iter().any(|job| {
+                    job.id == job_id
+                        && job.match_id == Some(match_id)
+                        && job.status == status
+                        && job.progress == progress
+                }) {
                     assert_eq!(snapshot.rows, vec![(match_id, Some(status.into()))]);
                     return;
                 }

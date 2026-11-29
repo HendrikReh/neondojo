@@ -108,18 +108,29 @@ pub fn render_checker_inspector(
     cx: &App,
 ) -> impl IntoElement {
     let p = props.palette;
+    let locale = current_locale(cx);
     let sub_items = vec![
-        TextNavItem::new(CheckerSubTab::Candidates.id(), "Candidates")
-            .element_id("checker-subtab-candidates"),
-        TextNavItem::new(CheckerSubTab::Compare.id(), "Compare moves")
-            .element_id("checker-subtab-compare"),
-        TextNavItem::new(CheckerSubTab::Dice.id(), "Dice equity").element_id("checker-subtab-dice"),
+        TextNavItem::new(
+            CheckerSubTab::Candidates.id(),
+            I18n::t(locale, "app", "analysis.candidates"),
+        )
+        .element_id("checker-subtab-candidates"),
+        TextNavItem::new(
+            CheckerSubTab::Compare.id(),
+            I18n::t(locale, "candidate", "compareMoves"),
+        )
+        .element_id("checker-subtab-compare"),
+        TextNavItem::new(
+            CheckerSubTab::Dice.id(),
+            I18n::t(locale, "app", "analysis.diceEquity"),
+        )
+        .element_id("checker-subtab-dice"),
         TextNavItem::new(
             CheckerSubTab::Observed.id(),
             if props.observed_rolls_game_only {
-                "Game rolls"
+                I18n::t(locale, "app", "analysis.observedGame")
             } else {
-                "Match rolls"
+                I18n::t(locale, "app", "analysis.observed")
             },
         )
         .element_id("checker-subtab-observed"),
@@ -279,6 +290,7 @@ fn render_candidates_subtab(
         let widths = [
             Fixed(22.),
             Fill(110.),
+            Fixed(72.),
             Fixed(56.),
             Fixed(52.),
             Fixed(42.),
@@ -291,7 +303,8 @@ fn render_candidates_subtab(
         let headings = [
             "#",
             I18n::t(locale, "app", "common.move"),
-            "Equity",
+            I18n::t(locale, "candidate", "status"),
+            I18n::t(locale, "app", "common.equity"),
             I18n::t(locale, "candidate", "loss"),
             "W",
             "WG",
@@ -305,7 +318,7 @@ fn render_candidates_subtab(
                 headings.into_iter().enumerate().map(|(i, label)| {
                     widths[i]
                         .apply(table::head(i + 1))
-                        .when(i > 1, |cell| cell.text_right())
+                        .when(i > 2, |cell| cell.text_right())
                         .child(label)
                 }),
             ),
@@ -379,39 +392,6 @@ fn render_candidates_subtab(
                                     locale,
                                 ))
                             })
-                            .when(is_best, |el| {
-                                el.child(
-                                    div()
-                                        .px(px(4.0))
-                                        .rounded(px(3.0))
-                                        .bg(p.success_bg)
-                                        .text_micro()
-                                        .text_color(p.success_text)
-                                        .child("Best"),
-                                )
-                            })
-                            .when(is_played, |el| {
-                                el.child(
-                                    div()
-                                        .px(px(4.0))
-                                        .rounded(px(3.0))
-                                        .bg(p.selected)
-                                        .text_micro()
-                                        .text_color(p.accent)
-                                        .child("Played"),
-                                )
-                            })
-                            .when(is_preview, |el| {
-                                el.child(
-                                    div()
-                                        .px(px(4.0))
-                                        .rounded(px(3.0))
-                                        .bg(p.accent)
-                                        .text_micro()
-                                        .text_color(p.accent_text)
-                                        .child("Preview"),
-                                )
-                            })
                             .child({
                                 div()
                                     .id(SharedString::from(format!("candidate-depth-{ix}")))
@@ -423,9 +403,49 @@ fn render_candidates_subtab(
                     )
                     .child(
                         widths[2]
+                            .apply(table::cell(3))
+                            .h_flex()
+                            .flex_wrap()
+                            .gap(px(2.0))
+                            .when(is_best, |el| {
+                                el.child(
+                                    div()
+                                        .px(px(4.0))
+                                        .rounded(px(3.0))
+                                        .bg(p.success_bg)
+                                        .text_micro()
+                                        .text_color(p.success_text)
+                                        .child(I18n::t(locale, "candidate", "best")),
+                                )
+                            })
+                            .when(is_played, |el| {
+                                el.child(
+                                    div()
+                                        .px(px(4.0))
+                                        .rounded(px(3.0))
+                                        .bg(p.selected)
+                                        .text_micro()
+                                        .text_color(p.accent)
+                                        .child(I18n::t(locale, "candidate", "played")),
+                                )
+                            })
+                            .when(is_preview, |el| {
+                                el.child(
+                                    div()
+                                        .px(px(4.0))
+                                        .rounded(px(3.0))
+                                        .bg(p.accent)
+                                        .text_micro()
+                                        .text_color(p.accent_text)
+                                        .child(I18n::t(locale, "candidate", "preview")),
+                                )
+                            }),
+                    )
+                    .child(
+                        widths[3]
                             .apply(gpui_kit::base::TableCell::new(
                                 SharedString::from(format!("candidate-equity-{ix}")),
-                                3,
+                                4,
                             ))
                             .text_right()
                             .text_color(p.text)
@@ -436,18 +456,18 @@ fn render_candidates_subtab(
                             }),
                     )
                     .child(
-                        widths[3]
+                        widths[4]
                             .apply(gpui_kit::base::TableCell::new(
                                 SharedString::from(format!("candidate-loss-{ix}")),
-                                4,
+                                5,
                             ))
                             .text_right()
                             .text_color(p.text)
                             .child(cand.difference_text(locale, loss, 3, false)),
                     )
                     .children((0..outcomes.len()).map(|idx| {
-                        widths[4 + idx]
-                            .apply(table::cell(5 + idx))
+                        widths[5 + idx]
+                            .apply(table::cell(6 + idx))
                             .text_right()
                             .text_color(if idx % 3 == 0 { p.text } else { p.muted })
                             .child(prob_cell(idx))

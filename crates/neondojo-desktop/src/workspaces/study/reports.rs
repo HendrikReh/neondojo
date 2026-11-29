@@ -14,7 +14,7 @@ use crate::i18n::current_locale;
 use crate::review::cube_details::CubeDecisionDetailsView;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
 use crate::review::preview_controls::PreviewBoardControls;
-use crate::review::severity::{SeverityStyle, classify_equity_loss};
+use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
@@ -1366,7 +1366,7 @@ fn render_play_learning_review(
     for (idx, entry) in entries.iter().enumerate() {
         let d = &entry.decision;
         let is_selected = state.selected_ref_key.as_deref() == Some(entry.key.as_str());
-        let sev = classify_equity_loss(d.equity_loss, session.error_thresholds);
+        let sev = session.error_thresholds.classify(d.equity_loss);
         let sev_style = SeverityStyle::resolve(sev, &palette);
         let rk = entry.key.clone();
         let on_sel = cb.on_select_ref.clone();
