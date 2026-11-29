@@ -863,6 +863,91 @@ fn init_headless_test_env(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn cube_game_select_jumps_to_the_confirmed_game_and_back_to_all(cx: &mut TestAppContext) {
+    use neondojo_i18n::Locale;
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    cx.simulate_window_resize(
+        window,
+        gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(900.)),
+    );
+    let picker = "cube-filter-game";
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(Uuid::new_v4());
+            ws.active_tab = AnalysisDetailTab::Cube;
+            ws.cube_filter.player = Some(1);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(picker).value(),
+            Some("All games in this analysis (0)")
+        );
+        workspace.update(cx, |ws, cx| {
+            ws.games = [2, 7, 12]
+                .into_iter()
+                .map(|game_no| MatchGame {
+                    game_no,
+                    cube_enabled: Some(true),
+                    result: None,
+                    position_count: 0,
+                    white_score: 0,
+                    black_score: 0,
+                    crawford: false,
+                })
+                .collect();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(picker).value(),
+            Some("All games in this analysis (3)")
+        );
+        window.click(picker, cx);
+        assert_eq!(window.find(picker).expanded(), Some(true));
+        for _ in 0..3 {
+            window.press("down", cx);
+        }
+        assert_eq!(workspace.read(cx).cube_filter.game_no, None);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        assert_eq!(workspace.read(cx).cube_filter.game_no, Some(12));
+        assert_eq!(workspace.read(cx).cube_filter.player, Some(1));
+        crate::i18n::set_locale(Locale::De, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).value(), Some("Spiel 12"));
+        window.click(picker, cx);
+        for _ in 0..3 {
+            window.press("up", cx);
+        }
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(workspace.read(cx).cube_filter.game_no, None);
+        assert_eq!(workspace.read(cx).cube_filter.player, Some(1));
+        assert_eq!(
+            window.find(picker).value(),
+            Some("Alle Spiele dieser Analyse (3)")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn catalog_pages_follow_checker_navigation_and_reject_stale_continuations(
     cx: &mut TestAppContext,
 ) {

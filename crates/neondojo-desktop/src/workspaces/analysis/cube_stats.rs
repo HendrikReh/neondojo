@@ -8,6 +8,7 @@
 //!   `MatchAnalysisComparison` side-by-side comparison of 2 catalog entries, and
 //!   responsive `≥ 1050px` 2-column layout switch.
 
+use super::AnalysisWorkspace;
 use super::state::{
     Action2Cb, ActionCb, ClickCb, CubeFilterState, STATS_TWO_COLUMN_MIN_WIDTH, parse_severity,
 };
@@ -18,9 +19,16 @@ use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    App, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    base::StyledExt,
+    component::{
+        searchable_list::SearchableListItem,
+        select::{Select, SelectEvent, SelectState},
+    },
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use neondojo::{
     analysis_catalog::AnalysisCatalogEntry,
@@ -29,7 +37,7 @@ use neondojo::{
         catalog::{CatalogGameStatistics, MatchAnalysisStatistics},
     },
     match_analysis::CubeEquityUnit as BackendCubeUnit,
-    model::{MatchGame, MoveSeverity},
+    model::MoveSeverity,
     review_decisions::ReviewDecision,
 };
 use neondojo_i18n::{I18n, Locale, format_decimal, format_pr, localize_decision};
@@ -42,7 +50,6 @@ pub struct CubeCallbacks {
     pub on_toggle_errors_only: ClickCb,
     pub on_cycle_player: ClickCb,
     pub on_cycle_severity: ClickCb,
-    pub on_cycle_game: ClickCb,
     pub on_reset_filters: ClickCb,
     pub on_calculate_chances: ActionCb<String>,
 }
@@ -51,13 +58,100 @@ pub struct CubeViewProps<'a> {
     pub decisions: &'a [ReviewDecision],
     pub selected_id: Option<&'a str>,
     pub filter: &'a CubeFilterState,
-    pub games: &'a [MatchGame],
+    pub game_filter: Div,
     pub players: [SharedString; 2],
     pub loading: bool,
     pub calculating_chances_for: Option<&'a str>,
     pub override_chances: Option<([f64; 6], String, i32)>,
     pub callbacks: CubeCallbacks,
     pub palette: NeonPalette,
+}
+
+#[derive(Clone)]
+struct CubeGameOption {
+    number: Option<i32>,
+    label: SharedString,
+}
+
+impl SearchableListItem for CubeGameOption {
+    type Value = Option<i32>;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.number
+    }
+}
+
+impl AnalysisWorkspace {
+    pub(super) fn render_cube_game_filter(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let locale = current_locale(cx);
+        // Games arrive together after opening a match. Rebuild the menu when they arrive
+        // or when the match or language changes, preserving keyboard focus on ordinary renders.
+        let key = SharedString::from(format!(
+            "cube-games-{}-{}-{}",
+            self.match_epoch,
+            self.games.len(),
+            locale.code()
+        ));
+        let workspace = cx.weak_entity();
+        let select = window.use_keyed_state(key, cx, |window, cx| {
+            let mut items = vec![CubeGameOption {
+                number: None,
+                label: format!(
+                    "{} ({})",
+                    I18n::t(locale, "review-statistics", "allGames"),
+                    self.games.len(),
+                )
+                .into(),
+            }];
+            items.extend(self.games.iter().map(|game| {
+                CubeGameOption {
+                    number: Some(game.game_no),
+                    label: I18n::format(
+                        locale,
+                        "review-statistics",
+                        "game",
+                        &[("game", game.game_no.into())],
+                    )
+                    .into(),
+                }
+            }));
+            window
+                .subscribe(&cx.entity(), cx, move |_, event, window, cx| {
+                    if let SelectEvent::Confirm(Some(number)) = event {
+                        let _ = workspace.update(cx, |ws, cx| {
+                            if ws.cube_filter.game_no != *number {
+                                ws.cube_filter.game_no = *number;
+                                if let Some(match_id) = ws.match_id {
+                                    ws.load_cube_decisions(match_id, window, cx);
+                                }
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
+            SelectState::new(items, None, window, cx)
+        });
+        if select.read(cx).selected_value() != Some(&self.cube_filter.game_no) {
+            select.update(cx, |state, cx| {
+                state.set_selected_value(&self.cube_filter.game_no, window, cx);
+            });
+        }
+        div().w(px(224.)).max_w_full().h_8().child(
+            Select::new(&select)
+                .id("cube-filter-game")
+                .accessibility_label(I18n::t(locale, "review-statistics", "filterGame"))
+                .disabled(self.games.is_empty()),
+        )
+    }
 }
 
 /// Converts a backend `ReviewDecision` cube evaluation into `CubeEvaluationData`.
@@ -86,7 +180,6 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
     let on_err = props.callbacks.on_toggle_errors_only.clone();
     let on_pl = props.callbacks.on_cycle_player.clone();
     let on_sev = props.callbacks.on_cycle_severity.clone();
-    let on_game = props.callbacks.on_cycle_game.clone();
     let on_reset = props.callbacks.on_reset_filters.clone();
 
     let player_lbl = match props.filter.player {
@@ -100,10 +193,6 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
         Some(MoveSeverity::Blunder) => "Severity: ??",
         Some(MoveSeverity::VeryBad) => "Severity: ???",
         _ => "Severity: All",
-    };
-    let game_lbl = match props.filter.game_no {
-        Some(g) => format!("Game {g}"),
-        None => format!("All games ({})", props.games.len()),
     };
 
     let filter_bar = div()
@@ -137,13 +226,7 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
                 .palette(p)
                 .on_click(move |ev, w, cx| on_sev(ev, w, cx)),
         )
-        .child(
-            ActionButton::new("cube-filter-game")
-                .label(game_lbl)
-                .active(props.filter.game_no.is_some())
-                .palette(p)
-                .on_click(move |ev, w, cx| on_game(ev, w, cx)),
-        )
+        .child(props.game_filter)
         .when(props.filter.has_active_filters(), |el| {
             el.child(
                 ActionButton::new("cube-filter-reset")

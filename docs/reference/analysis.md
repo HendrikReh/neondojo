@@ -60,7 +60,8 @@ Move history shows all checker moves in the selected game by default, including 
 **Cube** reviews only cube decisions. **Inaccuracies only** starts at the
 configured **Questionable** threshold. Turn it off to include all cube
 decisions, or use **Reset filters** to restore the default. Filter the review by
-player, severity and game. A match review can cover all games or one game.
+player, severity and game. In the native app, the Game dropdown lets you jump
+directly to any game in the match or choose **All games in this analysis**.
 Opening **Cube** without a selected cube decision shows the next matching
 decision from the board position on, as **Next error** would. A decision that
 is already selected stays selected, and **Back to the checker move** keeps the
