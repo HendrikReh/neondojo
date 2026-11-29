@@ -24,6 +24,10 @@ use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use dialogs::{
     is_revision_conflict, open_add_virtual_member_dialog, open_create_virtual_profile_dialog,
     open_delete_virtual_profile_dialog, open_edit_player_dialog, open_merge_player_dialog,
@@ -1460,7 +1464,7 @@ impl PlayersWorkspace {
         };
         let opponents = compute_opponent_breakdown(&self.matches);
         let opponent_section = (!opponents.is_empty() || matches_last_page > 1).then(|| {
-            let mut tbl = div()
+            let section = div()
                 .v_flex()
                 .gap(px(4.0))
                 .p(px(14.0))
@@ -1482,41 +1486,22 @@ impl PlayersWorkspace {
                         .when(matches_last_page > 1, |header| {
                             header.child(match_pagination("player-opponents-pagination"))
                         }),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .text_table_heading()
-                        .text_color(p.muted)
-                        .child(div().flex_1().child(I18n::t(
-                            locale,
-                            "position-browser",
-                            "opponent",
-                        )))
-                        .child(div().w(px(72.0)).child(I18n::t(
-                            locale,
-                            "player-directory",
-                            "matches",
-                        )))
-                        .child(
-                            div()
-                                .w(px(90.0))
-                                .child(I18n::t(locale, "library", "result")),
-                        )
-                        .child(div().w(px(76.0)).child(I18n::t(
-                            locale,
-                            "player-directory",
-                            "prColumn",
-                        ))),
                 );
 
-            for opp in opponents {
+            let columns = [
+                (Fill(0.), I18n::t(locale, "position-browser", "opponent")),
+                (Fixed(72.), I18n::t(locale, "player-directory", "matches")),
+                (Fixed(90.), I18n::t(locale, "library", "result")),
+                (Fixed(76.), I18n::t(locale, "player-directory", "prColumn")),
+            ];
+            let cell = table::cells(&columns);
+            let mut tbl = table::root("opponents-table", p)
+                .accessibility_label(I18n::t(locale, "player-directory", "opponentsOnMatchPage"))
+                .column_count(columns.len())
+                .row_count(opponents.len() + 1)
+                .child(table::text_header("opponents-header", p, &columns));
+
+            for (idx, opp) in opponents.into_iter().enumerate() {
                 let opp_id = opp.opponent_id;
                 let row_id = match opp_id {
                     Some(id) => format!("opponent-breakdown-row-{id}"),
@@ -1533,18 +1518,7 @@ impl PlayersWorkspace {
                     format!("{}–{}", opp.wins, opp.losses)
                 };
                 tbl = tbl.child(
-                    div()
-                        .id(SharedString::from(row_id))
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(4.0))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .text_table()
+                    table::row(SharedString::from(row_id), idx + 2, p)
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.surface_alt))
                         .on_click(move |_, window, cx| {
@@ -1554,21 +1528,19 @@ impl PlayersWorkspace {
                             });
                         })
                         .child(
-                            div()
-                                .flex_1()
+                            cell(1)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.accent)
                                 .child(opp.name),
                         )
                         .child(
-                            div()
-                                .w(px(72.0))
+                            cell(2)
                                 .text_color(p.text)
                                 .child(format_int(locale, opp.matches as i64)),
                         )
-                        .child(div().w(px(90.0)).text_color(p.text).child(record))
+                        .child(cell(3).text_color(p.text).child(record))
                         .child(
-                            div().w(px(76.0)).text_color(p.text).child(
+                            cell(4).text_color(p.text).child(
                                 opp.avg_pr
                                     .map(|v| format_pr(locale, v))
                                     .unwrap_or_else(|| "—".to_string()),
@@ -1576,7 +1548,7 @@ impl PlayersWorkspace {
                         ),
                 );
             }
-            tbl
+            section.child(tbl)
         });
 
         // Match list with database filter + pagination
@@ -1618,7 +1590,7 @@ impl PlayersWorkspace {
             );
         }
 
-        let mut match_table = div()
+        let mut match_section = div()
             .v_flex()
             .gap(px(4.0))
             .p(px(14.0))
@@ -1639,48 +1611,28 @@ impl PlayersWorkspace {
                         "matches",
                     )))
                     .child(db_bar),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .border_b_1()
-                    .border_color(p.border)
-                    .text_table_heading()
-                    .text_color(p.muted)
-                    .child(
-                        div()
-                            .w(px(96.0))
-                            .child(I18n::t(locale, "player-directory", "date")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(I18n::t(locale, "position-browser", "opponent")),
-                    )
-                    .child(div().w(px(86.0)).child(I18n::t(
-                        locale,
-                        "player-directory",
-                        "matchFormat",
-                    )))
-                    .child(
-                        div()
-                            .w(px(80.0))
-                            .child(I18n::t(locale, "library", "result")),
-                    )
-                    .child(
-                        div()
-                            .w(px(64.0))
-                            .child(I18n::t(locale, "player-directory", "prColumn")),
-                    )
-                    .child(div().w(px(90.0))),
             );
 
+        let columns = [
+            (Fixed(96.), I18n::t(locale, "player-directory", "date")),
+            (Fill(0.), I18n::t(locale, "position-browser", "opponent")),
+            (
+                Fixed(86.),
+                I18n::t(locale, "player-directory", "matchFormat"),
+            ),
+            (Fixed(80.), I18n::t(locale, "library", "result")),
+            (Fixed(64.), I18n::t(locale, "player-directory", "prColumn")),
+            (Fixed(90.), I18n::t(locale, "library", "actions")),
+        ];
+        let cell = table::cells(&columns);
+        let mut match_table = table::root("player-matches-table", p)
+            .accessibility_label(I18n::t(locale, "player-directory", "matches"))
+            .column_count(columns.len())
+            .row_count(self.matches.len() + 1)
+            .child(table::text_header("player-matches-header", p, &columns));
+
         if self.matches_loading && self.matches.is_empty() {
-            match_table = match_table.child(
+            match_section = match_section.child(match_table).child(
                 div()
                     .p(px(12.0))
                     .text_body()
@@ -1688,7 +1640,7 @@ impl PlayersWorkspace {
                     .child(I18n::t(locale, "player-directory", "loading")),
             );
         } else if self.matches.is_empty() {
-            match_table = match_table.child(
+            match_section = match_section.child(match_table).child(
                 div()
                     .p(px(12.0))
                     .text_body()
@@ -1696,7 +1648,7 @@ impl PlayersWorkspace {
                     .child(I18n::t(locale, "player-directory", "noMatches")),
             );
         } else {
-            for m in &self.matches {
+            for (idx, m) in self.matches.iter().enumerate() {
                 let view = resolve_match_perspective(m);
                 let mid = m.id;
                 let ent_open = entity.clone();
@@ -1730,7 +1682,7 @@ impl PlayersWorkspace {
                 let opp_cell = if !view.both_sides {
                     div()
                         .id(SharedString::from(format!("match-opp-{mid}")))
-                        .flex_1()
+                        .w_full()
                         .cursor_pointer()
                         .text_color(p.accent)
                         .font_weight(FontWeight::MEDIUM)
@@ -1745,67 +1697,62 @@ impl PlayersWorkspace {
                         .into_any_element()
                 } else {
                     div()
-                        .flex_1()
+                        .w_full()
                         .text_color(p.muted)
                         .child(I18n::t(locale, "player-directory", "bothSides"))
                         .into_any_element()
                 };
 
                 match_table = match_table.child(
-                    div()
-                        .id(SharedString::from(format!("player-match-row-{mid}")))
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .text_table()
-                        .child(div().w(px(96.0)).text_color(p.muted).child(date_text))
-                        .child(opp_cell)
-                        .child(div().w(px(86.0)).text_color(p.text).child(format_text))
-                        .child(
-                            div()
-                                .w(px(80.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(score_color)
-                                .child(score_text),
-                        )
-                        .child(
-                            div().w(px(64.0)).text_color(p.text).child(
-                                view.player_pr
-                                    .map(|v| format_pr(locale, v))
-                                    .unwrap_or_else(|| "—".to_string()),
-                            ),
-                        )
-                        .child(
-                            div().w(px(90.0)).h_flex().justify_end().child(
-                                ActionButton::new(SharedString::from(format!(
-                                    "player-open-match-{mid}"
-                                )))
-                                .icon(ActionIconName::Analysis)
-                                .label(I18n::t(locale, "player-directory", "openMatch"))
-                                .ghost()
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    ent_open.update(cx, |_, cx| {
-                                        cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                            match_id: mid,
-                                            game_no: None,
-                                            position_id: None,
-                                            decision_no: None,
-                                        });
-                                    });
-                                }),
-                            ),
+                    table::row(
+                        SharedString::from(format!("player-match-row-{mid}")),
+                        idx + 2,
+                        p,
+                    )
+                    .child(cell(1).text_color(p.muted).child(date_text))
+                    .child(cell(2).child(opp_cell))
+                    .child(cell(3).text_color(p.text).child(format_text))
+                    .child(
+                        cell(4)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(score_color)
+                            .child(score_text),
+                    )
+                    .child(
+                        cell(5).text_color(p.text).child(
+                            view.player_pr
+                                .map(|v| format_pr(locale, v))
+                                .unwrap_or_else(|| "—".to_string()),
                         ),
+                    )
+                    .child(
+                        cell(6).h_flex().justify_end().child(
+                            ActionButton::new(SharedString::from(format!(
+                                "player-open-match-{mid}"
+                            )))
+                            .icon(ActionIconName::Analysis)
+                            .label(I18n::t(locale, "player-directory", "openMatch"))
+                            .ghost()
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                ent_open.update(cx, |_, cx| {
+                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                        match_id: mid,
+                                        game_no: None,
+                                        position_id: None,
+                                        decision_no: None,
+                                    });
+                                });
+                            }),
+                        ),
+                    ),
                 );
             }
+            match_section = match_section.child(match_table);
         }
 
         if matches_last_page > 1 {
-            match_table = match_table.child(
+            match_section = match_section.child(
                 div()
                     .h_flex()
                     .justify_center()
@@ -1942,7 +1889,7 @@ impl PlayersWorkspace {
                 this.child(trends_section)
             })
             .when_some(opponent_section, |this, opp| this.child(opp))
-            .child(match_table)
+            .child(match_section)
             .into_any_element()
     }
 }

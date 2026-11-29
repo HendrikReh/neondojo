@@ -14,10 +14,17 @@ use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::ActionIconName;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use gpui_kit::{
     App, FontWeight, InteractiveElement, IntoElement, ParentElement, PathBuilder, PathStyle,
     SharedString, StatefulInteractiveElement, StrokeOptions, Styled, TestSupportExt,
-    base::StyledExt, canvas, div, fill, point, prelude::FluentBuilder, px, quad, size,
+    base::{StyledExt, Table, TableCaption},
+    canvas, div, fill, point,
+    prelude::FluentBuilder,
+    px, quad, size,
 };
 use neondojo::learning::TransferSummary;
 use neondojo::recurring_mistakes::MistakePracticeDay;
@@ -73,6 +80,28 @@ pub struct HistoryCallbacks {
     pub on_refresh: UiAction,
     pub on_load_more_similar: UiAction,
     pub on_select: UiCallback<Option<SelectedHistoryEntry>>,
+}
+
+fn history_table(
+    id: &'static str,
+    title: &'static str,
+    columns: &[(table::ColumnWidth, &'static str)],
+    rows: usize,
+    palette: NeonPalette,
+) -> Table {
+    table::root(id, palette)
+        .accessibility_label(title)
+        .row_count(rows + 1)
+        .column_count(columns.len())
+        .child(
+            TableCaption::new("caption")
+                .px(px(12.))
+                .py(px(8.))
+                .text_panel()
+                .text_color(palette.text)
+                .child(title),
+        )
+        .child(table::text_header("heading", palette, columns))
 }
 
 /// Renders Study → Practice History (trend chart + session/day tables + drill-down detail view).
@@ -190,27 +219,23 @@ pub fn render_practice_history(
 
     // 1. Recurring Mistake Practice History Table
     if !state.mistake_days.is_empty() {
-        let mut table = div()
-            .id("history-mistakes-table")
-            .test_support()
-            .v_flex()
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.surface)
-            .overflow_hidden()
-            .child(
-                div()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .bg(palette.surface_alt)
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .text_panel()
-                    .text_color(palette.text)
-                    .child(I18n::t(locale, "study", "mistakes")),
-            );
-
+        let columns = [
+            (Fixed(96.), I18n::t(locale, "study", "date")),
+            (Fill(0.), I18n::t(locale, "recurring-mistakes", "kind")),
+            (Fixed(85.), I18n::t(locale, "card-practice", "correct")),
+            (
+                Fixed(80.),
+                I18n::t(locale, "position-browser", "practiceAverageLoss"),
+            ),
+        ];
+        let cell = table::cells(&columns);
+        let mut table = history_table(
+            "history-mistakes-table",
+            I18n::t(locale, "study", "mistakes"),
+            &columns,
+            state.mistake_days.len().min(50),
+            palette,
+        );
         for (idx, day) in state.mistake_days.iter().take(50).enumerate() {
             let active = state.selected == Some(SelectedHistoryEntry::MistakeDay(idx));
             let on_sel = cb.on_select.clone();
@@ -228,59 +253,45 @@ pub fn render_practice_history(
             };
 
             table = table.child(
-                div()
-                    .id(SharedString::from(format!("history-mistake-row-{idx}")))
-                    .test_support()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(7.0))
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .bg(if active {
-                        palette.selected
-                    } else {
-                        palette.surface
-                    })
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_click(move |_, window, cx| {
-                        on_sel(Some(SelectedHistoryEntry::MistakeDay(idx)), window, cx)
-                    })
-                    .text_table()
-                    .tabular_nums()
-                    .child(
-                        div()
-                            .w(px(96.0))
-                            .text_color(palette.muted)
-                            .child(format_naive_date_medium(locale, day.day)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.text)
-                            .child(format!("{} · {plan_txt} · {kind_txt}", day.player)),
-                    )
-                    .child(div().text_color(palette.muted).child(format!(
-                        "{}/{} ({})",
-                        day.best,
-                        day.attempts,
-                        format_percent(locale, acc, 0)
-                    )))
-                    .child(
-                        div()
-                            .w(px(80.0))
-                            .text_right()
-                            .text_color(palette.text)
-                            .child(format!(
-                                "Ø {}",
-                                format_decimal(locale, day.average_equity_loss, 3, 3)
-                            )),
-                    ),
+                table::row(
+                    SharedString::from(format!("history-mistake-row-{idx}")),
+                    idx + 2,
+                    palette,
+                )
+                .aria_selected(active)
+                .bg(if active {
+                    palette.selected
+                } else {
+                    palette.surface
+                })
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(move |_, window, cx| {
+                    on_sel(Some(SelectedHistoryEntry::MistakeDay(idx)), window, cx)
+                })
+                .tabular_nums()
+                .child(
+                    cell(1)
+                        .text_color(palette.muted)
+                        .child(format_naive_date_medium(locale, day.day)),
+                )
+                .child(
+                    cell(2)
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text)
+                        .child(format!("{} · {plan_txt} · {kind_txt}", day.player)),
+                )
+                .child(cell(3).text_color(palette.muted).child(format!(
+                    "{}/{} ({})",
+                    day.best,
+                    day.attempts,
+                    format_percent(locale, acc, 0)
+                )))
+                .child(cell(4).text_right().text_color(palette.text).child(format!(
+                    "Ø {}",
+                    format_decimal(locale, day.average_equity_loss, 3, 3)
+                ))),
             );
         }
         left_col = left_col.child(table);
@@ -288,85 +299,74 @@ pub fn render_practice_history(
 
     // 2. Similar Positions Practice History Table
     if !state.similar_rounds.is_empty() {
-        let mut table = div()
-            .id("history-similar-table")
-            .test_support()
-            .v_flex()
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.surface)
-            .overflow_hidden()
-            .child(
-                div()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .bg(palette.surface_alt)
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .text_panel()
-                    .text_color(palette.text)
-                    .child(match locale {
-                        neondojo_i18n::Locale::De => "Ähnliche Stellungen",
-                        neondojo_i18n::Locale::En => "Similar Positions Practice",
-                    }),
-            );
-
+        let columns = [
+            (
+                Fill(0.),
+                I18n::t(locale, "position-browser", "practiceCompletedAt"),
+            ),
+            (
+                Fixed(105.),
+                I18n::t(locale, "position-browser", "practiceScoredMoves"),
+            ),
+            (
+                Fixed(90.),
+                I18n::t(locale, "position-browser", "practiceAverageLoss"),
+            ),
+        ];
+        let cell = table::cells(&columns);
+        let mut table = history_table(
+            "history-similar-table",
+            match locale {
+                neondojo_i18n::Locale::De => "Ähnliche Stellungen",
+                neondojo_i18n::Locale::En => "Similar Positions Practice",
+            },
+            &columns,
+            state.similar_rounds.len(),
+            palette,
+        );
         for (idx, round) in state.similar_rounds.iter().enumerate() {
             let rid = round.id;
             let active = state.selected == Some(SelectedHistoryEntry::SimilarRound(rid));
             let on_sel = cb.on_select.clone();
             let hover_bg = palette.surface_alt;
             table = table.child(
-                div()
-                    .id(SharedString::from(format!("history-similar-row-{idx}")))
-                    .test_support()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(7.0))
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .bg(if active {
-                        palette.selected
-                    } else {
-                        palette.surface
-                    })
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_click(move |_, window, cx| {
-                        on_sel(Some(SelectedHistoryEntry::SimilarRound(rid)), window, cx)
-                    })
-                    .text_table()
-                    .tabular_nums()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_color(palette.text)
-                            .child(format_datetime_short_local(locale, round.completed_at)),
-                    )
-                    .child(div().text_color(palette.muted).child(format!(
-                        "{}/{} · {} err",
-                        round.scored_moves, round.total_positions, round.missed_moves
-                    )))
-                    .child(
-                        div()
-                            .w(px(90.0))
-                            .text_right()
-                            .text_color(palette.text)
-                            .child(format!(
-                                "Ø {}",
-                                format_decimal(locale, round.average_equity_loss, 3, 3)
-                            )),
-                    ),
+                table::row(
+                    SharedString::from(format!("history-similar-row-{idx}")),
+                    idx + 2,
+                    palette,
+                )
+                .aria_selected(active)
+                .bg(if active {
+                    palette.selected
+                } else {
+                    palette.surface
+                })
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(move |_, window, cx| {
+                    on_sel(Some(SelectedHistoryEntry::SimilarRound(rid)), window, cx)
+                })
+                .tabular_nums()
+                .child(
+                    cell(1)
+                        .text_color(palette.text)
+                        .child(format_datetime_short_local(locale, round.completed_at)),
+                )
+                .child(cell(2).text_color(palette.muted).child(format!(
+                    "{}/{} · {} err",
+                    round.scored_moves, round.total_positions, round.missed_moves
+                )))
+                .child(cell(3).text_right().text_color(palette.text).child(format!(
+                    "Ø {}",
+                    format_decimal(locale, round.average_equity_loss, 3, 3)
+                ))),
             );
         }
 
+        left_col = left_col.child(table);
         if state.similar_next_cursor.is_some() {
             let on_more = cb.on_load_more_similar.clone();
-            table = table.child(
+            left_col = left_col.child(
                 div().p(px(8.0)).h_flex().justify_center().child(
                     ActionButton::new("history-similar-load-more")
                         .label(I18n::t(locale, "study", "more"))
@@ -376,70 +376,55 @@ pub fn render_practice_history(
                 ),
             );
         }
-        left_col = left_col.child(table);
     }
 
     // 3. Transfer Practice History Table
     if !state.transfer_rounds.is_empty() {
-        let mut table = div()
-            .id("history-transfer-table")
-            .test_support()
-            .v_flex()
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(palette.border)
-            .bg(palette.surface)
-            .overflow_hidden()
-            .child(
-                div()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .bg(palette.surface_alt)
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .text_panel()
-                    .text_color(palette.text)
-                    .child(I18n::t(locale, "card-practice", "transfer")),
-            );
+        let columns = [
+            (Fill(0.), I18n::t(locale, "learning", "player")),
+            (Fixed(68.), I18n::t(locale, "card-practice", "correct")),
+        ];
+        let cell = table::cells(&columns);
+        let mut table = history_table(
+            "history-transfer-table",
+            I18n::t(locale, "card-practice", "transfer"),
+            &columns,
+            state.transfer_rounds.len(),
+            palette,
+        );
         for (idx, tr) in state.transfer_rounds.iter().enumerate() {
             let tid = tr.id;
             let active = state.selected == Some(SelectedHistoryEntry::TransferRound(tid));
             let on_sel = cb.on_select.clone();
             let hover_bg = palette.surface_alt;
             table = table.child(
-                div()
-                    .id(SharedString::from(format!("history-transfer-row-{idx}")))
-                    .test_support()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(7.0))
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .bg(if active {
-                        palette.selected
-                    } else {
-                        palette.surface
-                    })
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_click(move |_, window, cx| {
-                        on_sel(Some(SelectedHistoryEntry::TransferRound(tid)), window, cx)
-                    })
-                    .text_table()
-                    .tabular_nums()
-                    .child(div().flex_1().text_color(palette.text).child(format!(
-                        "{} · {}",
-                        tr.scope.player,
-                        game_plan_label(locale, tr.scope.game_plan)
-                    )))
-                    .child(
-                        div()
-                            .text_color(palette.muted)
-                            .child(format!("{}/{}", tr.correct, tr.scored)),
-                    ),
+                table::row(
+                    SharedString::from(format!("history-transfer-row-{idx}")),
+                    idx + 2,
+                    palette,
+                )
+                .aria_selected(active)
+                .bg(if active {
+                    palette.selected
+                } else {
+                    palette.surface
+                })
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(move |_, window, cx| {
+                    on_sel(Some(SelectedHistoryEntry::TransferRound(tid)), window, cx)
+                })
+                .tabular_nums()
+                .child(cell(1).text_color(palette.text).child(format!(
+                    "{} · {}",
+                    tr.scope.player,
+                    game_plan_label(locale, tr.scope.game_plan)
+                )))
+                .child(
+                    cell(2)
+                        .text_color(palette.muted)
+                        .child(format!("{}/{}", tr.correct, tr.scored)),
+                ),
             );
         }
         left_col = left_col.child(table);
