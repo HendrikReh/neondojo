@@ -581,6 +581,44 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn dropping_a_started_facade_read_drops_its_future_and_writes_finish(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use std::sync::mpsc;
+        let deadline = Duration::from_secs(3);
+        cx.update(|cx| TokioBridge::init(cx).unwrap());
+        let (started, start) = mpsc::channel();
+        let (alive, finished) = mpsc::channel::<()>();
+        let read = cx.update(|cx| {
+            TokioBridge::read(cx, move || async move {
+                let local = std::rc::Rc::new(alive);
+                started.send(()).unwrap();
+                std::future::pending::<()>().await;
+                drop(local);
+            })
+        });
+        start.recv_timeout(deadline).unwrap();
+        drop(read);
+        assert_eq!(
+            finished.recv_timeout(deadline),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+
+        let (release, released) = tokio::sync::oneshot::channel();
+        let (committed, completion) = mpsc::channel();
+        let write = cx.update(|cx| {
+            TokioBridge::write(cx, move || async move {
+                let local = std::rc::Rc::new(committed);
+                released.await.unwrap();
+                local.send(()).unwrap();
+            })
+        });
+        drop(write);
+        release.send(()).unwrap();
+        completion.recv_timeout(deadline).unwrap();
+    }
+
+    #[gpui_kit::test]
     async fn cross_workspace_events_route_end_to_end_through_app_shell(
         cx: &mut gpui_kit::TestAppContext,
     ) {

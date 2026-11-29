@@ -27,7 +27,7 @@ use crate::review::cube_details::{
     CubeDecisionDetailsView, CubeEquityUnit, CubeEvaluationData, format_cube_context_line,
 };
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
-use crate::review::severity::{SeverityStyle, classify_equity_loss};
+use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
@@ -1586,7 +1586,7 @@ impl DecisionSearchView {
                     }
                     DecisionTableColumn::Loss => {
                         let sev = SeverityStyle::resolve(
-                            classify_equity_loss(hit.equity_loss, self.error_thresholds),
+                            self.error_thresholds.classify(hit.equity_loss),
                             &p,
                         );
                         cell = cell.child(
@@ -1766,10 +1766,7 @@ impl DecisionSearchView {
             offered_by,
             true,
         );
-        let sev = SeverityStyle::resolve(
-            classify_equity_loss(hit.equity_loss, self.error_thresholds),
-            &p,
-        );
+        let sev = SeverityStyle::resolve(self.error_thresholds.classify(hit.equity_loss), &p);
 
         // Synchronous in-process MoveExplanation for checker mistakes (reusing crate::review)
         let explanation_view = if hit.kind == "checker" && hit.best != hit.played {

@@ -20,7 +20,7 @@ pub mod reports;
 use self::common::{
     ALL_CARDS_DECK, DEFAULT_CARD_PREVIEW_WIDTH, MAX_CARD_PREVIEW_WIDTH, MIN_CARD_PREVIEW_WIDTH,
     StudyTab, clamp_new_cards_per_day, clamp_preview_width, game_plan_label, mistake_kind_label,
-    spawn_facade_read, spawn_facade_write, update_local_ui_state,
+    update_local_ui_state,
 };
 use self::flashcards::{
     AnkiSyncOverviewCallbacks, AnkiSyncOverviewModalState, BatchCardAction, DeckManageModalState,
@@ -60,6 +60,7 @@ use crate::keybindings::{
 use crate::local_state::LocalUiState;
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::ReadTask;
+use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{RovingStep, TextNavBar, TextNavDensity, TextNavItem, next_roving_index};
@@ -450,7 +451,7 @@ impl StudyWorkspace {
         let configured = self.configured_player.clone();
         let locale = current_locale(cx);
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             let summary = facade.study_overview().await;
             let prefs = facade.get_learning_preferences().await;
             let cfg_player = if configured.is_empty() {
@@ -538,7 +539,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         cx.notify();
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             let saved = facade
                 .update_learning_preferences(LearningPreferences {
                     new_cards_per_day: clamped,
@@ -598,7 +599,7 @@ impl StudyWorkspace {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
-        let read = spawn_facade_read(cx, move || async move { facade.list_databases().await });
+        let read = TokioBridge::read(cx, move || async move { facade.list_databases().await });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(dbs)) = read.await {
                 let _ = this.update(cx, |ws, cx| {
@@ -624,7 +625,7 @@ impl StudyWorkspace {
             .to_query(&deck_sel, self.flashcards.page);
         let deck_uuid = self.flashcards.selected_deck_uuid();
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             let decks = facade.list_decks().await;
             let cards = facade.search_cards(deck_uuid, query).await;
             let topics = facade.list_card_topics().await.unwrap_or_default();
@@ -691,7 +692,7 @@ impl StudyWorkspace {
             .to_query(&deck_sel, self.flashcards.page);
         let deck_uuid = self.flashcards.selected_deck_uuid();
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             facade.search_cards(deck_uuid, query).await
         });
         cx.spawn(async move |this, cx| {
@@ -723,7 +724,7 @@ impl StudyWorkspace {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             facade.get_anki_auto_sync(deck_id).await.ok()
         });
         cx.spawn(async move |this, cx| {
@@ -777,7 +778,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let facade_for_turns = facade.clone();
 
-        let read = spawn_facade_read(
+        let read = TokioBridge::read(
             cx,
             move || async move { facade.next_fsrs_card(deck_id).await },
         );
@@ -831,7 +832,7 @@ impl StudyWorkspace {
         self.fsrs.error = None;
         let locale = current_locale(cx);
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade.reveal_fsrs_card(card.id, card.version).await
         });
         cx.spawn(async move |this, cx| {
@@ -881,7 +882,7 @@ impl StudyWorkspace {
         self.fsrs.error = None;
         let locale = current_locale(cx);
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade
                 .submit_fsrs_attempt(
                     card.id,
@@ -939,7 +940,7 @@ impl StudyWorkspace {
         self.fsrs.error = None;
         let locale = current_locale(cx);
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade
                 .submit_fsrs_grade(
                     card_id,
@@ -997,7 +998,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let facade_turns = facade.clone();
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade.start_practice_round(query).await
         });
 
@@ -1041,7 +1042,7 @@ impl StudyWorkspace {
         self.practice_round.loading = true;
         let locale = current_locale(cx);
         let facade_turns = facade.clone();
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             facade.get_practice_round(round_id).await
         });
 
@@ -1121,7 +1122,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let facade_turns = facade.clone();
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade.submit_practice_round_item(rid, payload).await
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -1174,7 +1175,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let facade_turns = facade.clone();
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             if advance {
                 facade.advance_practice_round(rid, body).await
             } else {
@@ -1215,7 +1216,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let facade_turns = facade.clone();
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade.retry_practice_round(rid, ver).await
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -1259,7 +1260,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let facade_turns = facade.clone();
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade.start_transfer_practice(req).await
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -1318,7 +1319,7 @@ impl StudyWorkspace {
             });
 
             let write_task = cx.update(|cx| {
-                spawn_facade_write(cx, move || async move {
+                TokioBridge::write(cx, move || async move {
                     facade
                         .export_deck_apkg_to_path(deck_id, cfg_locale, &path)
                         .await
@@ -1401,7 +1402,7 @@ impl StudyWorkspace {
                 let f = facade.clone();
                 let p = path.clone();
                 let step = cx.update(|cx| {
-                    spawn_facade_write(cx, move || async move {
+                    TokioBridge::write(cx, move || async move {
                         if let Some(did) = deck_id {
                             f.import_deck_apkg_from_path(did, &p)
                                 .await
@@ -1473,7 +1474,7 @@ impl StudyWorkspace {
             Some(I18n::t(locale, "card-practice", "sendingAnki").to_string());
         cx.notify();
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade.send_deck_to_anki(deck_id, cfg_locale).await
         });
         cx.spawn(async move |this, cx| {
@@ -1521,7 +1522,7 @@ impl StudyWorkspace {
             Some(I18n::t(locale, "card-practice", "syncingAnkiReviews").to_string());
         cx.notify();
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade.sync_deck_with_anki(deck_id).await
         });
         cx.spawn(async move |this, cx| {
@@ -1564,7 +1565,7 @@ impl StudyWorkspace {
             return;
         };
         let locale = current_locale(cx);
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade.update_anki_auto_sync(deck_id, enabled).await
         });
         cx.spawn(async move |this, cx| {
@@ -1618,7 +1619,7 @@ impl StudyWorkspace {
                         cx.notify();
                     });
                     let locale = current_locale(cx);
-                    let task = spawn_facade_write(cx, move || async move {
+                    let task = TokioBridge::write(cx, move || async move {
                         facade
                             .anki_auto_sync_action(
                                 deck_id,
@@ -1660,7 +1661,7 @@ impl StudyWorkspace {
                     } else {
                         SyncAction::Resume
                     };
-                    let task = spawn_facade_write(cx, move || async move {
+                    let task = TokioBridge::write(cx, move || async move {
                         facade
                             .anki_auto_sync_action(
                                 deck_id,
@@ -1711,7 +1712,7 @@ impl StudyWorkspace {
                     let Some(facade) = Self::facade(cx) else {
                         return;
                     };
-                    let read = spawn_facade_read(cx, move || async move {
+                    let read = TokioBridge::read(cx, move || async move {
                         facade.anki_sync_history(deck_id).await
                     });
                     let ms2 = ms.clone();
@@ -1741,7 +1742,7 @@ impl StudyWorkspace {
                         s.busy = true;
                         cx.notify();
                     });
-                    let task = spawn_facade_write(cx, move || async move {
+                    let task = TokioBridge::write(cx, move || async move {
                         facade
                             .retry_anki_sync_error(deck_id, Some(entry_id), false)
                             .await
@@ -1810,7 +1811,7 @@ impl StudyWorkspace {
                         for (idx, did) in targets.into_iter().enumerate() {
                             let f = facade.clone();
                             let step = cx.update(|cx| {
-                                spawn_facade_write(cx, move || async move {
+                                TokioBridge::write(cx, move || async move {
                                     f.retry_anki_sync_error(did, None, true).await
                                 })
                             });
@@ -1870,7 +1871,7 @@ impl StudyWorkspace {
             return;
         };
         let locale = current_locale(cx);
-        let read = spawn_facade_read(cx, move || async move { facade.anki_sync_overview().await });
+        let read = TokioBridge::read(cx, move || async move { facade.anki_sync_overview().await });
         cx.spawn(async move |_, cx| {
             let Ok(res) = read.await else {
                 return;
@@ -1927,7 +1928,7 @@ impl StudyWorkspace {
                     s.error = None;
                     cx.notify();
                 });
-                let task = spawn_facade_write(cx, move || async move {
+                let task = TokioBridge::write(cx, move || async move {
                     facade.update_deck(id, name, ver).await
                 });
                 let ws2 = ws.clone();
@@ -1983,7 +1984,7 @@ impl StudyWorkspace {
                     cx.notify();
                 });
                 let task =
-                    spawn_facade_write(
+                    TokioBridge::write(
                         cx,
                         move || async move { facade.delete_deck(id, ver).await },
                     );
@@ -2032,7 +2033,7 @@ impl StudyWorkspace {
                     return;
                 };
                 let locale = current_locale(cx);
-                let read = spawn_facade_read(cx, move || async move { facade.list_decks().await });
+                let read = TokioBridge::read(cx, move || async move { facade.list_decks().await });
                 cx.spawn(async move |cx| {
                     if let Ok(Ok(decks)) = read.await {
                         cx.update(|cx| {
@@ -2083,7 +2084,7 @@ impl StudyWorkspace {
                     cx.notify();
                 });
                 let locale = current_locale(cx);
-                let read = spawn_facade_read(cx, move || async move {
+                let read = TokioBridge::read(cx, move || async move {
                     facade
                         .list_duplicate_cards(DuplicateQuery {
                             after: None,
@@ -2130,7 +2131,7 @@ impl StudyWorkspace {
                     s.error = None;
                     cx.notify();
                 });
-                let task = spawn_facade_write(cx, move || async move {
+                let task = TokioBridge::write(cx, move || async move {
                     facade
                         .merge_duplicate_cards(ResolveDuplicate {
                             keep_id,
@@ -2342,7 +2343,7 @@ impl StudyWorkspace {
         }
         let locale = current_locale(cx);
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             match action {
                 BatchCardAction::AddToDeck => {
                     let Some(tgt) = target else {
@@ -2480,7 +2481,7 @@ impl StudyWorkspace {
                     s.error = None;
                     cx.notify();
                 });
-                let task = spawn_facade_write(cx, move || async move {
+                let task = TokioBridge::write(cx, move || async move {
                     facade.check_card_pips(PipAnswer { card_id, counts }).await
                 });
                 cx.spawn(async move |cx| {
@@ -2519,7 +2520,7 @@ impl StudyWorkspace {
         if let Some(facade) = Self::facade(cx) {
             let st_load = state.clone();
             let locale = current_locale(cx);
-            let task = spawn_facade_write(cx, move || async move {
+            let task = TokioBridge::write(cx, move || async move {
                 facade.start_score_variants(card_id).await
             });
             cx.spawn(async move |_, cx| {
@@ -2565,7 +2566,7 @@ impl StudyWorkspace {
                     s.error = None;
                     cx.notify();
                 });
-                let task = spawn_facade_write(cx, move || async move {
+                let task = TokioBridge::write(cx, move || async move {
                     facade
                         .score_practice_variants(
                             card_id,
@@ -2658,7 +2659,7 @@ impl StudyWorkspace {
                         }
                     });
                     if let (Some(card_id), Some(facade)) = (need_preview_id, Self::facade(cx)) {
-                        let read = spawn_facade_read(cx, move || async move {
+                        let read = TokioBridge::read(cx, move || async move {
                             facade.preview_card(card_id).await
                         });
                         let st2 = st.clone();
@@ -2753,7 +2754,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         cx.notify();
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             facade
                 .list_study_reports(ReportQuery {
                     limit: Some(25),
@@ -2807,7 +2808,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let cfg_locale = locale_to_config_locale(locale);
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             let session = facade.get_study_report(report_id).await?;
             let assessment = if session.match_length > 0 {
                 facade
@@ -2861,7 +2862,7 @@ impl StudyWorkspace {
         let locale = current_locale(cx);
         let cfg_locale = locale_to_config_locale(locale);
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             facade.get_match_assessment(report_id, cfg_locale).await
         });
         cx.spawn(async move |this, cx| {
@@ -2901,7 +2902,7 @@ impl StudyWorkspace {
         self.reports.assessment_error = None;
         cx.notify();
 
-        let task = spawn_facade_write(cx, move || async move {
+        let task = TokioBridge::write(cx, move || async move {
             facade
                 .start_match_assessment(report_id, cfg_locale, version)
                 .await
@@ -2940,7 +2941,7 @@ impl StudyWorkspace {
         self.reports.positions_loading = true;
         let locale = current_locale(cx);
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             facade.study_report_history(report_id, version).await
         });
         cx.spawn(async move |this, cx| {
@@ -2992,7 +2993,7 @@ impl StudyWorkspace {
         );
         let locale = current_locale(cx);
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             facade.list_recurring_mistakes(query).await
         });
         self.mistakes_read = Some(cx.spawn(async move |this, cx| {
@@ -3032,7 +3033,7 @@ impl StudyWorkspace {
         let indep = self.independent_only;
         self.mistakes.unanalyzed_loading = true;
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             facade
                 .list_unanalyzed_matches(&player, db, indep, Some(100))
                 .await
@@ -3108,7 +3109,7 @@ impl StudyWorkspace {
             };
             let facade_turns = facade.clone();
             let ms_load = modal_state.clone();
-            let task = spawn_facade_write(cx, move || async move {
+            let task = TokioBridge::write(cx, move || async move {
                 facade.practice_recurring_mistake(req).await
             });
             cx.spawn(async move |_, cx| {
@@ -3155,7 +3156,7 @@ impl StudyWorkspace {
                     s.error = None;
                     cx.notify();
                 });
-                let task = spawn_facade_write(cx, move || async move {
+                let task = TokioBridge::write(cx, move || async move {
                     facade
                         .attempt_recurring_mistake(MistakeAttemptRequest { reference, answer })
                         .await
@@ -3195,7 +3196,7 @@ impl StudyWorkspace {
                     s.error = None;
                     cx.notify();
                 });
-                let task = spawn_facade_write(cx, move || async move {
+                let task = TokioBridge::write(cx, move || async move {
                     facade.reveal_recurring_mistake(&reference).await
                 });
                 cx.spawn(async move |cx| {
@@ -3243,7 +3244,7 @@ impl StudyWorkspace {
         self.history.error = None;
         let locale = current_locale(cx);
 
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             let mistakes = facade.list_mistake_practice_history().await;
             let similar = facade.list_similar_practice_history(None).await;
             let transfer = facade.transfer_practice_history().await;
@@ -3280,7 +3281,7 @@ impl StudyWorkspace {
             return;
         };
         self.history.loading_more_similar = true;
-        let read = spawn_facade_read(cx, move || async move {
+        let read = TokioBridge::read(cx, move || async move {
             facade.list_similar_practice_history(Some(cursor)).await
         });
         cx.spawn(async move |this, cx| {
@@ -3721,7 +3722,7 @@ impl Render for StudyWorkspace {
                                     return;
                                 };
                                 let locale = current_locale(cx);
-                                let task = spawn_facade_write(cx, move || async move {
+                                let task = TokioBridge::write(cx, move || async move {
                                     facade.create_deck(name).await
                                 });
                                 let ws2 = ws.clone();
@@ -3924,7 +3925,7 @@ impl Render for StudyWorkspace {
                                     q
                                 });
                                 let locale = current_locale(cx);
-                                let task = spawn_facade_write(cx, move || async move {
+                                let task = TokioBridge::write(cx, move || async move {
                                     facade
                                         .save_card_topic(SaveCardTopic {
                                             name,
@@ -3979,7 +3980,7 @@ impl Render for StudyWorkspace {
                                 let Some(facade) = Self::facade(cx) else {
                                     return;
                                 };
-                                let task = spawn_facade_write(cx, move || async move {
+                                let task = TokioBridge::write(cx, move || async move {
                                     facade.delete_card_topic(id).await
                                 });
                                 let ws2 = ws.clone();
@@ -4071,7 +4072,7 @@ impl Render for StudyWorkspace {
                                     w.flashcards.preview_answer_loading = true;
                                     cx.notify();
                                 });
-                                let read = spawn_facade_read(cx, move || async move {
+                                let read = TokioBridge::read(cx, move || async move {
                                     facade.preview_card(id).await
                                 });
                                 let ws2 = ws.clone();
@@ -4151,7 +4152,7 @@ impl Render for StudyWorkspace {
                                     remove: if !add_flag { vec![tag] } else { Vec::new() },
                                 };
                                 let locale = current_locale(cx);
-                                let task = spawn_facade_write(cx, move || async move {
+                                let task = TokioBridge::write(cx, move || async move {
                                     facade.update_card_tags(req).await
                                 });
                                 let ws2 = ws.clone();

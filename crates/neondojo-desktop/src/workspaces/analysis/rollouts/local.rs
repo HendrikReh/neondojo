@@ -1,7 +1,4 @@
-use super::super::{
-    candidate_data::candidate_notation,
-    state::{ActionCb, run_facade},
-};
+use super::super::{candidate_data::candidate_notation, state::ActionCb};
 use super::{facade, field, label, read_result, results, show_dialog};
 use crate::{
     app_context::DesktopAppContext,
@@ -142,9 +139,9 @@ impl LocalDialog {
             position_id: self.position_id(),
             move_id: self.move_id,
         };
-        let task = TokioBridge::spawn_read(
+        let task = TokioBridge::read(
             cx,
-            run_facade(move || async move { facade.rollout_target(query).await }),
+            move || async move { facade.rollout_target(query).await },
         );
         self.watchers.clear();
         self.load_task = Some(cx.spawn(async move |this, cx| {
@@ -194,14 +191,13 @@ impl LocalDialog {
             return;
         };
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Job>(1);
-        let read = TokioBridge::spawn_read(cx, async move {
+        let read = TokioBridge::read(cx, move || async move {
             let source = facade.clone();
-            let events =
-                run_facade(move || async move { source.watch_job_events(id, 0).await }).await?;
+            let events = source.watch_job_events(id, 0).await?;
             futures_util::pin_mut!(events);
             while events.next().await.is_some() {
                 let source = facade.clone();
-                let snapshot = run_facade(move || async move { source.get_job(id).await }).await?;
+                let snapshot = source.get_job(id).await?;
                 let terminal = !active(&snapshot);
                 if tx.send(snapshot).await.is_err() || terminal {
                     break;
@@ -336,19 +332,16 @@ impl LocalDialog {
         self.watchers.clear();
         self.busy = true;
         self.error = None;
-        let task = TokioBridge::spawn_write(
-            cx,
-            run_facade(move || async move {
-                match cancel {
-                    Some(id) => facade.cancel_job(id).await,
-                    None => {
-                        facade
-                            .create_rollout(request.expect("validated rollout"))
-                            .await
-                    }
+        let task = TokioBridge::write(cx, move || async move {
+            match cancel {
+                Some(id) => facade.cancel_job(id).await,
+                None => {
+                    facade
+                        .create_rollout(request.expect("validated rollout"))
+                        .await
                 }
-            }),
-        );
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {

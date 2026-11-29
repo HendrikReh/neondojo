@@ -13,6 +13,7 @@ use crate::ui::modal::{
 use crate::workspaces::analysis_choices::{
     depth_radios, engine_available, engine_radios, supported_depths,
 };
+use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::destination_picker::{
     MAX_ONE_CLICK_DESTINATIONS, destination_select,
 };
@@ -20,7 +21,6 @@ use crate::workspaces::library::state::{
     BatchMatch, accepts_library_matches, clone_database, clone_database_match,
     database_display_name, parse_tag_csv,
 };
-use crate::workspaces::library::{LibraryWorkspace, run_facade_async};
 use chrono::NaiveDate;
 use gpui_kit::{
     App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -91,33 +91,30 @@ impl DatabaseFormView {
         cx.notify();
 
         let locale = current_locale(cx);
-        let task = TokioBridge::spawn_write(cx, async move {
-            run_facade_async(move || async move {
-                match editing {
-                    Some(db) => {
-                        facade
-                            .rename_database(
-                                db.id,
-                                DatabaseWrite {
-                                    name,
-                                    description,
-                                    version: Some(db.version),
-                                },
-                            )
-                            .await
-                    }
-                    None => {
-                        facade
-                            .create_database(DatabaseWrite {
+        let task = TokioBridge::write(cx, move || async move {
+            match editing {
+                Some(db) => {
+                    facade
+                        .rename_database(
+                            db.id,
+                            DatabaseWrite {
                                 name,
                                 description,
-                                version: None,
-                            })
-                            .await
-                    }
+                                version: Some(db.version),
+                            },
+                        )
+                        .await
                 }
-            })
-            .await
+                None => {
+                    facade
+                        .create_database(DatabaseWrite {
+                            name,
+                            description,
+                            version: None,
+                        })
+                        .await
+                }
+            }
         });
 
         let window_handle = window.window_handle();
@@ -264,15 +261,12 @@ impl ConfirmDatabaseView {
         self.error = None;
         cx.notify();
 
-        let task = TokioBridge::spawn_write(cx, async move {
-            run_facade_async(move || async move {
-                if db.is_system {
-                    facade.empty_database(db.id, db.version).await
-                } else {
-                    facade.delete_database(db.id, db.version, true).await
-                }
-            })
-            .await
+        let task = TokioBridge::write(cx, move || async move {
+            if db.is_system {
+                facade.empty_database(db.id, db.version).await
+            } else {
+                facade.delete_database(db.id, db.version, true).await
+            }
         });
 
         let window_handle = window.window_handle();
@@ -466,11 +460,8 @@ impl EditMatchMetadataView {
         self.error = None;
         cx.notify();
 
-        let task = TokioBridge::spawn_write(cx, async move {
-            run_facade_async(move || async move {
-                facade.update_match_metadata(match_id, payload).await
-            })
-            .await
+        let task = TokioBridge::write(cx, move || async move {
+            facade.update_match_metadata(match_id, payload).await
         });
 
         let window_handle = window.window_handle();
@@ -725,8 +716,8 @@ impl BatchActionModalView {
         self.error = None;
         cx.notify();
 
-        let task = TokioBridge::spawn_write(cx, async move {
-            run_facade_async(move || async move { facade.apply_library_action(action).await }).await
+        let task = TokioBridge::write(cx, move || async move {
+            facade.apply_library_action(action).await
         });
 
         let window_handle = window.window_handle();
@@ -813,13 +804,10 @@ impl BatchActionModalView {
             };
 
             let write_task = cx.update(|cx| {
-                TokioBridge::spawn_write(cx, async move {
-                    run_facade_async(move || async move {
-                        facade
-                            .export_matches_to_path(match_ids, format, &dest)
-                            .await
-                    })
-                    .await
+                TokioBridge::write(cx, move || async move {
+                    facade
+                        .export_matches_to_path(match_ids, format, &dest)
+                        .await
                 })
             });
             let export_result = write_task.await;
@@ -1130,13 +1118,10 @@ impl BulkAnalysisModalView {
 
     fn load_engine_defaults(&mut self, cx: &mut Context<Self>) {
         let facade = self.facade.clone();
-        let task = TokioBridge::spawn_read(cx, async move {
-            run_facade_async(move || async move {
-                let engines = facade.list_engines().await?;
-                let config = facade.get_configuration().await.ok();
-                Ok::<_, neondojo::domain_error::DomainError>((engines, config))
-            })
-            .await
+        let task = TokioBridge::read(cx, move || async move {
+            let engines = facade.list_engines().await?;
+            let config = facade.get_configuration().await.ok();
+            Ok::<_, neondojo::domain_error::DomainError>((engines, config))
         });
 
         let locale = current_locale(cx);
@@ -1214,24 +1199,21 @@ impl BulkAnalysisModalView {
         self.failures.clear();
         cx.notify();
 
-        let task = TokioBridge::spawn_write(cx, async move {
-            run_facade_async(move || async move {
-                let mut jobs = Vec::new();
-                let mut failed = Vec::new();
-                for m in targets {
-                    let req = MatchAnalysisRequest {
-                        game_no: None,
-                        engine_id: Some(engine),
-                        plies: Some(plies),
-                    };
-                    match facade.create_match_analysis(m.id, req).await {
-                        Ok(job) => jobs.push((job, m.database_id)),
-                        Err(err) => failed.push((m, format_domain_error(locale, &err))),
-                    }
+        let task = TokioBridge::write(cx, move || async move {
+            let mut jobs = Vec::new();
+            let mut failed = Vec::new();
+            for m in targets {
+                let req = MatchAnalysisRequest {
+                    game_no: None,
+                    engine_id: Some(engine),
+                    plies: Some(plies),
+                };
+                match facade.create_match_analysis(m.id, req).await {
+                    Ok(job) => jobs.push((job, m.database_id)),
+                    Err(err) => failed.push((m, format_domain_error(locale, &err))),
                 }
-                (jobs, failed)
-            })
-            .await
+            }
+            (jobs, failed)
         });
 
         let window_handle = window.window_handle();

@@ -15,11 +15,10 @@ pub mod dialogs;
 pub mod rating_trend;
 pub mod summary;
 
-use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
-use crate::tokio_bridge::{ReadTask, TokioBridge};
+pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
@@ -30,9 +29,9 @@ use dialogs::{
     open_rename_virtual_profile_dialog,
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Task, TestSupportExt, Window,
+    AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     div,
@@ -40,14 +39,12 @@ use gpui_kit::{
     px,
 };
 use neondojo::databases::{Database, DatabaseMatch, LibraryQuery};
-use neondojo::facade::BackendFacade;
 use neondojo::player_directory::{
     PlayerDetails, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
     VirtualPlayerDetails, VirtualPlayerProfile,
 };
 use neondojo_i18n::{I18n, Locale, Param, format_int, format_naive_date_medium, format_pr};
 use rating_trend::PlayerRatingTrendView;
-use std::future::Future;
 use summary::{
     PlayerMatchOutcome, PlayerSelection, choose_initial_selection, compute_opponent_breakdown,
     compute_pr_split_summary, filter_unrated_analyzable_match_ids, profile_depth,
@@ -58,48 +55,6 @@ use uuid::Uuid;
 const PLAYERS_PAGE_SIZE: i64 = 50;
 const MATCHES_PAGE_SIZE: i64 = 25;
 const MAX_BULK_SCAN_MATCHES: usize = 2_000;
-
-/// Runs an abortable read against [`BackendFacade`] on Tokio's blocking pool
-/// (cross-crate SQLx HRTB `Send` workaround).
-pub(crate) fn spawn_facade_read<F, Fut, R>(cx: &App, op: F) -> Option<ReadTask<R>>
-where
-    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
-    if !cx.has_global::<TokioBridge>() {
-        return None;
-    }
-    Some(TokioBridge::spawn_read(cx, async move {
-        let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || handle.block_on(op(facade)))
-            .await
-            .expect("players facade read panicked")
-    }))
-}
-
-/// Runs a non-abortable write mutation against [`BackendFacade`] on Tokio's blocking pool.
-pub(crate) fn spawn_facade_write<F, Fut, R>(
-    cx: &App,
-    op: F,
-) -> Option<Task<Result<R, tokio::task::JoinError>>>
-where
-    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
-    if !cx.has_global::<TokioBridge>() {
-        return None;
-    }
-    Some(TokioBridge::spawn_write(cx, async move {
-        let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || handle.block_on(op(facade)))
-            .await
-            .expect("players facade write panicked")
-    }))
-}
 
 #[derive(Clone)]
 enum SelectedDetails {

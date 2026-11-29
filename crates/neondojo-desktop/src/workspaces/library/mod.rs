@@ -52,24 +52,9 @@ use state::{
     can_analyze_match, clone_database_match, database_display_name, is_valid_position_id,
     row_open_event, toggle_search_panel,
 };
-use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::Ordering};
 use uuid::Uuid;
-
-/// Executes a `BackendFacade` async call on Tokio's blocking pool via `handle.block_on`,
-/// insulating cross-crate SQLx futures from Rust HRTB `Send` errors.
-pub(super) async fn run_facade_async<F, Fut, R>(f: F) -> R
-where
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || handle.block_on(f()))
-        .await
-        .expect("facade blocking task failed")
-}
 
 /// Persistent `InputState` entities backing the search bar, filters, notes, and position search.
 pub(super) struct LibraryInputs {
@@ -789,12 +774,10 @@ impl LibraryWorkspace {
         let epoch = self.db_epoch;
         let locale = current_locale(cx);
 
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade_async(move || async move { facade.list_databases().await }).await
-        });
+        let read = TokioBridge::read(cx, move || async move { facade.list_databases().await });
 
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
-        let wrapper = TokioBridge::spawn_read(cx, async move {
+        let wrapper = TokioBridge::read(cx, move || async move {
             let _ = done_tx.send(());
         });
         drop(done_rx);
@@ -848,9 +831,8 @@ impl LibraryWorkspace {
         cx.notify();
 
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let read_task = TokioBridge::spawn_read(cx, async move {
-            let res =
-                run_facade_async(move || async move { facade.search_matches(query).await }).await;
+        let read_task = TokioBridge::read(cx, move || async move {
+            let res = facade.search_matches(query).await;
             let _ = tx.send(res);
         });
         self._matches_task = Some(read_task);
@@ -917,10 +899,8 @@ impl LibraryWorkspace {
         cx.notify();
 
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let read_task = TokioBridge::spawn_read(cx, async move {
-            let res =
-                run_facade_async(move || async move { facade.search_annotations(query).await })
-                    .await;
+        let read_task = TokioBridge::read(cx, move || async move {
+            let res = facade.search_annotations(query).await;
             let _ = tx.send(res);
         });
         self._notes_task = Some(read_task);
@@ -982,9 +962,8 @@ impl LibraryWorkspace {
                 let move_id = hit.target_id;
                 let fallback_match = hit.match_uuid;
                 let fallback_game = hit.game_no;
-                let task = TokioBridge::spawn_read(cx, async move {
-                    run_facade_async(move || async move { facade.get_move(move_id).await }).await
-                });
+                let task =
+                    TokioBridge::read(cx, move || async move { facade.get_move(move_id).await });
                 cx.spawn(async move |this, cx| {
                     let res = task.await;
                     let _ = this.update(cx, |_, cx| match res {
@@ -1041,9 +1020,8 @@ impl LibraryWorkspace {
         cx.notify();
 
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let read_task = TokioBridge::spawn_read(cx, async move {
-            let res =
-                run_facade_async(move || async move { facade.find_duplicates(query).await }).await;
+        let read_task = TokioBridge::read(cx, move || async move {
+            let res = facade.find_duplicates(query).await;
             let _ = tx.send(res);
         });
         self._duplicates_task = Some(read_task);
@@ -1177,7 +1155,7 @@ impl LibraryWorkspace {
         let files = batch.accepted;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Option<ImportFileRow>, bool)>();
 
-        TokioBridge::spawn_write(cx, async move {
+        TokioBridge::write(cx, move || async move {
             let mut stopped = false;
             for path in files {
                 if cancel_flag.load(Ordering::SeqCst) {
@@ -1190,11 +1168,7 @@ impl LibraryWorkspace {
                     .unwrap_or_else(|| path.display().to_string());
                 let f = facade.clone();
                 let p = path.clone();
-                let res =
-                    run_facade_async(
-                        move || async move { f.import_match_path(&p, target_db_id).await },
-                    )
-                    .await;
+                let res = f.import_match_path(&p, target_db_id).await;
 
                 let status = match res {
                     Ok(resp) if resp.duplicate => ImportFileStatus::Duplicate {
@@ -1313,17 +1287,14 @@ impl LibraryWorkspace {
                 }
             } else if let Some(facade) = self.facade.clone() {
                 let window_handle = window.window_handle();
-                let task = TokioBridge::spawn_read(cx, async move {
-                    run_facade_async(move || async move {
-                        let mut fetched = resolved;
-                        for id in missing_ids {
-                            if let Ok(m) = facade.get_match_metadata(id).await {
-                                fetched.push(m);
-                            }
+                let task = TokioBridge::read(cx, move || async move {
+                    let mut fetched = resolved;
+                    for id in missing_ids {
+                        if let Ok(m) = facade.get_match_metadata(id).await {
+                            fetched.push(m);
                         }
-                        fetched
-                    })
-                    .await
+                    }
+                    fetched
                 });
                 cx.spawn(async move |this, cx| {
                     if let Ok(fetched) = task.await {

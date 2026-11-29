@@ -6,7 +6,6 @@
 use crate::local_state::AnalysisBoardWidths;
 use gpui_kit::{App, ClickEvent, Window};
 use neondojo::{
-    analysis_catalog::AnalysisCatalogEntry,
     analysis_timing::{AnalysisRemainingTime, RemainingTimeState},
     annotations::{Annotation, AnnotationKind, AnnotationUpdate},
     api::MatchAnalysisEngine,
@@ -21,7 +20,6 @@ use neondojo::{
 use neondojo_board::default_analysis_board_width;
 use neondojo_rules::options::analysis_board_width_bounds;
 use std::collections::{BTreeMap, HashMap};
-use std::future::Future;
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -41,23 +39,6 @@ pub const MAX_COMMENT_CHARS: usize = 20_000;
 pub const STATS_TWO_COLUMN_MIN_WIDTH: f32 = 1050.0;
 /// Left move-history pane fixed width in pixels.
 pub const MOVE_LIST_PANE_WIDTH: f32 = 272.0;
-
-/// Runs a `BackendFacade` future via `tokio::task::spawn_blocking` +
-/// `Handle::block_on` to avoid cross-crate SQLx HRTB `Send` inference issues.
-pub async fn run_facade<T, F, Fut>(f: F) -> Result<T, DomainError>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = Result<T, DomainError>>,
-{
-    let handle = tokio::runtime::Handle::current();
-    match tokio::task::spawn_blocking(move || handle.block_on(f())).await {
-        Ok(res) => res,
-        Err(err) => Err(DomainError::unavailable(format!(
-            "Background task interrupted: {err}"
-        ))),
-    }
-}
 
 /// Top-level right-pane inspector tabs matching NeonDojo's 5 Analysis sub-tabs.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -935,21 +916,18 @@ pub(super) async fn save_note(
     key: NoteTargetKey,
     submitted: AnnotationUpdate,
 ) -> Result<(Annotation, AnnotationUpdate), DomainError> {
-    run_facade(move || async move {
-        let saved = facade
-            .save_annotations(
-                key.kind,
-                key.target_id,
-                AnnotationUpdate {
-                    tags: submitted.tags.clone(),
-                    comment: submitted.comment.clone(),
-                    expected_version: submitted.expected_version,
-                },
-            )
-            .await?;
-        Ok((saved, submitted))
-    })
-    .await
+    let saved = facade
+        .save_annotations(
+            key.kind,
+            key.target_id,
+            AnnotationUpdate {
+                tags: submitted.tags.clone(),
+                comment: submitted.comment.clone(),
+                expected_version: submitted.expected_version,
+            },
+        )
+        .await?;
+    Ok((saved, submitted))
 }
 
 /// Workspace-scoped cache keeping drafts alive across game/position/tab navigation.
@@ -1216,18 +1194,6 @@ impl CompareEngineSlot {
             Self::Gnubg => "GNUbg",
             Self::NeonGammon => "NeonGammon",
         }
-    }
-}
-
-/// Maps an analysis catalog entry's engine string to `MatchAnalysisEngine` without silent fallback.
-pub fn catalog_entry_engine(entry: &AnalysisCatalogEntry) -> Option<MatchAnalysisEngine> {
-    let lower = entry.engine.to_ascii_lowercase();
-    if lower.contains("neongammon") || lower.contains("sage") || lower == "bgsage" {
-        Some(MatchAnalysisEngine::Bgsage)
-    } else if lower.contains("gnu") || lower == "gnubg" {
-        Some(MatchAnalysisEngine::Gnubg)
-    } else {
-        None
     }
 }
 

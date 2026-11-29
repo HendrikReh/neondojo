@@ -97,39 +97,24 @@ pub(crate) fn mistake_kind_label(locale: Locale, kind: MistakeKind) -> &'static 
     I18n::t(locale, "recurring-mistakes", key)
 }
 
-/// Spawns an abortable `BackendFacade` read query onto [`TokioBridge`] inside
-/// `spawn_blocking(move || handle.block_on(...))` so cross-crate SQLx HRTB
-/// futures never trip Rust's `Send` bound checker.
 pub(crate) fn spawn_facade_read<F, Fut, R>(cx: &App, f: F) -> Option<ReadTask<R>>
 where
     F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
+    Fut: Future<Output = R> + 'static,
     R: Send + 'static,
 {
     cx.try_global::<TokioBridge>()?;
-    let handle = TokioBridge::handle(cx);
-    Some(TokioBridge::spawn_read(cx, async move {
-        tokio::task::spawn_blocking(move || handle.block_on(f()))
-            .await
-            .expect("positions facade read task panicked")
-    }))
+    Some(TokioBridge::read(cx, f))
 }
 
-/// Spawns a non-abortable `BackendFacade` write mutation onto [`TokioBridge`]
-/// using the same SQLx HRTB `Send`-safe `spawn_blocking` bridge.
 pub(crate) fn spawn_facade_write<F, Fut, R>(cx: &App, f: F) -> Option<Task<Result<R, JoinError>>>
 where
     F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
+    Fut: Future<Output = R> + 'static,
     R: Send + 'static,
 {
     cx.try_global::<TokioBridge>()?;
-    let handle = TokioBridge::handle(cx);
-    Some(TokioBridge::spawn_write(cx, async move {
-        tokio::task::spawn_blocking(move || handle.block_on(f()))
-            .await
-            .expect("positions facade write task panicked")
-    }))
+    Some(TokioBridge::write(cx, f))
 }
 
 /// The three sibling sub-views inside the Positions workspace.

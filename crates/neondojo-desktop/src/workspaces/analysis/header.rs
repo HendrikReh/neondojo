@@ -291,9 +291,9 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
         .filter(|tab| source_available || tab.available_when_retained())
         .map(|tab| {
             let label = match tab {
-                AnalysisDetailTab::Overview => "Overview",
+                AnalysisDetailTab::Overview => I18n::t(locale, "analysis-source", "checker"),
                 AnalysisDetailTab::Cube => I18n::t(locale, "analysis-source", "cube"),
-                AnalysisDetailTab::Statistics => "Statistics",
+                AnalysisDetailTab::Statistics => I18n::t(locale, "review-statistics", "tab"),
                 AnalysisDetailTab::Notes => I18n::t(locale, "workspace", "notes"),
                 AnalysisDetailTab::Cards => I18n::t(locale, "workspace", "cards"),
             };

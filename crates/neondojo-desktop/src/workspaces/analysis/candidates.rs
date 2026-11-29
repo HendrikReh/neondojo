@@ -104,18 +104,29 @@ pub fn render_checker_inspector(
     cx: &App,
 ) -> impl IntoElement {
     let p = props.palette;
+    let locale = current_locale(cx);
     let sub_items = vec![
-        TextNavItem::new(CheckerSubTab::Candidates.id(), "Candidates")
-            .element_id("checker-subtab-candidates"),
-        TextNavItem::new(CheckerSubTab::Compare.id(), "Compare moves")
-            .element_id("checker-subtab-compare"),
-        TextNavItem::new(CheckerSubTab::Dice.id(), "Dice equity").element_id("checker-subtab-dice"),
+        TextNavItem::new(
+            CheckerSubTab::Candidates.id(),
+            I18n::t(locale, "app", "analysis.candidates"),
+        )
+        .element_id("checker-subtab-candidates"),
+        TextNavItem::new(
+            CheckerSubTab::Compare.id(),
+            I18n::t(locale, "candidate", "compareMoves"),
+        )
+        .element_id("checker-subtab-compare"),
+        TextNavItem::new(
+            CheckerSubTab::Dice.id(),
+            I18n::t(locale, "app", "analysis.diceEquity"),
+        )
+        .element_id("checker-subtab-dice"),
         TextNavItem::new(
             CheckerSubTab::Observed.id(),
             if props.observed_rolls_game_only {
-                "Game rolls"
+                I18n::t(locale, "app", "analysis.observedGame")
             } else {
-                "Match rolls"
+                I18n::t(locale, "app", "analysis.observed")
             },
         )
         .element_id("checker-subtab-observed"),
@@ -257,6 +268,7 @@ fn render_candidates_subtab(
             .test_support()
             .v_flex()
             .w_full()
+            .min_w(px(610.0))
             .rounded(px(6.0))
             .border_1()
             .border_color(p.border)
@@ -283,7 +295,12 @@ fn render_candidates_subtab(
                         "app",
                         "common.move",
                     )))
-                    .child(div().w(px(56.0)).text_right().child("Equity"))
+                    .child(div().w(px(72.0)).flex_shrink_0())
+                    .child(div().w(px(56.0)).text_right().child(I18n::t(
+                        locale,
+                        "app",
+                        "common.equity",
+                    )))
                     .child(div().w(px(52.0)).text_right().child(I18n::t(
                         locale,
                         "candidate",
@@ -374,6 +391,22 @@ fn render_candidates_subtab(
                                     locale,
                                 ))
                             })
+                            .child({
+                                div()
+                                    .id(SharedString::from(format!("candidate-depth-{ix}")))
+                                    .test_support()
+                                    .text_micro()
+                                    .text_color(p.muted)
+                                    .child(cand.depth.clone().unwrap_or_else(|| "—".into()))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w(px(72.0))
+                            .flex_shrink_0()
+                            .h_flex()
+                            .flex_wrap()
+                            .gap(px(2.0))
                             .when(is_best, |el| {
                                 el.child(
                                     div()
@@ -382,7 +415,7 @@ fn render_candidates_subtab(
                                         .bg(p.success_bg)
                                         .text_micro()
                                         .text_color(p.success_text)
-                                        .child("Best"),
+                                        .child(I18n::t(locale, "candidate", "best")),
                                 )
                             })
                             .when(is_played, |el| {
@@ -393,7 +426,7 @@ fn render_candidates_subtab(
                                         .bg(p.selected)
                                         .text_micro()
                                         .text_color(p.accent)
-                                        .child("Played"),
+                                        .child(I18n::t(locale, "candidate", "played")),
                                 )
                             })
                             .when(is_preview, |el| {
@@ -406,14 +439,6 @@ fn render_candidates_subtab(
                                         .text_color(p.accent_text)
                                         .child("Preview"),
                                 )
-                            })
-                            .child({
-                                div()
-                                    .id(SharedString::from(format!("candidate-depth-{ix}")))
-                                    .test_support()
-                                    .text_micro()
-                                    .text_color(p.muted)
-                                    .child(cand.depth.clone().unwrap_or_else(|| "—".into()))
                             }),
                     )
                     .child(
@@ -482,7 +507,13 @@ fn render_candidates_subtab(
                     ),
             );
         }
-        container.into_any_element()
+        div()
+            .id("analysis-candidate-scroll")
+            .w_full()
+            .min_w(px(0.0))
+            .overflow_x_scroll()
+            .child(container)
+            .into_any_element()
     };
 
     // Synchronous MoveExplanationView comparing best vs played/previewed play

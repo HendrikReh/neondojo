@@ -10,7 +10,7 @@
 
 use super::state::{
     ActionCb, ClickCb, MAX_ANNOTATION_TAGS, MAX_COMMENT_CHARS, NoteDraft, NoteTargetKey,
-    NotesDraftCache, run_facade,
+    NotesDraftCache,
 };
 use crate::app_context::DesktopAppContext;
 use crate::i18n::current_locale;
@@ -34,7 +34,7 @@ use neondojo::{
     annotations::AnnotationKind,
     imported_analysis::ImportedAnalysisRecord,
     learning::{CardSuggestion, CardSuggestions, Deck, SuggestionReference},
-    model::{ImportWarning, ImportWarningKind},
+    model::{ImportWarning, ImportWarningKind, Position},
     move_catalog::StoredMove,
 };
 use neondojo_board::{BoardPosition, BoardView};
@@ -67,9 +67,27 @@ pub struct NotesViewProps<'a> {
     pub import_warnings: &'a [ImportWarning],
     pub has_game_target: bool,
     pub has_position_target: bool,
+    pub position: Option<&'a Position>,
     pub source_available: bool,
     pub callbacks: NotesCallbacks,
     pub palette: NeonPalette,
+}
+
+fn position_caption(position: &Position, cx: &App) -> String {
+    let locale = current_locale(cx);
+    let game = I18n::format(
+        locale,
+        "annotation",
+        "game",
+        &[("number", i64::from(position.game_no).into())],
+    );
+    let ply = I18n::format(
+        locale,
+        "annotation",
+        "ply",
+        &[("number", i64::from(position.ply).into())],
+    );
+    format!("{game} · {ply} · {}", position.notation)
 }
 
 /// Renders the Notes inspector tab (`Match` / `Game` / `Position` scopes + ImportNotes).
@@ -78,13 +96,13 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
     let p = props.palette;
 
     let mut scope_items = vec![
-        TextNavItem::new("match", "Match")
+        TextNavItem::new("match", I18n::t(locale, "annotation", "match"))
             .element_id("notes-scope-match")
             .disabled(!props.source_available),
         TextNavItem::new("game", "Game")
             .element_id("notes-scope-game")
             .disabled(!props.has_game_target),
-        TextNavItem::new("position", "Position")
+        TextNavItem::new("position", I18n::t(locale, "annotation", "position"))
             .element_id("notes-scope-position")
             .disabled(!props.has_position_target),
     ];
@@ -138,6 +156,12 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                 .border_b_1()
                 .border_color(p.border)
                 .child(scope_nav)
+                .when_some(
+                    props
+                        .position
+                        .filter(|_| props.scope == AnnotationKind::Position),
+                    |el, pos| el.child(div().text_meta().child(position_caption(pos, cx))),
+                )
                 .when(props.has_game_target, |el| {
                     el.child(
                         ActionButton::new("open-move-notes-dialog-btn")
@@ -233,7 +257,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                         .text_label()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
-                        .child("Tags"),
+                        .child(I18n::t(locale, "annotation", "tags")),
                 )
                 .child(
                     div()
@@ -318,10 +342,7 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                         .text_micro()
                         .tabular_nums()
                         .text_color(p.muted)
-                        .child(format!(
-                            "v{version} · {comment_len}/{MAX_COMMENT_CHARS}{}",
-                            if dirty { " · Unsaved" } else { "" }
-                        )),
+                        .child(format!("v{version} · {comment_len}/{MAX_COMMENT_CHARS}")),
                 ),
         )
         .child(div().id("note-comment").test_support().child(
@@ -341,9 +362,9 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                             p.muted
                         })
                         .child(if props.saved_feedback {
-                            "Saved"
+                            I18n::t(locale, "annotation", "saved")
                         } else if dirty {
-                            "Draft preserved across navigation"
+                            I18n::t(locale, "annotation", "unsaved")
                         } else {
                             ""
                         }),
@@ -862,16 +883,13 @@ fn load_move_notes_selection(
         return;
     };
 
-    let read = TokioBridge::spawn_read(cx, async move {
-        run_facade(move || async move {
-            let ann = facade.get_annotations(key.kind, key.target_id).await?;
-            let imported = facade
-                .get_move_imported_analysis(move_id)
-                .await
-                .unwrap_or_default();
-            Ok((ann, imported))
-        })
-        .await
+    let read = TokioBridge::read(cx, move || async move {
+        let ann = facade.get_annotations(key.kind, key.target_id).await?;
+        let imported = facade
+            .get_move_imported_analysis(move_id)
+            .await
+            .unwrap_or_default();
+        Ok::<_, neondojo::domain_error::DomainError>((ann, imported))
     });
 
     let state_weak = state.downgrade();
@@ -931,7 +949,7 @@ fn save_move_note_from_dialog(
         cx.notify();
     });
 
-    let write = TokioBridge::spawn_write(cx, super::state::save_note(facade, key, submitted));
+    let write = TokioBridge::write(cx, move || super::state::save_note(facade, key, submitted));
 
     let state_weak = state.downgrade();
     cx.spawn(async move |cx| {
@@ -1082,7 +1100,7 @@ pub struct CardsViewProps<'a> {
     pub decks: &'a [Deck],
     pub selected_deck_id: Option<Uuid>,
     pub new_deck_input: &'a Entity<InputState>,
-    pub has_position: bool,
+    pub position: Option<&'a Position>,
     pub source_available: bool,
     pub busy: bool,
     pub status_message: Option<&'a str>,
@@ -1120,6 +1138,14 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                 .text_color(p.text)
                 .child("Add flashcards to deck"),
         )
+        .when_some(props.position, |el, pos| {
+            el.child(
+                div()
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(position_caption(pos, cx)),
+            )
+        })
         .child(
             div()
                 .h_flex()
@@ -1162,7 +1188,9 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                         .icon(ActionIconName::Cards)
                         .primary()
                         .disabled(
-                            props.busy || !props.has_position || props.selected_deck_id.is_none(),
+                            props.busy
+                                || props.position.is_none()
+                                || props.selected_deck_id.is_none(),
                         )
                         .palette(p)
                         .on_click(move |ev, w, cx| on_add_pos(ev, w, cx)),

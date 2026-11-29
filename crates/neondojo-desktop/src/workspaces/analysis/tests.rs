@@ -1399,6 +1399,71 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-game-plan-panel").visible());
         assert!(window.find("analysis-candidate-table").visible());
 
+        // The selected archived GNUbg analysis continues to supply the board and
+        // candidates when new jobs use the NeonGammon calculation profile.
+        entity.update(cx, |ws, cx| {
+            ws.catalog_selected = ws.catalog_items.pop();
+            ws.job_controller.update(cx, |jobs, _| {
+                jobs.options.engine = MatchAnalysisEngine::Bgsage
+            });
+            assert_eq!(ws.calculation_engine(cx), MatchAnalysisEngine::Bgsage);
+            assert_eq!(ws.position_result.as_ref().unwrap().engine, "GNUbg");
+            ws.catalog_items.push(ws.catalog_selected.take().unwrap());
+            ws.job_controller.update(cx, |jobs, _| {
+                jobs.options.engine = MatchAnalysisEngine::Gnubg
+            });
+        });
+
+        use gpui_kit::{
+            InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point, px,
+        };
+        let start = window.find("analysis-board-splitter").bounds().center();
+        let finish = start + point(px(60.), px(0.));
+        let before = cx.global::<LocalUiState>().analysis_board_widths.overview;
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        for x in [20., 40., 60.] {
+            window.dispatch_event(
+                MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: start + point(px(x), px(0.)),
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(
+                cx.global::<LocalUiState>().analysis_board_widths.overview,
+                before
+            );
+        }
+        let resized = entity.read(cx).board_widths.widths.overview;
+        assert_ne!(resized, before);
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: finish,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert_eq!(
+            cx.global::<LocalUiState>().analysis_board_widths.overview,
+            resized
+        );
+
         entity.update(cx, |ws, cx| {
             let deck_id = Uuid::new_v4();
             ws.decks = vec![neondojo::learning::Deck {
