@@ -226,7 +226,13 @@ pub fn default_profile_configuration(
                 ThemeMode::Dark => ConfigurationMode::Dark,
                 ThemeMode::System => ConfigurationMode::System,
             },
-            board_theme: local.board_theme.clone(),
+            board_theme: if neondojo_rules::options::board_themes()
+                .contains(&local.board_theme.as_str())
+            {
+                local.board_theme.clone()
+            } else {
+                "forest".into()
+            },
             checker_theme: None,
             dice_theme: Some("match-board".into()),
             cube_theme: None,

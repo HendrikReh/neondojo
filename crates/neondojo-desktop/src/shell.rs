@@ -2102,3 +2102,52 @@ impl Render for AppShell {
             .child(self.render_footer(p, cx))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neondojo::configuration::{ConfigurationLocale, UpdateConfiguration};
+    use neondojo::runtime::CoreConfig;
+
+    #[sqlx::test(migrations = false)]
+    async fn first_run_persists_language_changes_across_native_restarts(pool: sqlx::PgPool) {
+        let mut profile_id = None;
+        for (expected, selected) in [
+            (ConfigurationLocale::En, ConfigurationLocale::De),
+            (ConfigurationLocale::De, ConfigurationLocale::En),
+        ] {
+            let core = CoreConfig::new((*pool.connect_options()).clone());
+            let local = LocalUiState {
+                board_theme: "retired-board".into(),
+                ..LocalUiState::default()
+            };
+            let defaults = crate::settings::draft_guard::default_profile_configuration(
+                Locale::En,
+                local.appearance.theme,
+                local.appearance.mode,
+                &local,
+            );
+            let (runtime, facade, state) = boot_core_and_snapshot(core, defaults).await.unwrap();
+            assert_eq!(state.current_configuration.general.locale, expected);
+            assert_eq!(state.active_profile.name, "Standard");
+            assert_eq!(
+                *profile_id.get_or_insert(state.active_profile.id),
+                state.active_profile.id
+            );
+
+            let mut configuration = state.current_configuration;
+            configuration.general.locale = selected.clone();
+            facade
+                .save_configuration(UpdateConfiguration {
+                    expected_revision: state.revision,
+                    configuration,
+                })
+                .await
+                .unwrap();
+            let saved = facade.get_configuration().await.unwrap();
+            assert_eq!(saved.current_configuration.general.locale, selected);
+            assert_eq!(facade.list_profiles().await.unwrap().len(), 1);
+            Arc::into_inner(runtime).unwrap().shutdown().await.unwrap();
+        }
+    }
+}
