@@ -10,6 +10,9 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
 };
+use crate::workspaces::analysis_choices::{
+    depth_radios, engine_available, engine_radios, supported_depths,
+};
 use crate::workspaces::library::destination_picker::{
     MAX_ONE_CLICK_DESTINATIONS, destination_select,
 };
@@ -25,7 +28,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
-    component::radio::{Radio, RadioGroup},
+    component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
     px,
@@ -37,7 +40,6 @@ use neondojo::databases::{
 use neondojo::facade::BackendFacade;
 use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Param};
-use neondojo_rules::options::engine_depths;
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -1145,31 +1147,8 @@ impl BulkAnalysisModalView {
         .detach();
     }
 
-    fn selected_engine_id(&self) -> &'static str {
-        match self.selected_engine {
-            MatchAnalysisEngine::Gnubg => "gnubg",
-            MatchAnalysisEngine::Bgsage => "bgsage",
-        }
-    }
-
-    fn available_depths(&self) -> Vec<i32> {
-        let id = self.selected_engine_id();
-        self.engines
-            .iter()
-            .find(|e| e.id == id)
-            .map_or_else(|| engine_depths(id, "analysis"), |info| info.plies.clone())
-    }
-
-    fn selected_engine_available(&self) -> bool {
-        let id = self.selected_engine_id();
-        self.engines
-            .iter()
-            .find(|e| e.id == id)
-            .is_none_or(|e| e.available)
-    }
-
     fn clamp_depth_for_engine(&mut self) {
-        let depths = self.available_depths();
+        let depths = supported_depths(&self.engines, self.selected_engine);
         if !depths.contains(&self.selected_plies)
             && let Some(&fallback) = depths.first()
         {
@@ -1186,12 +1165,12 @@ impl BulkAnalysisModalView {
         if self.busy.is_busy() || targets.is_empty() || self.loading_engines {
             return;
         }
-        if !self.selected_engine_available() {
+        if !engine_available(&self.engines, self.selected_engine) {
             self.error = Some("Selected analysis engine is unavailable.".into());
             cx.notify();
             return;
         }
-        if !self.available_depths().contains(&self.selected_plies) {
+        if !supported_depths(&self.engines, self.selected_engine).contains(&self.selected_plies) {
             return;
         }
         let facade = self.facade.clone();
@@ -1264,55 +1243,33 @@ impl Render for BulkAnalysisModalView {
         let locale = current_locale(cx);
         let busy = self.busy.is_busy();
         let ent = cx.entity();
-        let depths = self.available_depths();
-        let selected_depth = depths
-            .iter()
-            .position(|&depth| depth == self.selected_plies);
+        let depths = supported_depths(&self.engines, self.selected_engine);
         let can_submit = !busy
             && !self.loading_engines
-            && self.selected_engine_available()
-            && selected_depth.is_some();
-
-        let engine_options = [
-            (MatchAnalysisEngine::Gnubg, "gnubg", "GNUbg"),
-            (MatchAnalysisEngine::Bgsage, "bgsage", "NeonGammon"),
-        ];
-        let engine_group = RadioGroup::horizontal("library-bulk-engine-group")
-            .flex_none()
-            .disabled(busy)
-            .selected_index(
-                engine_options
-                    .iter()
-                    .position(|(engine, _, _)| *engine == self.selected_engine),
-            )
-            .children(engine_options.map(|(_, id, fallback_name)| {
-                let info = self.engines.iter().find(|engine| engine.id == id);
-                let name = info.map_or(fallback_name, |engine| engine.name.as_str());
-                let available = info.is_none_or(|engine| engine.available);
-                let label = if available {
-                    name.to_owned()
-                } else {
-                    format!(
-                        "{name} ({})",
-                        I18n::t(locale, "app", "versions.unavailable")
-                    )
-                };
-                Radio::new(id).label(label).disabled(!available)
-            }))
-            .on_change(cx.listener(move |view, index: &usize, _, cx| {
-                view.selected_engine = engine_options[*index].0;
+            && engine_available(&self.engines, self.selected_engine)
+            && depths.contains(&self.selected_plies);
+        let engine_group = engine_radios(
+            "library-bulk-engine-group",
+            &self.engines,
+            self.selected_engine,
+            locale,
+            cx.listener(|view, &engine, _, cx| {
+                view.selected_engine = engine;
                 view.clamp_depth_for_engine();
                 cx.notify();
-            }));
-        let depth_group = RadioGroup::horizontal("library-bulk-depth-group")
-            .flex_none()
-            .disabled(busy)
-            .selected_index(selected_depth)
-            .children(depths.iter().map(|depth| format!("{depth}-ply")))
-            .on_change(cx.listener(move |view, index: &usize, _, cx| {
-                view.selected_plies = depths[*index];
+            }),
+        )
+        .disabled(busy);
+        let depth_group = depth_radios(
+            "library-bulk-depth-group",
+            depths,
+            self.selected_plies,
+            cx.listener(|view, &depth, _, cx| {
+                view.selected_plies = depth;
                 cx.notify();
-            }));
+            }),
+        )
+        .disabled(busy);
 
         let matches_heading = I18n::format(
             locale,

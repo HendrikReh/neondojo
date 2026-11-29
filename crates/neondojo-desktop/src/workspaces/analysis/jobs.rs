@@ -8,6 +8,7 @@
 use super::state::{MonotonicRemainingTimer, TimerPhase, format_eta_ms, run_facade};
 use crate::app_context::DesktopAppContext;
 use crate::tokio_bridge::TokioBridge;
+use crate::workspaces::analysis_choices::{engine_available, engine_id, supported_depths};
 use futures_util::StreamExt;
 use gpui_kit::{App, Context, EventEmitter, Task, Window};
 use neondojo::{
@@ -56,12 +57,25 @@ impl Default for AnalysisLaunchOptions {
     }
 }
 
+impl AnalysisLaunchOptions {
+    fn clamp_depth(&mut self, engines: &[EngineInfo]) {
+        let depths = supported_depths(engines, self.engine);
+        if !depths.contains(&self.plies)
+            && let Some(&fallback) = depths.iter().max()
+        {
+            self.plies = fallback;
+        }
+    }
+}
+
 /// Persistent job tracker surviving workspace and tab switches.
 pub struct MatchAnalysisJobEntity {
     pub engines: Vec<EngineInfo>,
     pub options: AnalysisLaunchOptions,
     pub estimate: Option<AnalysisTimeEstimate>,
     pub estimate_loading: bool,
+    estimate_scope: Option<(Uuid, Option<i32>)>,
+    estimate_task: Option<Task<()>>,
     pub active_match_jobs: HashMap<Uuid, Job>,
     pub active_position_jobs: HashMap<Uuid, Job>,
     pub active_dice_jobs: HashMap<Uuid, (MatchAnalysisEngine, Job)>,
@@ -82,6 +96,8 @@ impl MatchAnalysisJobEntity {
             options: AnalysisLaunchOptions::default(),
             estimate: None,
             estimate_loading: false,
+            estimate_scope: None,
+            estimate_task: None,
             active_match_jobs: HashMap::new(),
             active_position_jobs: HashMap::new(),
             active_dice_jobs: HashMap::new(),
@@ -132,6 +148,7 @@ impl MatchAnalysisJobEntity {
             return;
         };
         let facade_clone = facade.clone();
+        let initial_selection = (self.options.engine, self.options.plies);
         let read = TokioBridge::spawn_read(cx, async move {
             run_facade(move || async move {
                 let engines = facade_clone.list_engines().await?;
@@ -147,13 +164,19 @@ impl MatchAnalysisJobEntity {
             };
             let _ = this.update(cx, |state, cx| {
                 state.engines = engines;
-                if let Some(s) = settings {
+                if (state.options.engine, state.options.plies) == initial_selection
+                    && let Some(s) = settings
+                {
                     state.options.engine = if s.analysis_engine == "bgsage" {
                         MatchAnalysisEngine::Bgsage
                     } else {
                         MatchAnalysisEngine::Gnubg
                     };
                     state.options.plies = s.analysis_plies;
+                }
+                state.options.clamp_depth(&state.engines);
+                if let Some((match_id, game_no)) = state.estimate_scope {
+                    state.refresh_estimate(match_id, game_no, cx);
                 }
                 cx.notify();
             });
@@ -164,31 +187,19 @@ impl MatchAnalysisJobEntity {
     /// Returns verified plies for `engine` (respecting unified ply convention:
     /// GNUbg 1..=5, NeonGammon 1..=4).
     pub fn allowed_plies(&self, engine: MatchAnalysisEngine) -> Vec<i32> {
-        let target_id = match engine {
-            MatchAnalysisEngine::Gnubg => "gnubg",
-            MatchAnalysisEngine::Bgsage => "bgsage",
-        };
-        if let Some(info) = self.engines.iter().find(|e| e.id == target_id)
-            && !info.plies.is_empty()
-        {
-            return info.plies.clone();
-        }
-        match engine {
-            MatchAnalysisEngine::Gnubg => vec![1, 2, 3, 4, 5],
-            MatchAnalysisEngine::Bgsage => vec![1, 2, 3, 4],
-        }
+        supported_depths(&self.engines, engine)
     }
 
     pub fn engine_available(&self, engine: MatchAnalysisEngine) -> bool {
-        let target_id = match engine {
-            MatchAnalysisEngine::Gnubg => "gnubg",
-            MatchAnalysisEngine::Bgsage => "bgsage",
-        };
-        self.engines
-            .iter()
-            .find(|e| e.id == target_id)
-            .map(|e| e.available)
-            .unwrap_or(true)
+        engine_available(&self.engines, engine)
+    }
+
+    fn supports_match_analysis(&self, engine: MatchAnalysisEngine, plies: i32) -> bool {
+        self.engine_available(engine) && self.allowed_plies(engine).contains(&plies)
+    }
+
+    pub fn can_start_match(&self, engine: MatchAnalysisEngine, plies: i32) -> bool {
+        !self.busy_submitting && self.supports_match_analysis(engine, plies)
     }
 
     pub fn set_options(
@@ -200,17 +211,12 @@ impl MatchAnalysisJobEntity {
         current_game_no: Option<i32>,
         cx: &mut Context<Self>,
     ) {
-        let allowed = self.allowed_plies(engine);
-        let clamped_plies = if allowed.contains(&plies) {
-            plies
-        } else {
-            *allowed.last().unwrap_or(&3)
-        };
         self.options = AnalysisLaunchOptions {
             engine,
-            plies: clamped_plies,
+            plies,
             scope_current_game,
         };
+        self.options.clamp_depth(&self.engines);
         cx.notify();
         if let Some(mid) = match_id {
             self.refresh_estimate(
@@ -232,6 +238,14 @@ impl MatchAnalysisJobEntity {
         game_no: Option<i32>,
         cx: &mut Context<Self>,
     ) {
+        self.estimate_scope = Some((match_id, game_no));
+        self.estimate_task = None;
+        self.estimate = None;
+        self.estimate_loading = false;
+        cx.notify();
+        if !self.supports_match_analysis(self.options.engine, self.options.plies) {
+            return;
+        }
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -239,12 +253,8 @@ impl MatchAnalysisJobEntity {
             return;
         };
         self.estimate_loading = true;
-        cx.notify();
 
-        let engine_id = match self.options.engine {
-            MatchAnalysisEngine::Gnubg => "gnubg".to_string(),
-            MatchAnalysisEngine::Bgsage => "bgsage".to_string(),
-        };
+        let engine_id = engine_id(self.options.engine).to_string();
         let plies = self.options.plies;
 
         let read = TokioBridge::spawn_read(cx, async move {
@@ -263,7 +273,7 @@ impl MatchAnalysisJobEntity {
             .await
         });
 
-        cx.spawn(async move |this, cx| {
+        self.estimate_task = Some(cx.spawn(async move |this, cx| {
             let res = read.await;
             let _ = this.update(cx, |state, cx| {
                 state.estimate_loading = false;
@@ -272,8 +282,7 @@ impl MatchAnalysisJobEntity {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// Checks for any already-running match or game job for `match_id` and attaches watchers.
@@ -315,6 +324,11 @@ impl MatchAnalysisJobEntity {
         plies_override: Option<i32>,
         cx: &mut Context<Self>,
     ) {
+        let engine = engine_override.unwrap_or(self.options.engine);
+        let plies = plies_override.unwrap_or(self.options.plies);
+        if !self.can_start_match(engine, plies) {
+            return;
+        }
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -329,8 +343,8 @@ impl MatchAnalysisJobEntity {
 
         let request = MatchAnalysisRequest {
             game_no,
-            engine_id: Some(engine_override.unwrap_or(self.options.engine)),
-            plies: Some(plies_override.unwrap_or(self.options.plies)),
+            engine_id: Some(engine),
+            plies: Some(plies),
         };
 
         let write = TokioBridge::spawn_write(cx, async move {

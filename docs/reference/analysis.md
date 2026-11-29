@@ -49,7 +49,10 @@ game. Its options include the engine, depth and time estimate. Start a
 whole-match analysis of the open match with **Analysis options → Analyze entire
 match …**, or with **Analyze selected matches …** in the selection
 toolbar of the **Match database**. For one match, the dialog shows the engine, depth and estimate before you
-confirm. In Analysis, **Displayed analysis** determines which saved results
+confirm. In the native app, open **Analysis options** beside **Analyze** to choose
+the engine and depth with one click each. The depth row shows the selected
+engine's supported depths. Switching engines keeps a supported depth or selects
+the new engine's highest supported depth. In Analysis, **Displayed analysis** determines which saved results
 the decision reviews and **Statistics** show. Running jobs stay
 visible as you switch tabs or positions.
 
