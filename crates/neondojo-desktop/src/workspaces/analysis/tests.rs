@@ -1656,3 +1656,55 @@ async fn failed_game_switch_hides_previous_board_and_keeps_confirmed_selection(
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestAppContext) {
+    use super::AssessmentStatus;
+    use neondojo::move_assessments::{GameMoveAssessments, MoveAssessment};
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let mid = Uuid::new_v4();
+            let first = sample_position(mid, 8, 1);
+            let pid = first.id;
+            ws.match_id = Some(mid);
+            ws.current_game_no = Some(8);
+            ws.positions = vec![first];
+            ws.select_checker_position(pid, window, cx);
+            ws.assessment_status = AssessmentStatus::Loading;
+            let epoch = ws.game_epoch;
+            assert!(!ws.apply_game_assessments(epoch.wrapping_sub(1), None));
+            assert!(ws.assessment_status == AssessmentStatus::Loading);
+            let assessed = GameMoveAssessments {
+                match_id: mid,
+                game_no: 8,
+                analysis_id: None,
+                job_id: None,
+                items: vec![MoveAssessment {
+                    position_id: pid,
+                    severity: MoveSeverity::Blunder,
+                    equity_loss: 0.15,
+                    best_move: None,
+                    source: AssessmentSource::Imported,
+                    engine: "XG".into(),
+                    depth: None,
+                    depth_plies: None,
+                    job_id: None,
+                }],
+            };
+            assert!(ws.apply_game_assessments(epoch, Some(assessed)));
+            assert!(!ws.apply_game_assessments(epoch.wrapping_sub(1), None));
+            assert!(ws.assessment_status == AssessmentStatus::Ready);
+            assert_eq!(ws.error_positions, vec![pid]);
+            assert_eq!(ws.active_checker_position_id(), Some(pid));
+        });
+    })
+    .unwrap();
+}

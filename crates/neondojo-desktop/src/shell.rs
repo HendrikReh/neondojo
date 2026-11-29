@@ -71,7 +71,6 @@ type BootSnapshot = (
     Arc<CoreRuntime>,
     neondojo::facade::BackendFacade,
     Option<neondojo::configuration::ConfigurationState>,
-    Option<Vec<neondojo::settings::EngineInfo>>,
 );
 
 async fn boot_core_and_snapshot(
@@ -83,8 +82,7 @@ async fn boot_core_and_snapshot(
             let runtime = CoreRuntime::start(core_config).await?;
             let facade = runtime.facade();
             let config_state = facade.get_configuration().await.ok();
-            let engines = facade.list_engines().await.ok();
-            Ok((Arc::new(runtime), facade, config_state, engines))
+            Ok((Arc::new(runtime), facade, config_state))
         })
     })
     .await?
@@ -585,7 +583,8 @@ impl AppShell {
             let _ = this.update_in(cx, |shell, window, cx| {
                 if let Some(mut app_ctx) = cx.try_global::<DesktopAppContext>().cloned() {
                     match result {
-                        Ok((runtime, facade, cfg_state, engines)) => {
+                        Ok((runtime, facade, cfg_state)) => {
+                            shell.check_engine_health(Arc::clone(&runtime), cx);
                             app_ctx.set_connected(runtime, facade);
                             cx.set_global(app_ctx);
                             if let Some(cfg) = cfg_state {
@@ -632,20 +631,6 @@ impl AppShell {
                                 crate::i18n::set_locale(locale, cx);
                                 shell.apply_appearance(palette_id, mode, window, cx);
                             }
-                            if let Some(list) = engines {
-                                let gnubg_ok = list.iter().any(|e| e.id == "gnubg" && e.available);
-                                let sage_ok = list.iter().any(|e| e.id == "bgsage" && e.available);
-                                shell.engine_status.gnubg_health = if gnubg_ok {
-                                    EngineHealth::Ready
-                                } else {
-                                    EngineHealth::Unavailable
-                                };
-                                shell.engine_status.neongammon_health = if sage_ok {
-                                    EngineHealth::Ready
-                                } else {
-                                    EngineHealth::Unavailable
-                                };
-                            }
                             if let Some(lib) = shell.workspaces.library.clone() {
                                 lib.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
                             }
@@ -666,6 +651,42 @@ impl AppShell {
                     }
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn check_engine_health(&self, runtime: Arc<CoreRuntime>, cx: &mut Context<Self>) {
+        let facade = runtime.facade();
+        let runtime = Arc::downgrade(&runtime);
+        let read = TokioBridge::spawn_read(cx, async move { facade.list_engines().await });
+        cx.spawn(async move |this, cx| {
+            let result = read.await;
+            let _ = this.update(cx, |shell, cx| {
+                if !matches!(&cx.global::<DesktopAppContext>().connection,
+                    BackendConnectionState::Connected { runtime: active, .. }
+                    if runtime.ptr_eq(&Arc::downgrade(active)))
+                {
+                    return;
+                }
+                let health = |id: &str| match &result {
+                    Ok(Ok(list))
+                        if list
+                            .iter()
+                            .any(|engine| engine.id == id && engine.available) =>
+                    {
+                        EngineHealth::Ready
+                    }
+                    Ok(Ok(_)) => EngineHealth::Unavailable,
+                    _ => EngineHealth::Warning,
+                };
+                shell.set_engine_status(
+                    FooterEngineStatus {
+                        gnubg_health: health("gnubg"),
+                        neongammon_health: health("bgsage"),
+                    },
+                    cx,
+                );
             });
         })
         .detach();
