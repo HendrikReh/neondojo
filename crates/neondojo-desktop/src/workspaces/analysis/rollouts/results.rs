@@ -99,6 +99,15 @@ pub(super) fn local(
                     .join(" · "),
             ),
         ]));
+    if checker && result.lines.len() < result.choices.len() {
+        for (i, choice) in result.choices.iter().enumerate() {
+            let name = pos.map_or_else(
+                || choice.notation.clone(),
+                |p| candidate_notation(locale, p, &choice.notation),
+            );
+            body = body.child(format!("{} · {name}", if i == 0 { "A" } else { "B" }));
+        }
+    }
     for (i, line) in result.lines.iter().enumerate() {
         let mut caption = source_line(locale, &line.label);
         if checker && let Some(p) = pos {

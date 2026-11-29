@@ -1081,6 +1081,14 @@ fn render_compare_subtab(
                                         .font_weight(FontWeight::MEDIUM),
                                 ),
                         )
+                        .when_some(candidate.rollout, |el, (id, slot)| {
+                            el.child(super::rollouts::imported_button(
+                                id,
+                                Some(slot),
+                                candidate_notation(locale, pos, &candidate.notation),
+                                locale,
+                            ))
+                        })
                         .when(mixed_units[si], |el| {
                             el.child(div().text_micro().child(candidate.unit_label(locale)))
                         })
