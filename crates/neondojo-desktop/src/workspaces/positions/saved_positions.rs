@@ -31,13 +31,14 @@ use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::modal::{ModalBusyLock, open_library_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::table_checkbox;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
     MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
-    component::{Disableable, WindowExt, checkbox::Checkbox},
+    component::{Disableable, WindowExt, checkbox::Checkbox, switch::Switch},
     div,
     prelude::FluentBuilder,
     px,
@@ -1961,8 +1962,12 @@ impl SavedPositionsView {
         let lib = |k: &'static str| I18n::t(locale, "library", k);
 
         let page_ids: Vec<Uuid> = self.items.iter().map(|h| h.position.id).collect();
-        let all_on_page_selected =
-            !page_ids.is_empty() && page_ids.iter().all(|id| self.selected_ids.contains(id));
+        let selected_on_page = page_ids
+            .iter()
+            .filter(|id| self.selected_ids.contains(id))
+            .count();
+        let all_on_page_selected = !page_ids.is_empty() && selected_on_page == page_ids.len();
+        let at_limit = self.selected_ids.len() >= POSITION_SELECTION_LIMIT;
         let sel_count = self.selected_ids.len();
         let sort_dir = effective_sort_direction(self.definition.sort, self.definition.direction);
         let active_cols = self.table_layout.active_columns();
@@ -2058,18 +2063,14 @@ impl SavedPositionsView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
-                    .child({
-                        let ent_sp = ent.clone();
-                        let next_show = !self.table_layout.show_played;
-                        ActionButton::new("saved-show-played-toggle")
-                            .icon(ActionIconName::View)
+                    .child(
+                        Switch::new("saved-show-played-toggle")
                             .label(pb("showPlayed"))
-                            .active(self.table_layout.show_played)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_sp.update(cx, |v, cx| v.set_show_played(next_show, cx));
-                            })
-                    })
+                            .checked(self.table_layout.show_played)
+                            .on_change(
+                                cx.listener(|view, &show, _, cx| view.set_show_played(show, cx)),
+                            ),
+                    )
                     .when(
                         !self.table_layout.is_sort_visible(self.definition.sort),
                         |this| {
@@ -2203,38 +2204,16 @@ impl SavedPositionsView {
                 .text_color(p.muted);
 
             if col == SavedPositionColumn::Select {
-                let ent_sel = ent.clone();
                 let ids_for_page = page_ids.clone();
-                cell = cell.justify_center().child(
-                    div()
-                        .id("saved-select-page-checkbox")
-                        .test_support()
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .rounded(px(3.0))
-                        .border_1()
-                        .border_color(if all_on_page_selected {
-                            p.accent
-                        } else {
-                            p.control_border
-                        })
-                        .bg(if all_on_page_selected {
-                            p.accent
-                        } else {
-                            p.surface
-                        })
-                        .h_flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            ent_sel.update(cx, |v, cx| {
-                                v.toggle_selection(&ids_for_page, !all_on_page_selected, cx);
-                            });
-                        })
-                        .when(all_on_page_selected, |this| {
-                            this.child(action_icon(ActionIconName::Confirm, 12.0, p.accent_text))
-                        }),
+                cell = cell.px_0().justify_center().child(
+                    table_checkbox("saved-select-page-checkbox")
+                        .accessibility_label(pb("selectPage"))
+                        .checked(all_on_page_selected)
+                        .indeterminate(selected_on_page > 0 && !all_on_page_selected)
+                        .disabled(page_ids.is_empty() || (at_limit && !all_on_page_selected))
+                        .on_change(cx.listener(move |view, &checked, _, cx| {
+                            view.toggle_selection(&ids_for_page, checked, cx);
+                        })),
                 );
             } else if col == SavedPositionColumn::Actions {
                 cell = cell.child("");
@@ -2305,6 +2284,11 @@ impl SavedPositionsView {
         let mut rows_col = div().v_flex();
         for hit in &self.items {
             let hit_id = hit.position.id;
+            let player = if hit.position.player == 0 {
+                &hit.match_info.white
+            } else {
+                &hit.match_info.black
+            };
             let is_selected = self.selected_ids.contains(&hit_id);
             let is_preview = active_preview_id == Some(hit_id);
             let ent_prev = ent.clone();
@@ -2350,38 +2334,29 @@ impl SavedPositionsView {
 
                 match col {
                     SavedPositionColumn::Select => {
-                        let ent_chk = ent.clone();
-                        cell = cell.h_flex().justify_center().child(
-                            div()
-                                .id(SharedString::from(format!("saved-chk-{hit_id}")))
-                                .test_support()
-                                .w(px(16.0))
-                                .h(px(16.0))
-                                .rounded(px(3.0))
-                                .border_1()
-                                .border_color(if is_selected {
-                                    p.accent
-                                } else {
-                                    p.control_border
-                                })
-                                .bg(if is_selected { p.accent } else { p.surface })
-                                .h_flex()
-                                .items_center()
-                                .justify_center()
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    ent_chk.update(cx, |v, cx| {
-                                        v.toggle_selection(&[hit_id], !is_selected, cx);
-                                    });
-                                })
-                                .when(is_selected, |this| {
-                                    this.child(action_icon(
-                                        ActionIconName::Confirm,
-                                        12.0,
-                                        p.accent_text,
-                                    ))
-                                }),
+                        cell = cell.px_0().h_flex().justify_center().child(
+                            table_checkbox(SharedString::from(format!("saved-chk-{hit_id}")))
+                                .accessibility_label(I18n::format(
+                                    locale,
+                                    "position-browser",
+                                    "selectRow",
+                                    &[
+                                        ("game", Param::from(i64::from(hit.position.game_no))),
+                                        ("ply", Param::from(i64::from(hit.position.ply))),
+                                        ("player", Param::from(player.as_str())),
+                                    ],
+                                ))
+                                .checked(is_selected)
+                                .disabled(at_limit && !is_selected)
+                                .on_change(cx.listener(move |view, &checked, _, cx| {
+                                    view.toggle_selection(&[hit_id], checked, cx);
+                                })),
                         );
+                        // Disabled checkboxes also bubble clicks to the preview row.
+                        row = row.child(cell.id("select-cell").on_click(|_, _, cx| {
+                            cx.stop_propagation();
+                        }));
+                        continue;
                     }
                     SavedPositionColumn::Origin => {
                         let label = format!("#{} · {}", hit.match_no, hit.display_name);
@@ -2397,12 +2372,7 @@ impl SavedPositionsView {
                         cell = cell.child(format_int(locale, i64::from(hit.position.ply)));
                     }
                     SavedPositionColumn::Player => {
-                        let name = if hit.position.player == 0 {
-                            &hit.match_info.white
-                        } else {
-                            &hit.match_info.black
-                        };
-                        cell = cell.child(name.clone());
+                        cell = cell.child(player.clone());
                     }
                     SavedPositionColumn::Opponent => {
                         let name = if hit.position.player == 0 {

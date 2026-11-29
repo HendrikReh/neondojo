@@ -3,11 +3,12 @@
 //! / resizable columns + 3 dynamic Position-ID occurrence columns), and
 //! [`NumberedSearchPagination`].
 
-use crate::theme::{NeonPalette, NeonTypographyExt, TABLE_CHECKBOX_TARGET_SIZE};
+use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::table_checkbox;
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::dialogs::BatchDialogKind;
 use crate::workspaces::library::state::{
@@ -20,7 +21,7 @@ use gpui_kit::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
     base::StyledExt,
-    component::{Disableable, Sizable, checkbox::Checkbox, tooltip::Tooltip},
+    component::{Disableable, checkbox::Checkbox, tooltip::Tooltip},
     div,
     prelude::FluentBuilder,
     px,
@@ -30,14 +31,6 @@ use neondojo_i18n::{I18n, Locale, Param};
 
 const SELECT_COL_WIDTH: f32 = 34.0;
 const RESIZE_STEP_PX: i32 = 20;
-
-fn table_checkbox(id: impl Into<ElementId>) -> Checkbox {
-    Checkbox::new(id)
-        .large()
-        .size(px(TABLE_CHECKBOX_TARGET_SIZE))
-        .items_center()
-        .justify_center()
-}
 
 impl LibraryWorkspace {
     pub(super) fn match_row_checkbox(

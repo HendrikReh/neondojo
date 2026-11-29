@@ -1172,6 +1172,75 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn saved_position_checkboxes_respect_page_selection_limit_and_preview(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(desktop_window_options(), cx, |window, cx| {
+                cx.new(|cx| PositionsWorkspace::new_with_persist_path(None, window, cx))
+            })
+            .unwrap()
+        });
+        let match_id = Uuid::new_v4();
+        let [first, second, third] = std::array::from_fn(|_| Uuid::new_v4());
+        let header = "saved-select-page-checkbox";
+        let row = |id| SharedString::from(format!("saved-chk-{id}"));
+        cx.update_window(window, |_, window, cx| {
+            let saved = workspace.read(cx).saved_view().clone();
+            saved.update(cx, |view, cx| {
+                view.set_items_for_test(
+                    vec![
+                        sample_saved_hit(first, match_id, false),
+                        sample_saved_hit(second, match_id, true),
+                        sample_saved_hit(third, match_id, true),
+                    ],
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert!(window.find("saved-retained-badge").visible());
+            window.click(row(second), cx);
+            window.render_frame(cx);
+            assert!(window.find("saved-retained-badge").visible());
+            assert_eq!(saved.read(cx).selected_ids(), &[second]);
+            assert_eq!(window.find(header).indeterminate(), Some(true));
+            window.click(header, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(header).checked(), Some(true));
+            window.click(header, cx);
+            window.render_frame(cx);
+            assert!(saved.read(cx).selected_ids().is_empty());
+
+            let other_page: Vec<_> = (0..POSITION_SELECTION_LIMIT - 1)
+                .map(|_| Uuid::new_v4())
+                .collect();
+            saved.update(cx, |view, cx| view.toggle_selection(&other_page, true, cx));
+            window.render_frame(cx);
+            window.click(header, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                saved.read(cx).selected_ids().len(),
+                POSITION_SELECTION_LIMIT
+            );
+            assert_eq!(window.find(row(first)).checked(), Some(true));
+            assert_eq!(window.find(row(second)).disabled(), Some(true));
+            assert_eq!(window.find(header).indeterminate(), Some(true));
+            assert_eq!(window.find(header).disabled(), Some(true));
+            window.click(row(second), cx);
+            window.render_frame(cx);
+            assert!(window.find("saved-retained-badge").visible());
+            assert!(!saved.read(cx).selected_ids().contains(&second));
+            window.click(row(first), cx);
+            window.render_frame(cx);
+            window.click(row(third), cx);
+            assert!(saved.read(cx).selected_ids().contains(&third));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     async fn headless_saved_positions_column_prefs_409_conflict_undo_and_find_similar_routing(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -1208,8 +1277,16 @@ mod tests {
             window.render_frame(cx);
 
             // Toggle "Show played moves" via click & verify persistence on disk
+            assert_eq!(
+                window.find("saved-show-played-toggle").checked(),
+                Some(false)
+            );
             window.click("saved-show-played-toggle", cx);
             window.render_frame(cx);
+            assert_eq!(
+                window.find("saved-show-played-toggle").checked(),
+                Some(true)
+            );
             assert!(ws.read(cx).saved_view().read(cx).table_layout().show_played);
 
             // Open column picker and toggle "Decks" column
