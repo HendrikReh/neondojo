@@ -15,11 +15,18 @@ impl LocalRolloutResult {
                     [gap - width, gap + width]
                 });
             }
-            (RolloutSubject::Cube, [nd, dt, dp]) => {
+            (RolloutSubject::Cube, [nd, dt, dp, extra @ ..]) => {
                 self.gap = Some(if self.responder {
-                    dt.equity - dp.equity
+                    extra
+                        .first()
+                        .map_or(dt.equity, |db| dt.equity.max(db.equity))
+                        - dp.equity
                 } else {
-                    dt.equity.min(dp.equity) - nd.equity
+                    extra
+                        .first()
+                        .map_or(dt.equity, |db| dt.equity.min(db.equity))
+                        .min(dp.equity)
+                        - nd.equity
                 });
                 // ND and DT share dice. The wheel does not expose their covariance.
                 self.gap_interval = None;
@@ -50,7 +57,7 @@ pub(crate) async fn execute(
     let finished = match saved.lines.len() {
         n if checker && n <= 2 => n,
         0 => 0,
-        3 if !checker => 1,
+        3 | 4 if !checker => 1,
         _ => anyhow::bail!("Invalid saved rollout checkpoint"),
     };
     for index in finished..operations {
@@ -64,7 +71,7 @@ pub(crate) async fn execute(
             context.player,
         );
         let request = json!({"operation": if checker {"rollout_checker"} else {"rollout_cube"}, "board":board,
-            "context":context,"cube_enabled":saved.cube_enabled,"max_cube_value":saved.max_cube_value,
+            "context":context,"cube_enabled":saved.cube_enabled,"beaver":saved.beaver,"max_cube_value":saved.max_cube_value,
             "trials":saved.trials,"truncation_plies":saved.truncation_plies.unwrap_or(0),"seed":saved.stream_seeds[index]});
         let trials = saved.trials;
         let output = engine
@@ -81,7 +88,7 @@ pub(crate) async fn execute(
             saved.lines.push(RolloutLine {
                 label: choice.notation.clone(),
                 board: Some(choice.board.clone()),
-                trials,
+                trials: i32::try_from(output.trials)?,
                 equity: output.equities[0],
                 standard_error: output.errors[0],
                 probabilities: Some(output.probabilities),
@@ -99,8 +106,9 @@ pub(crate) async fn execute(
                 probabilities.rotate_left(3);
             }
             saved.pre_roll_probabilities = Some(probabilities);
-            for (i, label) in ["no_double", "double_take", "double_pass"]
+            for (i, label) in ["no_double", "double_take", "double_pass", "double_beaver"]
                 .into_iter()
+                .take(output.equities.len())
                 .enumerate()
             {
                 saved.lines.push(RolloutLine {

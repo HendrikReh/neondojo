@@ -142,10 +142,6 @@ impl Source {
             .cube_enabled
             .context("Source cube rules have not been cataloged")?;
         ensure!(
-            !beaver || context.away1 > 0,
-            "Rollouts do not support beaver-enabled money sessions"
-        );
-        ensure!(
             (2..=32768).contains(&max_cube_value)
                 && (max_cube_value as u32).is_power_of_two()
                 && context.cube_value <= max_cube_value,
@@ -249,7 +245,7 @@ impl Source {
             cube_plies: 1,
             bearoff_db: false,
             cube_enabled,
-            beaver: beaver && context.away1 == 0,
+            beaver: beaver && cube_enabled && context.away1 == 0,
             max_cube_value,
             equity_unit: if cube_enabled {
                 "cubeful_equity"
@@ -382,11 +378,37 @@ mod tests {
         assert!(
             redouble(false, 1, true)
                 .prepare(cube.clone(), true, 8)
-                .is_err()
+                .unwrap()
+                .beaver
         );
         let mut disabled = redouble(false, 1, true);
         disabled.cube_enabled = Some(false);
         assert!(disabled.prepare(cube, false, 8).is_err());
+    }
+
+    #[test]
+    fn beaver_gaps_use_the_responders_best_legal_choice_on_the_requested_scale() {
+        let line = |equity| RolloutLine {
+            label: String::new(),
+            board: None,
+            trials: 36,
+            equity,
+            standard_error: Some(0.1),
+            probabilities: None,
+        };
+        let mut result = redouble(false, 1, true)
+            .prepare(request(RolloutSubject::Cube), true, 8)
+            .unwrap();
+        result.lines = vec![line(-0.5), line(-0.2), line(1.), line(-0.4)];
+        result.set_gap();
+        assert!((result.gap.unwrap() - 0.1).abs() < 1e-12);
+        result.responder = true;
+        for row in &mut result.lines {
+            row.equity = -row.equity;
+        }
+        result.set_gap();
+        assert!((result.gap.unwrap() - 1.4).abs() < 1e-12);
+        assert_eq!(result.gap_interval, None);
     }
 
     #[test]

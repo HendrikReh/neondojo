@@ -1388,3 +1388,41 @@ async fn cancelled_rollout_reaps_its_process_and_play_can_continue() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON"]
+async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
+    let _serial = TEST_LOCK.lock().await;
+    let snapshot = SageEngine::probe_profile(std::env::var("NEONDOJO_SAGE_PYTHON").unwrap(), 1, 2)
+        .await
+        .unwrap();
+    let engine = SageEngine::new(snapshot).unwrap();
+    let board = super::super::context::to_sage(&crate::backgammon::initial_board(), 0);
+    let mut request = json!({"operation":"rollout_cube","trials":36,"truncation_plies":2,"seed":47,
+        "board":board,"beaver":true,"cube_enabled":true,"max_cube_value":8,
+        "context":{"away1":0,"away2":0,"is_crawford":false,"jacoby":true,"cube_value":2,"cube_owner":"player"}});
+    let result = engine
+        .rollout(request.clone(), |_| async { Ok(()) })
+        .await
+        .unwrap();
+    assert_eq!(result.equities.len(), 4);
+    assert!(result.equities[1] < 0. && result.errors[1].unwrap() > 0.);
+    assert_eq!(result.equities[3], 2. * result.equities[1]);
+    assert_eq!(result.errors[3], Some(2. * result.errors[1].unwrap()));
+    request["max_cube_value"] = json!(4);
+    let result = engine
+        .rollout(request.clone(), |_| async { Ok(()) })
+        .await
+        .unwrap();
+    assert_eq!(result.equities.len(), 3);
+    let mut terminal = [0; 26];
+    terminal[24] = -2;
+    request["operation"] = json!("rollout_checker");
+    request["board"] = json!(terminal);
+    request["context"]["cube_value"] = json!(1);
+    request["context"]["cube_owner"] = json!("centered");
+    let result = engine.rollout(request, |_| async { Ok(()) }).await.unwrap();
+    assert_eq!(result.trials, 0);
+    assert_eq!(result.equities, [1.]);
+    assert_eq!(result.errors, [Some(0.)]);
+}

@@ -423,17 +423,37 @@ class Runtime:
             last = max(last, done)
 
         kwargs = cube_context(request)
-        kwargs.update(max_cube_value=request['max_cube_value'], progress_callback=callback)
+        kwargs.update(beaver=request.get('beaver', False), max_cube_value=request['max_cube_value'],
+                      progress_callback=callback)
+        may_beaver = (kwargs['beaver'] and kwargs['away1'] == 0
+                      and 4 * kwargs['cube_value'] <= kwargs['max_cube_value'])
+        terminal = False
         before = board(request['board'])
         if request['operation'] == 'rollout_checker':
             result = analyzer.post_move_analytics(before, **kwargs)
             equities = [result.cubeful_equity if cubeful else result.cubeless_equity]
             errors = [result.cubeful_se if cubeful else result.cubeless_se]
+            terminal = not any(x > 0 for x in before[1:])
+            # In 4.0.0 post_move_analytics flips to the opponent, chooses their best
+            # cube action, then negates equity. Its DT SE stays on the ordinary
+            # take scale even if that optimum was a beaver. The selected action is
+            # not exported. A beaver is possible only for negative opponent equity.
+            if (may_beaver and not terminal and kwargs['cube_owner'] != 'player'
+                    and result.cubeful_equity > 0):
+                errors = [None]
         else:
             result = analyzer.cube_action(before, **kwargs)
             equities = [result.equity_nd, result.equity_dt, result.equity_dp]
             errors = [result.equity_nd_se, result.equity_dt_se, None]
-        if last != trials or result.eval_level != 'Rollout':
+            if result.is_beaver:
+                if not may_beaver or kwargs['cube_owner'] == 'opponent' or result.equity_dt >= 0:
+                    raise ValueError('Unexpected NeonGammon beaver context')
+                # 4.0.0 cubeful_rollout_to_dict returns DB = 2 * the sampled
+                # ordinary DT but leaves equity_dt_se in the original DT units.
+                equities[1] = result.equity_dt / 2
+                equities.append(result.equity_dt)
+                errors.append(None if result.equity_dt_se is None else 2 * result.equity_dt_se)
+        if (last != trials and not (terminal and last == 0)) or result.eval_level != 'Rollout':
             raise ValueError('NeonGammon did not complete the requested rollout')
         if not all(math.isfinite(x) for x in equities) or not all(
                 x is None or math.isfinite(x) and x >= 0 for x in errors):

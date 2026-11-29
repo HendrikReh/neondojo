@@ -195,6 +195,7 @@ impl Worker {
             Some("rollout_checker" | "rollout_cube") => request["trials"].as_u64(),
             _ => None,
         };
+        let terminal_checker = terminal_checker(&request);
         let mut last = 0;
         let id = self.next_id;
         self.next_id = id.checked_add(1).context("Sidecar request ID exhausted")?;
@@ -246,7 +247,8 @@ impl Worker {
             anyhow::bail!("NeonGammon: {error}");
         }
         ensure!(
-            total.is_none_or(|total| last == total),
+            total.is_none_or(|total| last == total)
+                || (terminal_checker && last == 0 && response["result"]["trials"] == 0),
             "Incomplete rollout progress"
         );
         let cost = response
@@ -483,6 +485,12 @@ pub(super) async fn request_costed(
     .context("NeonGammon request timed out, including the wait for its worker, CPU budget and engine access")?
 }
 
+fn terminal_checker(payload: &Value) -> bool {
+    payload["operation"] == "rollout_checker"
+        && serde_json::from_value::<[i32; 26]>(payload["board"].clone())
+            .is_ok_and(|board| board[1..].iter().all(|n| *n <= 0))
+}
+
 pub(super) async fn rollout<F, Fut>(
     profile: &SageSnapshot,
     payload: Value,
@@ -492,6 +500,8 @@ where
     F: FnMut(u32) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
 {
+    let allow_beaver = payload["beaver"] == true;
+    let terminal = terminal_checker(&payload);
     let count = match payload["operation"].as_str() {
         Some("rollout_checker") => 1,
         Some("rollout_cube") => 3,
@@ -508,9 +518,11 @@ where
         let (result, _) = worker.exchange_reporting(payload, progress).await?;
         let result: super::RolloutEvaluation = serde_json::from_value(result)?;
         ensure!(
-            u64::from(result.trials) == trials
-                && result.equities.len() == count
-                && result.errors.len() == count
+            (u64::from(result.trials) == trials
+                || (terminal && result.trials == 0 && result.errors == [Some(0.)]))
+                && (result.equities.len() == count
+                    || (count == 3 && allow_beaver && result.equities.len() == 4))
+                && result.errors.len() == result.equities.len()
                 && result
                     .errors
                     .iter()
