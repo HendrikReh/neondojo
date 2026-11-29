@@ -3,10 +3,13 @@
 //! `SettingsDraftGuardDialog.tsx`).
 
 use crate::i18n::current_locale;
+use crate::local_state::LocalUiState;
 use crate::theme::{NeonPalette, NeonPaletteId, NeonTheme, NeonTypographyExt, ThemeMode};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::workspaces::library::state::LibraryDataColumn;
+use crate::workspaces::positions::columns::DEFAULT_SAVED_VISIBLE_COLUMNS;
 use gpui_kit::{
     App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, TestSupportExt,
     Window, base::StyledExt, component::WindowExt, div, px,
@@ -173,23 +176,19 @@ fn parse_unit_f64(raw: &str) -> Option<f64> {
     v.is_finite().then_some(v)
 }
 
-/// Builds a valid baseline [`ProfileConfiguration`] for offline/demo/test startup
-/// before a PostgreSQL backend finishes loading.
+/// Creates the initial Standard profile and the offline Settings draft.
 pub fn default_profile_configuration(
     locale: Locale,
     palette_id: NeonPaletteId,
     mode: ThemeMode,
-    board_theme: &str,
+    local_state: &LocalUiState,
 ) -> ProfileConfiguration {
     ProfileConfiguration {
         schema_version: 1,
         general: ConfigurationGeneral {
             player_name: "Player".into(),
-            locale: match locale {
-                Locale::De => ConfigurationLocale::De,
-                Locale::En => ConfigurationLocale::En,
-            },
-            play_sounds: true,
+            locale: locale_to_config_locale(locale),
+            play_sounds: local_state.play_sounds,
         },
         analysis: ConfigurationAnalysis {
             engine: ConfigurationEngine::Gnubg,
@@ -219,10 +218,12 @@ pub fn default_profile_configuration(
                 ThemeMode::Dark => ConfigurationMode::Dark,
                 ThemeMode::System => ConfigurationMode::System,
             },
-            board_theme: if board_theme.is_empty() {
-                "forest".into()
+            board_theme: if neondojo_rules::options::board_themes()
+                .contains(&local_state.board_theme.as_str())
+            {
+                local_state.board_theme.clone()
             } else {
-                board_theme.to_string()
+                "forest".into()
             },
             checker_theme: None,
             dice_theme: Some("match-board".into()),
@@ -247,7 +248,7 @@ pub fn default_profile_configuration(
                 player: String::new(),
                 date_from: String::new(),
                 date_to: String::new(),
-                date_field: String::new(),
+                date_field: "played".into(),
                 tag: String::new(),
                 comment: String::new(),
                 position_id: String::new(),
@@ -259,17 +260,26 @@ pub fn default_profile_configuration(
                 match_points_min: String::new(),
                 match_points_max: String::new(),
             },
-            sort: "imported_at".into(),
+            sort: "created_at".into(),
             direction: ConfigurationSortDirection::Desc,
-            visible_columns: Vec::new(),
-            column_order: Vec::new(),
+            visible_columns: LibraryDataColumn::DEFAULT_VISIBLE
+                .iter()
+                .map(|col| col.id().to_owned())
+                .collect(),
+            column_order: LibraryDataColumn::ALL
+                .iter()
+                .map(|col| col.id().to_owned())
+                .collect(),
             column_widths: None,
         },
         positions: ConfigurationPositions {
             definition: PositionFilterDefinition::default(),
             show_played: false,
             column_widths: None,
-            visible_columns: Vec::new(),
+            visible_columns: DEFAULT_SAVED_VISIBLE_COLUMNS
+                .iter()
+                .map(|col| col.id().to_owned())
+                .collect(),
         },
         learning: ConfigurationLearning {
             deck_id: "__all__".into(),
@@ -626,7 +636,7 @@ mod tests {
             Locale::En,
             NeonPaletteId::Graphite,
             ThemeMode::System,
-            "forest",
+            &LocalUiState::default(),
         );
         let host = default_host_settings("gnubg");
         let mut draft = SettingsDraft::new(cfg, 1, host, None);

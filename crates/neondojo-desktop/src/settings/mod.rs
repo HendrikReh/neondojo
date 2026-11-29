@@ -163,8 +163,7 @@ impl SettingsDialogView {
             .map(|c| c.bootstrap.gnubg_binary.clone())
             .unwrap_or_else(|| "gnubg".into());
 
-        let base_config =
-            default_profile_configuration(locale, palette_id, mode, &local_state.board_theme);
+        let base_config = default_profile_configuration(locale, palette_id, mode, &local_state);
         let base_host = default_host_settings(&gnubg_bin);
         let draft = SettingsDraft::new(base_config.clone(), 1, base_host.clone(), None);
 
@@ -341,6 +340,21 @@ impl SettingsDialogView {
         }
 
         let mut subscriptions = Vec::new();
+        let waiting_for_backend = app_ctx.is_some_and(|ctx| ctx.connection.is_connecting());
+        if waiting_for_backend {
+            subscriptions.push(cx.observe_global_in::<DesktopAppContext>(
+                window,
+                |view, window, cx| {
+                    let ctx = cx.global::<DesktopAppContext>();
+                    if view.facade.is_none() && view.loading && !ctx.connection.is_connecting() {
+                        view.facade = ctx.facade();
+                        view.loading = false;
+                        view.load_from_backend(window, cx);
+                        cx.notify();
+                    }
+                },
+            ));
+        }
         subscriptions.push(cx.subscribe_in(
             &player_name_input,
             window,
@@ -394,7 +408,7 @@ impl SettingsDialogView {
             preview_board,
             open_board_picker: None,
             busy,
-            loading: false,
+            loading: waiting_for_backend,
             saving: false,
             checking_gnubg: false,
             verifying_sage: false,

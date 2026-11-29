@@ -272,6 +272,37 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn settings_opened_during_startup_waits_for_the_database(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                configure_app(LocalUiState::default(), false, cx);
+                cx.global_mut::<DesktopAppContext>().set_connecting();
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| AppShell::new(None, window, cx))
+                })
+            })
+            .unwrap();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("header-settings-button", cx);
+            window.render_frame(cx);
+            assert!(window.find("settings-modal-body").visible());
+            assert!(window.try_find("settings-locale-de").is_none());
+        })
+        .unwrap();
+        cx.update(|cx| cx.global_mut::<DesktopAppContext>().set_failed("offline"));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("settings-locale-de").visible());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     async fn modal_busy_lock_blocks_escape_until_cleared(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -445,10 +476,25 @@ mod tests {
                 window.find("settings-my-profile").label(),
                 Some("Mein Spielerprofil")
             );
-            window.click("settings-modal-done", cx);
-
-            set_locale(Locale::En, cx);
+            assert_eq!(LocalUiState::load_or_default(&state_path).locale, "de");
+            window.click("settings-locale-en", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("settings-modal-apply").label(),
+                Some("Anwenden")
+            );
+            window.click("settings-modal-apply", cx);
+            window.render_frame(cx);
             assert_eq!(current_locale(cx), Locale::En);
+            assert_eq!(
+                window.find("settings-my-profile").label(),
+                Some("My player profile")
+            );
+            assert_eq!(
+                shell.read(cx).notices()[0].message.resolve(cx).as_ref(),
+                "Request failed (HTTP 503)."
+            );
+            window.click("settings-modal-done", cx);
 
             // Open Settings directly at Profiles category
             shell.update(cx, |s, cx| {
@@ -468,7 +514,7 @@ mod tests {
         .expect("update window for full settings lifecycle");
 
         let reloaded = LocalUiState::load_or_default(&state_path);
-        assert_eq!(reloaded.locale, "de");
+        assert_eq!(reloaded.locale, "en");
         assert_eq!(reloaded.appearance.theme, NeonPaletteId::Club);
         assert_eq!(reloaded.appearance.mode, ThemeMode::Dark);
     }
