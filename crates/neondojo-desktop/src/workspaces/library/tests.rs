@@ -1098,6 +1098,46 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
 }
 
 #[test]
+fn single_import_opens_success_or_duplicate_only_after_completion() {
+    let id = Uuid::new_v4();
+    for (status, expected) in [
+        (
+            ImportFileStatus::Imported {
+                match_id: id,
+                position_count: 4,
+                warnings: vec![],
+            },
+            Some(id),
+        ),
+        (
+            ImportFileStatus::Duplicate {
+                match_id: id,
+                warnings: vec![],
+            },
+            Some(id),
+        ),
+        (ImportFileStatus::Failed("invalid".into()), None),
+    ] {
+        let mut run = ImportRunState::start(1, 0, 0, "Unsorted");
+        run.open_single_match = true;
+        run.record_row(ImportFileRow {
+            path: "game.xg".into(),
+            display_name: "game.xg".into(),
+            status,
+        });
+        assert_eq!(run.completed_match_to_open(), None);
+        let mut cancelled = run.clone();
+        run.finish(false);
+        assert_eq!(run.completed_match_to_open(), expected);
+        run.open_single_match = false;
+        assert_eq!(run.completed_match_to_open(), None);
+        cancelled.request_stop();
+        cancelled.finish(false);
+        assert_eq!(cancelled.completed_match_to_open(), None);
+    }
+}
+
+#[test]
 fn import_run_cooperative_cancel_and_warning_accounting() {
     let mut run = ImportRunState::start(3, 1, 2, "Unsorted");
     assert!(run.running);

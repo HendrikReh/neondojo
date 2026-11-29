@@ -933,6 +933,9 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         match event {
+            WorkspaceEvent::ImportMatchFiles(batch) => {
+                self.handle_dropped_matches(batch, window, cx)
+            }
             WorkspaceEvent::OpenMatchInAnalysis {
                 match_id,
                 game_no,
@@ -1221,11 +1224,10 @@ impl AppShell {
             return;
         }
         let count = batch.accepted.len();
-        let accepted = batch.accepted;
-        self.last_dropped_files = accepted.clone();
+        self.last_dropped_files = batch.accepted.clone();
         self.select_workspace(WorkspaceId::Library, window, cx);
         if let Some(library) = self.workspaces.library.clone() {
-            library.update(cx, |ws, cx| ws.import_paths(accepted, cx));
+            library.update(cx, |ws, cx| ws.start_import_batch(batch, cx));
         }
         self.push_notice(
             AppNotice {

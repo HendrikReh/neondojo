@@ -57,8 +57,8 @@ use crate::review::preview_controls::step_preview_mode;
 use crate::shell::AppNotice;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::ui::banners::BannerKind;
-use crate::ui::drop_zone::{DroppedMatchBatch, MatchDropZone};
+use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::drop_zone::MatchDropZone;
 use gpui_kit::{
     App, AppContext, BorrowAppContext, ClipboardItem, Context, CursorStyle, Entity, EventEmitter,
     FocusHandle, InteractiveElement, IntoElement, KeyContext, KeyDownEvent, MouseButton,
@@ -91,6 +91,15 @@ use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use uuid::Uuid;
+
+/// A game selection is committed only after its data arrives. Keep the requested
+/// deep link available for retry while the previous confirmed selection stays on disk.
+#[derive(Clone, Copy)]
+struct GameNavigation {
+    game_no: i32,
+    position: Option<Uuid>,
+    decision: Option<i32>,
+}
 
 /// Top-level native GPUI Analysis workspace entity.
 pub struct AnalysisWorkspace {
@@ -135,6 +144,7 @@ pub struct AnalysisWorkspace {
     pub(crate) move_filter: MoveHistoryFilter,
     pub(crate) error_positions: Vec<Uuid>,
     pub(crate) loading_game: bool,
+    game_navigation: Option<GameNavigation>,
 
     // Layout & 5-tab persisted board widths
     pub(crate) active_tab: AnalysisDetailTab,
@@ -206,15 +216,12 @@ pub struct AnalysisWorkspace {
     pub(crate) selected_suggestions: BTreeSet<SuggestionReference>,
     pub(crate) suggestion_boards: HashMap<SuggestionReference, Entity<BoardView>>,
 
-    // Welcome import busy flag
-    pub(crate) welcome_importing: bool,
-
     // Epoch & abortable read task guards (protect against stale out-of-order responses)
     match_epoch: u64,
     game_epoch: u64,
     position_epoch: u64,
     match_load_task: Option<ReadTask<()>>,
-    game_load_task: Option<ReadTask<()>>,
+    game_load_task: Option<gpui_kit::Task<()>>,
     position_load_task: Option<ReadTask<()>>,
     stats_load_task: Option<ReadTask<()>>,
     cube_load_task: Option<gpui_kit::Task<()>>,
@@ -327,6 +334,7 @@ impl AnalysisWorkspace {
             move_filter: MoveHistoryFilter::All,
             error_positions: Vec::new(),
             loading_game: false,
+            game_navigation: None,
             active_tab: AnalysisDetailTab::Overview,
             board_widths: BoardWidthController::from_persisted(persisted_widths),
             dragging_splitter: false,
@@ -383,7 +391,6 @@ impl AnalysisWorkspace {
             card_suggestions_loading: false,
             selected_suggestions: BTreeSet::new(),
             suggestion_boards: HashMap::new(),
-            welcome_importing: false,
             match_epoch: 0,
             game_epoch: 0,
             position_epoch: 0,
@@ -452,6 +459,8 @@ impl AnalysisWorkspace {
             self.position_epoch = self.position_epoch.wrapping_add(1);
             self.match_load_task = None;
             self.game_load_task = None;
+            self.game_navigation = None;
+            self.loading_game = false;
             self.position_load_task = None;
             self.stats_load_task = None;
             self.cube_load_task = None;
@@ -503,7 +512,7 @@ impl AnalysisWorkspace {
             self.load_match_initial(match_id, game_no, position_id, decision_no, window, cx);
         } else {
             if let Some(gno) = game_no
-                && self.current_game_no != Some(gno)
+                && (self.current_game_no != Some(gno) || self.game_navigation.is_some())
             {
                 self.select_game(gno, position_id, decision_no, window, cx);
             } else if let Some(pid) = position_id {
@@ -528,6 +537,8 @@ impl AnalysisWorkspace {
         self.position_epoch = self.position_epoch.wrapping_add(1);
         self.match_load_task = None;
         self.game_load_task = None;
+        self.game_navigation = None;
+        self.loading_game = false;
         self.position_load_task = None;
         self.stats_load_task = None;
         self.cube_load_task = None;
@@ -758,6 +769,9 @@ impl AnalysisWorkspace {
     }
 
     fn persist_workspace_selection(&self, cx: &mut App) {
+        if self.game_navigation.is_some() {
+            return;
+        }
         let Some(match_id) = self.match_id else {
             return;
         };
@@ -907,9 +921,36 @@ impl AnalysisWorkspace {
         let Some(match_id) = self.match_id else {
             return;
         };
+        self.game_navigation = Some(GameNavigation {
+            game_no,
+            position: requested_position,
+            decision: requested_decision,
+        });
         self.current_game_no = Some(game_no);
+        self.position_epoch = self.position_epoch.wrapping_add(1);
+        self.current_game_id = None;
+        self.positions.clear();
+        self.source_moves.clear();
+        self.assessments.clear();
+        self.error_positions.clear();
+        self.active_target = None;
+        self.position_result = None;
+        self.position_result_loading = false;
+        self.opening_book = None;
+        self.opening_book_loading = false;
+        self.compare_slots = Default::default();
+        self.dice_state = DiceTabState::Idle;
+        self.selected_dice_cell = None;
+        self.observed_rolls = None;
+        self.observed_rolls_error = None;
+        self.bookmarked = false;
+        self.catalog_epoch = self.catalog_epoch.wrapping_add(1);
+        self.catalog_items.clear();
+        self.catalog_next_cursor = None;
+        self.catalog_loading = false;
         self.game_menu_open = false;
         self.preview.reset();
+        self.sync_board(cx);
         self.load_game_data(
             match_id,
             game_no,
@@ -921,7 +962,6 @@ impl AnalysisWorkspace {
         if self.checker_subtab == CheckerSubTab::Observed {
             self.load_observed_rolls(match_id, cx);
         }
-        self.persist_workspace_selection(cx);
         cx.notify();
     }
 
@@ -934,14 +974,20 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.game_epoch = self.game_epoch.wrapping_add(1);
+        let epoch = self.game_epoch;
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
         else {
+            self.loading_game = false;
             return;
         };
-        self.game_epoch = self.game_epoch.wrapping_add(1);
-        let epoch = self.game_epoch;
+        // A catalog/job refresh can restart an in-flight navigation read.
+        let (requested_position, requested_decision) = self
+            .game_navigation
+            .map(|nav| (nav.position, nav.decision))
+            .unwrap_or((requested_position, requested_decision));
         self.loading_game = true;
         let analysis_id = self.catalog_selected_id.clone();
 
@@ -983,9 +1029,7 @@ impl AnalysisWorkspace {
             .await
         });
 
-        self.game_load_task = Some(TokioBridge::spawn_read(cx, async move {}));
-
-        cx.spawn_in(window, async move |this, cx| {
+        self.game_load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok((positions, catalog_moves, assessments))) = read.await else {
                 let _ = this.update(cx, |ws, cx| {
                     if ws.game_epoch == epoch {
@@ -1000,6 +1044,7 @@ impl AnalysisWorkspace {
                     return;
                 }
                 ws.loading_game = false;
+                ws.game_navigation = None;
                 ws.positions = positions;
                 if let Some(gd) = catalog_moves {
                     ws.current_game_id = Some(gd.game_id);
@@ -1048,13 +1093,15 @@ impl AnalysisWorkspace {
                         ws.sync_board(cx);
                     }
                 }
+                if ws.active_checker_position_id().is_none() {
+                    ws.persist_workspace_selection(cx);
+                }
                 if ws.active_tab == AnalysisDetailTab::Notes {
                     ws.load_current_note(window, cx);
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub(crate) fn select_checker_position(
@@ -1566,7 +1613,7 @@ impl AnalysisWorkspace {
                     cx.notify();
                     return;
                 }
-                if ws.active_tab == AnalysisDetailTab::Cube {
+                if ws.game_navigation.is_none() && ws.active_tab == AnalysisDetailTab::Cube {
                     let current_sel = match &ws.active_target {
                         Some(ActiveBoardTarget::Cube { review_id, .. }) => Some(review_id.as_str()),
                         _ => None,
@@ -1699,7 +1746,9 @@ impl AnalysisWorkspace {
         cx.spawn(async move |this, cx| {
             let res = read.await;
             let _ = this.update(cx, |ws, cx| {
-                if ws.match_id != Some(match_id) {
+                if ws.match_id != Some(match_id)
+                    || ws.current_game_no.filter(|_| ws.observed_rolls_game_only) != game_no
+                {
                     return;
                 }
                 match res {
@@ -2395,57 +2444,6 @@ impl AnalysisWorkspace {
         );
     }
 
-    fn handle_welcome_drop(
-        &mut self,
-        batch: DroppedMatchBatch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(first_path) = batch.accepted.into_iter().next() else {
-            cx.emit(WorkspaceEvent::ShowNotice(make_notice(
-                "welcome-drop-empty",
-                BannerKind::Warning,
-                "No supported backgammon match files found in drop.",
-            )));
-            return;
-        };
-        let Some(facade) = cx
-            .try_global::<DesktopAppContext>()
-            .and_then(|ctx| ctx.facade())
-        else {
-            return;
-        };
-        self.welcome_importing = true;
-        cx.notify();
-        let write = TokioBridge::spawn_write(cx, async move {
-            run_facade(move || async move { facade.import_match_path(&first_path, None).await })
-                .await
-        });
-
-        cx.spawn_in(window, async move |this, cx| {
-            let res = write.await;
-            let _ = this.update_in(cx, |ws, window, cx| {
-                ws.welcome_importing = false;
-                match res {
-                    Ok(Ok(imported)) => {
-                        cx.emit(WorkspaceEvent::LibraryMutated);
-                        ws.open_match(imported.r#match.id, Some(1), None, None, window, cx);
-                    }
-                    Ok(Err(err)) => {
-                        cx.emit(WorkspaceEvent::ShowNotice(make_notice(
-                            "welcome-import-err",
-                            BannerKind::Error,
-                            err.to_string(),
-                        )));
-                    }
-                    Err(_) => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(crate) fn select_detail_tab(
         &mut self,
         tab: AnalysisDetailTab,
@@ -2686,11 +2684,10 @@ impl Render for AnalysisWorkspace {
                 .child(
                     div().w_full().max_w(px(640.0)).child(
                         MatchDropZone::new("analysis-welcome-dropzone")
-                            .busy(self.welcome_importing)
                             .palette(p)
-                            .on_drop_batch(move |batch, w, cx| {
-                                entity.update(cx, |ws, cx| {
-                                    ws.handle_welcome_drop(batch, w, cx);
+                            .on_drop_batch(move |batch, _, cx| {
+                                entity.update(cx, |_, cx| {
+                                    cx.emit(WorkspaceEvent::ImportMatchFiles(batch))
                                 });
                             }),
                     ),
@@ -2859,6 +2856,44 @@ impl Render for AnalysisWorkspace {
             },
             cx,
         );
+
+        if let Some(nav) = self.game_navigation {
+            let locale = crate::i18n::current_locale(cx);
+            let content = if self.loading_game {
+                div()
+                    .id("analysis-game-loading")
+                    .test_support()
+                    .child(neondojo_i18n::I18n::t(
+                        locale,
+                        "analysis-match-header",
+                        "loadingGame",
+                    ))
+                    .into_any_element()
+            } else {
+                StatusBanner::new(
+                    "analysis-game-error",
+                    BannerKind::Error,
+                    neondojo_i18n::I18n::t(locale, "analysis-match-header", "gameLoadError"),
+                )
+                .palette(p)
+                .on_retry(
+                    neondojo_i18n::I18n::t(locale, "analysis-match-header", "retry"),
+                    move |_, window, cx| {
+                        ent.update(cx, |ws, cx| {
+                            ws.select_game(nav.game_no, nav.position, nav.decision, window, cx)
+                        });
+                    },
+                )
+                .into_any_element()
+            };
+            return div()
+                .v_flex()
+                .size_full()
+                .bg(p.bg)
+                .child(header_el)
+                .child(div().p(px(12.)).child(content))
+                .into_any_element();
+        }
 
         // 2. Left pane: MoveHistoryView
         let move_callbacks = MoveHistoryCallbacks {
