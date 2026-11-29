@@ -856,3 +856,43 @@ fn published_session_rollout_index_base_and_trial_counts() {
     let versioned = crate::import::decode_xg_rollout(&stream, 5721, "checker").unwrap();
     assert_eq!(versioned.engine_version.as_deref(), Some("2.00"));
 }
+
+#[test]
+fn rollout_lines_agree_with_xg_native_position_exports() {
+    let stream = crate::import::xg_rollout_stream(ROLLOUT_ARCHIVE)
+        .unwrap()
+        .unwrap();
+    let checker = include_str!("../../../tests/fixtures/xg-rollout-checker.txt");
+    let cube = include_str!("../../../tests/fixtures/xg-rollout-cube.txt");
+    for (kind, index, report) in [
+        ("checker", 0, checker),
+        ("checker", 1, checker),
+        ("cube", 2, cube),
+    ] {
+        let detail = crate::import::decode_xg_rollout(&stream, index, kind).unwrap();
+        for line in &detail.lines {
+            // Check the interval and its endpoints together, at XG's report
+            // precision. A flipped perspective or error in line assignment
+            // cannot pass merely by finding the same confidence elsewhere.
+            let equity = line.equity.unwrap();
+            let ci = line.confidence_95.unwrap();
+            let space = if kind == "cube" { " " } else { "" };
+            assert!(report.contains(&format!(
+                "±{space}{ci:.3} ({:+.3}..{:+.3})",
+                equity - ci,
+                equity + ci
+            )));
+            assert!(report.contains(&format!(
+                "{} Games rolled with Variance Reduction.",
+                line.trials
+            )));
+            let prob = line.outcomes.as_ref().unwrap();
+            assert!(report.contains(&format!(
+                "{:.2}% (G:{:.2}% B:{:.2}%)",
+                100. * prob.win,
+                100. * prob.win_gammon,
+                100. * prob.win_backgammon
+            )));
+        }
+    }
+}

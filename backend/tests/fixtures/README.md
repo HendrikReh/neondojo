@@ -273,6 +273,20 @@ a double/pass and shows the current no-double and double/take values,
 +0.964 and +1.483. Both reports show the current evaluation. Neither
 publishes the trials or intervals of the attached rollout.
 
+[The checker report](xg-rollout-checker.txt) and [the cube
+report](xg-rollout-cube.txt) are native eXtreme Gammon 2.10 text exports
+of the compact fixture. They retain the XGIDs, boards, trial settings,
+outcomes and reported intervals. Line endings and the UTF-8 BOM were
+normalized for Git. To reproduce them, open a copy in XG. In game one,
+select Black's 4–4 on move 8. Select a candidate in the analysis pane,
+right-click it and choose **Rollout → Show**. Repeat for the other
+candidate, using its notation to identify it after XG reorders the list.
+In game two, choose the final double/pass, then **Rollout → Show** from
+the Cube pane. For each position use **File → Export → Position as Text
+File**. XG identifies the legacy rollout algorithm as version 1. Its
+2.10 footer identifies the application that exported the report. The source
+record has zero major/minor fields.
+
 The independent binary field check used a Python ctypes structure with
 native Delphi alignment following [the publisher's
 TRolloutContext](https://www.extremegammon.com/xg_format.pas). The two
