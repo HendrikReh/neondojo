@@ -47,18 +47,16 @@ export function positionComparisonOptions(
     );
 }
 
-export function xgCheckerCandidates(
+export function xgCheckerRecord(
   result: PositionAnalysisResult | null | undefined,
   player: number,
-): ComparisonCandidate[] {
-  return (
-    result?.records.find(
-      (record) =>
-        record.kind === 'checker' &&
-        record.player === player &&
-        xgName.test(record.engine) &&
-        record.candidates.length > 0,
-    )?.candidates ?? []
+) {
+  return result?.records.find(
+    (record) =>
+      record.kind === 'checker' &&
+      record.player === player &&
+      xgName.test(record.engine) &&
+      record.candidates.length > 0,
   );
 }
 

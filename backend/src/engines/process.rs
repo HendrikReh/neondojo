@@ -178,7 +178,25 @@ impl Worker {
         Ok(())
     }
 
-    async fn exchange(&mut self, mut request: Value) -> Result<(Value, Option<EngineCost>)> {
+    async fn exchange(&mut self, request: Value) -> Result<(Value, Option<EngineCost>)> {
+        self.exchange_reporting(request, |_| async { Ok(()) }).await
+    }
+
+    async fn exchange_reporting<F, Fut>(
+        &mut self,
+        mut request: Value,
+        mut progress: F,
+    ) -> Result<(Value, Option<EngineCost>)>
+    where
+        F: FnMut(u32) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let total = match request["operation"].as_str() {
+            Some("rollout_checker" | "rollout_cube") => request["trials"].as_u64(),
+            _ => None,
+        };
+        let terminal_checker = terminal_checker(&request);
+        let mut last = 0;
         let id = self.next_id;
         self.next_id = id.checked_add(1).context("Sidecar request ID exhausted")?;
         request["id"] = json!(id);
@@ -190,24 +208,49 @@ impl Worker {
         );
         self.stdin.write_all(&bytes).await?;
         self.stdin.flush().await?;
-        let mut line = Vec::new();
-        (&mut self.stdout)
-            .take(MAX_RESPONSE + 1)
-            .read_until(b'\n', &mut line)
-            .await?;
-        ensure!(
-            !line.is_empty() && line.len() as u64 <= MAX_RESPONSE && line.last() == Some(&b'\n'),
-            "NeonGammon crashed or exceeded its output limit"
-        );
-        let response: Value =
-            serde_json::from_slice(&line).context("Invalid NeonGammon protocol response")?;
-        ensure!(
-            response.get("id").and_then(Value::as_u64) == Some(id),
-            "NeonGammon response ID mismatch"
-        );
+        let response = loop {
+            let mut line = Vec::new();
+            (&mut self.stdout)
+                .take(MAX_RESPONSE + 1)
+                .read_until(b'\n', &mut line)
+                .await?;
+            ensure!(
+                !line.is_empty()
+                    && line.len() as u64 <= MAX_RESPONSE
+                    && line.last() == Some(&b'\n'),
+                "NeonGammon crashed or exceeded its output limit"
+            );
+            let response: Value =
+                serde_json::from_slice(&line).context("Invalid NeonGammon protocol response")?;
+            ensure!(
+                response.get("id").and_then(Value::as_u64) == Some(id),
+                "NeonGammon response ID mismatch"
+            );
+            if let Some(completed) = response.get("progress") {
+                let done = completed.as_u64().context("Malformed rollout progress")?;
+                ensure!(
+                    total.is_some()
+                        && response["total"].as_u64() == total
+                        && Some(done) <= total
+                        && done > last
+                        && response.get("result").is_none()
+                        && response.get("error").is_none(),
+                    "Invalid rollout progress frame"
+                );
+                last = done;
+                progress(u32::try_from(done)?).await?;
+                continue;
+            }
+            break response;
+        };
         if let Some(error) = response.get("error").and_then(Value::as_str) {
             anyhow::bail!("NeonGammon: {error}");
         }
+        ensure!(
+            total.is_none_or(|total| last == total)
+                || (terminal_checker && last == 0 && response["result"]["trials"] == 0),
+            "Incomplete rollout progress"
+        );
         let cost = response
             .get("cost")
             .map(|cost| serde_json::from_value::<EngineCost>(cost.clone()))
@@ -442,7 +485,74 @@ pub(super) async fn request_costed(
     .context("NeonGammon request timed out, including the wait for its worker, CPU budget and engine access")?
 }
 
+fn terminal_checker(payload: &Value) -> bool {
+    payload["operation"] == "rollout_checker"
+        && serde_json::from_value::<[i32; 26]>(payload["board"].clone())
+            .is_ok_and(|board| board[1..].iter().all(|n| *n <= 0))
+}
+
+pub(super) async fn rollout<F, Fut>(
+    profile: &SageSnapshot,
+    payload: Value,
+    progress: F,
+) -> Result<super::RolloutEvaluation>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
+    let allow_beaver = payload["beaver"] == true;
+    let terminal = terminal_checker(&payload);
+    let count = match payload["operation"].as_str() {
+        Some("rollout_checker") => 1,
+        Some("rollout_cube") => 3,
+        _ => anyhow::bail!("Unsupported rollout operation"),
+    };
+    let trials = payload["trials"]
+        .as_u64()
+        .context("Invalid rollout trials")?;
+    crate::engine::with_shared_access_timeout(Duration::from_secs(1800), async {
+        let mut cache = GENERAL.lock().await;
+        let _threads = acquire_threads(profile, Workload::Background).await?;
+        reap_other_runtime(&mut cache).await?;
+        let mut worker = Worker::checkout(&mut cache, profile).await?;
+        let (result, _) = worker.exchange_reporting(payload, progress).await?;
+        let result: super::RolloutEvaluation = serde_json::from_value(result)?;
+        ensure!(
+            (u64::from(result.trials) == trials
+                || (terminal && result.trials == 0 && result.errors == [Some(0.)]))
+                && (result.equities.len() == count
+                    || (count == 3 && allow_beaver && result.equities.len() == 4))
+                && result.errors.len() == result.equities.len()
+                && result
+                    .errors
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && *v >= 0.),
+            "Invalid rollout result"
+        );
+        for equity in &result.equities {
+            super::validate_evaluation(*equity, &result.probabilities)?;
+        }
+        *cache = Some(worker);
+        Ok(result)
+    })
+    .await
+    .context("NeonGammon rollout timed out")?
+}
+
 pub(super) async fn probe(profile: &SageSnapshot) -> Result<Value> {
+    probe_operation(profile, false).await
+}
+
+pub(super) async fn probe_rollouts(profile: &SageSnapshot) -> Result<super::RolloutCapabilities> {
+    Ok(serde_json::from_value(
+        probe_operation(profile, true).await?,
+    )?)
+}
+
+// Installation checks have their own worker so queue submission does not wait for a
+// running rollout to release the general worker.
+async fn probe_operation(profile: &SageSnapshot, rollouts: bool) -> Result<Value> {
     crate::engine::with_shared_access(async {
         tokio::time::timeout(Duration::from_secs(120), async {
             let _single = PROBE.lock().await;
@@ -451,8 +561,12 @@ pub(super) async fn probe(profile: &SageSnapshot) -> Result<Value> {
             let (identity, _) = worker
                 .exchange(json!({"operation":"initialize", "profile":profile}))
                 .await?;
+            let result = if rollouts {
+                validate_identity(profile,&identity)?;
+                worker.exchange(json!({"operation":"probe_rollouts"})).await?.0
+            } else { identity };
             worker.shutdown().await?;
-            Ok(identity)
+            Ok(result)
         })
         .await
         .context("NeonGammon installation check timed out, including the wait for another check and the CPU budget")?

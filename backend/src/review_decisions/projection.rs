@@ -49,9 +49,17 @@ pub(super) fn project(
     format: MatchFormat,
     job: Option<&Job>,
 ) -> Option<ReviewDecision> {
-    let (decision, move_id, review_position, engine, depth, depth_plies, job_id, source) = if row
-        .native
-    {
+    let (
+        decision,
+        move_id,
+        review_position,
+        engine,
+        depth,
+        depth_plies,
+        job_id,
+        source,
+        imported_rollout_id,
+    ) = if row.native {
         let job = job?;
         if row.kind == "checker" && row.data["evaluation_status"] != "unavailable" {
             let position: crate::model::Position =
@@ -115,11 +123,15 @@ pub(super) fn project(
             Some(job.plies),
             Some(job.id),
             crate::move_assessments::AssessmentSource::Native,
+            None,
         )
     } else {
         let event: StoredMove = serde_json::from_value(row.event?).ok()?;
         let source = imported_projection::source_move(&event, row.checker_ply)?;
         let record: ImportedAnalysisData = serde_json::from_value(row.data).ok()?;
+        let rollout_id = (format == MatchFormat::Xg && record.xg_rollout_index(None).is_some())
+            .then(|| row.id.strip_prefix("imported:")?.parse().ok())
+            .flatten();
         if record.kind != row.kind {
             return None;
         }
@@ -148,9 +160,11 @@ pub(super) fn project(
             projected.depth_plies,
             None,
             crate::move_assessments::AssessmentSource::Imported,
+            rollout_id,
         )
     };
     Some(ReviewDecision {
+        imported_rollout_id,
         id: row.id,
         position_uuid: row.position_uuid,
         move_id,

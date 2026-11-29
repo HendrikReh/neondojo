@@ -6,6 +6,7 @@ import { severityLabels } from '../../shared/review/review-statistics-messages';
 import type { MoveAssessment } from '../../shared/review/useMoveAssessments';
 import GameResultSummary from '../play/GameResultSummary';
 import MoveHistoryRow from './MoveHistoryRow';
+import { LocalRolloutAction } from './candidates/LocalRollout';
 import type { CubeAction, GameCubeActions } from './useGameCubeActions';
 import type { AnalysisDetail } from './AnalysisWorkspace';
 import type { useGameNavigation } from '../../app/useGameNavigation';
@@ -76,26 +77,30 @@ export default function AnalysisMoveHistoryPane({
 
   const cubeLines = (actions?: CubeAction[]) =>
     actions?.map((action) => (
-      <button
-        type="button"
-        key={action.id}
-        className={`move-history-cube${action.id === reviewedCubeMove ? ' current' : ''}`}
-        aria-current={action.id === reviewedCubeMove ? 'true' : undefined}
-        data-cube-action
-        onClick={() => onOpenCubeAction(action)}
-      >
-        <i
-          aria-hidden="true"
-          className={`player-dot ${action.player === 0 ? 'white' : 'black'}`}
-        />
-        <span>
-          {action.player === 0 ? match.white : match.black}:{' '}
-          {formatDecision(action.notation)}
-        </span>
+      <Fragment key={action.id}>
+        <button
+          type="button"
+          className={`move-history-cube${action.id === reviewedCubeMove ? ' current' : ''}`}
+          aria-current={action.id === reviewedCubeMove ? 'true' : undefined}
+          data-cube-action
+          onClick={() => onOpenCubeAction(action)}
+        >
+          <i
+            aria-hidden="true"
+            className={`player-dot ${action.player === 0 ? 'white' : 'black'}`}
+          />
+          <span>
+            {action.player === 0 ? match.white : match.black}:{' '}
+            {formatDecision(action.notation)}
+          </span>
+          {unratedCubeAction === action.id && (
+            <small role="status">{t('matchAnalysis.unavailable')}</small>
+          )}
+        </button>
         {unratedCubeAction === action.id && (
-          <small role="status">{t('matchAnalysis.unavailable')}</small>
+          <LocalRolloutAction id={action.id} subject="cube" />
         )}
-      </button>
+      </Fragment>
     ));
 
   return (

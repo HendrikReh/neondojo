@@ -61,6 +61,7 @@ else:
             plies,
             adapter_version: 1,
             one_ply_verified: false,
+            rollouts: None,
             cubeless: false,
         }),
     };

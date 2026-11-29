@@ -1,0 +1,282 @@
+//! Targeted fixed-trial comparisons. Only completed engine calls become checkpoints.
+mod source;
+mod worker;
+
+use crate::{
+    api::{ApiResult, AppState, ErrorBody},
+    domain_error::DomainError,
+    engines::SageEngine,
+    facade::BackendFacade,
+    json_errors::{Json, Query},
+    model::Job,
+};
+use axum::{Router, extract::State, http::StatusCode, routing::get};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use utoipa::{IntoParams, OpenApi, ToSchema};
+use uuid::Uuid;
+pub(crate) use worker::execute;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RolloutSubject {
+    Checker,
+    Cube,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, IntoParams, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RolloutTargetQuery {
+    pub position_id: Option<Uuid>,
+    pub move_id: Option<Uuid>,
+    /// History subject. A position defaults to checker, a source move to its pre-roll cube.
+    pub subject: Option<RolloutSubject>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateRolloutRequest {
+    pub position_id: Option<Uuid>,
+    pub move_id: Option<Uuid>,
+    pub subject: RolloutSubject,
+    pub boards: Vec<Vec<i32>>,
+    #[schema(minimum = 36, maximum = 1296)]
+    pub trials: i32,
+    /// Null plays through the end of each trial game.
+    #[schema(minimum = 1, maximum = 24)]
+    pub truncation_plies: Option<i32>,
+    pub seed: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RolloutChoice {
+    pub notation: String,
+    pub board: Vec<i32>,
+    pub played: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RolloutTargetView {
+    pub choices: Vec<RolloutChoice>,
+    pub jobs: Vec<Job>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RolloutLine {
+    pub label: String,
+    pub board: Option<Vec<i32>>,
+    pub trials: i32,
+    pub equity: f64,
+    pub standard_error: Option<f64>,
+    /// [win, win gammon, win backgammon, lose, lose gammon, lose backgammon].
+    pub probabilities: Option<Vec<f64>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LocalRolloutResult {
+    pub subject: RolloutSubject,
+    pub occurrence_id: Uuid,
+    pub match_uuid: Uuid,
+    pub source_revision: i64,
+    pub game_no: i32,
+    pub source_action: String,
+    pub gnubg_match_id: String,
+    pub evaluation_match_id: String,
+    pub before_board: Vec<i32>,
+    pub choices: Vec<RolloutChoice>,
+    /// Absolute colour whose equity is displayed. 0 White, 1 Black.
+    pub player: i32,
+    pub responder: bool,
+    pub trials: i32,
+    pub truncation_plies: Option<i32>,
+    pub seed: u32,
+    pub stream_seeds: Vec<u32>,
+    pub checker_plies: i32,
+    pub cube_plies: i32,
+    pub bearoff_db: bool,
+    pub cube_enabled: bool,
+    pub beaver: bool,
+    pub max_cube_value: i32,
+    pub equity_unit: String,
+    pub lines: Vec<RolloutLine>,
+    /// Cubeless pre-roll probabilities supplied by the cube simulation.
+    pub pre_roll_probabilities: Option<Vec<f64>>,
+    pub gap: Option<f64>,
+    /// Approximate 95% normal interval for independent checker streams.
+    pub gap_interval: Option<[f64; 2]>,
+}
+
+async fn target(
+    state: &AppState,
+    query: RolloutTargetQuery,
+) -> Result<RolloutTargetView, DomainError> {
+    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    let source = source::resolve(&mut tx, query).await?;
+    let subject = query.subject.unwrap_or(if query.position_id.is_some() {
+        RolloutSubject::Checker
+    } else {
+        RolloutSubject::Cube
+    });
+    let jobs = sqlx::query_as(
+        "SELECT * FROM jobs WHERE kind='rollout' AND match_uuid=$1
+        AND result->>'occurrence_id'=$2 AND source_revision=$3 AND result->'subject'=$4
+        ORDER BY created_at DESC,id DESC LIMIT 50",
+    )
+    .bind(source.match_uuid)
+    .bind(source.occurrence_id.to_string())
+    .bind(source.source_revision)
+    .bind(sqlx::types::Json(subject))
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(anyhow::Error::from)?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(RolloutTargetView {
+        choices: tokio::task::spawn_blocking(move || source.choices())
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(invalid)?,
+        jobs,
+    })
+}
+
+fn invalid(e: anyhow::Error) -> DomainError {
+    DomainError::invalid(format!("{e:#}"))
+}
+
+async fn submit(state: &AppState, request: CreateRolloutRequest) -> Result<Job, DomainError> {
+    if !(36..=1296).contains(&request.trials)
+        || request
+            .truncation_plies
+            .is_some_and(|n| !(1..=24).contains(&n))
+    {
+        return Err(DomainError::invalid(
+            "Choose 36–1296 trials per line and 1–24 half-moves, or a full game",
+        ));
+    }
+    let query = RolloutTargetQuery {
+        position_id: request.position_id,
+        move_id: request.move_id,
+        subject: Some(request.subject),
+    };
+    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    let source = source::resolve(&mut tx, query).await?;
+    let (beaver, max_cube_value) = source.rules(&mut tx).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    let result =
+        tokio::task::spawn_blocking(move || source.prepare(request, beaver, max_cube_value))
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(invalid)?;
+    let (_, mut snapshot) =
+        crate::settings::snapshot_for_analysis(state, Some(result.checker_plies), Some("bgsage"))
+            .await
+            .map_err(invalid)?;
+    let sage = snapshot.open_sage.as_mut().ok_or_else(|| {
+        DomainError::invalid("Verify the NeonGammon 4.0.0 installation in Settings")
+    })?;
+    let installed = crate::settings::open_sage::load(&state.pool)
+        .await?
+        .snapshot;
+    let verified = installed
+        .filter(|s| {
+            s.threads == sage.threads && s.artifact_fingerprint == sage.artifact_fingerprint
+        })
+        .and_then(|s| s.rollouts);
+    let capabilities = match verified {
+        Some(known) => known,
+        None => SageEngine::rollout_capabilities(sage)
+            .await
+            .map_err(invalid)?,
+    };
+    if !match result.subject {
+        RolloutSubject::Checker => capabilities.checker,
+        RolloutSubject::Cube => capabilities.cube,
+    } {
+        return Err(DomainError::invalid(
+            "This rollout failed the installation probe. Verify the locked NeonGammon 4.0.0 installation in Settings",
+        ));
+    }
+    sage.rollouts = Some(capabilities);
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(&result, &snapshot)).map_err(anyhow::Error::from)?)
+    );
+    let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    // Engine verification runs outside the parent lock. Retake it and fence replacement.
+    let revision: Option<i64> =
+        sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1 FOR SHARE")
+            .bind(result.match_uuid)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(anyhow::Error::from)?;
+    if revision != Some(result.source_revision) {
+        return Err(DomainError::conflict(
+            "The source match changed during rollout submission",
+        ));
+    }
+    crate::play::require_review_available_on(&mut *tx, result.match_uuid).await?;
+    let job = loop {
+        if let Some(job) = sqlx::query_as::<_,Job>("INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,engine_config,engine_snapshot,result) VALUES ($1,$2,$3,'rollout',$4,'queued',$5,$6,$7) ON CONFLICT(engine_config) WHERE kind='rollout' AND status IN ('queued','running') DO NOTHING RETURNING *")
+            .bind(Uuid::new_v4()).bind(result.match_uuid).bind(result.source_revision).bind(result.checker_plies)
+            .bind(&fingerprint).bind(sqlx::types::Json(&snapshot)).bind(sqlx::types::Json(&result))
+            .fetch_optional(&mut *tx).await.map_err(anyhow::Error::from)? {
+            sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'queued',$2)")
+                .bind(job.id).bind(serde_json::json!({"status":"queued","progress":0})).execute(&mut *tx).await.map_err(anyhow::Error::from)?;
+            break job;
+        }
+        if let Some(job) = sqlx::query_as("SELECT * FROM jobs WHERE kind='rollout' AND engine_config=$1 AND status IN ('queued','running')")
+            .bind(&fingerprint).fetch_optional(&mut *tx).await.map_err(anyhow::Error::from)? { break job; }
+    };
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    state.wake.notify_one();
+    Ok(job)
+}
+
+impl BackendFacade {
+    pub async fn rollout_target(
+        &self,
+        query: RolloutTargetQuery,
+    ) -> Result<RolloutTargetView, DomainError> {
+        let _guard = self.db_access_guard()?;
+        target(self.state(), query).await
+    }
+    pub async fn create_rollout(&self, request: CreateRolloutRequest) -> Result<Job, DomainError> {
+        let _guard = self.db_access_guard()?;
+        submit(self.state(), request).await
+    }
+}
+
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new().route("/api/rollouts", get(read_target).post(create))
+}
+
+#[utoipa::path(get,path="/api/rollouts",params(RolloutTargetQuery),responses((status=200,body=RolloutTargetView),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis")]
+async fn read_target(
+    State(state): State<AppState>,
+    Query(query): Query<RolloutTargetQuery>,
+) -> ApiResult<Json<RolloutTargetView>> {
+    Ok(Json(target(&state, query).await?))
+}
+
+#[utoipa::path(post,path="/api/rollouts",request_body=CreateRolloutRequest,responses((status=202,body=Job),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis")]
+async fn create(
+    State(state): State<AppState>,
+    Json(request): Json<CreateRolloutRequest>,
+) -> ApiResult<(StatusCode, Json<Job>)> {
+    Ok((StatusCode::ACCEPTED, Json(submit(&state, request).await?)))
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    paths(read_target, create),
+    components(schemas(
+        CreateRolloutRequest,
+        RolloutTargetQuery,
+        RolloutTargetView,
+        RolloutChoice,
+        RolloutSubject,
+        LocalRolloutResult,
+        RolloutLine
+    ))
+)]
+pub struct RolloutDoc;

@@ -193,6 +193,21 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
             .border_1()
             .border_color(p.border)
             .child(view)
+            .when_some(dec.imported_rollout_id, |el, id| {
+                el.child(super::rollouts::imported_button(
+                    id,
+                    None,
+                    localize_decision(locale, &dec.decision.played),
+                    locale,
+                ))
+            })
+            .when_some(dec.move_id, |el, id| {
+                el.child(super::rollouts::cube_button(
+                    id,
+                    dec.review_position.as_ref(),
+                    locale,
+                ))
+            })
             .into_any_element()
     } else {
         div()

@@ -44,7 +44,7 @@ use std::collections::HashMap;
 use tempfile::tempdir;
 use uuid::Uuid;
 
-fn sample_position(match_id: Uuid, game_no: i32, ply: i32) -> Position {
+pub(super) fn sample_position(match_id: Uuid, game_no: i32, ply: i32) -> Position {
     Position {
         cube_enabled: Some(true),
         id: Uuid::new_v4(),
@@ -293,6 +293,7 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         gnubg_match_id: "cInlAAAAAAAE".to_string(),
     };
     let cube_review = ReviewDecision {
+        imported_rollout_id: None,
         id: "native:101".to_string(),
         position_uuid: None,
         move_id: Some(cube_move_id),
@@ -529,11 +530,15 @@ fn imported_and_native_comparison_retains_equities_depths_rank_paths_and_source_
         {"rank":2,"notation":"24/18 13/11","equity":0.014604,"equity_kind":"cubeful","depth":"Opening Book V2","probabilities":{"win":0.55,"win_gammon":0.11,"win_backgammon":0.01,"lose_gammon":0.13,"lose_backgammon":0.02},"raw":null},
         {"rank":3,"notation":"24/18 6/4","equity":-0.122220,"equity_kind":"cubeful","depth":"3-ply","probabilities":{},"raw":null}
     ]));
+    let retained_id = result.records[0].id;
+    result.records[0].rollout_slots = vec![1];
     let mut opponent = result.records[0].clone();
     opponent.data.player = 1;
     opponent.data.candidates[0].notation = "opponent".into();
     result.records.insert(0, opponent);
     let xg = extract_candidates(&result, 0, Some(Xg));
+    assert_eq!(xg[0].rollout, Some((retained_id, 1)));
+    assert!(xg[1].rollout.is_none());
     assert_eq!(xg[0].rank(), 1);
     assert_eq!(xg[0].notation, pos.notation);
     assert_eq!(xg[0].depth.as_deref(), Some("Opening Book V2"));
@@ -745,6 +750,7 @@ fn compare_matrix_monotonic_eta_cube_auto_select_and_responsive_stats_work() {
     let mut auto = CubeAutoSelectState::default();
     auto.on_enter_cube_tab();
     let dummy_cube = ReviewDecision {
+        imported_rollout_id: None,
         id: "native:1".into(),
         position_uuid: None,
         move_id: None,
@@ -1408,6 +1414,7 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 });
                 window.render_frame(cx);
                 assert!(window.find("analysis-compare-matrix").visible());
+                assert!(window.find("rollout-checker").visible());
                 let header = window.find("compare-move-header").bounds();
                 let played = window.find("compare-move-0").bounds();
                 assert_eq!(header.left(), played.left());
@@ -1516,6 +1523,8 @@ async fn move_notes_editor_restores_multiline_drafts_when_changing_decisions(
         .unwrap();
     cx.update_window(window, |_, window, cx| {
         window.click("move-notes-item-1", cx);
+        window.render_frame(cx);
+        assert!(window.find("rollout-cube").visible());
         assert_eq!(field.read(cx).value(), "");
         window.click("move-notes-item-0", cx);
         assert_eq!(field.read(cx).value(), "Checker play\nReview the hit.");

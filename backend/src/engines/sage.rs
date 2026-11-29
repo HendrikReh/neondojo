@@ -34,9 +34,25 @@ pub struct SageSnapshot {
     /// Capability proven during installation verification; absent in legacy snapshots.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub one_ply_verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollouts: Option<RolloutCapabilities>,
     /// Cubeless evaluation for cubeless money duels; absent means cubeful.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cubeless: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RolloutCapabilities {
+    pub checker: bool,
+    pub cube: bool,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RolloutEvaluation {
+    pub trials: u32,
+    pub equities: Vec<f64>,
+    pub errors: Vec<Option<f64>>,
+    pub probabilities: Vec<f64>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -269,7 +285,36 @@ impl SageEngine {
             snapshot.one_ply_verified =
                 one_ply.artifact_fingerprint == snapshot.artifact_fingerprint;
         }
+        if snapshot.package_version == "4.0.0" {
+            snapshot.rollouts = Self::rollout_capabilities(&snapshot).await.ok();
+        }
         Ok(snapshot)
+    }
+
+    pub(crate) async fn rollout_capabilities(
+        snapshot: &SageSnapshot,
+    ) -> Result<RolloutCapabilities> {
+        ensure!(
+            snapshot.package_version == "4.0.0"
+                && RELEASES
+                    .get("4.0.0")
+                    .and_then(|release| release.fingerprint)
+                    == Some(snapshot.artifact_fingerprint.as_str()),
+            "Install and verify the locked NeonGammon 4.0.0 wheel and models for rollouts"
+        );
+        process::probe_rollouts(snapshot).await
+    }
+
+    pub(crate) async fn rollout<F, Fut>(
+        &self,
+        request: Value,
+        progress: F,
+    ) -> Result<RolloutEvaluation>
+    where
+        F: FnMut(u32) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        process::rollout(&self.snapshot, request, progress).await
     }
 
     pub async fn probe_profile(python: String, plies: i32, threads: u32) -> Result<SageSnapshot> {
@@ -305,6 +350,7 @@ impl SageEngine {
             plies,
             adapter_version: 1,
             one_ply_verified: plies == 1,
+            rollouts: None,
             cubeless: false,
         };
         let identity = process::probe(&snapshot).await?;
@@ -776,6 +822,7 @@ mod tests {
             plies: 2,
             adapter_version: 1,
             one_ply_verified: true,
+            rollouts: None,
             cubeless: false,
         }
     }

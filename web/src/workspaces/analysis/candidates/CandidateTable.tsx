@@ -1,3 +1,4 @@
+import { RolloutDetailButton } from './ImportedRolloutDialog';
 import { useMemo } from 'react';
 import EngineLabel from '../../../shared/engine/EngineLabel';
 import { useI18n } from '../../../shared/i18n/i18n';
@@ -40,6 +41,7 @@ export default function CandidateTable({
   playerName,
   onPreview,
   selectedPreview,
+  onOpenRollout,
 }: {
   candidates: ComparisonCandidate[];
   source: string;
@@ -50,6 +52,7 @@ export default function CandidateTable({
   playerName?: string;
   onPreview?: (candidate: PreviewCandidate | null) => void;
   selectedPreview?: PreviewCandidate;
+  onOpenRollout?: (slot: number) => void;
 }) {
   const { t, formatNumber, formatPercent, formatDecision } = useI18n();
   const l = useCandidateText();
@@ -247,6 +250,13 @@ export default function CandidateTable({
                         <small className="candidate-depth">
                           {candidate.depth ?? sourceText('unknownDepth')}
                         </small>
+                      )}
+                      {candidate.rolloutSlot != null && onOpenRollout && (
+                        <RolloutDetailButton
+                          slot={candidate.rolloutSlot}
+                          move={notation}
+                          onOpen={onOpenRollout}
+                        />
                       )}
                     </td>
                     <td className="candidate-number">

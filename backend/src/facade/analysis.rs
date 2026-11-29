@@ -277,6 +277,15 @@ impl BackendFacade {
         imported_analysis::load_move_records(&self.state, move_id).await
     }
 
+    pub async fn get_imported_rollout(
+        &self,
+        analysis_id: Uuid,
+        candidate_slot: Option<u8>,
+    ) -> Result<crate::import::XgRolloutDetail, DomainError> {
+        let _guard = self.db_access_guard()?;
+        imported_analysis::rollout::load(&self.state, analysis_id, candidate_slot).await
+    }
+
     // ── Opening Book, Cube Context/Chances, Game Plans & Explanations ────────
 
     pub async fn lookup_opening_book_position(

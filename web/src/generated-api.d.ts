@@ -981,6 +981,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/imported-analyses/{id}/rollout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_rollout"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/imports": {
         parameters: {
             query?: never;
@@ -2186,6 +2202,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["validate_profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/rollouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_target"];
+        put?: never;
+        post: operations["create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3773,6 +3805,23 @@ export interface components {
             definition: components["schemas"]["PositionFilterDefinition"];
             name: string;
         };
+        CreateRolloutRequest: {
+            boards: number[][];
+            /** Format: uuid */
+            move_id?: string | null;
+            /** Format: uuid */
+            position_id?: string | null;
+            /** Format: int32 */
+            seed: number;
+            subject: components["schemas"]["RolloutSubject"];
+            /** Format: int32 */
+            trials: number;
+            /**
+             * Format: int32
+             * @description Null plays through the end of each trial game.
+             */
+            truncation_plies?: number | null;
+        };
         CreateSeries: {
             a: components["schemas"]["Competitor"];
             b: components["schemas"]["Competitor"];
@@ -4444,6 +4493,7 @@ export interface components {
             source_move_no: number;
         };
         ImportedAnalysisRecord: components["schemas"]["ImportedAnalysisData"] & {
+            cube_rollout?: boolean;
             /** @description Source contains recorded evaluation values; this does not imply comparable units. */
             evaluated?: boolean;
             /** Format: uuid */
@@ -4452,6 +4502,8 @@ export interface components {
             match_uuid: string;
             /** Format: uuid */
             position_uuid?: string | null;
+            /** @description Original zero-based checker candidate slots with a saved XG rollout. */
+            rollout_slots?: number[];
             source_format: string;
         };
         ImportedAnalysisSummary: {
@@ -4557,7 +4609,7 @@ export interface components {
             job_id: string;
         };
         /** @enum {string} */
-        JobKind: "analysis" | "dice" | "match";
+        JobKind: "analysis" | "dice" | "match" | "rollout";
         /** @description JSON encoded in the `data:` line of each job SSE message. */
         JobProgress: {
             /** Format: int32 */
@@ -4586,7 +4638,7 @@ export interface components {
              */
             position_id: string;
         };
-        JobResult: components["schemas"]["Analysis"] | components["schemas"]["Distribution"] | components["schemas"]["MatchAnalysisSummary"];
+        JobResult: components["schemas"]["Analysis"] | components["schemas"]["Distribution"] | components["schemas"]["MatchAnalysisSummary"] | components["schemas"]["LocalRolloutResult"];
         /** @enum {string} */
         JobStatus: "queued" | "running" | "completed" | "failed";
         JobStatusBatch: {
@@ -4715,6 +4767,52 @@ export interface components {
              * @description One-based index of the match or money block, counting both legs.
              */
             unit_number: number;
+        };
+        LocalRolloutResult: {
+            bearoff_db: boolean;
+            beaver: boolean;
+            before_board: number[];
+            /** Format: int32 */
+            checker_plies: number;
+            choices: components["schemas"]["RolloutChoice"][];
+            cube_enabled: boolean;
+            /** Format: int32 */
+            cube_plies: number;
+            equity_unit: string;
+            evaluation_match_id: string;
+            /** Format: int32 */
+            game_no: number;
+            /** Format: double */
+            gap?: number | null;
+            /** @description Approximate 95% normal interval for independent checker streams. */
+            gap_interval?: number[] | null;
+            gnubg_match_id: string;
+            lines: components["schemas"]["RolloutLine"][];
+            /** Format: uuid */
+            match_uuid: string;
+            /** Format: int32 */
+            max_cube_value: number;
+            /** Format: uuid */
+            occurrence_id: string;
+            /**
+             * Format: int32
+             * @description Absolute colour whose equity is displayed. 0 White, 1 Black.
+             */
+            player: number;
+            /** @description Cubeless pre-roll probabilities supplied by the cube simulation. */
+            pre_roll_probabilities?: number[] | null;
+            responder: boolean;
+            /** Format: int32 */
+            seed: number;
+            source_action: string;
+            /** Format: int64 */
+            source_revision: number;
+            stream_seeds: number[];
+            subject: components["schemas"]["RolloutSubject"];
+            /** Format: int32 */
+            trials: number;
+            /** Format: int32 */
+            truncation_plies?: number | null;
         };
         /** @enum {string} */
         LossDirection: "asc" | "desc";
@@ -5916,6 +6014,11 @@ export interface components {
             game_no: number;
             /** @description Source-qualified identity, independent of pagination. */
             id: string;
+            /**
+             * Format: uuid
+             * @description Retained XG analysis identity when this cube decision has an attached rollout.
+             */
+            imported_rollout_id?: string | null;
             /** Format: uuid */
             job_id?: string | null;
             /**
@@ -5958,6 +6061,40 @@ export interface components {
             stability: number;
             /** Format: int64 */
             version: number;
+        };
+        RolloutCapabilities: {
+            checker: boolean;
+            cube: boolean;
+        };
+        RolloutChoice: {
+            board: number[];
+            notation: string;
+            played: boolean;
+        };
+        RolloutLine: {
+            board?: number[] | null;
+            /** Format: double */
+            equity: number;
+            label: string;
+            /** @description [win, win gammon, win backgammon, lose, lose gammon, lose backgammon]. */
+            probabilities?: number[] | null;
+            /** Format: double */
+            standard_error?: number | null;
+            /** Format: int32 */
+            trials: number;
+        };
+        /** @enum {string} */
+        RolloutSubject: "checker" | "cube";
+        RolloutTargetQuery: {
+            /** Format: uuid */
+            move_id?: string | null;
+            /** Format: uuid */
+            position_id?: string | null;
+            subject?: null | components["schemas"]["RolloutSubject"];
+        };
+        RolloutTargetView: {
+            choices: components["schemas"]["RolloutChoice"][];
+            jobs: components["schemas"]["Job"][];
         };
         RoundAdvance: {
             diagnosis?: string | null;
@@ -6015,6 +6152,7 @@ export interface components {
             /** Format: int32 */
             plies: number;
             python: string;
+            rollouts?: null | components["schemas"]["RolloutCapabilities"];
             /** Format: int32 */
             threads: number;
         };
@@ -6536,6 +6674,27 @@ export interface components {
             rollout?: null | components["schemas"]["XgRollout"];
             source_author: string;
         };
+        XgFirstRoll: {
+            /** Format: double */
+            deviation1: number;
+            /** Format: double */
+            deviation2: number;
+            /**
+             * @description XG slot 0 aggregates all trials. Preserve source slot numbering for
+             *     the others because the format also supports different dice rotations.
+             */
+            slot: number;
+            /** Format: double */
+            sum1: number;
+            /** Format: double */
+            sum2: number;
+            /** Format: double */
+            sum_squares1: number;
+            /** Format: double */
+            sum_squares2: number;
+            /** Format: int32 */
+            trials: number;
+        };
         XgPositionResult: {
             book_version: string;
             evaluations: components["schemas"]["XgEvaluation"][];
@@ -6544,6 +6703,25 @@ export interface components {
             perspective: string;
             position_key: string;
             source_url: string;
+        };
+        XgPreviousEvaluation: {
+            /** Format: double */
+            double_take: number;
+            /** Format: int32 */
+            level: number;
+            /** Format: double */
+            no_double: number;
+            raw_result: number[];
+        };
+        XgRawRolloutLine: {
+            /** Format: double */
+            raw_confidence_95: number;
+            /**
+             * Format: double
+             * @description XG's Mwc1/2 slot contains point equity in money sessions.
+             */
+            raw_mwc: number;
+            raw_result: number[];
         };
         XgRollout: {
             /** Format: int32 */
@@ -6562,6 +6740,109 @@ export interface components {
             standard_deviation: number;
             /** Format: int32 */
             truncation: number;
+        };
+        XgRolloutDetail: {
+            double_first: boolean;
+            /** Format: double */
+            duration_seconds: number;
+            engine_version?: string | null;
+            extended: boolean;
+            /** Format: int32 */
+            filler: number;
+            first_rolls: components["schemas"]["XgFirstRoll"][];
+            /** Format: int32 */
+            fixed: number;
+            inactive_secondary?: null | components["schemas"]["XgRawRolloutLine"];
+            level_names: {
+                [key: string]: string;
+            };
+            lines: components["schemas"]["XgRolloutLine"][];
+            previous: components["schemas"]["XgPreviousEvaluation"];
+            settings: components["schemas"]["XgRolloutSettings"];
+            user_interrupted: boolean;
+        };
+        XgRolloutLine: components["schemas"]["XgRawRolloutLine"] & {
+            /**
+             * Format: double
+             * @description XG's reported 95% confidence half-width on normalized equity.
+             */
+            confidence_95?: number | null;
+            /**
+             * Format: double
+             * @description Normalized equity and probabilities from the checker mover or doubler.
+             */
+            equity?: number | null;
+            label: string;
+            outcomes?: null | components["schemas"]["XgRolloutOutcomes"];
+            /** Format: int32 */
+            trials: number;
+        };
+        XgRolloutOutcomes: {
+            /** Format: double */
+            lose: number;
+            /** Format: double */
+            lose_backgammon: number;
+            /** Format: double */
+            lose_gammon: number;
+            /** Format: double */
+            win: number;
+            /** Format: double */
+            win_backgammon: number;
+            /** Format: double */
+            win_gammon: number;
+        };
+        XgRolloutSettings: {
+            as_take: boolean;
+            /** Format: int32 */
+            bearoff_truncation: number;
+            /** Format: int32 */
+            checker_level_early: number;
+            /** Format: int32 */
+            checker_level_late: number;
+            /** Format: int32 */
+            configured_seed: number;
+            /** Format: int32 */
+            cube_level_early: number;
+            /** Format: int32 */
+            cube_level_late: number;
+            cubeless: boolean;
+            /** Format: int32 */
+            dice_rotation: number;
+            do_double: boolean;
+            /** Format: int32 */
+            effective_seed: number;
+            /** Format: double */
+            error_limit: number;
+            error_limited: boolean;
+            first_roll: boolean;
+            /** Format: int32 */
+            level_cutoff: number;
+            /** Format: int32 */
+            max_trials: number;
+            /** Format: int32 */
+            met: number;
+            /** Format: int32 */
+            min_trials: number;
+            /** Format: int32 */
+            multiple_min_trials: number;
+            multiple_stop_all: boolean;
+            /** Format: double */
+            multiple_stop_all_value: number;
+            multiple_stop_one: boolean;
+            /** Format: double */
+            multiple_stop_one_value: number;
+            roll_both: boolean;
+            /** Format: double */
+            search_interval: number;
+            /** Format: int32 */
+            time_limit_minutes: number;
+            time_limited: boolean;
+            truncated: boolean;
+            /** Format: int32 */
+            truncation: number;
+            /** Format: int32 */
+            truncation_level: number;
+            variance_reduction: boolean;
         };
     };
     responses: never;
@@ -9611,6 +9892,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    get_rollout: {
+        parameters: {
+            query?: {
+                /** @description Zero-based candidate slot in the original file. Omit for cube decisions. */
+                candidate_slot?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XgRolloutDetail"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -13222,6 +13551,93 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    read_target: {
+        parameters: {
+            query?: {
+                position_id?: string | null;
+                move_id?: string | null;
+                /** @description History subject. A position defaults to checker, a source move to its pre-roll cube. */
+                subject?: null | components["schemas"]["RolloutSubject"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolloutTargetView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRolloutRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

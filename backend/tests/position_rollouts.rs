@@ -1,0 +1,249 @@
+use crate::support::{call, send};
+use neondojo::{
+    api::{self, AppState},
+    engine::Engine,
+    import, jobs, store,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn fixture(pool: &PgPool) -> (AppState, Uuid, Uuid, Uuid) {
+    let sgf =
+        "(;GM[6]FF[4]PW[A]PB[B]MI[length:5][ws:0][bs:0];W[31hefe];B[double];W[take];B[42qusu])";
+    let saved = store::import_match(
+        pool,
+        "rollout.sgf",
+        "sgf",
+        sgf.as_bytes(),
+        sgf,
+        &import::parse_sgf(sgf).unwrap(),
+    )
+    .await
+    .unwrap();
+    let id = saved.r#match.id;
+    neondojo::move_catalog::ensure_catalog(pool, id)
+        .await
+        .unwrap();
+    let position =
+        sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 ORDER BY ordinal LIMIT 1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let response = sqlx::query_scalar(
+        "SELECT id FROM match_moves WHERE match_uuid=$1 AND lower(notation)='take'",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (
+        AppState::new(pool.clone(), Engine::new("gnubg".into())),
+        id,
+        position,
+        response,
+    )
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn target_accepts_all_legal_boards_and_rejects_identical_selections_before_engine_probe(
+    pool: PgPool,
+) {
+    let (state, _, position, _) = fixture(&pool).await;
+    let app = api::router(state);
+    let (code, view) = send(
+        &app,
+        "GET",
+        &format!("/api/rollouts?position_id={position}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 200, "{view}");
+    let choices = view["choices"].as_array().unwrap();
+    assert!(choices.len() > 2);
+    assert_eq!(choices.iter().filter(|c| c["played"] == true).count(), 1);
+    let (status,detail)=call(app,"POST","/api/rollouts",json!({"subject":"checker","position_id":position,"boards":[choices[0]["board"],choices[0]["board"]],"trials":36,"seed":1})).await;
+    assert_eq!(status, 422, "{detail}");
+    assert!(detail["error"].as_str().unwrap().contains("distinct"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON"]
+async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube_response(
+    pool: PgPool,
+) {
+    let (state, match_id, position, response) = fixture(&pool).await;
+    let app = api::router(state.clone());
+    let (code, install) = send(
+        &app,
+        "PUT",
+        "/api/engines/bgsage",
+        json!({"version":0,"path":std::env::var("NEONDOJO_SAGE_PYTHON").unwrap()}),
+    )
+    .await;
+    assert_eq!(code, 200, "{install}");
+    assert_eq!(
+        install["snapshot"]["rollouts"],
+        json!({"checker":true,"cube":true})
+    );
+    let (_, view) = send(
+        &app,
+        "GET",
+        &format!("/api/rollouts?position_id={position}"),
+        Value::Null,
+    )
+    .await;
+    let a = &view["choices"][0]["board"];
+    let b = &view["choices"][1]["board"];
+    let request = json!({"position_id":position,"subject":"checker","boards":[a,b],"trials":36,"truncation_plies":2,"seed":42});
+    let reverse = json!({"boards":[b,a]});
+    let mut reversed = request.clone();
+    reversed["boards"] = reverse["boards"].clone();
+    let ((code, first), (other, second)) = tokio::join!(
+        send(&app, "POST", "/api/rollouts", request.clone()),
+        send(&app, "POST", "/api/rollouts", reversed)
+    );
+    assert_eq!(code, 202, "{first}");
+    assert_eq!(other, 202, "{second}");
+    assert_eq!(first["id"], second["id"]);
+    let job: Uuid = serde_json::from_value(first["id"].clone()).unwrap();
+    jobs::run_one(&state).await.unwrap();
+    let completed = store::get_job(&pool, job).await.unwrap().unwrap();
+    assert_eq!(completed.status, "completed", "{:?}", completed.error);
+    let result = completed.result.unwrap();
+    assert_eq!(result["lines"].as_array().unwrap().len(), 2);
+    assert_ne!(result["stream_seeds"][0], result["stream_seeds"][1]);
+    assert!(result["gap_interval"].is_array());
+    let old_first = result["lines"][0].clone();
+    let mut checkpoint = result.clone();
+    checkpoint["lines"] = json!([old_first]);
+    checkpoint["gap"] = Value::Null;
+    checkpoint["gap_interval"] = Value::Null;
+    // Recover an expired claim with one line already committed.
+    sqlx::query("UPDATE jobs SET status='running',lease_token=gen_random_uuid(),lease_until=now()-interval '1 second',progress=74,result=$2 WHERE id=$1")
+        .bind(job).bind(&checkpoint).execute(&pool).await.unwrap();
+    jobs::run_one(&state).await.unwrap();
+    let recovered = store::get_job(&pool, job).await.unwrap().unwrap();
+    assert_eq!(recovered.status, "completed", "{:?}", recovered.error);
+    assert_eq!(recovered.attempts, 2);
+    assert_eq!(recovered.result.as_ref().unwrap()["lines"][0], old_first);
+    // A new request can be cancelled independently of the previous evidence.
+    let (code, new) = send(&app, "POST", "/api/rollouts", request).await;
+    assert_eq!(code, 202, "{new}");
+    let new_id = new["id"].as_str().unwrap();
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            &format!("/api/jobs/{new_id}/cancel"),
+            Value::Null
+        )
+        .await
+        .0,
+        200
+    );
+    let cube_request = json!({"move_id":response,"subject":"cube","boards":[],"trials":36,"truncation_plies":2,"seed":2});
+    let (code, cube) = send(&app, "POST", "/api/rollouts", cube_request).await;
+    assert_eq!(code, 202, "{cube}");
+    let cube_id: Uuid = serde_json::from_value(cube["id"].clone()).unwrap();
+    jobs::run_one(&state).await.unwrap();
+    let completed = store::get_job(&pool, cube_id).await.unwrap().unwrap();
+    assert_eq!(completed.status, "completed", "{:?}", completed.error);
+    let cube = completed.result.unwrap();
+    assert_eq!(cube["responder"], true);
+    assert_eq!(cube["player"], 0);
+    assert_eq!(cube["lines"][2]["trials"], 0);
+    assert_eq!(cube["lines"][2]["equity"], -1.);
+    assert_eq!(cube["gap_interval"], Value::Null);
+    assert_eq!(cube["pre_roll_probabilities"].as_array().unwrap().len(), 6);
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM analysis_catalog_sources WHERE match_id=$1 AND source='native'",
+    )
+    .bind(match_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn competition_restricts_target_submission_history_progress_and_cancellation(pool: PgPool) {
+    let (state, mat, position, _) = fixture(&pool).await;
+    let job:Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,result) VALUES(gen_random_uuid(),'rollout',$1,1,'queued',$2) RETURNING id")
+        .bind(mat).bind(json!({"occurrence_id":position,"subject":"checker","lines":[]})).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,library_match_id) VALUES(gen_random_uuid(),$1,'','','',$2)")
+        .bind(json!({"phase":"roll","play_mode":"competition","match_length":5})).bind(mat).execute(&pool).await.unwrap();
+    let app = api::router(state);
+    let (code, body) = send(
+        &app,
+        "POST",
+        "/api/rollouts",
+        json!({"position_id":position,"subject":"checker","boards":[],"trials":36,"seed":1}),
+    )
+    .await;
+    assert_eq!(code, 422, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("competition"));
+    for path in [
+        format!("/api/rollouts?position_id={position}"),
+        format!("/api/jobs/{job}"),
+        format!("/api/jobs/{job}/events"),
+    ] {
+        assert_eq!(send(&app, "GET", &path, Value::Null).await.0, 422);
+    }
+    let (_, batch) = send(&app, "POST", "/api/jobs/status", json!({"ids":[job]})).await;
+    assert_eq!(batch["restricted"], json!([job]));
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            &format!("/api/jobs/{job}/cancel"),
+            Value::Null
+        )
+        .await
+        .0,
+        422
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn history_filters_the_requested_subject_before_limiting_a_shared_occurrence(pool: PgPool) {
+    let (state, mat, position, _) = fixture(&pool).await;
+    let checker_move: Uuid =
+        sqlx::query_scalar("SELECT id FROM match_moves WHERE position_uuid=$1")
+            .bind(position)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    // The same checker occurrence is a legal target for a rollout of its pre-roll cube.
+    // Every cube job is newer than both checker jobs.
+    sqlx::query(
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result,created_at)
+        SELECT gen_random_uuid(),$1,'rollout',1,'completed',
+            jsonb_build_object('subject',CASE WHEN n<=2 THEN 'checker' ELSE 'cube' END,
+                              'occurrence_id',$2::uuid),
+            now() + n * interval '1 second' FROM generate_series(1,58) AS n",
+    )
+    .bind(mat)
+    .bind(position)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = api::router(state);
+    for (query, subject, count) in [
+        (format!("position_id={position}"), "checker", 2),
+        (format!("move_id={checker_move}"), "cube", 50),
+        (
+            format!("move_id={checker_move}&subject=checker"),
+            "checker",
+            2,
+        ),
+        (format!("position_id={position}&subject=cube"), "cube", 50),
+    ] {
+        let (code, view) = send(&app, "GET", &format!("/api/rollouts?{query}"), Value::Null).await;
+        assert_eq!(code, 200, "{view}");
+        let jobs = view["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), count, "{query}");
+        assert!(jobs.iter().all(|job| job["result"]["subject"] == subject));
+    }
+}

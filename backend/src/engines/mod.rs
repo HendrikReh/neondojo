@@ -1,5 +1,5 @@
 //! Local analysis adapters. GNUbg remains the independent import/rules engine.
-mod context;
+pub(crate) mod context;
 mod dispatch;
 mod game;
 mod process;
@@ -17,7 +17,9 @@ pub(crate) use process::{DuelWorkers, VerifiedBatch, shutdown_workers};
 pub(crate) use provider::{EngineId, display_name};
 use sage::{CheckerScope, CubeScope, RELEASES_JSON, cube_request};
 pub use sage::{
-    EngineFork, SUPPORTED_SAGE_PACKAGE_VERSIONS, SageCheckerCandidate, SageCubeDecision,
-    SageCubeEvaluation, SageDifficulty, SageEngine, SageSnapshot,
+    EngineFork, RolloutCapabilities, SUPPORTED_SAGE_PACKAGE_VERSIONS, SageCheckerCandidate,
+    SageCubeDecision, SageCubeEvaluation, SageDifficulty, SageEngine, SageSnapshot,
 };
-pub(crate) use sage::{SageOpponentCube, sage_version_has_cubeful_depth, valid_sage_depth};
+pub(crate) use sage::{
+    RolloutEvaluation, SageOpponentCube, sage_version_has_cubeful_depth, valid_sage_depth,
+};

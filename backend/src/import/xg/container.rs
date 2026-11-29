@@ -85,7 +85,24 @@ fn inflate(bytes: &[u8], expected: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Member {
+    Match,
+    Rollout,
+}
+
 pub(in crate::import) fn main_records(input: &[u8]) -> Result<Vec<u8>> {
+    archive_member(input, Member::Match)?.context("XG archive contains no .xg match stream")
+}
+
+pub(crate) fn xg_rollout_stream(original: &[u8]) -> Result<Option<Vec<u8>>> {
+    archive_member(original, Member::Rollout)
+}
+
+// Validate the entire registry and outer CRC for either read. Only the selected
+// payload is inflated. The 64 MiB output limit therefore applies to the entire
+// member request even when several large members coexist in the archive.
+fn archive_member(input: &[u8], requested: Member) -> Result<Option<Vec<u8>>> {
     ensure!(input.len() <= MAX_FILE, "XG file exceeds 32 MiB limit");
     ensure!(
         input.get(..4) == Some(b"RGMH"),
@@ -137,7 +154,9 @@ pub(in crate::import) fn main_records(input: &[u8]) -> Result<Vec<u8>> {
         );
         registry_bytes.to_vec()
     };
-    let mut main = None;
+    let mut has_match = false;
+    let mut has_rollout = false;
+    let mut selected = None;
     let mut ranges = Vec::new();
     for entry in registry.as_chunks::<REGISTRY_ENTRY_BYTES>().0 {
         let name = std::str::from_utf8(&entry[1..=usize::from(entry[0])])
@@ -160,8 +179,18 @@ pub(in crate::import) fn main_records(input: &[u8]) -> Result<Vec<u8>> {
             "XG: overlapping archive entries"
         );
         ranges.push((offset, end));
-        if name.ends_with(".xg") {
-            ensure!(main.is_none(), "XG: multiple match streams");
+        let kind = if name.ends_with(".xg") {
+            ensure!(!has_match, "XG: multiple match streams");
+            has_match = true;
+            Some(Member::Match)
+        } else if name.ends_with(".xgr") {
+            ensure!(!has_rollout, "XG: multiple rollout streams");
+            has_rollout = true;
+            Some(Member::Rollout)
+        } else {
+            None
+        };
+        if kind == Some(requested) {
             let bytes = &archive[offset..end];
             let decoded = if entry[528] == 0 {
                 inflate(bytes, original_size)?
@@ -174,12 +203,13 @@ pub(in crate::import) fn main_records(input: &[u8]) -> Result<Vec<u8>> {
             };
             ensure!(
                 crc32(&decoded) == u32_at(entry, 524)?,
-                "XG match stream CRC mismatch"
+                "XG member CRC mismatch"
             );
-            main = Some(decoded);
+            selected = Some(decoded);
         }
     }
-    main.context("XG archive contains no .xg match stream")
+    ensure!(has_match, "XG archive contains no .xg match stream");
+    Ok(selected)
 }
 
 /// Read the declared rule independently of whether any Beaver was played.

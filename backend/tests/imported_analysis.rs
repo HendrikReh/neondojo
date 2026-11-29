@@ -48,6 +48,186 @@ async fn imported(pool: &PgPool) -> Uuid {
     .r#match
     .id
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn rollout_inspector_requires_an_xg_source(pool: PgPool) {
+    let match_id = imported(&pool).await;
+    let id: Uuid =
+        sqlx::query_scalar("SELECT id FROM imported_analyses WHERE match_uuid=$1 LIMIT 1")
+            .bind(match_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (status, error) = call(
+        &pool,
+        "GET",
+        &format!("/api/imported-analyses/{id}/rollout?candidate_slot=0"),
+        None,
+    )
+    .await;
+    assert_eq!(status, 422, "{error}");
+    assert!(error["error"].as_str().unwrap().contains("XG"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn existing_xg_match_and_copy_resolve_the_original_rollout_slots(pool: PgPool) {
+    let original = include_bytes!("fixtures/xg-rollout.xg");
+    let sgf = import::xg_to_sgf(original).unwrap();
+    let parsed = import::parse_sgf(&sgf).unwrap();
+    let id = store::import_match(&pool, "rollout.xg", "xg", original, &sgf, &parsed)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let (_, database) = call(
+        &pool,
+        "POST",
+        "/api/databases",
+        Some(json!({"name":"Rollout copies","description":""})),
+    )
+    .await;
+    let (status, copy) = call(
+        &pool,
+        "POST",
+        "/api/library/actions",
+        Some(json!({"action":"copy","match_ids":[id],"target_database_id":database["id"]})),
+    )
+    .await;
+    assert_eq!(status, 200, "{copy}");
+    let copy_id = Uuid::parse_str(copy["results"][0]["created_id"].as_str().unwrap()).unwrap();
+    let facade = neondojo::facade::BackendFacade::new(AppState::new(
+        pool.clone(),
+        Engine::new("unused".into()),
+    ));
+    for match_id in [id, copy_id] {
+        let (checker, position): (Uuid, Uuid) = sqlx::query_as("SELECT id,position_uuid FROM imported_analyses WHERE match_uuid=$1 AND kind='checker' AND data#>>'{raw,raw,record_index}'='31'")
+            .bind(match_id).fetch_one(&pool).await.unwrap();
+        let records = facade
+            .get_position_imported_analysis(position)
+            .await
+            .unwrap();
+        let row = records.iter().find(|r| r.id == checker).unwrap();
+        assert_eq!(row.rollout_slots, [0, 1]);
+        assert_eq!(row.data.candidates[0].depth.as_deref(), Some("3-ply"));
+        let detail = facade.get_imported_rollout(checker, Some(0)).await.unwrap();
+        assert_eq!(detail.lines[0].trials, 1296);
+        assert!((detail.lines[0].equity.unwrap() - 1.061437).abs() < 1e-6);
+        assert!(facade.get_imported_rollout(checker, Some(2)).await.is_err());
+        assert!(facade.get_imported_rollout(checker, None).await.is_err());
+        sqlx::query("UPDATE imported_analyses SET data=jsonb_set(data,'{candidates,2,raw,rollout_index}','-2') WHERE id=$1").bind(checker).execute(&pool).await.unwrap();
+        let (status, reason) = call(
+            &pool,
+            "GET",
+            &format!("/api/imported-analyses/{checker}/rollout?candidate_slot=2"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 422);
+        assert!(
+            reason["error"]
+                .as_str()
+                .unwrap()
+                .contains("negative rollout reference"),
+            "{reason}"
+        );
+        let cube: Uuid = sqlx::query_scalar("SELECT id FROM imported_analyses WHERE match_uuid=$1 AND kind='cube' AND data#>>'{raw,raw,record_index}'='142' ORDER BY source_ordinal LIMIT 1")
+            .bind(match_id).fetch_one(&pool).await.unwrap();
+        let (status, cube_detail) = call(
+            &pool,
+            "GET",
+            &format!("/api/imported-analyses/{cube}/rollout"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{cube_detail}");
+        assert_eq!(cube_detail["lines"][1]["trials"], 1296);
+        assert!((cube_detail["lines"][1]["equity"].as_f64().unwrap() - 1.4886267).abs() < 1e-6);
+    }
+    // A warm stream must still respect each copy’s access policy and a changed archive.
+    let cube_id: Uuid = sqlx::query_scalar("SELECT id FROM imported_analyses WHERE match_uuid=$1 AND kind='cube' AND data#>>'{raw,raw,record_index}'='142' ORDER BY source_ordinal LIMIT 1")
+        .bind(copy_id).fetch_one(&pool).await.unwrap();
+    facade.get_imported_rollout(cube_id, None).await.unwrap();
+    let restricted: Uuid = sqlx::query_scalar("INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,library_match_id) VALUES(gen_random_uuid(),$1,'','','',$2) RETURNING id")
+        .bind(json!({"phase":"roll","play_mode":"competition","match_length":5})).bind(copy_id).fetch_one(&pool).await.unwrap();
+    assert!(
+        facade
+            .get_imported_rollout(cube_id, None)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("competition")
+    );
+    sqlx::query("DELETE FROM play_sessions WHERE id=$1")
+        .bind(restricted)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let replacement = include_bytes!("fixtures/WC2014.xg").as_slice();
+    sqlx::query(
+        "UPDATE matches SET source_revision=source_revision+1,original=$2,sha256=$3 WHERE id=$1",
+    )
+    .bind(copy_id)
+    .bind(replacement)
+    .bind(format!(
+        "{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(replacement)
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(
+        facade
+            .get_imported_rollout(cube_id, None)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("no rollout stream")
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM jobs")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+}
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires the publisher's Session 1 archive in XG_ROLLOUT_SESSION1"]
+async fn full_xg_archive_reopens_separate_decisions_from_one_original(pool: PgPool) {
+    let original = std::fs::read(std::env::var("XG_ROLLOUT_SESSION1").unwrap()).unwrap();
+    let sha = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&original));
+    assert_eq!(
+        sha,
+        "de60eeb1a78a55f9923e300236eae368bcafdafefa2eb135acc2c712b0773e54"
+    );
+    let sgf = import::xg_to_sgf(&original).unwrap();
+    let parsed = import::parse_sgf(&sgf).unwrap();
+    let id = store::import_match(&pool, "session1.xg", "xg", &original, &sgf, &parsed)
+        .await
+        .unwrap()
+        .r#match
+        .id;
+    let record = |kind, ordinal| {
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM imported_analyses WHERE match_uuid=$1 AND kind=$2 AND data#>>'{raw,raw,record_index}'=$3 ORDER BY source_ordinal LIMIT 1")
+        .bind(id).bind(kind).bind(ordinal).fetch_one(&pool)
+    };
+    let checker = record("checker", "31").await.unwrap();
+    let cube = record("cube", "142").await.unwrap();
+    let facade = neondojo::facade::BackendFacade::new(AppState::new(
+        pool.clone(),
+        Engine::new("unused".into()),
+    ));
+    for (id, slot, equity) in [
+        (checker, Some(0), 1.061437),
+        (cube, None, 0.9978603),
+        (checker, Some(1), 1.0305667),
+        (checker, Some(0), 1.061437),
+    ] {
+        let detail = facade.get_imported_rollout(id, slot).await.unwrap();
+        assert!((detail.lines[0].equity.unwrap() - equity).abs() < 1e-6);
+    }
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn source_analysis_is_persisted_exactly_and_copied_independently(pool: PgPool) {
     let id = imported(&pool).await;

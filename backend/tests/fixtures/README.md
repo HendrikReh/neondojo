@@ -249,3 +249,60 @@ imported scores.
 `decision_search_library.sql` is generated synthetic data, not a real match
 library: 10,000 matches with native, imported or no analysis and 399,000
 decision-index rows for the ignored decision search performance test.
+
+## XG decision rollouts
+
+`xg-rollout.xg` is a compact extract of [the publisher's Session 1
+archive](https://www.extremegammon.com/V2/1/1.xg), SHA-256
+`de60eeb1a78a55f9923e300236eae368bcafdafefa2eb135acc2c712b0773e54`.
+It retains the 144 match records through the second completed money game.
+The two candidate references in checker record 31 (original slots 0 and 1)
+and cube record 142 point to original 2,184-byte rollout records 2969,
+2970 and 4482, respectively. These three contexts were copied byte for byte
+into slots 0, 1 and 2. All other rollout references were set to the XG
+absent sentinel −1. The thumbnail and unused archive members were omitted.
+The two streams and registry were recompressed with zlib and their CRCs
+recomputed. The resulting fixture SHA-256 is
+`292d16b2416df4e4b672cdd1cab10c1417d731efb8bf3692118f2f725540de95`.
+
+[Game 1](https://www.extremegammon.com/V2/1/game1.htm) shows Black's
+board for the 4–4 candidate comparison. Its 3-ply move
+list gives +1.031 for 21/17* 17/9 13/9 and +1.008 for 21/17* 17/13
+7/3(2). [Game 2](https://www.extremegammon.com/V2/1/game2.htm) ends with
+a double/pass and shows the current no-double and double/take values,
++0.964 and +1.483. Both reports show the current evaluation. Neither
+publishes the trials or intervals of the attached rollout.
+
+[The checker report](xg-rollout-checker.txt) and [the cube
+report](xg-rollout-cube.txt) are native eXtreme Gammon 2.10 text exports
+of the compact fixture. They retain the XGIDs, boards, trial settings,
+outcomes and reported intervals. Line endings and the UTF-8 BOM were
+normalized for Git. To reproduce them, open a copy in XG. In game one,
+select Black's 4–4 on move 8. Select a candidate in the analysis pane,
+right-click it and choose **Rollout → Show**. Repeat for the other
+candidate, using its notation to identify it after XG reorders the list.
+In game two, choose the final double/pass, then **Rollout → Show** from
+the Cube pane. For each position use **File → Export → Position as Text
+File**. XG identifies the legacy rollout algorithm as version 1. Its
+2.10 footer identifies the application that exported the report. The source
+record has zero major/minor fields.
+
+The independent binary field check used a Python ctypes structure with
+native Delphi alignment following [the publisher's
+TRolloutContext](https://www.extremegammon.com/xg_format.pas). The two
+checker rollouts have 1,296 trials apiece and mover equities +1.0614370
+and +1.0305667, with 95% half-widths 0.00712776 and 0.01121640.
+The cube's no-double and double/take lines have 1,296 trials each,
+equities +0.9978603 and +1.4886267, and half-widths 0.00189000 and
+0.00527751. Checker Result1 contains probabilities and equity for the
+next player on roll. Mwc1 in this money fixture stores points at the
+current cube value. Raw fields preserve that distinction.
+
+The optional corpus test checks the full archive hash, independent matches
+of all seven previous-evaluation slots to their source decision, unequal
+trial counts of 507 and 506, interruption at 364 trials and a recorded
+engine version. Run it with:
+
+```sh
+XG_ROLLOUT_SESSION1=/path/to/1.xg cargo test -p neondojo --lib published_session_rollout -- --ignored
+```

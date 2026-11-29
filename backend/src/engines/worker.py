@@ -393,7 +393,91 @@ class Runtime:
             raise ValueError('NeonGammon returned a cube evaluation below the requested depth')
         return {'no_double': result.equity_nd, 'take': result.equity_dt, 'pass': result.equity_dp}
 
-    def dispatch(self, request):
+    def rollout(self, request, progress):
+        if self.identity['package_version'] != '4.0.0':
+            raise ValueError('Rollouts require the verified NeonGammon 4.0.0 wheel')
+        trials = request['trials']
+        depth = request['truncation_plies']
+        seed = request['seed']
+        if (type(trials) is not int or not 36 <= trials <= 1296
+                or type(depth) is not int or not 0 <= depth <= 24
+                or type(seed) is not int or not 0 <= seed <= 2147483647):
+            raise ValueError('Invalid fixed rollout settings')
+        cubeful = request.get('cube_enabled', True)
+        analyzer = self.sage.BgBotAnalyzer(
+            eval_level='rollout', n_trials=trials, truncation_depth=depth,
+            decision_ply=1, truncation_ply=1, late_ply=1, target_se=0.0,
+            parallel_threads=self.profile['threads'], seed=seed, bearoff_db=False,
+            cubeful=cubeful, cubeful_trial_moves=cubeful)
+        last = 0
+        emitted_at = 0.0
+
+        def callback(done, total, *_partial):
+            nonlocal last, emitted_at
+            if total != trials or not 0 <= done <= total:
+                raise ValueError('Unexpected NeonGammon rollout trial count')
+            now = time.monotonic()
+            if done > last and (now - emitted_at >= 0.4 or done == total):
+                progress(done, total)
+                emitted_at = now
+            last = max(last, done)
+
+        kwargs = cube_context(request)
+        kwargs.update(beaver=request.get('beaver', False), max_cube_value=request['max_cube_value'],
+                      progress_callback=callback)
+        may_beaver = (kwargs['beaver'] and kwargs['away1'] == 0
+                      and 4 * kwargs['cube_value'] <= kwargs['max_cube_value'])
+        terminal = False
+        before = board(request['board'])
+        if request['operation'] == 'rollout_checker':
+            result = analyzer.post_move_analytics(before, **kwargs)
+            equities = [result.cubeful_equity if cubeful else result.cubeless_equity]
+            errors = [result.cubeful_se if cubeful else result.cubeless_se]
+            terminal = not any(x > 0 for x in before[1:])
+            # In 4.0.0 post_move_analytics flips to the opponent, chooses their best
+            # cube action, then negates equity. Its DT SE stays on the ordinary
+            # take scale even if that optimum was a beaver. The selected action is
+            # not exported. A beaver is possible only for negative opponent equity.
+            if (may_beaver and not terminal and kwargs['cube_owner'] != 'player'
+                    and result.cubeful_equity > 0):
+                errors = [None]
+        else:
+            result = analyzer.cube_action(before, **kwargs)
+            equities = [result.equity_nd, result.equity_dt, result.equity_dp]
+            errors = [result.equity_nd_se, result.equity_dt_se, None]
+            if result.is_beaver:
+                if not may_beaver or kwargs['cube_owner'] == 'opponent' or result.equity_dt >= 0:
+                    raise ValueError('Unexpected NeonGammon beaver context')
+                # 4.0.0 cubeful_rollout_to_dict returns DB = 2 * the sampled
+                # ordinary DT but leaves equity_dt_se in the original DT units.
+                equities[1] = result.equity_dt / 2
+                equities.append(result.equity_dt)
+                errors.append(None if result.equity_dt_se is None else 2 * result.equity_dt_se)
+        if (last != trials and not (terminal and last == 0)) or result.eval_level != 'Rollout':
+            raise ValueError('NeonGammon did not complete the requested rollout')
+        if not all(math.isfinite(x) for x in equities) or not all(
+                x is None or math.isfinite(x) and x >= 0 for x in errors):
+            raise ValueError('Invalid rollout equity or standard error')
+        return {'equities': equities, 'errors': errors, 'trials': last,
+                'probabilities': probabilities(result.probs.to_list())}
+
+    def probe_rollouts(self):
+        start = list(self.sage.STARTING_BOARD)
+        check = {'trials': 36, 'truncation_plies': 2, 'seed': 17, 'max_cube_value': 1024,
+                 'context': {'away1': 5, 'away2': 3, 'is_crawford': False, 'jacoby': False,
+                             'cube_value': 1, 'cube_owner': 'centered'}}
+        capabilities = {}
+        for subject in ('checker', 'cube'):
+            try:
+                before = list(self.sage.possible_moves(start, 3, 1)[0]) if subject == 'checker' else start
+                output = self.rollout(dict(check, operation='rollout_' + subject, board=before),
+                                      lambda *_: None)
+                capabilities[subject] = output['errors'][0] is not None
+            except Exception:
+                capabilities[subject] = False
+        return capabilities
+
+    def dispatch(self, request, progress=None):
         operation = request['operation']
         if operation in ('begin_batch', 'end_batch'):
             return self.handle_batch_boundary(operation)
@@ -405,6 +489,9 @@ class Runtime:
             'checker_batch': self.evaluate_batch,
             'cube_batch_nply': self.evaluate_batch,
             'identity': lambda _: self.identity,
+            'probe_rollouts': lambda _: self.probe_rollouts(),
+            'rollout_checker': lambda row: self.rollout(row, progress),
+            'rollout_cube': lambda row: self.rollout(row, progress),
             'opponent_checker': self.handle_opponent,
             'opponent_cube': self.handle_opponent,
             'checker': self.handle_checker,
@@ -447,7 +534,9 @@ def main(integrity):
                 runtime = Runtime(request['profile'], integrity)
                 result, cost = runtime.identity, None
             else:
-                result, cost = runtime.dispatch(request)
+                def progress(done, total):
+                    protocol.write(json.dumps({'id': request_id, 'progress': done, 'total': total}) + '\n')
+                result, cost = runtime.dispatch(request, progress)
             envelope = {'id': request_id, 'result': result}
             if cost is not None:
                 envelope['cost'] = cost

@@ -1,11 +1,12 @@
 import { Fragment, useMemo, useState } from 'react';
-import type { Position } from '../../../shared/http/api';
+import type { Position, Match } from '../../../shared/http/api';
 import { useAnalysisEntryLabel } from '../AnalysisCatalogSelect';
 import { useAnalysisCatalogText } from '../analysis-catalog-messages';
 import { useBoardReviewText } from '../../../shared/board/board-review-messages';
 import {
   candidateEquityDifference,
   nativeCheckerCandidates,
+  importedCandidates,
 } from './candidate-comparison';
 import {
   candidatePreviewNotation,
@@ -20,12 +21,17 @@ import {
   positionComparisonOptions,
   positionComparisonRows,
   sortPositionComparisonRows,
-  xgCheckerCandidates,
+  xgCheckerRecord,
   type ComparisonEngine,
   type XgComparisonEngine,
 } from './position-comparison';
 import { useAnalysisResult, type AnalysisCatalog } from '../useAnalysisCatalog';
 import './position-comparison.css';
+import { LocalRolloutAction } from './LocalRollout';
+import {
+  ImportedRolloutDialog,
+  RolloutDetailButton,
+} from './ImportedRolloutDialog';
 
 const names = {
   xg: 'eXtreme Gammon',
@@ -36,6 +42,7 @@ const names = {
 export default function PositionComparison({
   position,
   catalog,
+  players,
   revision,
   active,
   onPreview,
@@ -43,6 +50,7 @@ export default function PositionComparison({
 }: {
   position: Position;
   catalog: AnalysisCatalog;
+  players?: Pick<Match, 'white' | 'black'>;
   revision?: string;
   active: boolean;
   onPreview?: (candidate: PreviewCandidate | null) => void;
@@ -90,13 +98,15 @@ export default function PositionComparison({
     catalog.sourceRevision,
   );
   const results = [xg, gnubg, sage];
+  const record = xgCheckerRecord(xg.result, position.player);
+  const [attachment, setAttachment] = useState<{ id: string; slot: number }>();
   const candidates = useMemo(
     () => [
-      xgCheckerCandidates(xg.result, position.player),
+      importedCandidates(record),
       nativeCheckerCandidates(gnubg.result),
       nativeCheckerCandidates(sage.result),
     ],
-    [xg.result, gnubg.result, sage.result, position.player],
+    [record, gnubg.result, sage.result],
   );
   const rows = useMemo(
     () => positionComparisonRows(position, candidates),
@@ -132,8 +142,40 @@ export default function PositionComparison({
     !!move &&
     selectedPreview?.notation === move.notation &&
     selectedPreview.source === move.source;
+  const selectedColumn = Math.max(
+    0,
+    columns.findIndex((column) => column.entry?.id === catalog.selected?.id),
+  );
+  const rankedForRollout = rows
+    .filter((row) => row.candidates[selectedColumn])
+    .sort(
+      (a, b) =>
+        (selectedColumn === 0
+          ? (a.xgEquityRank ?? Infinity)
+          : (a.candidates[selectedColumn]?.rank ?? Infinity)) -
+        (selectedColumn === 0
+          ? (b.xgEquityRank ?? Infinity)
+          : (b.candidates[selectedColumn]?.rank ?? Infinity)),
+    )
+    .map((row) => row.key);
   return (
     <div className="position-comparison-scroll">
+      {active && (
+        <LocalRolloutAction
+          key={`${position.id}/${revision ?? ''}/${catalog.sourceRevision}`}
+          id={position.id}
+          subject="checker"
+          position={position}
+          players={players}
+          played={rows.find((row) => row.played)?.key}
+          ranked={rankedForRollout}
+          onPreview={
+            onPreview &&
+            ((notation, rank) =>
+              onPreview({ notation, source: 'NeonGammon rollout', rank }))
+          }
+        />
+      )}
       <table
         className="candidates position-comparison-table"
         aria-label={text('compareMoves')}
@@ -406,7 +448,20 @@ export default function PositionComparison({
                             </small>
                           )}
                         </td>
-                        <td {...cell}>{candidate.depth ?? unknown}</td>
+                        <td {...cell}>
+                          {candidate.depth ?? unknown}
+                          {index === 0 &&
+                            record &&
+                            candidate.rolloutSlot != null && (
+                              <RolloutDetailButton
+                                slot={candidate.rolloutSlot}
+                                move={notation}
+                                onOpen={(slot) =>
+                                  setAttachment({ id: record.id, slot })
+                                }
+                              />
+                            )}
+                        </td>
                       </Fragment>
                     );
                   })}
@@ -415,6 +470,14 @@ export default function PositionComparison({
             })}
         </tbody>
       </table>
+      {record && attachment?.id === record.id && (
+        <ImportedRolloutDialog
+          analysisId={record.id}
+          slot={attachment.slot}
+          move={record.candidates[attachment.slot]?.notation}
+          onClose={() => setAttachment(undefined)}
+        />
+      )}
       {!loading && hasXgComparison && (
         <p className="fineprint">{text('xgComparison')}</p>
       )}

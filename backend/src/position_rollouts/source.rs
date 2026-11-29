@@ -1,0 +1,444 @@
+use super::*;
+use crate::{
+    backgammon::{
+        self,
+        ids::{Field, MatchId},
+    },
+    engines::context::Context as EngineContext,
+    import::MatchFormat,
+};
+use anyhow::{Context, Result, ensure};
+use sqlx::{Postgres, Transaction};
+use std::collections::BTreeMap;
+
+#[derive(sqlx::FromRow)]
+pub(super) struct Source {
+    pub occurrence_id: Uuid,
+    pub match_uuid: Uuid,
+    pub source_revision: i64,
+    format: MatchFormat,
+    game_no: i32,
+    kind: String,
+    notation: String,
+    player: i32,
+    board: Vec<i32>,
+    dice: Vec<i32>,
+    gnubg_match_id: String,
+    cube_enabled: Option<bool>,
+}
+
+pub(super) async fn resolve(
+    tx: &mut Transaction<'_, Postgres>,
+    query: RolloutTargetQuery,
+) -> Result<Source, DomainError> {
+    let (id, sql) = match (query.position_id, query.move_id) {
+        (Some(id), None) => (
+            id,
+            "SELECT p.id AS occurrence_id,p.match_uuid,m.source_revision,m.format,p.game_no,'checker' AS kind,p.notation,p.player,p.board,p.dice,p.gnubg_match_id,g.cube_enabled FROM positions p JOIN matches m ON m.id=p.match_uuid LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=p.game_no WHERE p.id=$1 FOR SHARE OF m",
+        ),
+        (None, Some(id)) => (
+            id,
+            "SELECT coalesce(e.position_uuid,e.id) AS occurrence_id,e.match_uuid,m.source_revision,m.format,e.game_no,e.kind,e.notation,e.player,e.board,e.dice,e.gnubg_match_id,g.cube_enabled FROM match_moves e JOIN matches m ON m.id=e.match_uuid LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=e.game_no WHERE e.id=$1 FOR SHARE OF m",
+        ),
+        _ => {
+            return Err(DomainError::invalid(
+                "Identify exactly one source position or move",
+            ));
+        }
+    };
+    let source: Source = sqlx::query_as(sql)
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or_else(DomainError::missing)?;
+    crate::play::require_review_available_on(&mut **tx, source.match_uuid).await?;
+    Ok(source)
+}
+
+impl Source {
+    pub(super) async fn rules(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+    ) -> Result<(bool, i32), DomainError> {
+        match self.format {
+            MatchFormat::Xg | MatchFormat::Ogxm => {
+                let bytes: Option<Vec<u8>> = sqlx::query_scalar(
+                    "SELECT original FROM matches WHERE id=$1 AND octet_length(original)<=33554432",
+                )
+                .bind(self.match_uuid)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(anyhow::Error::from)?;
+                let bytes = bytes
+                    .ok_or_else(|| DomainError::invalid("Original source rules are unavailable"))?;
+                let format = self.format;
+                tokio::task::spawn_blocking(move || match format {
+                    MatchFormat::Xg => crate::import::xg_rollout_rules(&bytes),
+                    _ => Ok((false, crate::import::ogxm::cube_limit(&bytes)?)),
+                })
+                .await
+                .map_err(anyhow::Error::from)?
+                .map_err(invalid)
+            }
+            MatchFormat::Mat
+                if EngineContext::decode(&self.gnubg_match_id)
+                    .map_err(invalid)?
+                    .away1
+                    == 0 =>
+            {
+                Err(DomainError::invalid(
+                    "The money transcript does not record its beaver rule",
+                ))
+            }
+            _ => Ok((false, 32768)),
+        }
+    }
+
+    pub(super) fn choices(&self) -> Result<Vec<RolloutChoice>> {
+        if self.kind != "checker" {
+            return Ok(vec![]);
+        }
+        let board = backgammon::board::validate_slice(&self.board)?;
+        let dice: [i32; 2] = self
+            .dice
+            .as_slice()
+            .try_into()
+            .context("Missing source dice")?;
+        let played =
+            crate::move_assessments::after_checker_play(*board, self.player, dice, &self.notation);
+        let mut choices = BTreeMap::new();
+        for path in backgammon::checker_paths(board, self.player, dice)? {
+            choices.entry(path.board).or_insert_with(|| {
+                let is_played = Some(path.board) == played;
+                let notation = if is_played {
+                    self.notation.clone()
+                } else {
+                    path.steps
+                        .iter()
+                        .map(|&(from, to, _)| backgammon::notation::format_step(from, to, false))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                RolloutChoice {
+                    notation,
+                    board: path.board.to_vec(),
+                    played: is_played,
+                }
+            });
+        }
+        Ok(choices.into_values().collect())
+    }
+
+    pub(super) fn prepare(
+        self,
+        request: CreateRolloutRequest,
+        beaver: bool,
+        max_cube_value: i32,
+    ) -> Result<LocalRolloutResult> {
+        let mut mid = MatchId::decode(&self.gnubg_match_id).context("Invalid source Match ID")?;
+        let context = EngineContext::decode(&self.gnubg_match_id)?;
+        let cube_enabled = self
+            .cube_enabled
+            .context("Source cube rules have not been cataloged")?;
+        ensure!(
+            (2..=32768).contains(&max_cube_value)
+                && (max_cube_value as u32).is_power_of_two()
+                && context.cube_value <= max_cube_value,
+            "Unsupported cube limit"
+        );
+        ensure!(
+            cube_enabled || (context.away1 == 0 && !context.jacoby),
+            "A cubeless checker rollout requires money play without Jacoby"
+        );
+        let mut choices = Vec::new();
+        let mut responder = false;
+        match request.subject {
+            RolloutSubject::Checker => {
+                ensure!(
+                    self.kind == "checker"
+                        && context.player == self.player
+                        && !context.pending_double,
+                    "Choose a checker decision"
+                );
+                ensure!(
+                    self.dice == context.dice || self.dice == [context.dice[1], context.dice[0]],
+                    "Checker dice do not match the source Match ID"
+                );
+                ensure!(
+                    request.boards.len() == 2 && request.boards[0] != request.boards[1],
+                    "Select two distinct legal final boards"
+                );
+                choices = self
+                    .choices()?
+                    .into_iter()
+                    .filter(|c| request.boards.contains(&c.board))
+                    .collect();
+                ensure!(
+                    choices.len() == 2,
+                    "Both selected boards must be legal outcomes of this roll"
+                );
+            }
+            RolloutSubject::Cube => {
+                ensure!(
+                    request.boards.is_empty() && matches!(self.kind.as_str(), "cube" | "checker"),
+                    "Choose a cube decision without checker candidates"
+                );
+                responder = self.kind == "cube"
+                    && matches!(
+                        self.notation.to_ascii_lowercase().as_str(),
+                        "take" | "drop" | "pass"
+                    );
+                ensure!(
+                    context.pending_double == responder
+                        && self.player
+                            == if responder {
+                                1 - context.player
+                            } else {
+                                context.player
+                            },
+                    "Inconsistent original cube action"
+                );
+                ensure!(
+                    cube_enabled
+                        && context.cube_value < max_cube_value
+                        && mid.can_double(context.player)
+                        && (self.kind == "cube" || self.board != backgammon::initial_board()),
+                    "Doubling is unavailable at this decision"
+                );
+                mid.set(Field::DIE_0, 0);
+                mid.set(Field::DIE_1, 0);
+                mid.set(Field::DOUBLED, 0);
+                mid.set(Field::TURN, context.player);
+            }
+        }
+        // Canonical board ordering is supplied by choices(). SHA-256 domain separation
+        // selects distinct deterministic native dice streams for the two independent calls.
+        let mut stream_seeds = Vec::new();
+        for index in 0..choices.len().max(1) {
+            let mut hash = Sha256::new();
+            hash.update(b"NeonDojo rollout dice v1");
+            hash.update(request.seed.to_be_bytes());
+            hash.update([index as u8]);
+            let bytes = hash.finalize();
+            let seed = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) & 0x3fff_ffff;
+            stream_seeds.push(seed | ((index as u32) << 30));
+        }
+        Ok(LocalRolloutResult {
+            subject: request.subject,
+            occurrence_id: self.occurrence_id,
+            match_uuid: self.match_uuid,
+            source_revision: self.source_revision,
+            game_no: self.game_no,
+            source_action: self.notation,
+            gnubg_match_id: self.gnubg_match_id,
+            evaluation_match_id: mid.encode(),
+            before_board: self.board,
+            choices,
+            player: self.player,
+            responder,
+            trials: request.trials,
+            truncation_plies: request.truncation_plies,
+            seed: request.seed,
+            stream_seeds,
+            checker_plies: 1,
+            cube_plies: 1,
+            bearoff_db: false,
+            cube_enabled,
+            beaver: beaver && cube_enabled && context.away1 == 0,
+            max_cube_value,
+            equity_unit: if cube_enabled {
+                "cubeful_equity"
+            } else {
+                "cubeless_equity"
+            }
+            .into(),
+            lines: vec![],
+            pre_roll_probabilities: None,
+            gap: None,
+            gap_interval: None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backgammon::ids;
+
+    fn source(player: i32) -> Source {
+        Source {
+            occurrence_id: Uuid::nil(),
+            match_uuid: Uuid::nil(),
+            source_revision: 3,
+            format: MatchFormat::Sgf,
+            game_no: 1,
+            kind: "checker".into(),
+            notation: "8/5 6/5".into(),
+            player,
+            board: backgammon::initial_board().to_vec(),
+            dice: vec![3, 1],
+            gnubg_match_id: ids::match_id(7, [2, 4], 1, 3, false, false, player, [3, 1]),
+            cube_enabled: Some(true),
+        }
+    }
+
+    fn request(subject: RolloutSubject) -> CreateRolloutRequest {
+        CreateRolloutRequest {
+            position_id: Some(Uuid::nil()),
+            move_id: None,
+            subject,
+            boards: vec![],
+            trials: 36,
+            truncation_plies: Some(2),
+            seed: 42,
+        }
+    }
+
+    #[test]
+    fn both_colours_keep_canonical_unique_boards_and_streams_with_reversed_input() {
+        for player in [0, 1] {
+            let options = source(player).choices().unwrap();
+            assert!(options.len() > 2);
+            let mut req = request(RolloutSubject::Checker);
+            req.boards = vec![options[1].board.clone(), options[0].board.clone()];
+            let first = source(player).prepare(req.clone(), false, 32768).unwrap();
+            req.boards.reverse();
+            let other = source(player).prepare(req, false, 32768).unwrap();
+            assert_eq!(
+                serde_json::to_value(first.choices).unwrap(),
+                serde_json::to_value(other.choices).unwrap()
+            );
+            assert_eq!(first.stream_seeds, other.stream_seeds);
+            assert_ne!(first.stream_seeds[0], first.stream_seeds[1]);
+        }
+    }
+
+    #[test]
+    fn forced_play_and_blocked_bar_cannot_form_a_comparison() {
+        for blocked in [true, false] {
+            let mut src = source(0);
+            src.board = vec![0; 26];
+            if blocked {
+                src.board[25] = 1;
+                src.board[19..=24].fill(-2);
+            } else {
+                src.board[1] = 1;
+                src.board[24] = -1;
+            }
+            assert!(src.choices().unwrap().len() <= 1);
+            assert!(
+                src.prepare(request(RolloutSubject::Checker), false, 32768)
+                    .is_err()
+            );
+        }
+    }
+
+    fn redouble(crawford: bool, owner: i32, money: bool) -> Source {
+        let mut src = source(1);
+        src.kind = "cube".into();
+        src.notation = "Double".into();
+        src.dice = vec![0, 0];
+        src.gnubg_match_id = ids::match_id(
+            if money { 0 } else { 7 },
+            if money { [0, 0] } else { [6, 3] },
+            2,
+            owner,
+            crawford,
+            false,
+            1,
+            [0, 0],
+        );
+        src
+    }
+
+    #[test]
+    fn post_crawford_redouble_and_money_rules_are_explicit() {
+        let cube = request(RolloutSubject::Cube);
+        let accepted = redouble(false, 1, false)
+            .prepare(cube.clone(), false, 8)
+            .unwrap();
+        let ctx = EngineContext::decode(&accepted.evaluation_match_id).unwrap();
+        assert_eq!(
+            (ctx.away1, ctx.away2, ctx.cube_value, ctx.cube_owner),
+            (4, 1, 2, "player")
+        );
+        for (src, limit) in [
+            (redouble(true, 1, false), 8),
+            (redouble(false, 0, false), 8),
+            (redouble(false, 1, false), 2),
+        ] {
+            assert!(src.prepare(cube.clone(), false, limit).is_err());
+        }
+        assert!(
+            redouble(false, 1, true)
+                .prepare(cube.clone(), false, 8)
+                .is_ok()
+        );
+        assert!(
+            redouble(false, 1, true)
+                .prepare(cube.clone(), true, 8)
+                .unwrap()
+                .beaver
+        );
+        let mut disabled = redouble(false, 1, true);
+        disabled.cube_enabled = Some(false);
+        assert!(disabled.prepare(cube, false, 8).is_err());
+    }
+
+    #[test]
+    fn beaver_gaps_use_the_responders_best_legal_choice_on_the_requested_scale() {
+        let line = |equity| RolloutLine {
+            label: String::new(),
+            board: None,
+            trials: 36,
+            equity,
+            standard_error: Some(0.1),
+            probabilities: None,
+        };
+        let mut result = redouble(false, 1, true)
+            .prepare(request(RolloutSubject::Cube), true, 8)
+            .unwrap();
+        result.lines = vec![line(-0.5), line(-0.2), line(1.), line(-0.4)];
+        result.set_gap();
+        assert!((result.gap.unwrap() - 0.1).abs() < 1e-12);
+        result.responder = true;
+        for row in &mut result.lines {
+            row.equity = -row.equity;
+        }
+        result.set_gap();
+        assert!((result.gap.unwrap() - 1.4).abs() < 1e-12);
+        assert_eq!(result.gap_interval, None);
+    }
+
+    #[test]
+    fn cubeless_checker_and_signed_checker_gap() {
+        let mut src = source(0);
+        src.cube_enabled = Some(false);
+        src.gnubg_match_id = ids::match_id(0, [0, 0], 1, 3, false, false, 0, [3, 1]);
+        let mut req = request(RolloutSubject::Checker);
+        req.boards = src
+            .choices()
+            .unwrap()
+            .into_iter()
+            .take(2)
+            .map(|c| c.board)
+            .collect();
+        let mut result = src.prepare(req, false, 32768).unwrap();
+        assert_eq!(result.equity_unit, "cubeless_equity");
+        let line = |equity| RolloutLine {
+            label: String::new(),
+            board: None,
+            trials: 36,
+            equity,
+            standard_error: Some(0.01),
+            probabilities: None,
+        };
+        for (gap, spans) in [(0.001, true), (0.1, false)] {
+            result.lines = vec![line(gap), line(0.)];
+            result.set_gap();
+            let [low, high] = result.gap_interval.unwrap();
+            assert_eq!(low <= 0. && high >= 0., spans);
+        }
+    }
+}

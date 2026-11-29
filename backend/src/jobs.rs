@@ -265,7 +265,7 @@ struct Claimed {
 }
 
 /// Requeue or fail the jobs whose worker lease expired.
-const RECOVER_EXPIRED: &str = "UPDATE jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END, error=CASE WHEN attempts>=3 THEN 'Worker lease expired after 3 attempts' ELSE NULL END, lease_token=NULL, lease_until=NULL, progress=CASE WHEN kind='match' THEN progress ELSE 0 END, updated_at=now() WHERE status='running' AND lease_until<now() RETURNING id";
+const RECOVER_EXPIRED: &str = "UPDATE jobs SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END, error=CASE WHEN attempts>=3 THEN 'Worker lease expired after 3 attempts' ELSE NULL END, lease_token=NULL, lease_until=NULL, progress=CASE WHEN kind='match' THEN progress WHEN kind='rollout' THEN CASE WHEN result->>'subject'='checker' THEN least(99,jsonb_array_length(result->'lines')*50) WHEN jsonb_array_length(result->'lines') IN (3,4) THEN 99 ELSE 0 END ELSE 0 END, updated_at=now() WHERE status='running' AND lease_until<now() RETURNING id";
 /// Claim the oldest queued job with lease token `$1` and lease seconds `$2`.
 /// NeonGammon analyses share one sidecar process and run one at a time.
 const CLAIM_NEXT: &str = "UPDATE jobs SET status='running',lease_token=$1,lease_until=now()+make_interval(secs=>$2),attempts=attempts+1,updated_at=now() WHERE id=(SELECT id FROM jobs WHERE status='queued' AND (coalesce(engine_snapshot->>'engine_id','gnubg')<>'bgsage' OR NOT EXISTS(SELECT 1 FROM jobs WHERE status='running' AND engine_snapshot->>'engine_id'='bgsage')) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *";
@@ -435,6 +435,9 @@ fn may_retry_renewal(since_renewal: Duration, interval: Duration) -> bool {
 async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let configured_engine =
         store::claimed_job_engine(&state.pool, job.id, token, &state.engine).await?;
+    if job.kind == "rollout" {
+        return crate::position_rollouts::execute(state, job, token, configured_engine).await;
+    }
     if job.kind == "match" {
         return crate::match_jobs::execute(state, job, token, &configured_engine).await;
     }
@@ -499,7 +502,7 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     })?)
 }
 
-async fn progress(pool: &PgPool, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
+pub(crate) async fn progress(pool: &PgPool, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
     let mut tx = pool.begin().await?;
     let result = sqlx::query("UPDATE jobs SET progress=$3,updated_at=now(),lease_until=now()+make_interval(secs=>$4) WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
         .bind(id)

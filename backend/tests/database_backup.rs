@@ -1218,3 +1218,42 @@ async fn restore_copies_history_without_derived_triggers_or_notifications(pool: 
     assert_eq!(derived_state(&pool).await, source);
     assert_eq!(revision_tokens(&pool).await, tokens);
 }
+
+#[sqlx::test(migrations = false)]
+async fn rollout_backup_restores_previous_schema_and_round_trips_completed_evidence(pool: PgPool) {
+    migrate_through(&pool, 99).await;
+    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
+    let (id, _) = insert_match(&pool, "rollout-backup").await;
+    let old = export_archive(&app).await;
+    neondojo::schema_migrations::MIGRATOR
+        .run(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.clone()
+            .oneshot(restore(old, true))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let evidence = serde_json::json!({"occurrence_id":uuid::Uuid::new_v4(),"match_uuid":id,"subject":"cube","lines":[{"label":"double_pass","equity":1.0,"trials":0}],"gap_interval":null});
+    let job:uuid::Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,result) VALUES(gen_random_uuid(),'rollout',$1,1,'completed',$2) RETURNING id")
+        .bind(id).bind(&evidence).fetch_one(&pool).await.unwrap();
+    let archive = export_archive(&app).await;
+    sqlx::query("DELETE FROM jobs WHERE id=$1")
+        .bind(job)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.oneshot(restore(archive, true)).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let restored: serde_json::Value = sqlx::query_scalar("SELECT result FROM jobs WHERE id=$1")
+        .bind(job)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(restored, evidence);
+}

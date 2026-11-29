@@ -55,7 +55,7 @@ pub async fn create_job_with_snapshot(
     ensure!(owner.is_some(), "Position not found");
 
     let job = loop {
-        let inserted = sqlx::query_as::<_, Job>("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,$3,$4,'queued',$5,$6) ON CONFLICT (position_uuid,kind,plies,engine_config) WHERE status IN ('queued','running') DO NOTHING RETURNING *")
+        let inserted = sqlx::query_as::<_, Job>("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_config,engine_snapshot) VALUES($1,$2,$3,$4,'queued',$5,$6) ON CONFLICT (position_uuid,kind,plies,engine_config) WHERE kind <> 'rollout' AND status IN ('queued','running') DO NOTHING RETURNING *")
             .bind(Uuid::new_v4()).bind(position_id).bind(kind).bind(plies).bind(&engine_config).bind(&snapshot).fetch_optional(&mut *tx).await?;
         if let Some(job) = inserted {
             sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'queued',$2)")

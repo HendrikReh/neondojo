@@ -669,6 +669,13 @@ pub fn open_move_notes_dialog(
                             .border_color(p.border)
                             .child(s.board_view.clone()),
                     )
+                    .when(mv.kind == "cube", |el| {
+                        el.child(super::rollouts::cube_button(
+                            mv.id,
+                            None,
+                            current_locale(cx),
+                        ))
+                    })
                     .when(!s.imported.is_empty(), |el| {
                         el.child(
                             div()

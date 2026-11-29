@@ -160,6 +160,7 @@ test('ranks imported XG moves by equity and shows each original depth', () => {
       engine: 'eXtreme Gammon',
       depth: 'XGRoller+',
       played: '13/10 13/7',
+      rollout_slots: [2],
       candidates,
     },
   ]);
@@ -171,6 +172,9 @@ test('ranks imported XG moves by equity and shows each original depth', () => {
   expect(rows[1]).toContain('<td>2</td>');
   expect(rows[1]).toContain('24/15');
   expect(rows[1]).toContain('class="candidate-depth">4-ply</small>');
+  expect(rows[1]).toContain('data-rollout-slot="2"');
+  expect(rows[0]).not.toContain('data-rollout-slot');
+  expect(rows[2]).not.toContain('data-rollout-slot');
   expect(rows[2]).toContain('<td>3</td>');
   expect(rows[2]).toContain('13/10 13/7');
   expect(rows[2]).toContain('data-candidate-played="true"');

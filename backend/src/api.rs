@@ -59,6 +59,7 @@ pub struct AppState {
     pub(crate) practice_evaluation: Arc<tokio::sync::Mutex<()>>,
     pub(crate) play_warmup: Arc<Semaphore>,
     pub(crate) opening_books: Arc<crate::opening_book::LookupCache>,
+    pub(crate) xg_rollouts: Arc<crate::imported_analysis::rollout::RolloutCache>,
     pub(crate) backup: Arc<crate::database_backup::Access>,
     pub(crate) anki_limits: crate::learning::OperationLimits,
     pub(crate) anki_connection: Arc<crate::learning::AnkiConnection>,
@@ -88,6 +89,7 @@ impl AppState {
             practice_evaluation: Arc::default(),
             play_warmup: Arc::new(Semaphore::new(1)),
             opening_books: Arc::default(),
+            xg_rollouts: Arc::default(),
             backup: Arc::default(),
             anki_limits: Default::default(),
             anki_connection: Arc::default(),
@@ -244,6 +246,7 @@ pub fn router_with_web_dir(state: AppState, web_dir: Option<&std::path::Path>) -
         .merge(crate::duplicate_matches::routes())
         .merge(crate::player_directory::routes())
         .merge(crate::move_catalog::routes())
+        .merge(crate::position_rollouts::routes())
         .merge(crate::annotations::routes())
         .merge(crate::learning::routes())
         .merge(crate::analysis_statistics::routes())

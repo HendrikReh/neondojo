@@ -264,6 +264,7 @@ export default function AnalysisPanel({
       >
         {view === 'comparison' && position && (
           <PositionComparison
+            players={players}
             key={position.match_uuid}
             position={position}
             catalog={catalog}

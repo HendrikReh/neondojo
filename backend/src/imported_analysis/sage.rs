@@ -218,6 +218,7 @@ mod tests {
                 threads: original.threads,
                 adapter_version: original.adapter_version,
                 one_ply_verified: false,
+                rollouts: None,
                 cubeless,
             };
             let saved = RetainedChecker::new(

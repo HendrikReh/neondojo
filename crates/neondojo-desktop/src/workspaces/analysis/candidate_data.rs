@@ -15,6 +15,7 @@ use std::{cmp::Reverse, collections::HashMap};
 #[derive(Debug, Clone)]
 pub struct CheckerCandidate {
     pub rank: i32,
+    pub rollout: Option<(uuid::Uuid, u8)>,
     /// Only available when all XG candidates have a finite equity in one known unit.
     pub xg_equity_rank: Option<i32>,
     pub notation: String,
@@ -47,6 +48,7 @@ impl CheckerCandidate {
     pub fn native(candidate: &Candidate, unit: &str) -> Self {
         Self {
             rank: candidate.rank,
+            rollout: None,
             xg_equity_rank: None,
             notation: candidate.notation.clone(),
             path: candidate.path.clone(),
@@ -66,6 +68,7 @@ impl CheckerCandidate {
         let values = &candidate.probabilities;
         Self {
             rank: candidate.rank,
+            rollout: None,
             xg_equity_rank: None,
             notation: candidate.notation.clone(),
             path: None,
@@ -244,7 +247,16 @@ pub fn extract_candidates(
         .data
         .candidates
         .iter()
-        .map(CheckerCandidate::imported)
+        .enumerate()
+        .map(|(original_slot, candidate)| {
+            let mut row = CheckerCandidate::imported(candidate);
+            if let Ok(slot) = u8::try_from(original_slot)
+                && record.rollout_slots.contains(&slot)
+            {
+                row.rollout = Some((record.id, slot));
+            }
+            row
+        })
         .collect::<Vec<_>>();
     if (record.source_format == "xg" || slot == Some(CompareEngineSlot::Xg))
         && candidates[0].comparable_unit().is_some()

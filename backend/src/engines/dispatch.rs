@@ -330,6 +330,7 @@ mod tests {
                 plies: 2,
                 adapter_version: 1,
                 one_ply_verified: true,
+                rollouts: None,
                 cubeless: false,
             })
             .unwrap(),

@@ -212,12 +212,37 @@ pub(super) async fn copy_children(
         .bind(&old_positions).bind(&new_positions).bind(&old_games).bind(&new_games).bind(&old_moves).bind(&new_moves)
         .execute(&mut **tx).await.map_err(anyhow::Error::from)?;
     // Completed snapshots only: queued/running/failed work and learning state stay with the source.
-    let jobs:Vec<(Uuid,Option<Uuid>,Option<Uuid>)>=sqlx::query_as("SELECT j.id,j.match_uuid,j.position_uuid FROM jobs j LEFT JOIN positions p ON p.id=j.position_uuid WHERE coalesce(j.match_uuid,p.match_uuid)=$1 AND j.status='completed' ORDER BY j.created_at,j.id").bind(source).fetch_all(&mut **tx).await.map_err(anyhow::Error::from)?;
+    #[derive(sqlx::FromRow)]
+    struct CopyJob {
+        id: Uuid,
+        match_uuid: Option<Uuid>,
+        position_uuid: Option<Uuid>,
+        rollout_occurrence: Option<Uuid>,
+    }
+    let jobs = sqlx::query_as::<_,CopyJob>("SELECT j.id,j.match_uuid,j.position_uuid,
+        CASE WHEN j.kind='rollout' THEN (j.result->>'occurrence_id')::uuid END AS rollout_occurrence
+        FROM jobs j LEFT JOIN positions p ON p.id=j.position_uuid WHERE coalesce(j.match_uuid,p.match_uuid)=$1
+        AND j.status='completed' ORDER BY j.created_at,j.id")
+        .bind(source).fetch_all(&mut **tx).await.map_err(anyhow::Error::from)?;
     let mut copied_jobs = HashMap::new();
-    for (old, mat, pos) in jobs {
+    for CopyJob {
+        id: old,
+        match_uuid: mat,
+        position_uuid: pos,
+        rollout_occurrence,
+    } in jobs
+    {
         let new_id = Uuid::new_v4();
         copied_jobs.insert(old, new_id);
         sqlx::query("INSERT INTO jobs SELECT (jsonb_populate_record(NULL::jobs,to_jsonb(j)||jsonb_build_object('id',$2::uuid,'match_uuid',$3::uuid,'position_uuid',$4::uuid,'lease_token',NULL,'lease_until',NULL))).* FROM jobs j WHERE id=$1").bind(old).bind(new_id).bind(mat.map(|_|target)).bind(pos.and_then(|id|positions.get(&id).copied())).execute(&mut **tx).await.map_err(anyhow::Error::from)?;
+        if let Some(occurrence) = rollout_occurrence {
+            let occurrence = positions
+                .get(&occurrence)
+                .or_else(|| moves.get(&occurrence))
+                .copied();
+            sqlx::query("UPDATE jobs SET result=result || jsonb_build_object('match_uuid',$2::uuid,'occurrence_id',coalesce($3::uuid,(result->>'occurrence_id')::uuid)) WHERE id=$1")
+                .bind(new_id).bind(target).bind(occurrence).execute(&mut **tx).await.map_err(anyhow::Error::from)?;
+        }
         sqlx::query("INSERT INTO job_events(job_id,event,data) SELECT id,'completed',jsonb_build_object('status','completed','progress',progress,'error',NULL,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1")
             .bind(new_id).execute(&mut **tx).await.map_err(anyhow::Error::from)?;
         sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) SELECT $2,game_no,summary FROM match_analysis_games WHERE job_id=$1").bind(old).bind(new_id).execute(&mut **tx).await.map_err(anyhow::Error::from)?;

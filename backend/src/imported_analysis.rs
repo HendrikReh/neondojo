@@ -1,5 +1,6 @@
 //! Immutable analysis supplied by the imported artifact, separate from engine jobs.
 pub(crate) mod projections;
+pub(crate) mod rollout;
 pub(crate) mod sage;
 use crate::import::MatchFormat;
 #[cfg(test)]
@@ -461,6 +462,11 @@ pub(crate) fn extract_with_moves(
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ImportedAnalysisRecord {
+    /// Original zero-based checker candidate slots with a saved XG rollout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rollout_slots: Vec<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cube_rollout: bool,
     /// Source contains recorded evaluation values; this does not imply comparable units.
     #[serde(default)]
     #[schema(required = false)]
@@ -655,13 +661,24 @@ async fn read_records(
     rows.into_iter()
         .map(
             |(id, match_uuid, position_uuid, source_format, data, evaluated)| {
+                let data: ImportedAnalysisData = serde_json::from_value(data)?;
+                let xg = source_format == MatchFormat::Xg.id();
                 Ok(ImportedAnalysisRecord {
+                    rollout_slots: if xg {
+                        (0..data.candidates.len())
+                            .filter_map(|n| u8::try_from(n).ok())
+                            .filter(|&slot| data.xg_rollout_index(Some(slot)).is_some())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                    cube_rollout: xg && data.xg_rollout_index(None).is_some(),
                     evaluated,
                     id,
                     match_uuid,
                     position_uuid,
                     source_format,
-                    data: serde_json::from_value(data)?,
+                    data,
                 })
             },
         )
@@ -686,6 +703,10 @@ pub async fn position_records(
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
+        .route(
+            "/api/imported-analyses/{id}/rollout",
+            get(rollout::get_rollout),
+        )
         .route("/api/matches/{id}/imported-analysis", get(get_match))
         .route("/api/positions/{id}/imported-analysis", get(get_position))
         .route("/api/moves/{id}/imported-analysis", get(get_move))
@@ -781,7 +802,7 @@ async fn get_move(
 }
 #[derive(OpenApi)]
 #[openapi(
-    paths(get_match, get_position, get_move),
+    paths(get_match, get_position, get_move, rollout::get_rollout),
     components(schemas(
         ImportedAnalysisSummary,
         ImportedAnalysisRecord,

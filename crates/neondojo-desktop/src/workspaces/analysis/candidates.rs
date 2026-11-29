@@ -348,6 +348,14 @@ fn render_candidates_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl Into
                                     })
                                     .child(candidate_notation(locale, pos, &cand.notation)),
                             )
+                            .when_some(cand.rollout, |el, (id, slot)| {
+                                el.child(super::rollouts::imported_button(
+                                    id,
+                                    Some(slot),
+                                    candidate_notation(locale, pos, &cand.notation),
+                                    locale,
+                                ))
+                            })
                             .when(is_best, |el| {
                                 el.child(
                                     div()
@@ -780,6 +788,17 @@ fn render_compare_subtab(
             }),
     );
 
+    let preview = props.callbacks.on_preview_candidate.clone();
+    let mut defaults = props
+        .position_result
+        .map(|r| extract_candidates(r, pos.player, None))
+        .unwrap_or_default();
+    defaults.sort_by_key(CheckerCandidate::rank);
+    let choices = defaults.iter().map(|c| c.preview().to_owned()).collect();
+    let toolbar = toolbar.child(super::rollouts::checker_button(
+        pos, choices, preview, locale,
+    ));
+
     if rows.is_empty() {
         return div()
             .id("analysis-compare-empty")
@@ -1062,6 +1081,14 @@ fn render_compare_subtab(
                                         .font_weight(FontWeight::MEDIUM),
                                 ),
                         )
+                        .when_some(candidate.rollout, |el, (id, slot)| {
+                            el.child(super::rollouts::imported_button(
+                                id,
+                                Some(slot),
+                                candidate_notation(locale, pos, &candidate.notation),
+                                locale,
+                            ))
+                        })
                         .when(mixed_units[si], |el| {
                             el.child(div().text_micro().child(candidate.unit_label(locale)))
                         })
