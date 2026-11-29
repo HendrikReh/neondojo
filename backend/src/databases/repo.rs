@@ -173,7 +173,7 @@ pub(crate) async fn library_bulk_job_statuses<'e>(
     ids: &[Uuid],
 ) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
     Ok(sqlx::query_as(concat!(
-        "SELECT requested.id,coalesce(j.status,'missing') AS status,
+        "SELECT requested.id,j.match_uuid AS match_id,coalesce(j.status,'missing') AS status,
                 coalesce(j.progress,0) AS progress, coalesce(j.completed_games,0) AS completed_games,
                 coalesce(j.total_games,0) AS total_games
          FROM unnest($1::uuid[]) AS requested(id)

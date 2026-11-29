@@ -276,7 +276,9 @@ impl LibraryWorkspace {
             .when(self.show_column_picker, |el| {
                 el.child(self.render_column_picker_popover(p, locale, cx))
             })
-            .child(self.render_batch_bar(p, locale, cx))
+            .when(!self.selection.is_empty(), |el| {
+                el.child(self.render_batch_bar(p, locale, cx))
+            })
             .when_some(self.last_batch_banner.clone(), |el, (kind, msg)| {
                 let ent = entity.clone();
                 el.child(
@@ -529,13 +531,12 @@ impl LibraryWorkspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
-        let has_selection = !self.selection.is_empty();
         let single = self.selection.single().map(clone_database_match);
         let resume_session = single.as_ref().and_then(resumable_session_id);
         let (analyzable, unavailable_count) = self.selection.partition_analyzable();
         let can_mutate = self.selection.can_mutate_membership() && self.facade.is_some();
         let can_export = self.selection.can_export() && self.facade.is_some();
-        let can_tags = has_selection && self.facade.is_some();
+        let can_tags = self.facade.is_some();
 
         let selected_label = I18n::format(
             locale,
@@ -556,12 +557,8 @@ impl LibraryWorkspace {
             .py(px(8.0))
             .rounded(px(8.0))
             .border_1()
-            .border_color(if has_selection { p.accent } else { p.border })
-            .bg(if has_selection {
-                p.selected
-            } else {
-                p.surface_alt
-            })
+            .border_color(p.accent)
+            .bg(p.selected)
             .child(
                 div()
                     .v_flex()
@@ -586,55 +583,56 @@ impl LibraryWorkspace {
                     .items_center()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .child({
-                        let single_open = single.as_ref().map(clone_database_match);
-                        let disabled = single_open.is_none()
-                            || resume_session.is_some()
-                            || single_open.as_ref().is_some_and(|m| m.play_paused);
+                    .when_some(
+                        single
+                            .as_ref()
+                            .filter(|m| resume_session.is_none() && !m.play_paused),
+                        |bar, m| {
+                            let m = clone_database_match(m);
+                            let ent = entity.clone();
+                            bar.child(
+                                ActionButton::new("library-batch-open-btn")
+                                    .icon(ActionIconName::Open)
+                                    .label(I18n::t(locale, "workspace", "openMatch"))
+                                    .palette(p)
+                                    .on_click(move |_, _, cx| {
+                                        ent.update(cx, |this, cx| this.open_library_match(&m, cx));
+                                    }),
+                            )
+                        },
+                    )
+                    .when_some(resume_session, |bar, session_id| {
                         let ent = entity.clone();
-                        ActionButton::new("library-batch-open-btn")
-                            .icon(ActionIconName::Open)
-                            .label(I18n::t(locale, "workspace", "openMatch"))
-                            .disabled(disabled)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                if let Some(m) = &single_open {
-                                    let m = clone_database_match(m);
-                                    ent.update(cx, |this, cx| this.open_library_match(&m, cx));
-                                }
-                            })
-                    })
-                    .child({
-                        let ent = entity.clone();
-                        ActionButton::new("library-batch-resume-btn")
-                            .icon(ActionIconName::Resume)
-                            .label(I18n::t(locale, "library", "resumePlay"))
-                            .disabled(resume_session.is_none())
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                if let Some(session_id) = resume_session {
+                        bar.child(
+                            ActionButton::new("library-batch-resume-btn")
+                                .icon(ActionIconName::Resume)
+                                .label(I18n::t(locale, "library", "resumePlay"))
+                                .palette(p)
+                                .on_click(move |_, _, cx| {
                                     ent.update(cx, |this, cx| {
-                                        this.emit_resume_play(session_id, cx);
+                                        this.emit_resume_play(session_id, cx)
                                     });
-                                }
-                            })
+                                }),
+                        )
                     })
-                    .child({
-                        let single_edit = single.as_ref().map(clone_database_match);
+                    .when_some(single, |bar, m| {
                         let ent = entity.clone();
-                        ActionButton::new("library-batch-edit-btn")
-                            .icon(ActionIconName::Edit)
-                            .label(I18n::t(locale, "library", "editMatch"))
-                            .disabled(single_edit.is_none() || self.facade.is_none())
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                if let Some(m) = &single_edit {
-                                    let m = clone_database_match(m);
+                        bar.child(
+                            ActionButton::new("library-batch-edit-btn")
+                                .icon(ActionIconName::Edit)
+                                .label(I18n::t(locale, "library", "editMatch"))
+                                .disabled(self.facade.is_none())
+                                .palette(p)
+                                .on_click(move |_, window, cx| {
                                     ent.update(cx, |this, cx| {
-                                        this.open_edit_match_modal(m, window, cx);
+                                        this.open_edit_match_modal(
+                                            clone_database_match(&m),
+                                            window,
+                                            cx,
+                                        );
                                     });
-                                }
-                            })
+                                }),
+                        )
                     })
                     .child({
                         let analyzable_clone: Vec<_> =
@@ -733,7 +731,6 @@ impl LibraryWorkspace {
                             .icon(ActionIconName::Clear)
                             .tooltip(I18n::t(locale, "library", "clearSelection"))
                             .dense_nav()
-                            .disabled(!has_selection)
                             .palette(p)
                             .on_click(move |_, _, cx| {
                                 ent.update(cx, |this, cx| {
@@ -1311,10 +1308,53 @@ impl LibraryWorkspace {
                     Some("failed") => p.danger_text,
                     _ => p.muted,
                 };
+                let jobs: Vec<_> = self.bulk_tracker.jobs_for_match(m.id).collect();
+                let show_status = jobs
+                    .iter()
+                    .all(|job| Some(job.status.as_str()) != m.analysis_status.as_deref());
+                let tracked_rows = jobs.into_iter().map(|job| {
+                    let status = format_library_analysis_status(Some(&job.status), locale);
+                    let progress = if job.status == "running" {
+                        format!(
+                            "{} · {}",
+                            status,
+                            neondojo_i18n::format_percent(
+                                locale,
+                                f64::from(job.progress) / 100.0,
+                                0
+                            )
+                        )
+                    } else {
+                        status.to_owned()
+                    };
+                    let label = I18n::format(
+                        locale,
+                        "library",
+                        "batchRowProgress",
+                        &[("progress", Param::from(progress))],
+                    );
+                    div()
+                        .id(SharedString::from(format!(
+                            "library-row-{row_key}-job-{}",
+                            job.id
+                        )))
+                        .aria_label(label.clone())
+                        .test_support()
+                        .text_meta()
+                        .text_color(if job.status == "failed" {
+                            p.danger_text
+                        } else {
+                            p.muted
+                        })
+                        .child(label)
+                });
                 base()
+                    .v_flex()
                     .text_color(color)
-                    .truncate()
-                    .child(status_str)
+                    .when(show_status, |el| {
+                        el.child(div().truncate().child(status_str))
+                    })
+                    .children(tracked_rows)
                     .into_any_element()
             }
 
