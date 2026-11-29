@@ -416,7 +416,7 @@ mod tests {
     use super::*;
     use crate::configure_app;
     use chrono::{Duration, TimeZone, Utc};
-    use gpui_kit::{Bounds, WindowBounds, WindowOptions, point, size};
+    use gpui_kit::{Bounds, SharedString, WindowBounds, WindowOptions, point, size};
     use gpui_kit::{component::WindowExt, test::TestWindowExt};
 
     fn desktop_window_options() -> WindowOptions {
@@ -974,6 +974,28 @@ mod tests {
         assert_eq!(step_selected_index(3, 0, "end"), Some(2));
     }
 
+    fn assert_result_table(
+        window: &mut Window,
+        id: &'static str,
+        head_id: &'static str,
+        row_id: String,
+    ) {
+        use gpui_kit::Role;
+        assert_eq!(window.find(id).role(), Some(Role::Table));
+        let mut table = window.within(id);
+        assert_eq!(table.find(head_id).role(), Some(Role::Row));
+        assert_eq!(
+            table.within(head_id).find(("heading", 1_usize)).role(),
+            Some(Role::ColumnHeader)
+        );
+        let row_id = SharedString::from(row_id);
+        assert_eq!(table.find(row_id.clone()).role(), Some(Role::Row));
+        assert_eq!(
+            table.within(row_id).find(("cell", 1_usize)).role(),
+            Some(Role::Cell)
+        );
+    }
+
     #[gpui_kit::test]
     async fn headless_positions_workspace_switches_all_three_subviews_and_emits_events(
         cx: &mut gpui_kit::TestAppContext,
@@ -1018,6 +1040,7 @@ mod tests {
             distance: 4,
             equity_loss: Some(0.032),
         };
+        let similar_id = similar_hit.position.id;
         let hist_r1 = sample_practice_summary(Uuid::new_v4(), 0, 0.080, false);
         let hist_r2 = sample_practice_summary(Uuid::new_v4(), 15, 0.020, true);
         let hist_r3 = sample_practice_summary(Uuid::new_v4(), 45, 0.040, false);
@@ -1063,6 +1086,13 @@ mod tests {
             assert!(window.find("saved-filter-group-notes").visible());
             assert!(window.find("saved-retained-badge").visible());
 
+            assert_result_table(
+                window,
+                "saved-positions-table",
+                "saved-positions-head",
+                format!("saved-row-{pos_id}"),
+            );
+
             // 2. Switch to All Analyzed Decisions via TextNavBar click
             window.click("positions-tab-decisions", cx);
             window.render_frame(cx);
@@ -1072,13 +1102,21 @@ mod tests {
             );
             assert!(window.find("decision-search-workspace").visible());
 
-            // Trigger OpenMatchInAnalysis for both checker and cube hits
-            let decisions_ent = ws.read(cx).decisions_view().clone();
-            decisions_ent.update(cx, |dv, cx| {
-                dv.open_hit_in_analysis(&checker_decision, cx);
-                dv.open_hit_in_analysis(&cube_decision, cx);
-            });
+            let checker_row = format!("ds-row-{}", checker_decision.ref_key());
+            let cube_row = SharedString::from(format!("ds-row-{}", cube_decision.ref_key()));
+            assert_result_table(
+                window,
+                "decision-search-table",
+                "decision-search-head",
+                checker_row.clone(),
+            );
+            window.click_at(SharedString::from(checker_row), point(px(12.), px(12.)), cx);
+            window.press("enter", cx);
+            window.press("down", cx);
+            assert_eq!(window.find(cube_row).selected(), Some(true));
+            window.press("enter", cx);
 
+            let decisions_ent = ws.read(cx).decisions_view().clone();
             // A rejected page must also retire the previous player's preview and bulk references.
             for failed_page in [
                 Err("Search failed".into()),
@@ -1111,6 +1149,19 @@ mod tests {
             assert!(window.find("similar-positions-workspace").visible());
             assert!(window.find("similar-practice-chart").visible());
             assert!(window.find("similar-practice-chart-callout").visible());
+
+            assert_result_table(
+                window,
+                "similar-results-table",
+                "similar-results-head",
+                format!("similar-row-{similar_id}"),
+            );
+            assert_result_table(
+                window,
+                "similar-history-table",
+                "similar-history-head",
+                format!("similar-history-row-{hist_r3_id}"),
+            );
 
             // Exercise chart keyboard navigation (Left / Right / Home / End) and window toggle
             let chart = ws.read(cx).similar_view().read(cx).chart().clone();
@@ -1185,6 +1236,13 @@ mod tests {
             });
             window.render_frame(cx);
 
+            let checkbox_id = SharedString::from(format!("saved-chk-{pos_id}"));
+            window.click(checkbox_id.clone(), cx);
+            assert_eq!(window.find(checkbox_id.clone()).checked(), Some(true));
+            assert_eq!(ws.read(cx).saved_view().read(cx).selected_ids(), &[pos_id]);
+            window.click("saved-select-page-checkbox", cx);
+            assert_eq!(window.find(checkbox_id).checked(), Some(false));
+
             // Toggle "Show played moves" via click & verify persistence on disk
             window.click("saved-show-played-toggle", cx);
             window.render_frame(cx);
@@ -1204,6 +1262,39 @@ mod tests {
                     .visible_columns
                     .contains(&SavedDataColumn::Decks)
             );
+
+            // Resize by dragging the existing handle, then scroll to the action column.
+            window.click("saved-column-picker-btn", cx);
+            let handle = window.find("saved-resize-origin").bounds().center();
+            window.drag(handle, point(handle.x + px(180.), handle.y), cx);
+            let width = SavedPositionColumn::Origin.spec().default_width + 180;
+            assert_eq!(
+                ws.read(cx)
+                    .saved_view()
+                    .read(cx)
+                    .table_layout()
+                    .width_for(SavedPositionColumn::Origin),
+                width
+            );
+            let saved_row = SharedString::from(format!("saved-row-{pos_id}"));
+            assert_eq!(
+                window
+                    .within(saved_row)
+                    .find(("cell", 2_usize))
+                    .bounds()
+                    .size
+                    .width,
+                px(width as f32)
+            );
+            let viewport = window.find("saved-positions-table-scroll").bounds();
+            let action = SharedString::from(format!("saved-open-{pos_id}"));
+            assert!(window.find(action.clone()).bounds().right() > viewport.right());
+            window.scroll(
+                "saved-positions-table-scroll",
+                gpui_kit::ScrollDelta::Pixels(point(px(-2000.), px(0.))),
+                cx,
+            );
+            assert!(window.find(action).bounds().right() <= viewport.right());
 
             // Surface a 409 conflict banner on Saved Searches
             let sv = ws.read(cx).saved_view().clone();

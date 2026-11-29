@@ -26,6 +26,7 @@ use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::table;
 use chrono::{DateTime, Utc};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
@@ -677,79 +678,70 @@ impl SimilarPositionsView {
         } else {
             section = section.child(self.chart.clone());
 
-            let mut hist_table = div()
-                .v_flex()
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface)
+            let mut hist_table = table::root("similar-history-table", p)
+                .accessibility_label(pb("practiceHistory"))
+                .row_count(self.history.len() + 1)
+                .column_count(5)
                 .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .px(px(10.0))
-                        .py(px(6.0))
-                        .bg(p.surface_alt)
-                        .border_b_1()
-                        .border_color(p.border)
-                        .text_table_heading()
-                        .text_color(p.muted)
-                        .child(div().w(px(180.0)).child(pb("practiceCompletedAt")))
-                        .child(div().w(px(90.0)).child("Type"))
-                        .child(div().w(px(110.0)).child(pb("practiceScoredMoves")))
-                        .child(div().w(px(90.0)).child("Missed"))
-                        .child(div().flex_1().text_right().child(pb("practiceAverageLoss"))),
+                    table::header("similar-history-head", p)
+                        .child(table::head(1).w(px(180.0)).child(pb("practiceCompletedAt")))
+                        .child(table::head(2).w(px(90.0)).child("Type"))
+                        .child(table::head(3).w(px(110.0)).child(pb("practiceScoredMoves")))
+                        .child(table::head(4).w(px(90.0)).child("Missed"))
+                        .child(
+                            table::head(5)
+                                .flex_1()
+                                .text_right()
+                                .child(pb("practiceAverageLoss")),
+                        ),
                 );
 
-            for round in &self.history {
+            for (row_index, round) in self.history.iter().enumerate() {
                 let kind_lbl = pb(if round.is_retry {
                     "practiceRoundRetry"
                 } else {
                     "practiceRoundInitial"
                 });
                 hist_table = hist_table.child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .text_table()
-                        .tabular_nums()
-                        .text_color(p.text)
-                        .child(
-                            div()
-                                .w(px(180.0))
-                                .child(format_datetime_medium_local(locale, round.completed_at)),
-                        )
-                        .child(
-                            div()
-                                .w(px(90.0))
-                                .text_color(if round.is_retry {
-                                    p.warning_text
-                                } else {
-                                    p.accent
-                                })
-                                .child(kind_lbl),
-                        )
-                        .child(div().w(px(110.0)).child(format!(
-                            "{} / {}",
-                            format_int(locale, i64::from(round.scored_moves)),
-                            format_int(locale, i64::from(round.total_positions))
-                        )))
-                        .child(
-                            div()
-                                .w(px(90.0))
-                                .child(format_int(locale, i64::from(round.missed_moves))),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_right()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format_decimal(locale, round.average_equity_loss, 3, 6)),
-                        ),
+                    table::row(
+                        SharedString::from(format!("similar-history-row-{}", round.id)),
+                        row_index + 2,
+                        p,
+                    )
+                    .tabular_nums()
+                    .text_color(p.text)
+                    .child(
+                        table::cell(1)
+                            .w(px(180.0))
+                            .child(format_datetime_medium_local(locale, round.completed_at)),
+                    )
+                    .child(
+                        table::cell(2)
+                            .w(px(90.0))
+                            .text_color(if round.is_retry {
+                                p.warning_text
+                            } else {
+                                p.accent
+                            })
+                            .child(kind_lbl),
+                    )
+                    .child(table::cell(3).w(px(110.0)).child(format!(
+                        "{} / {}",
+                        format_int(locale, i64::from(round.scored_moves)),
+                        format_int(locale, i64::from(round.total_positions))
+                    )))
+                    .child(
+                        table::cell(4)
+                            .w(px(90.0))
+                            .child(format_int(locale, i64::from(round.missed_moves))),
+                    )
+                    .child(
+                        table::cell(5)
+                            .flex_1()
+                            .text_right()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format_decimal(locale, round.average_equity_loss, 3, 6)),
+                    ),
                 );
             }
             section = section.child(hist_table);
@@ -954,153 +946,127 @@ impl Render for SimilarPositionsView {
             let page_rows = &self.hits[start..(start + SIMILAR_PAGE_SIZE).min(self.hits.len())];
             let active_id = self.active_preview().map(|h| h.position.id);
 
+            let columns = [
+                (pb("groupMatch"), 170.0),
+                (pb("player"), 110.0),
+                (pb("gameNumber"), 56.0),
+                (pb("moveNumber"), 56.0),
+                (ds("score"), 110.0),
+                (ds("cube"), 90.0),
+                (ds("played"), 100.0),
+                (ds("loss"), 76.0),
+                (pb("checkerDistance"), 80.0),
+            ];
+            let header = table::header("similar-results-head", p).gap_0().children(
+                columns.iter().enumerate().map(|(i, &(label, width))| {
+                    table::head(i + 1)
+                        .w(px(width))
+                        .flex_shrink_0()
+                        .when(i + 1 == columns.len(), |cell| cell.text_right())
+                        .child(label)
+                }),
+            );
+            // Include the row padding and table border in the horizontal scroll extent.
+            let content_width = columns.iter().map(|(_, width)| width).sum::<f32>() + 18.0;
+            let results = table::root("similar-results-table", p)
+                .accessibility_label(pb("similar"))
+                .row_count(page_rows.len() + 1)
+                .column_count(columns.len())
+                .min_w(px(content_width))
+                .child(header)
+                .children(page_rows.iter().enumerate().map(|(row_index, hit)| {
+                    let hit_id = hit.position.id;
+                    let is_active = active_id == Some(hit_id);
+                    let ent_sel = ent.clone();
+                    let ctx = decode_match_context(&hit.position.gnubg_match_id);
+                    let score_txt = if ctx.length > 0 {
+                        let own = usize::try_from(hit.position.player).unwrap_or(0).min(1);
+                        I18n::format(
+                            locale,
+                            "decision-search",
+                            "scoreAway",
+                            &[
+                                ("own", Param::from(i64::from(ctx.length - ctx.scores[own]))),
+                                (
+                                    "opponent",
+                                    Param::from(i64::from(ctx.length - ctx.scores[1 - own])),
+                                ),
+                            ],
+                        )
+                    } else {
+                        I18n::t(locale, "app", "common.moneyGame").to_string()
+                    };
+                    let cube_txt = match ctx.owner {
+                        None => ctx.cube.to_string(),
+                        Some(0) => format!("{} · {}", ctx.cube, hit.white),
+                        Some(_) => format!("{} · {}", ctx.cube, hit.black),
+                    };
+                    let player_name = if hit.position.player == 0 {
+                        &hit.white
+                    } else {
+                        &hit.black
+                    };
+                    let played = if hit.position.notation.trim().is_empty() {
+                        "—".into()
+                    } else {
+                        localize_decision(locale, &hit.position.notation)
+                    };
+                    let loss = hit
+                        .equity_loss
+                        .map(|v| format_decimal(locale, v, 3, 3))
+                        .unwrap_or_else(|| "—".into());
+
+                    let values = [
+                        hit.match_name.clone(),
+                        player_name.clone(),
+                        format_int(locale, i64::from(hit.position.game_no)),
+                        format_int(locale, i64::from(hit.position.ply)),
+                        score_txt,
+                        cube_txt,
+                        played,
+                        loss,
+                        format_int(locale, i64::from(hit.distance)),
+                    ];
+                    table::row(
+                        SharedString::from(format!("similar-row-{hit_id}")),
+                        row_index + 2,
+                        p,
+                    )
+                    .gap_0()
+                    .aria_selected(is_active)
+                    .bg(if is_active { p.selected } else { p.surface })
+                    .tabular_nums()
+                    .text_color(p.text)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(if is_active { p.selected } else { p.surface_alt }))
+                    .on_click(move |_, _, cx| {
+                        ent_sel.update(cx, |v, cx| {
+                            v.selected_id = Some(hit_id);
+                            v.sync_preview_board(cx);
+                            cx.notify();
+                        });
+                    })
+                    .children(columns.iter().zip(values).enumerate().map(
+                        |(i, ((_, width), value))| {
+                            let value = SharedString::from(value);
+                            table::cell(i + 1)
+                                .w(px(*width))
+                                .flex_shrink_0()
+                                .truncate()
+                                .when(i + 1 == columns.len(), |cell| {
+                                    cell.text_right().font_weight(FontWeight::SEMIBOLD)
+                                })
+                                .aria_label(value.clone())
+                                .child(value)
+                        },
+                    ))
+                }));
             let mut table = div().v_flex().flex_1().min_w(px(0.0)).gap(px(8.0)).child(
                 div()
                     .id("similar-results-table-scroll")
-                    .v_flex()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
+                    .w_full()
                     .overflow_x_scroll()
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .px(px(8.0))
-                            .py(px(6.0))
-                            .bg(p.surface_alt)
-                            .border_b_1()
-                            .border_color(p.border)
-                            .text_table_heading()
-                            .text_color(p.muted)
-                            .child(div().w(px(170.0)).flex_shrink_0().child(pb("groupMatch")))
-                            .child(div().w(px(110.0)).flex_shrink_0().child(pb("player")))
-                            .child(div().w(px(56.0)).flex_shrink_0().child(pb("gameNumber")))
-                            .child(div().w(px(56.0)).flex_shrink_0().child(pb("moveNumber")))
-                            .child(div().w(px(110.0)).flex_shrink_0().child(ds("score")))
-                            .child(div().w(px(90.0)).flex_shrink_0().child(ds("cube")))
-                            .child(div().w(px(100.0)).flex_shrink_0().child(ds("played")))
-                            .child(div().w(px(76.0)).flex_shrink_0().child(ds("loss")))
-                            .child(
-                                div()
-                                    .w(px(80.0))
-                                    .flex_shrink_0()
-                                    .text_right()
-                                    .child(pb("checkerDistance")),
-                            ),
-                    )
-                    .children(page_rows.iter().map(|hit| {
-                        let hit_id = hit.position.id;
-                        let is_active = active_id == Some(hit_id);
-                        let ent_sel = ent.clone();
-                        let ctx = decode_match_context(&hit.position.gnubg_match_id);
-                        let score_txt = if ctx.length > 0 {
-                            let own = usize::try_from(hit.position.player).unwrap_or(0).min(1);
-                            I18n::format(
-                                locale,
-                                "decision-search",
-                                "scoreAway",
-                                &[
-                                    ("own", Param::from(i64::from(ctx.length - ctx.scores[own]))),
-                                    (
-                                        "opponent",
-                                        Param::from(i64::from(ctx.length - ctx.scores[1 - own])),
-                                    ),
-                                ],
-                            )
-                        } else {
-                            I18n::t(locale, "app", "common.moneyGame").to_string()
-                        };
-                        let cube_txt = match ctx.owner {
-                            None => ctx.cube.to_string(),
-                            Some(0) => format!("{} · {}", ctx.cube, hit.white),
-                            Some(_) => format!("{} · {}", ctx.cube, hit.black),
-                        };
-                        let player_name = if hit.position.player == 0 {
-                            &hit.white
-                        } else {
-                            &hit.black
-                        };
-                        let played = if hit.position.notation.trim().is_empty() {
-                            "—".into()
-                        } else {
-                            localize_decision(locale, &hit.position.notation)
-                        };
-                        let loss = hit
-                            .equity_loss
-                            .map(|v| format_decimal(locale, v, 3, 3))
-                            .unwrap_or_else(|| "—".into());
-
-                        div()
-                            .id(SharedString::from(format!("similar-row-{hit_id}")))
-                            .test_support()
-                            .h_flex()
-                            .items_center()
-                            .px(px(8.0))
-                            .py(px(5.0))
-                            .border_b_1()
-                            .border_color(p.border)
-                            .bg(if is_active { p.selected } else { p.surface })
-                            .text_table()
-                            .tabular_nums()
-                            .text_color(p.text)
-                            .cursor_pointer()
-                            .hover(move |s| {
-                                s.bg(if is_active { p.selected } else { p.surface_alt })
-                            })
-                            .on_click(move |_, _, cx| {
-                                ent_sel.update(cx, |v, cx| {
-                                    v.selected_id = Some(hit_id);
-                                    v.sync_preview_board(cx);
-                                    cx.notify();
-                                });
-                            })
-                            .child(
-                                div()
-                                    .w(px(170.0))
-                                    .flex_shrink_0()
-                                    .truncate()
-                                    .child(hit.match_name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(110.0))
-                                    .flex_shrink_0()
-                                    .truncate()
-                                    .child(player_name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(56.0))
-                                    .flex_shrink_0()
-                                    .child(format_int(locale, i64::from(hit.position.game_no))),
-                            )
-                            .child(
-                                div()
-                                    .w(px(56.0))
-                                    .flex_shrink_0()
-                                    .child(format_int(locale, i64::from(hit.position.ply))),
-                            )
-                            .child(
-                                div()
-                                    .w(px(110.0))
-                                    .flex_shrink_0()
-                                    .truncate()
-                                    .child(score_txt),
-                            )
-                            .child(div().w(px(90.0)).flex_shrink_0().truncate().child(cube_txt))
-                            .child(div().w(px(100.0)).flex_shrink_0().truncate().child(played))
-                            .child(div().w(px(76.0)).flex_shrink_0().child(loss))
-                            .child(
-                                div()
-                                    .w(px(80.0))
-                                    .flex_shrink_0()
-                                    .text_right()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(format_int(locale, i64::from(hit.distance))),
-                            )
-                    })),
+                    .child(results),
             );
 
             let ent_pg = ent.clone();
