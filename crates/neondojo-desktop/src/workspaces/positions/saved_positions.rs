@@ -2188,7 +2188,7 @@ impl SavedPositionsView {
             .child({
                 let ent_def = ent.clone();
                 ActionButton::new("saved-col-reset-defaults")
-                    .label(lib("resetColumns"))
+                    .label(lib("defaultColumns"))
                     .variant(ActionButtonVariant::Ghost)
                     .palette(p)
                     .on_click(move |_, _, cx| {
