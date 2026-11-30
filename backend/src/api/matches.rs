@@ -15,8 +15,13 @@ use axum::{
 };
 use serde::Deserialize;
 use std::path::Path as FsPath;
+use tokio::io::AsyncReadExt;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
+
+/// Maximum local match file size accepted by path-based imports (32 MiB),
+/// matching the binary XG/MAT parser limits.
+const MAX_IMPORT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Deserialize, IntoParams)]
 pub struct ImportQuery {
@@ -117,13 +122,46 @@ pub(crate) async fn import_match_from_path(
         .and_then(|name| name.to_str())
         .ok_or_else(|| DomainError::invalid("Missing filename"))?;
     let filename = clean_import_filename(raw_name)?;
-    let bytes = tokio::fs::read(path).await.map_err(|error| {
+    let extension = filename
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if MatchFormat::from_extension(&extension).is_none() {
+        return Err(DomainError::invalid(format!(
+            "Supported formats: {}",
+            import::supported_extensions()
+        )));
+    }
+    let file = tokio::fs::File::open(path).await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             DomainError::missing()
         } else {
             DomainError::invalid(format!("Cannot read match file: {error}"))
         }
     })?;
+    let metadata = file
+        .metadata()
+        .await
+        .map_err(|error| DomainError::invalid(format!("Cannot read match file: {error}")))?;
+    if !metadata.is_file() {
+        return Err(DomainError::invalid("Match import requires a regular file"));
+    }
+    if metadata.len() > MAX_IMPORT_FILE_BYTES {
+        return Err(DomainError::payload_too_large(
+            "Match file exceeds the 32 MiB limit",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_IMPORT_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|error| DomainError::invalid(format!("Cannot read match file: {error}")))?;
+    if bytes.len() as u64 > MAX_IMPORT_FILE_BYTES {
+        return Err(DomainError::payload_too_large(
+            "Match file exceeds the 32 MiB limit",
+        ));
+    }
     import_match_bytes(state, filename, Bytes::from(bytes), database_id).await
 }
 

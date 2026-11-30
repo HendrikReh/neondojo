@@ -6,7 +6,6 @@ use crate::{
     api::{ApiResult, AppState, ErrorBody},
     domain_error::DomainError,
     engines::SageEngine,
-    facade::BackendFacade,
     json_errors::{Json, Query},
     model::Job,
 };
@@ -134,7 +133,7 @@ pub struct LocalRolloutResult {
     pub gap_interval: Option<[f64; 2]>,
 }
 
-async fn target(
+pub(crate) async fn target(
     state: &AppState,
     query: RolloutTargetQuery,
 ) -> Result<RolloutTargetView, DomainError> {
@@ -147,12 +146,11 @@ async fn target(
     });
     let jobs = sqlx::query_as(
         "SELECT * FROM jobs WHERE kind='rollout' AND match_uuid=$1
-        AND result->>'occurrence_id'=$2 AND source_revision=$3 AND result->'subject'=$4
+        AND result->>'occurrence_id'=$2 AND result->'subject'=$3
         ORDER BY created_at DESC,id DESC LIMIT 50",
     )
     .bind(source.match_uuid)
     .bind(source.occurrence_id.to_string())
-    .bind(source.source_revision)
     .bind(sqlx::types::Json(subject))
     .fetch_all(&mut *tx)
     .await
@@ -171,7 +169,10 @@ fn invalid(e: anyhow::Error) -> DomainError {
     DomainError::invalid(format!("{e:#}"))
 }
 
-async fn submit(state: &AppState, request: CreateRolloutRequest) -> Result<Job, DomainError> {
+pub(crate) async fn submit(
+    state: &AppState,
+    request: CreateRolloutRequest,
+) -> Result<Job, DomainError> {
     let max_trials = request.subject.settings().max_trials;
     if !(36..=max_trials).contains(&request.trials)
         || request
@@ -236,14 +237,19 @@ async fn submit(state: &AppState, request: CreateRolloutRequest) -> Result<Job, 
         Sha256::digest(serde_json::to_vec(&(&result, &snapshot)).map_err(anyhow::Error::from)?)
     );
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    // Engine verification runs outside the parent lock. Retake it and fence replacement.
-    let revision: Option<i64> =
-        sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1 FOR SHARE")
+    // Engine verification runs outside the parent lock. Retake FOR SHARE on the
+    // match and verify the target occurrence still exists so append-only live
+    // play turns (which advance source_revision without mutating prior turns)
+    // keep earlier occurrences rollout-eligible.
+    let match_exists: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM matches WHERE id=$1 FOR SHARE")
             .bind(result.match_uuid)
             .fetch_optional(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?;
-    if revision != Some(result.source_revision) {
+    if match_exists.is_none()
+        || !source::occurrence_exists(&mut tx, query, result.match_uuid).await?
+    {
         return Err(DomainError::conflict(
             "The source match changed during rollout submission",
         ));
@@ -264,20 +270,6 @@ async fn submit(state: &AppState, request: CreateRolloutRequest) -> Result<Job, 
     tx.commit().await.map_err(anyhow::Error::from)?;
     state.wake.notify_one();
     Ok(job)
-}
-
-impl BackendFacade {
-    pub async fn rollout_target(
-        &self,
-        query: RolloutTargetQuery,
-    ) -> Result<RolloutTargetView, DomainError> {
-        let _guard = self.db_access_guard()?;
-        target(self.state(), query).await
-    }
-    pub async fn create_rollout(&self, request: CreateRolloutRequest) -> Result<Job, DomainError> {
-        let _guard = self.db_access_guard()?;
-        submit(self.state(), request).await
-    }
 }
 
 pub(crate) fn routes() -> Router<AppState> {

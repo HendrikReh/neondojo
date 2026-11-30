@@ -23,9 +23,18 @@ use crate::{
     model::{Job, JobEvent},
 };
 use futures_util::Stream;
-use std::sync::Arc;
+use std::{future::Future, pin::Pin, sync::Arc};
 use tokio::sync::{OwnedRwLockReadGuard, broadcast};
 use uuid::Uuid;
+
+/// Explicit `Send` boxed future returned by `BackendFacade` methods so
+/// downstream crates (such as `neondojo-desktop`) never trip over cross-crate
+/// SQLx HRTB `Send` inference.
+pub type FacadeFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, DomainError>> + Send + 'a>>;
+
+/// Explicit `Send + 'static` job-event stream returned by
+/// [`BackendFacade::watch_job_events`].
+pub type JobEventStream = Pin<Box<dyn Stream<Item = JobEvent> + Send + 'static>>;
 
 #[derive(Clone)]
 pub struct BackendFacade {
@@ -53,33 +62,40 @@ impl BackendFacade {
         api::version_info()
     }
 
-    pub async fn health(&self) -> Result<Health, DomainError> {
-        let _guard = self.db_access_guard()?;
-        Ok(api::check_health(&self.state).await.1)
+    pub fn health(&self) -> FacadeFuture<'_, Health> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(api::check_health(&self.state).await.1)
+        })
     }
 
-    pub async fn get_job(&self, id: Uuid) -> Result<Job, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::get_job_by_id(&self.state, id).await
+    pub fn get_job(&self, id: Uuid) -> FacadeFuture<'_, Job> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::get_job_by_id(&self.state, id).await
+        })
     }
 
-    pub async fn cancel_job(&self, id: Uuid) -> Result<Job, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::cancel_job_by_id(&self.state, id).await
+    pub fn cancel_job(&self, id: Uuid) -> FacadeFuture<'_, Job> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::cancel_job_by_id(&self.state, id).await
+        })
     }
 
-    pub async fn job_status_batch(&self, ids: Vec<Uuid>) -> Result<JobStatusBatch, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::get_job_status_batch(&self.state, ids).await
+    pub fn job_status_batch(&self, ids: Vec<Uuid>) -> FacadeFuture<'_, JobStatusBatch> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::get_job_status_batch(&self.state, ids).await
+        })
     }
 
-    pub async fn watch_job_events(
-        &self,
-        id: Uuid,
-        after: i64,
-    ) -> Result<impl Stream<Item = JobEvent> + Send + 'static + use<>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::watch_job_events_checked(&self.state, id, after).await
+    pub fn watch_job_events(&self, id: Uuid, after: i64) -> FacadeFuture<'_, JobEventStream> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            let stream = api::watch_job_events_checked(&self.state, id, after).await?;
+            Ok(Box::pin(stream) as JobEventStream)
+        })
     }
 
     pub fn subscribe_benchmark_updates(&self) -> broadcast::Receiver<Uuid> {
@@ -103,10 +119,19 @@ impl BackendFacade {
 mod tests {
     use super::*;
     use crate::{
-        analysis_catalog::AnalysisCatalogQuery, annotations::AnnotationKind,
-        databases::LibraryQuery, domain_error::ErrorKind, engine::Engine, learning::CardQuery,
-        player_directory::PlayerQuery, position_browser::PositionFilterDefinition,
-        recurring_mistakes::MistakesQuery, similar_positions::SimilarQuery, study::ReportQuery,
+        analysis_catalog::AnalysisCatalogQuery,
+        annotations::AnnotationKind,
+        databases::LibraryQuery,
+        domain_error::ErrorKind,
+        engine::Engine,
+        learning::CardQuery,
+        player_directory::PlayerQuery,
+        position_browser::PositionFilterDefinition,
+        position_rollouts::{CreateRolloutRequest, RolloutSubject, RolloutTargetQuery},
+        recurring_mistakes::MistakesQuery,
+        runtime::{CoreConfig, CoreRuntime},
+        similar_positions::SimilarQuery,
+        study::ReportQuery,
     };
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
     use std::path::Path;
@@ -153,6 +178,26 @@ mod tests {
             facade.match_games(id).await.err(),
             facade
                 .list_analysis_catalog(id, AnalysisCatalogQuery::default())
+                .await
+                .err(),
+            facade
+                .rollout_target(RolloutTargetQuery {
+                    position_id: Some(id),
+                    move_id: None,
+                    subject: Some(RolloutSubject::Checker),
+                })
+                .await
+                .err(),
+            facade
+                .create_rollout(CreateRolloutRequest {
+                    position_id: Some(id),
+                    move_id: None,
+                    subject: RolloutSubject::Checker,
+                    boards: Vec::new(),
+                    trials: 36,
+                    truncation_plies: None,
+                    seed: 1,
+                })
                 .await
                 .err(),
             facade
@@ -284,5 +329,101 @@ mod tests {
         let cube = facade.get_cube_context(&match_id, 0).unwrap();
         assert_eq!(cube.match_length, 7);
         assert_eq!(cube.cube_value, 1);
+    }
+
+    #[tokio::test]
+    async fn facade_and_core_runtime_futures_are_send() {
+        fn assert_send<T: Send>(_: &T) {}
+
+        let facade = lazy_facade();
+        let id = Uuid::new_v4();
+        let ids = [id];
+        let path = Path::new("/tmp/match.sgf");
+        let scope = LibraryJobScope {
+            rows: vec![id],
+            bulk: Vec::new(),
+            pending: false,
+        };
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+
+        assert_send(&CoreRuntime::start(
+            CoreConfig::new(PgConnectOptions::new()),
+        ));
+        assert_send(&facade.health());
+        assert_send(&facade.get_job(id));
+        assert_send(&facade.watch_job_events(id, 0));
+        assert_send(&facade.search_matches(LibraryQuery::default()));
+        assert_send(&facade.library_analysis_statuses(&ids, None));
+        assert_send(&facade.follow_library_jobs(&scope, tx));
+        assert_send(&facade.import_match_path(path, None));
+        assert_send(&facade.match_games(id));
+        assert_send(&facade.delete_analysis_entry(id, "native:1", 1));
+        assert_send(&facade.rollout_target(RolloutTargetQuery {
+            position_id: Some(id),
+            move_id: None,
+            subject: Some(RolloutSubject::Checker),
+        }));
+        assert_send(&facade.create_rollout(CreateRolloutRequest {
+            position_id: Some(id),
+            move_id: None,
+            subject: RolloutSubject::Checker,
+            boards: Vec::new(),
+            trials: 36,
+            truncation_plies: None,
+            seed: 1,
+        }));
+        assert_send(&facade.list_play_sessions());
+        assert_send(&facade.list_players(PlayerQuery::default()));
+        assert_send(&facade.search_saved_positions(
+            PositionFilterDefinition::default(),
+            None,
+            None,
+            None,
+        ));
+        assert_send(&facade.get_configuration());
+        assert_send(&facade.study_overview());
+        assert_send(&facade.anki_connect_status());
+        assert_send(&facade.get_anki_card_face_html(id, "front"));
+        assert_send(&facade.get_anki_media_blob("pkg", "img.png"));
+        assert_send(&facade.list_benchmarks());
+        assert_send(&facade.restore_backup_path(path, false));
+    }
+
+    #[tokio::test]
+    async fn import_match_path_rejects_unsupported_extension_and_oversized_sparse_file_before_read()
+    {
+        let facade = lazy_facade();
+        let dir = tempfile::tempdir().unwrap();
+
+        // Unsupported extension is rejected immediately without opening the file.
+        let unsupported = dir.path().join("huge-archive.bin");
+        let err = facade
+            .import_match_path(&unsupported, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::UnprocessableEntity);
+        assert!(err.body.error.contains("Supported formats"), "{err:?}");
+
+        // A directory with a valid extension is rejected as non-file.
+        let directory = dir.path().join("folder.sgf");
+        std::fs::create_dir(&directory).unwrap();
+        let err = facade
+            .import_match_path(&directory, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::UnprocessableEntity);
+
+        // An oversized sparse file (64 MiB logical length, 0 data blocks) is rejected
+        // immediately via metadata check without reading the file into memory.
+        let sparse_path = dir.path().join("oversized.sgf");
+        let sparse = std::fs::File::create(&sparse_path).unwrap();
+        sparse.set_len(64 * 1024 * 1024).unwrap();
+        drop(sparse);
+        let err = facade
+            .import_match_path(&sparse_path, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::PayloadTooLarge);
+        assert!(err.body.error.contains("32 MiB"), "{err:?}");
     }
 }

@@ -72,8 +72,7 @@ pub(crate) async fn act_in_session_service(
     id: Uuid,
     request: PlayActionRequest,
 ) -> Result<PlaySession, DomainError> {
-    let Json(session) = perform_action(state, id, request).await?;
-    Ok(session)
+    perform_action(state, id, request).await
 }
 
 pub(crate) async fn change_mode_service(
@@ -115,7 +114,7 @@ pub(crate) async fn change_mode_service(
                 .is_some_and(|loss| loss >= session.tutor_threshold);
     }
     session.version += 1;
-    let Json(updated) = persist_session(
+    persist_session(
         state,
         &session,
         &previous.sgf,
@@ -123,8 +122,7 @@ pub(crate) async fn change_mode_service(
         request.version,
         false,
     )
-    .await?;
-    Ok(updated)
+    .await
 }
 
 pub(crate) async fn update_feedback_service(
@@ -205,7 +203,7 @@ pub(crate) async fn update_feedback_service(
         }
     }
     session.version += 1;
-    let Json(updated) = persist_session(
+    persist_session(
         state,
         &session,
         &previous.sgf,
@@ -213,8 +211,7 @@ pub(crate) async fn update_feedback_service(
         request.version,
         false,
     )
-    .await?;
-    Ok(updated)
+    .await
 }
 
 pub(crate) async fn review_session_service(
@@ -236,14 +233,14 @@ pub(crate) async fn review_session_service(
         ));
     }
     if session.review.is_some() {
-        return Ok(present_with_results(session, previous.sgf).await?);
+        return present_with_results(session, previous.sgf).await;
     }
     reports::build(&mut session, &previous.sgf, &previous.gnubg_path)
         .await
         .map_err(native_error)?;
 
     session.version += 1;
-    let Json(updated) = persist_session(
+    persist_session(
         state,
         &session,
         &previous.sgf,
@@ -251,8 +248,7 @@ pub(crate) async fn review_session_service(
         request.version,
         false,
     )
-    .await?;
-    Ok(updated)
+    .await
 }
 
 pub(crate) async fn export_session_sgf_service(
@@ -291,42 +287,35 @@ pub(crate) async fn delete_session_service(state: &AppState, id: Uuid) -> Result
     Ok(())
 }
 
-pub(super) fn benchmark_conflict() -> ApiError {
-    ApiError(
-        StatusCode::CONFLICT,
-        "A benchmark is using the engines; retry after it finishes".into(),
-    )
+pub(super) fn benchmark_conflict() -> DomainError {
+    DomainError::conflict("A benchmark is using the engines; retry after it finishes")
 }
 
-pub(super) fn native_error(error: anyhow::Error) -> ApiError {
+pub(super) fn native_error(error: anyhow::Error) -> DomainError {
     tracing::warn!(error=?error,"Play action failed; no session changes saved");
-    ApiError(
-        StatusCode::SERVICE_UNAVAILABLE,
-        format!(
-            "The engines could not complete this action; the saved session is unchanged. {error}"
-        )
-        .into(),
-    )
+    DomainError::unavailable(format!(
+        "The engines could not complete this action; the saved session is unchanged. {error}"
+    ))
 }
 
 pub(super) fn check_session_version(
     expected: i64,
     actual: i64,
     conflict_message: &str,
-) -> ApiResult<()> {
+) -> Result<(), DomainError> {
     if expected != actual {
-        return Err(ApiError(StatusCode::CONFLICT, conflict_message.into()));
+        return Err(DomainError::conflict(conflict_message));
     }
     if expected < 0 || expected == i64::MAX {
-        return Err(ApiError::invalid("Invalid session version"));
+        return Err(DomainError::invalid("Invalid session version"));
     }
     Ok(())
 }
 
-pub(super) fn validate_tutor_threshold(threshold: Option<f64>) -> ApiResult<Option<f64>> {
+pub(super) fn validate_tutor_threshold(threshold: Option<f64>) -> Result<Option<f64>, DomainError> {
     if let Some(value) = threshold {
         if !crate::settings::valid_tutor_threshold(value) {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "tutor_threshold must be greater than 0 and at most 1",
             ));
         }
@@ -338,11 +327,11 @@ pub(super) fn validate_tutor_threshold(threshold: Option<f64>) -> ApiResult<Opti
 pub(super) async fn start_session(
     state: AppState,
     request: CreatePlaySession,
-) -> ApiResult<PlaySession> {
+) -> Result<PlaySession, DomainError> {
     if !crate::settings::valid_human_player(request.human_player)
         || !crate::settings::valid_play_match_length(request.match_length)
     {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "human_player must be 0 or 1 and match_length must be 0 (money game) or 1..25",
         ));
     }
@@ -373,7 +362,7 @@ pub(super) async fn start_session(
                                gnubg_threads: Option<i32>,
                                sage_threads: u32,
                                plies: i32|
-           -> ApiResult<crate::settings::EngineSnapshot> {
+           -> Result<crate::settings::EngineSnapshot, DomainError> {
         if id == EngineId::Gnubg.id() {
             return Ok(crate::settings::EngineSnapshot {
                 gnubg_threads: gnubg_threads.filter(|&n| n != 1),
@@ -397,7 +386,7 @@ pub(super) async fn start_session(
             .as_ref()
             .is_some_and(crate::engines::SageSnapshot::supports_difficulty_presets)
     {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "NeonGammon difficulty presets require NeonGammon 3.1.0 or newer",
         ));
     }
@@ -504,7 +493,7 @@ pub(super) async fn perform_action(
     state: &AppState,
     id: Uuid,
     request: PlayActionRequest,
-) -> ApiResult<Json<PlaySession>> {
+) -> Result<PlaySession, DomainError> {
     let previous = saved(state, id).await?;
     check_session_version(
         request.version,
@@ -516,7 +505,7 @@ pub(super) async fn perform_action(
             || request.resign_level.is_some()
             || request.decision_id.is_some()
         {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Pausing and resuming only require a session version",
             ));
         }
@@ -620,7 +609,7 @@ pub(super) async fn perform_action(
         .await
         .map_err(native_error)?;
         if snapshot.resignation_declined {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "The bot declined this resignation. Choose a higher level or continue playing; the saved game is unchanged",
             ));
         }
@@ -652,22 +641,22 @@ fn validate_pending_decision(
     working: &PlaySession,
     request: &PlayActionRequest,
     action: &str,
-) -> ApiResult<()> {
+) -> Result<(), DomainError> {
     if let Some(pending) = &working.pending_decision {
         if let Some(choice) = &pending.action {
             if request.decision_id != Some(pending.id)
                 || choice != action
                 || pending.move_index != request.move_index
             {
-                return Err(ApiError::invalid(
+                return Err(DomainError::invalid(
                     "Continue or retry the pending decision before playing",
                 ));
             }
         } else if request.decision_id.is_some() {
-            return Err(ApiError::invalid("Choose a decision before continuing"));
+            return Err(DomainError::invalid("Choose a decision before continuing"));
         }
     } else if request.decision_id.is_some() {
-        return Err(ApiError::invalid("No pending decision to continue"));
+        return Err(DomainError::invalid("No pending decision to continue"));
     }
     Ok(())
 }
@@ -675,7 +664,7 @@ fn validate_pending_decision(
 pub(super) async fn present_with_results(
     session: PlaySession,
     sgf: String,
-) -> ApiResult<PlaySession> {
+) -> Result<PlaySession, DomainError> {
     Ok(
         tokio::task::spawn_blocking(move || {
             let mut session = project_game_results(session, &sgf);
@@ -998,25 +987,25 @@ pub(crate) fn named_export(sgf: &str, human: &str, player: i32, bot: &str) -> St
 pub(super) fn validate_action<'a>(
     session: &'a PlaySession,
     request: &PlayActionRequest,
-) -> ApiResult<(&'static str, Option<&'a str>)> {
+) -> Result<(&'static str, Option<&'a str>), DomainError> {
     pause::require_active(session)?;
     if !matches!(request.action, PlayAction::Move) && request.move_index.is_some() {
-        return Err(ApiError::invalid("move is only valid for checker moves"));
+        return Err(DomainError::invalid("move is only valid for checker moves"));
     }
     if matches!(request.action, PlayAction::Resign) {
         if !request
             .resign_level
             .is_some_and(|level| (1..=3).contains(&level))
         {
-            return Err(ApiError::invalid("Choose resignation level 1, 2, or 3"));
+            return Err(DomainError::invalid("Choose resignation level 1, 2, or 3"));
         }
     } else if request.resign_level.is_some() {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "resign_level is only valid for resignation",
         ));
     }
     if session.money_session_ended {
-        return Err(ApiError::invalid("This money session has ended"));
+        return Err(DomainError::invalid("This money session has ended"));
     }
     let action = match (&session.phase, &request.action) {
         (PlayPhase::OpeningRoll, PlayAction::OpeningRoll) => "opening_roll",
@@ -1028,7 +1017,7 @@ pub(super) fn validate_action<'a>(
             let selected = request
                 .move_index
                 .and_then(|index| session.legal_moves.get(index))
-                .ok_or_else(|| ApiError::invalid("Choose a legal move index"))?;
+                .ok_or_else(|| DomainError::invalid("Choose a legal move index"))?;
             return Ok(("move", Some(&selected.notation)));
         }
         (PlayPhase::Move, PlayAction::Pass) if session.legal_moves.is_empty() => "pass",
@@ -1042,7 +1031,7 @@ pub(super) fn validate_action<'a>(
         (PlayPhase::GameOver, PlayAction::NextGame) => "next_game",
         (PlayPhase::MatchOver, PlayAction::NextGame) if session.match_length == 0 => "next_game",
         _ => {
-            return Err(ApiError::invalid(
+            return Err(DomainError::invalid(
                 "Action is not available at this decision",
             ));
         }

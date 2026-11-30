@@ -7,6 +7,10 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 pub async fn normalize_mat(engine: &Engine, bytes: &[u8]) -> Result<String> {
+    ensure!(
+        bytes.len() <= super::MAX_FILE,
+        "MAT file exceeds 32 MiB limit"
+    );
     let temp = AsyncTempDir::new().await?;
     tokio::fs::write(
         temp.path().join("input.mat"),
@@ -44,6 +48,10 @@ pub async fn normalize_mat(engine: &Engine, bytes: &[u8]) -> Result<String> {
 /// [`normalize_mat`]. The warnings name every such game and each
 /// header score that contradicts the previous result.
 pub(crate) async fn import_mat(engine: &Engine, bytes: &[u8]) -> Result<ConvertedMatch> {
+    ensure!(
+        bytes.len() <= super::MAX_FILE,
+        "MAT file exceeds 32 MiB limit"
+    );
     let recovered = recover(
         bytes,
         |text| async move { normalize_mat(engine, &text).await },
@@ -228,5 +236,15 @@ mod tests {
             normalize_mat(&engine, invalid_move).await.is_err(),
             "must reject a semantically invalid final move"
         );
+    }
+
+    #[tokio::test]
+    async fn oversized_mat_is_rejected_before_running_gnubg() {
+        let engine = Engine::new("/nonexistent/gnubg".into());
+        let oversized = vec![b' '; super::super::MAX_FILE + 1];
+        let err = import_mat(&engine, &oversized).await.unwrap_err();
+        assert!(err.to_string().contains("32 MiB"), "{err:#}");
+        let err = normalize_mat(&engine, &oversized).await.unwrap_err();
+        assert!(err.to_string().contains("32 MiB"), "{err:#}");
     }
 }
