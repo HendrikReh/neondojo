@@ -2222,17 +2222,16 @@ pub fn open_anki_sync_overview_modal(
                         .justify_between()
                         .gap(px(8.0))
                         .child(
-                            ActionButton::new("anki-sync-open-errors-filter")
+                            Checkbox::new("anki-sync-open-errors-filter")
                                 .label(I18n::t(
                                     locale,
                                     "card-practice",
                                     "ankiOverviewOnlyDecksWithOpenErrors",
                                 ))
-                                .active(st.only_open_errors)
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
+                                .checked(st.only_open_errors)
+                                .on_change(move |&checked, _, cx| {
                                     st_filter.update(cx, |s, cx| {
-                                        s.only_open_errors = !s.only_open_errors;
+                                        s.only_open_errors = checked;
                                         cx.notify();
                                     });
                                 }),
@@ -2421,13 +2420,12 @@ pub fn open_anki_sync_overview_modal(
                             .border_t_1()
                             .border_color(p.border)
                             .child(
-                                ActionButton::new("anki-hist-open-filter")
+                                Checkbox::new("anki-hist-open-filter")
                                     .label(I18n::t(locale, "card-practice", "ankiHistoryOpenOnly"))
-                                    .active(st.history_open_only)
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
+                                    .checked(st.history_open_only)
+                                    .on_change(move |&checked, _, cx| {
                                         st_hfilter.update(cx, |s, cx| {
-                                            s.history_open_only = !s.history_open_only;
+                                            s.history_open_only = checked;
                                             cx.notify();
                                         });
                                     }),
