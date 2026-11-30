@@ -415,7 +415,9 @@ pub struct BenchmarkWorkspace {
     error_message: Option<SharedString>,
     _load_task: Option<Task<()>>,
     _history_task: Option<Task<()>>,
-    _action_task: Option<Task<()>>,
+    _start_task: Option<Task<()>>,
+    _cancel_task: Option<Task<()>>,
+    _delete_task: Option<Task<()>>,
     _push_task: Option<Task<()>>,
 }
 
@@ -453,7 +455,9 @@ impl BenchmarkWorkspace {
             error_message: None,
             _load_task: None,
             _history_task: None,
-            _action_task: None,
+            _start_task: None,
+            _cancel_task: None,
+            _delete_task: None,
             _push_task: None,
         };
         ws.start_push_listener(cx);
@@ -701,7 +705,7 @@ impl BenchmarkWorkspace {
         self.error_message = None;
         cx.notify();
 
-        self._action_task = Some(cx.spawn(async move |this, cx| {
+        self._start_task = Some(cx.spawn(async move |this, cx| {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.starting = None;
@@ -744,7 +748,7 @@ impl BenchmarkWorkspace {
         self.error_message = None;
         cx.notify();
 
-        self._action_task = Some(cx.spawn(async move |this, cx| {
+        self._start_task = Some(cx.spawn(async move |this, cx| {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.starting = None;
@@ -780,7 +784,7 @@ impl BenchmarkWorkspace {
         self.error_message = None;
         cx.notify();
 
-        self._action_task = Some(cx.spawn(async move |this, cx| {
+        self._cancel_task = Some(cx.spawn(async move |this, cx| {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.cancelling = None;
@@ -812,7 +816,7 @@ impl BenchmarkWorkspace {
         self.error_message = None;
         cx.notify();
 
-        self._action_task = Some(cx.spawn(async move |this, cx| {
+        self._delete_task = Some(cx.spawn(async move |this, cx| {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.deleting = None;

@@ -2972,6 +2972,40 @@ impl AnalysisWorkspace {
         cx.notify();
     }
 
+    pub(crate) fn on_rollout_checker(
+        &mut self,
+        _: &crate::keybindings::RolloutChecker,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pos) = self.active_position().cloned() else {
+            return;
+        };
+        let entity = cx.entity().clone();
+        let preview: state::ActionCb<String> = Rc::new(move |notation, _, cx| {
+            entity.update(cx, |ws, cx| {
+                ws.preview_candidate(CandidatePreview::move_only(notation), cx);
+            });
+        });
+        rollouts::open_checker(pos, Vec::new(), preview, window, cx);
+    }
+
+    pub(crate) fn on_rollout_cube(
+        &mut self,
+        _: &crate::keybindings::RolloutCube,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dec) = self.active_cube_decision() else {
+            return;
+        };
+        let Some(move_id) = dec.move_id else {
+            return;
+        };
+        let pos = dec.review_position.clone();
+        rollouts::open_cube(move_id, pos, window, cx);
+    }
+
     pub(crate) fn on_analyze_game(
         &mut self,
         _: &AnalyzeGame,

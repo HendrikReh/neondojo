@@ -514,6 +514,25 @@ impl DesktopAppContext {
         self.connection = BackendConnectionState::Connecting;
     }
 
+    /// Transitions to [`BackendConnectionState::Connecting`] and returns any
+    /// previously connected [`CoreRuntime`] so the caller can shut it down
+    /// cleanly before starting a replacement runtime.
+    pub fn take_runtime_for_connecting(&mut self) -> Option<Arc<CoreRuntime>> {
+        match std::mem::replace(&mut self.connection, BackendConnectionState::Connecting) {
+            BackendConnectionState::Connected { runtime, .. } => Some(runtime),
+            _ => None,
+        }
+    }
+
+    /// Transitions to [`BackendConnectionState::Idle`] and returns any
+    /// connected [`CoreRuntime`] for graceful shutdown on application quit.
+    pub fn take_runtime_for_shutdown(&mut self) -> Option<Arc<CoreRuntime>> {
+        match std::mem::replace(&mut self.connection, BackendConnectionState::Idle) {
+            BackendConnectionState::Connected { runtime, .. } => Some(runtime),
+            _ => None,
+        }
+    }
+
     pub fn set_connected(&mut self, runtime: Arc<CoreRuntime>, facade: BackendFacade) {
         self.connection = BackendConnectionState::Connected {
             runtime,
@@ -534,6 +553,24 @@ impl DesktopAppContext {
         cfg.save_atomic(&self.bootstrap.bootstrap_file)?;
         self.bootstrap.database_url = url;
         Ok(())
+    }
+}
+
+/// Gracefully shuts down a [`CoreRuntime`] (draining workers and reaping engine
+/// sidecar PIDs) when this handle is the last owner, or cancels its shutdown
+/// token if another clone is still dropping.
+pub(crate) async fn shutdown_core_runtime(runtime: Arc<CoreRuntime>) {
+    match Arc::try_unwrap(runtime) {
+        Ok(rt) => {
+            if let Err(err) =
+                tokio::time::timeout(std::time::Duration::from_secs(5), rt.shutdown()).await
+            {
+                tracing::warn!("CoreRuntime shutdown timed out: {err}");
+            }
+        }
+        Err(rt) => {
+            rt.shutdown_token().cancel();
+        }
     }
 }
 

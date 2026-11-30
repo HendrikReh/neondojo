@@ -39,6 +39,8 @@ pub enum PaletteCommand {
     PrevError,
     NextError,
     ToggleDiceEquity,
+    RolloutChecker,
+    RolloutCube,
     CopyPositionId,
     ResetPaneWidths,
 }
@@ -253,6 +255,18 @@ fn build_palette_sections(
                     checked: false,
                 },
                 PaletteEntry {
+                    label: I18n::t(locale, "rollouts", "checker").to_owned(),
+                    keywords: vec!["rollout", "checker", "move", "neongammon", "zuege"],
+                    command: PaletteCommand::RolloutChecker,
+                    checked: false,
+                },
+                PaletteEntry {
+                    label: I18n::t(locale, "rollouts", "cube").to_owned(),
+                    keywords: vec!["rollout", "cube", "double", "neongammon", "doppler"],
+                    command: PaletteCommand::RolloutCube,
+                    checked: false,
+                },
+                PaletteEntry {
                     label: I18n::t(locale, "app", "app.positionId").to_owned(),
                     keywords: vec!["copy", "position", "id", "gnubg"],
                     command: PaletteCommand::CopyPositionId,
@@ -384,6 +398,7 @@ pub(crate) fn open_command_palette_dialog(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<CommandPaletteView> {
+    let shell_on_close = shell.clone();
     let view =
         cx.new(|cx| CommandPaletteView::new(shell, active_workspace, has_open_match, window, cx));
     let body = view.clone();
@@ -395,7 +410,11 @@ pub(crate) fn open_command_palette_dialog(
         config,
         move |_, _| body.clone().into_any_element(),
         None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
-        None,
+        Some(std::rc::Rc::new(move |_, _, cx| {
+            shell_on_close.update(cx, |shell, _| {
+                shell.clear_active_command_palette();
+            });
+        })),
     );
     view
 }

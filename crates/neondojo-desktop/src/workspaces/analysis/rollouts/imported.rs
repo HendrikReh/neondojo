@@ -17,8 +17,8 @@ use crate::{
 };
 use gpui_kit::{
     App, AppContext, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, base::StyledExt,
+    component::tooltip::Tooltip, div, prelude::FluentBuilder, px,
 };
 use neondojo::import::XgRolloutDetail;
 use neondojo_i18n::{
@@ -141,9 +141,9 @@ impl Render for ImportedDialog {
 
             let widths = [
                 Fill(110.),
-                Fixed(58.),
+                Fixed(74.),
                 Fixed(68.),
-                Fixed(72.),
+                Fixed(82.),
                 Fixed(44.),
                 Fixed(44.),
                 Fixed(44.),
@@ -151,25 +151,34 @@ impl Render for ImportedDialog {
                 Fixed(44.),
                 Fixed(44.),
             ];
-            let headings = [
-                I18n::t(locale, "board-review", "cubeOption"),
-                label(locale, "trials"),
-                I18n::t(locale, "app", "common.equity"),
-                label(locale, "confidence95"),
-                "W",
-                "WG",
-                "WBG",
-                "L",
-                "LG",
-                "LBG",
+            let headings: [(&str, Option<&str>); 10] = [
+                (I18n::t(locale, "board-review", "cubeOption"), None),
+                (label(locale, "trialCount"), Some(label(locale, "trials"))),
+                (I18n::t(locale, "app", "common.equity"), None),
+                (
+                    label(locale, "confidence95Short"),
+                    Some(label(locale, "confidence95")),
+                ),
+                ("W", None),
+                ("WG", None),
+                ("WBG", None),
+                ("L", None),
+                ("LG", None),
+                ("LBG", None),
             ];
             let mut grid = table::sized("imported-rollout-comparison-grid", p, widths, 4.).child(
                 table::header("headings", p).gap(px(4.)).children(
-                    headings.into_iter().enumerate().map(|(i, heading)| {
+                    headings.into_iter().enumerate().map(|(i, (heading, tip))| {
+                        let content = div()
+                            .id(SharedString::from(format!("imported-rollout-head-{i}")))
+                            .when_some(tip, |el, tip_text| {
+                                el.tooltip(move |w, cx| Tooltip::new(tip_text).build(w, cx))
+                            })
+                            .child(heading);
                         widths[i]
                             .apply(table::head(i + 1))
                             .when(i > 0, |cell| cell.text_right())
-                            .child(heading)
+                            .child(content)
                     }),
                 ),
             );

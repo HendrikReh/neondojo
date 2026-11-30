@@ -238,6 +238,11 @@ impl RenderOnce for ActionButton {
             self.size,
             ActionButtonSize::Compact | ActionButtonSize::DenseNav
         );
+        debug_assert!(
+            !is_icon_only || self.icon.is_some(),
+            "icon-only ActionButton ({:?}) requires .icon(...)",
+            self.id
+        );
 
         let (bg, fg, border_color, hover_bg, hover_border) = match self.variant {
             ActionButtonVariant::Default => {

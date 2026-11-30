@@ -5,6 +5,7 @@ use crate::{
     ui::{
         action_button::ActionButton,
         banners::{BannerKind, StatusBanner},
+        icons::ActionIconName,
         table::{
             self,
             ColumnWidth::{Fill, Fixed},
@@ -12,8 +13,13 @@ use crate::{
     },
 };
 use gpui_kit::{
-    FontWeight, IntoElement, ParentElement, SharedString, Styled, base::StyledExt,
-    component::WindowExt, div, prelude::FluentBuilder, px,
+    FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled,
+    base::StyledExt,
+    component::{WindowExt, tooltip::Tooltip},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use neondojo::{
     model::Position,
@@ -133,10 +139,10 @@ pub(super) fn local(
 
         let widths = [
             Fill(118.),
-            Fixed(66.),
-            Fixed(58.),
             Fixed(68.),
-            Fixed(50.),
+            Fixed(68.),
+            Fixed(78.),
+            Fixed(74.),
             Fixed(44.),
             Fixed(44.),
             Fixed(44.),
@@ -144,30 +150,42 @@ pub(super) fn local(
             Fixed(44.),
             Fixed(44.),
         ];
-        let headings = [
-            if checker {
-                I18n::t(locale, "app", "common.move")
-            } else {
-                I18n::t(locale, "board-review", "cubeOption")
-            },
-            I18n::t(locale, "app", "common.equity"),
-            label(locale, "se"),
-            label(locale, "confidence95"),
-            label(locale, "trials"),
-            "W",
-            "WG",
-            "WBG",
-            "L",
-            "LG",
-            "LBG",
+        let headings: [(&str, Option<&str>); 11] = [
+            (
+                if checker {
+                    I18n::t(locale, "app", "common.move")
+                } else {
+                    I18n::t(locale, "board-review", "cubeOption")
+                },
+                None,
+            ),
+            (I18n::t(locale, "app", "common.equity"), None),
+            (label(locale, "seShort"), Some(label(locale, "se"))),
+            (
+                label(locale, "confidence95Short"),
+                Some(label(locale, "confidence95Local")),
+            ),
+            (label(locale, "trialCount"), Some(label(locale, "trials"))),
+            ("W", None),
+            ("WG", None),
+            ("WBG", None),
+            ("L", None),
+            ("LG", None),
+            ("LBG", None),
         ];
         let mut grid = table::sized("local-rollout-comparison-grid", p, widths, 4.).child(
             table::header("headings", p).gap(px(4.)).children(
-                headings.into_iter().enumerate().map(|(i, heading)| {
+                headings.into_iter().enumerate().map(|(i, (heading, tip))| {
+                    let content = div()
+                        .id(SharedString::from(format!("local-rollout-head-{i}")))
+                        .when_some(tip, |el, tip_text| {
+                            el.tooltip(move |w, cx| Tooltip::new(tip_text).build(w, cx))
+                        })
+                        .child(heading);
                     widths[i]
                         .apply(table::head(i + 1))
                         .when(i > 0, |cell| cell.text_right())
-                        .child(heading)
+                        .child(content)
                 }),
             ),
         );
@@ -178,15 +196,20 @@ pub(super) fn local(
             if checker && let Some(pos) = pos {
                 caption = candidate_notation(locale, pos, &line.label);
             }
-            let (se_text, ci_text) = if !checker && line.label == "double_pass" {
-                (label(locale, "ruleValue").to_owned(), "—".to_owned())
+            let (se_text, se_tip, ci_text) = if !checker && line.label == "double_pass" {
+                (
+                    label(locale, "ruleValueShort").to_owned(),
+                    Some(label(locale, "ruleValue")),
+                    "—".to_owned(),
+                )
             } else if let Some(se) = line.standard_error {
                 (
                     number(se),
+                    None,
                     format!("±{}", format_decimal(locale, 1.96 * se, 3, 4)),
                 )
             } else {
-                ("—".to_owned(), "—".to_owned())
+                ("—".to_owned(), None, "—".to_owned())
             };
             let probs = line.probabilities.as_deref();
             let prob_cell = |idx: usize| -> String {
@@ -218,7 +241,8 @@ pub(super) fn local(
                         ActionButton::new(SharedString::from(format!("rollout-preview-{i}")))
                             .tab_stop()
                             .dense_nav()
-                            .label(label(locale, "preview"))
+                            .icon(ActionIconName::View)
+                            .tooltip(label(locale, "preview"))
                             .palette(p)
                             .on_click(move |_, w, cx| {
                                 w.close_dialog(cx);
@@ -255,7 +279,14 @@ pub(super) fn local(
                         .apply(table::cell(3))
                         .text_right()
                         .text_color(p.muted)
-                        .child(se_text),
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("local-rollout-se-{i}")))
+                                .when_some(se_tip, |el, tip_text| {
+                                    el.tooltip(move |w, cx| Tooltip::new(tip_text).build(w, cx))
+                                })
+                                .child(se_text),
+                        ),
                 )
                 .child(
                     widths[3]
