@@ -10,6 +10,7 @@
     "invalid": "36–{max} Durchgänge, einen Startwert von 0 bis 4.294.967.295 und für einen verkürzten Lauf 1–24 Halbzüge eingeben.",
     "forced": "Für diesen Wurf gibt es weniger als zwei verschiedene legale Endstellungen.",
     "choose": "Legalen Zug auswählen",
+    "searchMoves": "Legale Züge suchen",
     "trials": "Durchgänge je Variante",
     "trialCount": "Durchgänge",
     "seed": "Zufallsstartwert",
