@@ -170,6 +170,16 @@ fn unanalysed_native_records_do_not_project_zero_equities() {
         .to_vec();
     set_u32(&mut checker, 120, 0);
     assert!(checker_analysis(&checker, 1).unwrap().is_none());
+    // Unanalyzed tournament transcripts also use NMoveEval = -1 with ErrMove = -1000.
+    set_u32(&mut checker, 120, u32::MAX);
+    checker[2312..2320].copy_from_slice(&(-1000.0_f64).to_le_bytes());
+    assert!(checker_analysis(&checker, 1).unwrap().is_none());
+    checker[2312..2320].copy_from_slice(&0.0_f64.to_le_bytes());
+    assert!(checker_analysis(&checker, 1).is_err());
+    for invalid in [-2_i32, 33] {
+        checker[120..124].copy_from_slice(&invalid.to_le_bytes());
+        assert!(checker_analysis(&checker, 1).is_err());
+    }
     let mut cube = records
         .as_chunks::<RECORD_BYTES>()
         .0

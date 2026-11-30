@@ -40,14 +40,11 @@ def fixture():
     return checkers, cubes
 
 
-def sidecar_replies(depth, identity, frames):
+def sidecar_exchange(requests):
     probe = PROBE_PATH.read_text()
     worker = (ROOT / 'backend/src/engines/worker.py').read_text()
     source = (f"integrity = {{'__name__': 'neondojo_integrity', 'RELEASES': {RELEASES!r}}}\n"
               f"exec({probe!r}, integrity)\n{worker}\nmain(integrity)")
-    profile = dict(plies=depth, threads=4, artifact_fingerprint=identity['artifact_fingerprint'])
-    requests = [dict(operation='initialize', profile=profile), dict(operation='begin_batch'),
-                *frames, dict(operation='end_batch')]
     wire = ''.join(json.dumps(dict(request, id=i)) + '\n' for i, request in enumerate(requests, 1))
     env = os.environ | PROBE.SINGLE_THREADED_MATH
     process = subprocess.run([sys.executable, '-I', '-u', '-c', source], input=wire, text=True,
@@ -55,12 +52,19 @@ def sidecar_replies(depth, identity, frames):
     replies = [json.loads(line) for line in process.stdout.splitlines()]
     for i, reply in enumerate(replies, 1):
         if 'error' in reply or reply.get('id') != i:
-            raise ValueError(f"Unexpected {depth}-ply sidecar reply for request {i}: {reply}")
+            raise ValueError(f"Unexpected sidecar reply for request {i}: {reply}")
     if len(replies) != len(requests):
         raise ValueError(f"Sidecar returned {len(replies)} of {len(requests)} replies: {process.stderr[-1000:]}")
-    if any(replies[i]['result'] != identity for i in (0, 1, -1)):
+    return [reply['result'] for reply in replies]
+
+
+def sidecar_replies(depth, identity, frames):
+    profile = dict(plies=depth, threads=4, artifact_fingerprint=identity['artifact_fingerprint'])
+    results = sidecar_exchange([dict(operation='initialize', profile=profile), dict(operation='begin_batch'),
+                                *frames, dict(operation='end_batch')])
+    if any(results[i] != identity for i in (0, 1, -1)):
         raise ValueError('Engine identity changed at a batch boundary')
-    return [reply['result'] for reply in replies[2:-1]]
+    return results[2:-1]
 
 
 class GameParity(unittest.TestCase):
@@ -70,7 +74,10 @@ class GameParity(unittest.TestCase):
         self.assertIn(133, [len(ng.possible_moves(row['board'], 2, 2))
                             for row in checkers if row['dice'] == [2, 2]])
         package = version('neongammon')
-        identity = dict(package_version=package, artifact_fingerprint=RELEASES[package]['fingerprint'])
+        release = RELEASES[package]
+        identity, = sidecar_exchange([dict(operation='initialize', profile=dict(plies=2, threads=4))])
+        self.assertEqual(identity['package_version'], package)
+        self.assertIn(identity['artifact_fingerprint'], (release['fingerprint'], *release.get('additional_fingerprints', ())))
         frames = [dict(operation=operation, rows=rows[i:i + 4])
                   for operation, rows in [('checker_batch', checkers), ('cube_batch_nply', cubes)]
                   for i in range(0, len(rows), 4)]

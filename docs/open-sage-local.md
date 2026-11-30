@@ -196,8 +196,13 @@ depths remain the same. The thread-budget probe observes the relocated
 `neongammon.cubeful` implementation for this release.
 
 The CPython 3.12 wheel was built from tag commit
-`81aec61a20131185269cdb2d2deedd243596b007`. NeonDojo identifies the installed
-wheel by runtime fingerprint `d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682`.
+`81aec61a20131185269cdb2d2deedd243596b007`. The original installation reported
+runtime fingerprint `d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682`.
+Two fresh offline installations of the hash-locked wheels reported
+`428177ea8f2745ef49ed9b739796b09a4a515fbe22b55308353a55d9e97cba41`.
+Their Python, native library and model hashes matched the release probe. The runtime
+fingerprint also includes the installed wheel RECORD. Sessions and jobs pin the
+exact fingerprint of the installation they used.
 [GitHub release](https://github.com/HendrikReh/neongammon/releases/tag/v3.2.2)
 
 ## NeonGammon 3.2.1 – November 26, 2026
