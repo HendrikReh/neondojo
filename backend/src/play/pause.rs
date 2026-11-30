@@ -116,7 +116,11 @@ pub(super) async fn transition(
         return Err(DomainError::conflict("The paused library match is missing"));
     });
     tx.commit().await.map_err(anyhow::Error::from)?;
-    state.browse_wake.notify_one();
+    if let Some(match_id) = session.library_match_id {
+        state.wake_browse_match(match_id);
+    } else {
+        state.wake_browse_full();
+    }
     session.version += 1;
     session.paused = pausing;
     let session = present_with_results(session, saved.sgf).await?;

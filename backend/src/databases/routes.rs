@@ -100,7 +100,7 @@ pub(crate) async fn update_metadata_service(
         return Err(DomainError::invalid("Invalid match metadata"));
     }
     write_match_metadata(&state.pool, id, w).await?;
-    state.browse_wake.notify_one();
+    state.wake_browse_match(id);
     Ok(database_match(&state.pool, id).await?)
 }
 
@@ -139,7 +139,12 @@ pub(crate) async fn apply_actions_service(
         }
         results.push(action_one(&state.pool, &a, id).await?)
     }
-    state.browse_wake.notify_one();
+    state.wake_browse_matches(
+        results
+            .iter()
+            .flat_map(|item| [Some(item.match_id), item.created_id])
+            .flatten(),
+    );
     Ok(ActionResponse { results })
 }
 

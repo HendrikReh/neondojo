@@ -1,6 +1,7 @@
 //! Independent match databases, indexed library browsing and bounded bulk management.
 use crate::annotations::normalize_tag;
 use crate::api::{ApiError, ApiResult, AppState, ErrorBody};
+use crate::engine_matches::ENGINE_DUELS_DATABASE_ID;
 use crate::json_errors::{Json, Path, Query};
 use crate::play::PAUSED_MATCHES_DATABASE_ID;
 use crate::search::literal_pattern;

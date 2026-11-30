@@ -158,7 +158,11 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
     tx.commit().await?;
     state.running_jobs.cancel(id);
     state.wake.notify_one();
-    state.browse_wake.notify_one();
+    if let Some(match_id) = job.match_uuid {
+        state.wake_browse_match(match_id);
+    } else {
+        state.wake_browse_full();
+    }
     Ok(Some((true, job)))
 }
 
@@ -328,7 +332,7 @@ async fn claim(state: &AppState) -> Result<Option<Claimed>> {
     }
     tx.commit().await?;
     if recovered {
-        state.browse_wake.notify_one();
+        state.wake_browse_full();
     }
     Ok(job.map(|job| Claimed { job, token }))
 }
@@ -350,7 +354,11 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     }
     tx.commit().await?;
     if job.kind == "match" && changed.rows_affected() == 1 {
-        state.browse_wake.notify_one();
+        if let Some(match_id) = job.match_uuid {
+            state.wake_browse_match(match_id);
+        } else {
+            state.wake_browse_full();
+        }
     }
     Ok(true)
 }

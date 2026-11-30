@@ -46,6 +46,7 @@ pub struct AppState {
     pub engine: Engine,
     pub wake: Arc<Notify>,
     pub(crate) browse_wake: Arc<Notify>,
+    pub(crate) browse_dirty: Arc<crate::browse_indexes::DirtyBrowseQueue>,
     pub(crate) assessment_wake: Arc<Notify>,
     pub(crate) duel_wake: Arc<Notify>,
     job_notifications: Arc<crate::job_events::JobNotifications>,
@@ -82,6 +83,7 @@ impl AppState {
             engine,
             wake: Arc::new(Notify::new()),
             browse_wake: Arc::default(),
+            browse_dirty: Arc::default(),
             assessment_wake: Arc::new(Notify::new()),
             duel_wake: Arc::new(Notify::new()),
             job_notifications: Arc::default(),
@@ -109,6 +111,26 @@ impl AppState {
     pub(crate) fn subscribe_job_updates(&self) -> broadcast::Receiver<Option<Uuid>> {
         self.job_notifications
             .subscribe(&self.pool, &self.shutdown, &self.background_tasks)
+    }
+
+    pub(crate) fn wake_browse_match(&self, match_id: Uuid) {
+        self.browse_dirty.mark_match(match_id);
+        self.browse_wake.notify_one();
+    }
+
+    pub(crate) fn wake_browse_matches(&self, match_ids: impl IntoIterator<Item = Uuid>) {
+        self.browse_dirty.mark_matches(match_ids);
+        self.browse_wake.notify_one();
+    }
+
+    pub(crate) fn wake_browse_saved_positions(&self) {
+        self.browse_dirty.mark_saved_positions();
+        self.browse_wake.notify_one();
+    }
+
+    pub(crate) fn wake_browse_full(&self) {
+        self.browse_dirty.request_full_reconcile();
+        self.browse_wake.notify_one();
     }
 
     pub fn subscribe_benchmark_updates(&self) -> broadcast::Receiver<Uuid> {

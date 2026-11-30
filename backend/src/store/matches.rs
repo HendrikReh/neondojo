@@ -104,6 +104,8 @@ pub(crate) struct MatchImport<'a> {
     metadata: crate::databases::SourceMetadata,
     source_moves: Vec<crate::import::sgf::SourceMove>,
     source_analysis: Vec<crate::imported_analysis::ImportedAnalysisData>,
+    beaver_enabled: Option<bool>,
+    max_cube_value: Option<i32>,
     warnings: Vec<ImportWarning>,
 }
 
@@ -126,10 +128,32 @@ impl<'a> MatchImport<'a> {
         let hash = format!("{:x}", Sha256::digest(bytes));
         let metadata = crate::databases::source_metadata(sgf);
         let analysis_source = sgf.to_owned();
-        let (source_moves, source_analysis) = tokio::task::spawn_blocking(move || {
-            crate::imported_analysis::extract_with_moves(&analysis_source)
-        })
-        .await??;
+        let parsed_format = crate::import::MatchFormat::from_extension(format);
+        let original_for_rules = if matches!(
+            parsed_format,
+            Some(crate::import::MatchFormat::Xg | crate::import::MatchFormat::Ogxm)
+        ) {
+            bytes.to_vec()
+        } else {
+            Vec::new()
+        };
+        let (source_moves, source_analysis, (beaver_enabled, max_cube_value)) =
+            tokio::task::spawn_blocking(move || {
+                let (moves, analysis) =
+                    crate::imported_analysis::extract_with_moves(&analysis_source)?;
+                let rules = match parsed_format {
+                    Some(fmt) => match fmt.extract_rollout_rules(&original_for_rules) {
+                        Ok(rules) => rules,
+                        Err(error) => {
+                            tracing::warn!(format = fmt.id(), %error, "Could not extract rollout rules during import");
+                            (None, None)
+                        }
+                    },
+                    None => (None, None),
+                };
+                anyhow::Ok((moves, analysis, rules))
+            })
+            .await??;
         Ok(Self {
             filename,
             format,
@@ -140,6 +164,8 @@ impl<'a> MatchImport<'a> {
             metadata,
             source_moves,
             source_analysis,
+            beaver_enabled,
+            max_cube_value,
             warnings: Vec::new(),
         })
     }
@@ -165,6 +191,8 @@ pub(crate) async fn insert_match_import(
         metadata,
         source_moves,
         source_analysis,
+        beaver_enabled,
+        max_cube_value,
         warnings,
     } = prepared;
     let id = Uuid::new_v4();
@@ -177,9 +205,9 @@ pub(crate) async fn insert_match_import(
     .fetch_optional(&mut **tx)
     .await?;
     ensure!(available.is_some(), "Database not found");
-    let inserted: Option<Uuid> = sqlx::query_scalar("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,database_id,played_on,tournament,round,place,result_state,white_score,black_score,source_metadata_loaded,import_warnings) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,true,$19) ON CONFLICT(database_id,sha256) DO NOTHING RETURNING id")
+    let inserted: Option<Uuid> = sqlx::query_scalar("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,database_id,played_on,tournament,round,place,result_state,white_score,black_score,source_metadata_loaded,import_warnings,beaver_enabled,max_cube_value) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,true,$19,$20,$21) ON CONFLICT(database_id,sha256) DO NOTHING RETURNING id")
         .bind(id).bind(filename).bind(format).bind(&hash).bind(&imported.players[0]).bind(&imported.players[1])
-        .bind(imported.match_length).bind(imported.positions.len() as i32).bind(bytes).bind(sgf).bind(database_id).bind(metadata.played_on).bind(metadata.tournament).bind(metadata.round).bind(metadata.place).bind(metadata.result_state).bind(metadata.white_score).bind(metadata.black_score).bind(sqlx::types::Json(&warnings))
+        .bind(imported.match_length).bind(imported.positions.len() as i32).bind(bytes).bind(sgf).bind(database_id).bind(metadata.played_on).bind(metadata.tournament).bind(metadata.round).bind(metadata.place).bind(metadata.result_state).bind(metadata.white_score).bind(metadata.black_score).bind(sqlx::types::Json(&warnings)).bind(beaver_enabled).bind(max_cube_value)
         .fetch_optional(&mut **tx).await?;
     if inserted.is_none() {
         let existing = sqlx::query_as::<_, MatchSummary>(&format!(
@@ -248,6 +276,10 @@ async fn insert_games(
         });
         query.build().execute(&mut **tx).await?;
     }
+    sqlx::query("UPDATE matches SET games_cataloged=true WHERE id=$1 AND NOT games_cataloged")
+        .bind(match_id)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 

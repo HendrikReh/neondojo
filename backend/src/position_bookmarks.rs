@@ -99,7 +99,7 @@ pub(crate) async fn create_bookmark(
     crate::imported_analysis::projections::refresh(&mut tx, Some(id)).await?;
     let bookmark = load_bookmark(&mut tx, id).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    state.browse_wake.notify_one();
+    state.wake_browse_saved_positions();
     Ok(bookmark)
 }
 
