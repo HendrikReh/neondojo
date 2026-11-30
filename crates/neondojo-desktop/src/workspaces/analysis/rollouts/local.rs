@@ -7,7 +7,7 @@ use crate::{
     i18n::current_locale,
     theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
-    ui::{action_button::ActionButton, modal::ModalBusyLock},
+    ui::{action_button::ActionButton, engine_choices::depth_radios, modal::ModalBusyLock},
 };
 use futures_util::StreamExt;
 use gpui_kit::{
@@ -16,6 +16,7 @@ use gpui_kit::{
     base::StyledExt,
     component::{
         input::{Input, InputState},
+        switch::Switch,
         tooltip::Tooltip,
     },
     div,
@@ -566,16 +567,13 @@ impl Render for LocalDialog {
                                 .v_flex()
                                 .gap(px(2.))
                                 .child(label(locale, "simulationDepth"))
-                                .child(div().h_flex().gap(px(2.)).children(
-                                    (1..=subject.settings().decision_plies).map(|depth| {
-                                        ActionButton::new(("rollout-depth", depth as usize))
-                                            .label(format!("{depth}-ply"))
-                                            .active(self.decision_plies == depth)
-                                            .tab_stop()
-                                            .on_click(cx.listener(move |s, _, _, cx| {
-                                                s.decision_plies = depth;
-                                                cx.notify();
-                                            }))
+                                .child(depth_radios(
+                                    "rollout-depth",
+                                    (1..=subject.settings().decision_plies).collect(),
+                                    self.decision_plies,
+                                    cx.listener(|s, &depth, _, cx| {
+                                        s.decision_plies = depth;
+                                        cx.notify();
                                     }),
                                 )),
                         )
@@ -588,12 +586,11 @@ impl Render for LocalDialog {
                         ))
                     })
                     .child(
-                        ActionButton::new("rollout-full")
+                        Switch::new("rollout-full")
                             .label(label(locale, "full"))
-                            .active(self.full_game)
-                            .tab_stop()
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.full_game = !s.full_game;
+                            .checked(self.full_game)
+                            .on_change(cx.listener(|s, &checked, _, cx| {
+                                s.full_game = checked;
                                 cx.notify();
                             })),
                     ),
@@ -718,6 +715,65 @@ impl Render for LocalDialog {
 mod tests {
     use super::*;
     use crate::workspaces::analysis::tests::sample_position;
+    use gpui_kit::{TestAppContext, WindowOptions, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    fn local_rollout_controls_follow_subject_and_retain_truncation(cx: &mut TestAppContext) {
+        let _loaded = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            // Supply a loaded, empty rollout history without querying a library.
+            cx.observe_new(|dialog: &mut LocalDialog, _, cx| {
+                dialog.loaded = true;
+                dialog.error = None;
+                cx.notify();
+            })
+        });
+        for subject in [RolloutSubject::Checker, RolloutSubject::Cube] {
+            let (window, _) = cx.update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| gpui_kit::Empty)
+                })
+                .unwrap()
+            });
+            let checker = subject == RolloutSubject::Checker;
+            cx.update_window(window, |_, window, cx| {
+                let move_id = (!checker).then(Uuid::new_v4);
+                open(None, move_id, vec![], None, window, cx);
+            })
+            .unwrap();
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(window.find("rollout-full").checked(), Some(checker));
+                if checker {
+                    let group = "rollout-depth";
+                    assert_eq!(
+                        window.within(group).find_by_label("2-ply").checked(),
+                        Some(true)
+                    );
+                    window.within(group).click(0usize, cx);
+                    assert_eq!(
+                        window.within(group).find_by_label("1-ply").checked(),
+                        Some(true)
+                    );
+                    assert!(window.try_find("halfMoves").is_none());
+                    window.click("rollout-full", cx);
+                } else {
+                    assert!(window.try_find("rollout-depth").is_none());
+                }
+                assert_eq!(window.find("halfMoves").value(), Some("5"));
+                window.click("halfMoves", cx);
+                window.press("cmd-a", cx);
+                window.input("12", cx);
+                window.click("rollout-full", cx);
+                assert_eq!(window.find("rollout-full").checked(), Some(true));
+                assert!(window.try_find("halfMoves").is_none());
+                window.click("rollout-full", cx);
+                assert_eq!(window.find("halfMoves").value(), Some("12"));
+            })
+            .unwrap();
+        }
+    }
 
     #[test]
     fn default_comparison_preserves_played_and_skips_equivalent_paths() {
