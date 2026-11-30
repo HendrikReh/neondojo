@@ -66,6 +66,9 @@ pub struct CreateRolloutRequest {
     pub move_id: Option<Uuid>,
     pub subject: RolloutSubject,
     pub boards: Vec<Vec<i32>>,
+    /// Simulation decision depth. Checker rollouts accept 1 or 2 (default 2), cube rollouts only 1.
+    #[schema(minimum = 1, maximum = 2)]
+    pub decision_plies: Option<i32>,
     /// Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.
     #[schema(minimum = 36, maximum = 20736)]
     pub trials: i32,

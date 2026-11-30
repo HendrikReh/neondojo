@@ -3824,6 +3824,11 @@ export interface components {
         };
         CreateRolloutRequest: {
             boards: number[][];
+            /**
+             * Format: int32
+             * @description Simulation decision depth. Checker rollouts accept 1 or 2 (default 2), cube rollouts only 1.
+             */
+            decision_plies?: number | null;
             /** Format: uuid */
             move_id?: string | null;
             /** Format: uuid */

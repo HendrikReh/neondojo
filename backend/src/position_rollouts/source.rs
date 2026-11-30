@@ -205,6 +205,13 @@ impl Source {
         beaver: bool,
         max_cube_value: i32,
     ) -> Result<LocalRolloutResult> {
+        let settings = request.subject.settings();
+        let decision_plies = request.decision_plies.unwrap_or(settings.decision_plies);
+        ensure!(
+            (1..=settings.decision_plies).contains(&decision_plies),
+            "Rollout decision depth must be between 1 and {} ply",
+            settings.decision_plies
+        );
         let mut mid = MatchId::decode(&self.gnubg_match_id).context("Invalid source Match ID")?;
         let context = EngineContext::decode(&self.gnubg_match_id)?;
         let cube_enabled = self
@@ -293,7 +300,6 @@ impl Source {
             let seed = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) & 0x3fff_ffff;
             stream_seeds.push(seed | ((index as u32) << 30));
         }
-        let settings = request.subject.settings();
         Ok(LocalRolloutResult {
             subject: request.subject,
             occurrence_id: self.occurrence_id,
@@ -311,8 +317,8 @@ impl Source {
             truncation_plies: request.truncation_plies,
             seed: request.seed,
             stream_seeds,
-            checker_plies: settings.decision_plies,
-            cube_plies: settings.decision_plies,
+            checker_plies: decision_plies,
+            cube_plies: decision_plies,
             bearoff_db: settings.bearoff_db,
             cube_enabled,
             beaver: beaver && cube_enabled && context.away1 == 0,
@@ -361,6 +367,7 @@ mod tests {
             move_id: None,
             subject,
             boards: vec![],
+            decision_plies: None,
             trials: 36,
             truncation_plies: Some(2),
             seed: 42,
@@ -384,6 +391,34 @@ mod tests {
             assert_eq!(first.stream_seeds, other.stream_seeds);
             assert_ne!(first.stream_seeds[0], first.stream_seeds[1]);
         }
+    }
+
+    #[test]
+    fn rollout_depth_is_validated_and_saved_for_both_policies() {
+        let mut req = request(RolloutSubject::Checker);
+        req.boards = source(0)
+            .choices()
+            .unwrap()
+            .into_iter()
+            .take(2)
+            .map(|c| c.board)
+            .collect();
+        for (requested, expected) in [(None, 2), (Some(1), 1), (Some(2), 2)] {
+            req.decision_plies = requested;
+            let saved = source(0).prepare(req.clone(), false, 8).unwrap();
+            assert_eq!(
+                (saved.checker_plies, saved.cube_plies),
+                (expected, expected)
+            );
+            assert!(saved.bearoff_db);
+        }
+        for invalid in [0, 3] {
+            req.decision_plies = Some(invalid);
+            assert!(source(0).prepare(req.clone(), false, 8).is_err());
+        }
+        let mut cube = request(RolloutSubject::Cube);
+        cube.decision_plies = Some(2);
+        assert!(redouble(false, 1, true).prepare(cube, false, 8).is_err());
     }
 
     #[test]
