@@ -16,6 +16,7 @@ mod destination_picker;
 mod dialogs;
 mod import_panel;
 mod job_watch;
+mod match_grid;
 mod search_panels;
 mod sidebar;
 pub mod state;
@@ -30,13 +31,15 @@ use crate::i18n::{current_locale, format_domain_error};
 use crate::local_state::LocalUiState;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::ui::banners::BannerKind;
 use crate::ui::drop_zone::{DroppedMatchBatch, collect_dropped_match_files};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
     PathPromptOptions, Render, SharedString, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
-    component::input::{InputEvent, InputState},
+    component::{
+        input::{InputEvent, InputState},
+        table::TableState,
+    },
     div, px,
 };
 use neondojo::annotations::{AnnotationHit, AnnotationKind};
@@ -52,23 +55,13 @@ use state::{
     can_analyze_match, clone_database_match, database_display_name, is_valid_position_id,
     row_open_event, toggle_search_panel,
 };
-use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::Ordering};
 use uuid::Uuid;
 
-/// Executes a `BackendFacade` async call on Tokio's blocking pool via `handle.block_on`,
-/// insulating cross-crate SQLx futures from Rust HRTB `Send` errors.
-pub(super) async fn run_facade_async<F, Fut, R>(f: F) -> R
-where
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || handle.block_on(f()))
-        .await
-        .expect("facade blocking task failed")
+pub(super) enum BatchResult {
+    Actions(state::BatchActionSummary),
+    Export(PathBuf),
 }
 
 /// Persistent `InputState` entities backing the search bar, filters, notes, and position search.
@@ -106,6 +99,8 @@ pub struct LibraryWorkspace {
     pub(super) loading_matches: bool,
     pub(super) load_error: Option<SharedString>,
 
+    match_table: Entity<TableState<match_grid::MatchGrid>>,
+
     // Column preferences & picker popover
     pub(super) columns: ColumnLayoutState,
     pub(super) show_column_picker: bool,
@@ -121,7 +116,7 @@ pub struct LibraryWorkspace {
 
     // Cross-page selection & batch notices
     pub(super) selection: LibrarySelectionState,
-    pub(super) last_batch_banner: Option<(BannerKind, SharedString)>,
+    pub(super) last_batch_banner: Option<BatchResult>,
 
     // Live bulk analysis tracker
     pub(super) bulk_tracker: BulkAnalysisTracker,
@@ -205,7 +200,8 @@ impl LibraryWorkspace {
             }),
         };
 
-        let mut subscriptions = Vec::new();
+        let match_table = match_grid::MatchGrid::new_table(window, cx);
+        let mut subscriptions = vec![cx.subscribe(&match_table, Self::on_match_table_event)];
         Self::subscribe_filter_input(
             &mut subscriptions,
             &inputs.q,
@@ -357,6 +353,7 @@ impl LibraryWorkspace {
             loading_matches: false,
             load_error: None,
             columns,
+            match_table,
             show_column_picker: false,
             active_search_panel: None,
             filters: LibraryFilterState::default(),
@@ -428,6 +425,9 @@ impl LibraryWorkspace {
             return;
         }
         self.visible = visible;
+        if !visible && let Some(run) = &mut self.import_run {
+            run.open_single_match = false;
+        }
         self.refresh_facade_from_global(cx);
         if visible {
             if self.facade.is_some() {
@@ -734,16 +734,9 @@ impl LibraryWorkspace {
         response: &ActionResponse,
         cx: &mut Context<Self>,
     ) {
-        let locale = current_locale(cx);
         let summary = self.selection.retain_failed(response);
-        let msg = summary.format_message(locale);
-        let kind = if summary.has_failures() {
-            BannerKind::Warning
-        } else {
-            BannerKind::Success
-        };
-        if !msg.is_empty() {
-            self.last_batch_banner = Some((kind, SharedString::from(msg)));
+        if !response.results.is_empty() {
+            self.last_batch_banner = Some(BatchResult::Actions(summary));
         }
         self.on_library_mutation_completed(cx);
     }
@@ -786,12 +779,10 @@ impl LibraryWorkspace {
         let epoch = self.db_epoch;
         let locale = current_locale(cx);
 
-        let read = TokioBridge::spawn_read(cx, async move {
-            run_facade_async(move || async move { facade.list_databases().await }).await
-        });
+        let read = TokioBridge::read(cx, move || async move { facade.list_databases().await });
 
         let (done_tx, done_rx) = tokio::sync::oneshot::channel();
-        let wrapper = TokioBridge::spawn_read(cx, async move {
+        let wrapper = TokioBridge::read(cx, move || async move {
             let _ = done_tx.send(());
         });
         drop(done_rx);
@@ -845,9 +836,8 @@ impl LibraryWorkspace {
         cx.notify();
 
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let read_task = TokioBridge::spawn_read(cx, async move {
-            let res =
-                run_facade_async(move || async move { facade.search_matches(query).await }).await;
+        let read_task = TokioBridge::read(cx, move || async move {
+            let res = facade.search_matches(query).await;
             let _ = tx.send(res);
         });
         self._matches_task = Some(read_task);
@@ -914,10 +904,8 @@ impl LibraryWorkspace {
         cx.notify();
 
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let read_task = TokioBridge::spawn_read(cx, async move {
-            let res =
-                run_facade_async(move || async move { facade.search_annotations(query).await })
-                    .await;
+        let read_task = TokioBridge::read(cx, move || async move {
+            let res = facade.search_annotations(query).await;
             let _ = tx.send(res);
         });
         self._notes_task = Some(read_task);
@@ -979,9 +967,8 @@ impl LibraryWorkspace {
                 let move_id = hit.target_id;
                 let fallback_match = hit.match_uuid;
                 let fallback_game = hit.game_no;
-                let task = TokioBridge::spawn_read(cx, async move {
-                    run_facade_async(move || async move { facade.get_move(move_id).await }).await
-                });
+                let task =
+                    TokioBridge::read(cx, move || async move { facade.get_move(move_id).await });
                 cx.spawn(async move |this, cx| {
                     let res = task.await;
                     let _ = this.update(cx, |_, cx| match res {
@@ -1038,9 +1025,8 @@ impl LibraryWorkspace {
         cx.notify();
 
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let read_task = TokioBridge::spawn_read(cx, async move {
-            let res =
-                run_facade_async(move || async move { facade.find_duplicates(query).await }).await;
+        let read_task = TokioBridge::read(cx, move || async move {
+            let res = facade.find_duplicates(query).await;
             let _ = tx.send(res);
         });
         self._duplicates_task = Some(read_task);
@@ -1124,7 +1110,7 @@ impl LibraryWorkspace {
         .detach();
     }
 
-    pub(super) fn start_import_batch(&mut self, batch: DroppedMatchBatch, cx: &mut Context<Self>) {
+    pub(crate) fn start_import_batch(&mut self, batch: DroppedMatchBatch, cx: &mut Context<Self>) {
         let locale = current_locale(cx);
         let target_db_id = self.effective_import_database_id();
         let dest_name = target_db_id
@@ -1159,12 +1145,14 @@ impl LibraryWorkspace {
             return;
         };
 
-        let run = ImportRunState::start(
+        let mut run = ImportRunState::start(
             batch.accepted.len(),
             batch.skipped_unsupported,
             batch.ignored_hidden,
             dest_name,
         );
+        run.open_single_match = batch.single_file && self.visible;
+        let run_id = Arc::clone(&run.cancel_flag);
         let cancel_flag = Arc::clone(&run.cancel_flag);
         self.import_run = Some(run);
         cx.notify();
@@ -1172,7 +1160,7 @@ impl LibraryWorkspace {
         let files = batch.accepted;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Option<ImportFileRow>, bool)>();
 
-        TokioBridge::spawn_write(cx, async move {
+        TokioBridge::write(cx, move || async move {
             let mut stopped = false;
             for path in files {
                 if cancel_flag.load(Ordering::SeqCst) {
@@ -1185,11 +1173,7 @@ impl LibraryWorkspace {
                     .unwrap_or_else(|| path.display().to_string());
                 let f = facade.clone();
                 let p = path.clone();
-                let res =
-                    run_facade_async(
-                        move || async move { f.import_match_path(&p, target_db_id).await },
-                    )
-                    .await;
+                let res = f.import_match_path(&p, target_db_id).await;
 
                 let status = match res {
                     Ok(resp) if resp.duplicate => ImportFileStatus::Duplicate {
@@ -1224,27 +1208,36 @@ impl LibraryWorkspace {
         cx.spawn(async move |this, cx| {
             while let Some((maybe_row, stopped)) = rx.recv().await {
                 let alive = this
-                    .update(cx, |ws, cx| match maybe_row {
-                        Some(row) => {
-                            if let Some(run) = &mut ws.import_run {
-                                run.record_row(row);
-                            }
-                            cx.notify();
-                        }
-                        None => {
-                            let imported_any = ws
-                                .import_run
-                                .as_ref()
-                                .is_some_and(|r| r.imported > 0 || r.duplicates > 0);
-                            if let Some(run) = &mut ws.import_run {
-                                run.finish(stopped);
-                            }
-                            if imported_any {
+                    .update(cx, |ws, cx| {
+                        let Some(run) = ws
+                            .import_run
+                            .as_mut()
+                            .filter(|r| Arc::ptr_eq(&r.cancel_flag, &run_id))
+                        else {
+                            // A newer import owns the panel. Refresh the library when this run finishes.
+                            if maybe_row.is_none() {
                                 ws.on_library_mutation_completed(cx);
-                            } else {
-                                cx.notify();
+                            }
+                            return;
+                        };
+                        if let Some(row) = maybe_row {
+                            run.record_row(row);
+                        } else {
+                            run.finish(stopped);
+                            let open = run.completed_match_to_open();
+                            if run.imported > 0 || run.duplicates > 0 {
+                                ws.on_library_mutation_completed(cx);
+                            }
+                            if let Some(match_id) = open {
+                                cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                    match_id,
+                                    game_no: None,
+                                    position_id: None,
+                                    decision_no: None,
+                                });
                             }
                         }
+                        cx.notify();
                     })
                     .is_ok();
                 if !alive {
@@ -1299,17 +1292,14 @@ impl LibraryWorkspace {
                 }
             } else if let Some(facade) = self.facade.clone() {
                 let window_handle = window.window_handle();
-                let task = TokioBridge::spawn_read(cx, async move {
-                    run_facade_async(move || async move {
-                        let mut fetched = resolved;
-                        for id in missing_ids {
-                            if let Ok(m) = facade.get_match_metadata(id).await {
-                                fetched.push(m);
-                            }
+                let task = TokioBridge::read(cx, move || async move {
+                    let mut fetched = resolved;
+                    for id in missing_ids {
+                        if let Ok(m) = facade.get_match_metadata(id).await {
+                            fetched.push(m);
                         }
-                        fetched
-                    })
-                    .await
+                    }
+                    fetched
                 });
                 cx.spawn(async move |this, cx| {
                     if let Ok(fetched) = task.await {

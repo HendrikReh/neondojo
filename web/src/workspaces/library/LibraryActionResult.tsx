@@ -1,5 +1,5 @@
 import { useWorkspaceText } from '../../shared/i18n/workspace-messages';
-import type { ActionResponse } from './library-api';
+import type { ActionItem, ActionResponse } from './library-api';
 import { useLibraryText, type LibraryMessageKey } from './library-messages';
 
 const resultKey: Record<string, LibraryMessageKey> = {
@@ -14,6 +14,14 @@ const resultKey: Record<string, LibraryMessageKey> = {
   wrong_database: 'notFound',
   duplicate_request: 'duplicate',
 };
+const errorMessages = {
+  too_many_tags: 'tooManyMatchTags',
+  paused_match: 'resumePausedMatch',
+} as const satisfies Record<
+  NonNullable<ActionItem['error_code']>,
+  LibraryMessageKey
+>;
+
 /** What an action did with each match. */
 export default function LibraryActionResult({
   result,
@@ -48,7 +56,9 @@ export default function LibraryActionResult({
               <li key={`${r.match_id}:${i}`}>
                 <strong>{names[r.match_id] ?? r.match_id.slice(0, 8)}</strong>:{' '}
                 {l(resultKey[r.status] ?? 'error')}
-                {r.error ? ` · ${r.error}` : ''}
+                {r.error_code && errorMessages[r.error_code]
+                  ? ` · ${l(errorMessages[r.error_code])}`
+                  : r.error && ` · ${r.error}`}
                 {(r.created_id || r.existing_id) && (
                   <small title={r.created_id ?? r.existing_id ?? ''}>
                     {' '}

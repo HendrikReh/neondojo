@@ -1,0 +1,631 @@
+//! Virtualized match rows read the current page and selection from their owning workspace.
+use super::LibraryWorkspace;
+use super::state::{
+    LibraryDataColumn, MAX_COLUMN_WIDTH, OccurrenceColumn, SortDirection, can_show_match_pr,
+    clone_database_match, database_display_name, format_library_analysis_status, format_naive_date,
+    format_play_mode, format_pr, format_utc_date, has_pr_warning, library_row_key, row_open_event,
+};
+use crate::theme::{NeonTheme, NeonTypographyExt};
+use crate::ui::icons::{ActionIconName, action_icon};
+use crate::ui::table_checkbox;
+use gpui_kit::{
+    App, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, TestSupportExt,
+    WeakEntity, Window,
+    base::StyledExt,
+    component::{
+        Disableable,
+        checkbox::Checkbox,
+        table::{Column, ColumnSort, TableDelegate, TableEvent, TableState},
+        tooltip::Tooltip,
+    },
+    div,
+    prelude::FluentBuilder,
+    px,
+};
+use neondojo::databases::DatabaseMatch;
+use neondojo_i18n::{I18n, Locale, Param};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MatchColumn {
+    Select,
+    Occurrence(OccurrenceColumn),
+    Data(LibraryDataColumn),
+}
+
+impl MatchColumn {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Select => "select",
+            Self::Occurrence(col) => col.id(),
+            Self::Data(col) => col.id(),
+        }
+    }
+
+    fn label(self, locale: Locale) -> String {
+        match self {
+            Self::Select => I18n::t(locale, "library", "selection").into(),
+            Self::Occurrence(col) => col.label(locale).into(),
+            Self::Data(col) => col.picker_label(locale),
+        }
+    }
+
+    fn sort_key(self) -> Option<&'static str> {
+        match self {
+            Self::Select => None,
+            Self::Occurrence(col) => Some(col.sort_key()),
+            Self::Data(col) => col.sort_key(),
+        }
+    }
+
+    fn min_width(self) -> u32 {
+        match self {
+            Self::Select => 34,
+            Self::Occurrence(col) => col.min_width(),
+            Self::Data(col) => col.min_width(),
+        }
+    }
+
+    fn width(self, ws: &LibraryWorkspace) -> u32 {
+        match self {
+            Self::Select => self.min_width(),
+            Self::Occurrence(col) => ws.columns.width_of_occurrence(col),
+            Self::Data(col) => ws.columns.width_of(col),
+        }
+    }
+
+    fn opens_match(self, ws: &LibraryWorkspace) -> bool {
+        match self {
+            Self::Data(LibraryDataColumn::White) | Self::Occurrence(OccurrenceColumn::Move) => true,
+            Self::Data(LibraryDataColumn::Black) => {
+                !ws.columns.is_visible(LibraryDataColumn::White)
+            }
+            _ => false,
+        }
+    }
+
+    fn text(self, ws: &LibraryWorkspace, item: &DatabaseMatch, locale: Locale) -> String {
+        use LibraryDataColumn as Data;
+        match self {
+            Self::Select => I18n::format(
+                locale,
+                "library",
+                "selectMatch",
+                &[("name", item.display_name.as_str().into())],
+            ),
+            Self::Occurrence(OccurrenceColumn::Database) => item
+                .occurrence
+                .as_ref()
+                .map(|o| o.database_name.clone())
+                .or_else(|| {
+                    ws.databases
+                        .iter()
+                        .find(|db| db.id == item.database_id)
+                        .map(|db| database_display_name(db, locale))
+                })
+                .unwrap_or_else(|| "—".into()),
+            Self::Occurrence(col) => item
+                .occurrence
+                .as_ref()
+                .map(|o| {
+                    if col == OccurrenceColumn::Game {
+                        o.game_no
+                    } else {
+                        o.move_no
+                    }
+                    .to_string()
+                })
+                .unwrap_or_else(|| "—".into()),
+            Self::Data(Data::Id) => item.match_no.to_string(),
+            Self::Data(col @ (Data::White | Data::Black)) => {
+                let player = if col == Data::White {
+                    &item.white
+                } else {
+                    &item.black
+                };
+                if self.opens_match(ws)
+                    && !item.display_name.trim().is_empty()
+                    && item.display_name != item.filename
+                {
+                    format!("{player} · {}", item.display_name)
+                } else {
+                    player.clone()
+                }
+            }
+            Self::Data(col @ (Data::WhitePr | Data::BlackPr)) => {
+                format_pr(pr_value(item, col), locale)
+            }
+            Self::Data(Data::PlayMode) => item
+                .play_mode
+                .map(|mode| format_play_mode(mode, item.play_assisted, locale))
+                .unwrap_or_else(|| "—".into()),
+            Self::Data(Data::MatchLength) => {
+                if item.match_length > 0 {
+                    item.match_length.to_string()
+                } else {
+                    "M".into()
+                }
+            }
+            Self::Data(Data::Score) => match (item.white_score, item.black_score) {
+                (Some(w), Some(b)) => format!("{w}–{b}"),
+                _ => "n/a".into(),
+            },
+            Self::Data(Data::PlayedAt) => format_naive_date(item.played_on),
+            Self::Data(Data::CreatedAt) => format_utc_date(item.created_at),
+            Self::Data(Data::Tournament) => item.tournament.clone().unwrap_or_else(|| "—".into()),
+            Self::Data(Data::PositionCount) => item.position_count.to_string(),
+            Self::Data(Data::AnalysisStatus) => {
+                let stored = item.analysis_status.as_deref();
+                let mut labels = Vec::new();
+                let mut includes_stored_status = false;
+                for job in ws.bulk_tracker.jobs_for_match(item.id) {
+                    includes_stored_status |= Some(job.status.as_str()) == stored;
+                    let status = format_library_analysis_status(Some(&job.status), locale);
+                    let progress = if job.status == "running" {
+                        let percent = neondojo_i18n::format_percent(
+                            locale,
+                            f64::from(job.progress) / 100.,
+                            0,
+                        );
+                        format!("{status} · {percent}")
+                    } else {
+                        status.to_owned()
+                    };
+                    labels.push(I18n::format(
+                        locale,
+                        "library",
+                        "batchRowProgress",
+                        &[("progress", progress.into())],
+                    ));
+                }
+                if labels.is_empty() {
+                    return format_library_analysis_status(stored, locale).into();
+                }
+                if !includes_stored_status && stored.is_some() {
+                    labels.push(format_library_analysis_status(stored, locale).into());
+                }
+                labels.join(" / ")
+            }
+            Self::Data(Data::Tags) => item.tags.join(", "),
+            Self::Data(Data::Comment) => item.comment.clone(),
+        }
+    }
+}
+
+fn pr_value(item: &DatabaseMatch, col: LibraryDataColumn) -> Option<f64> {
+    if !can_show_match_pr(item) {
+        return None;
+    }
+    if col == LibraryDataColumn::WhitePr {
+        item.white_pr
+    } else {
+        item.black_pr
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ColumnSpec {
+    kind: MatchColumn,
+    width: u32,
+    sort: Option<ColumnSort>,
+}
+
+/// Only the header layout is cached by the toolkit. Rows and checkboxes consult the workspace.
+pub(super) struct MatchGrid {
+    owner: WeakEntity<LibraryWorkspace>,
+    columns: Vec<ColumnSpec>,
+    locale: Locale,
+}
+
+impl MatchGrid {
+    pub(super) fn new_table(
+        window: &mut Window,
+        cx: &mut Context<LibraryWorkspace>,
+    ) -> Entity<TableState<Self>> {
+        let delegate = Self {
+            owner: cx.weak_entity(),
+            columns: Vec::new(),
+            locale: crate::i18n::current_locale(cx),
+        };
+        cx.new(|cx| {
+            TableState::new(delegate, window, cx)
+                .row_selectable(false)
+                .col_selectable(false)
+                .col_movable(false)
+        })
+    }
+}
+
+impl LibraryWorkspace {
+    pub(super) fn sync_match_table(&self, locale: Locale, cx: &mut Context<Self>) {
+        let occurrence_cols = OccurrenceColumn::ALL
+            .iter()
+            .copied()
+            .filter(|_| self.filters.has_position_filter())
+            .map(MatchColumn::Occurrence);
+        let columns: Vec<_> = occurrence_cols
+            .chain([MatchColumn::Select])
+            .chain(
+                self.columns
+                    .ordered_visible()
+                    .into_iter()
+                    .map(MatchColumn::Data),
+            )
+            .map(|kind| ColumnSpec {
+                kind,
+                width: kind.width(self),
+                sort: kind.sort_key().map(|key| {
+                    if self.sort != key {
+                        ColumnSort::Default
+                    } else if self.direction == SortDirection::Asc {
+                        ColumnSort::Ascending
+                    } else {
+                        ColumnSort::Descending
+                    }
+                }),
+            })
+            .collect();
+        self.match_table.update(cx, |table, cx| {
+            let delegate = table.delegate_mut();
+            if columns != delegate.columns || locale != delegate.locale {
+                delegate.columns = columns;
+                delegate.locale = locale;
+                table.refresh(cx);
+            }
+        });
+    }
+
+    pub(super) fn on_match_table_event(
+        &mut self,
+        table: Entity<TableState<MatchGrid>>,
+        event: &TableEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if let TableEvent::ColumnWidthsChanged(widths) = event {
+            for (spec, width) in table.read(cx).delegate().columns.iter().zip(widths) {
+                let width = f32::from(*width).round() as u32;
+                if spec.kind != MatchColumn::Select && width != spec.width {
+                    self.columns
+                        .set_width(spec.kind.id(), spec.kind.min_width(), width);
+                }
+            }
+            self.persist_library_prefs(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn match_row_checkbox(
+        &self,
+        id: impl Into<ElementId>,
+        item: &DatabaseMatch,
+        row_ix: Option<usize>,
+        locale: Locale,
+        owner: &Entity<Self>,
+    ) -> Checkbox {
+        let checked = self.selection.contains(item.id);
+        let label = MatchColumn::Select.text(self, item, locale);
+        let item = clone_database_match(item);
+        let owner = owner.clone();
+        table_checkbox(id)
+            .accessibility_label(label)
+            .checked(checked)
+            .disabled(!checked && self.selection.is_at_cap())
+            .on_change(move |checked, _, cx| {
+                owner.update(cx, |ws, cx| {
+                    let show_toolbar = *checked && ws.selection.is_empty();
+                    ws.selection.set_many(std::slice::from_ref(&item), *checked);
+                    if show_toolbar && let Some(row_ix) = row_ix {
+                        ws.match_table
+                            .update(cx, |table, cx| table.scroll_to_row(row_ix, cx));
+                    }
+                    cx.notify();
+                })
+            })
+    }
+}
+
+impl TableDelegate for MatchGrid {
+    fn columns_count(&self, _: &App) -> usize {
+        self.columns.len()
+    }
+
+    fn rows_count(&self, cx: &App) -> usize {
+        self.owner
+            .upgrade()
+            .map_or(0, |owner| owner.read(cx).matches.len())
+    }
+
+    fn loading(&self, cx: &App) -> bool {
+        self.owner.upgrade().is_some_and(|owner| {
+            let ws = owner.read(cx);
+            ws.loading_matches && ws.matches.is_empty()
+        })
+    }
+
+    fn column(&self, col_ix: usize, _: &App) -> Column {
+        let spec = self.columns[col_ix];
+        let mut col = Column::new(spec.kind.id(), spec.kind.label(self.locale))
+            .p_0()
+            .width(px(spec.width as f32))
+            .min_width(px(spec.kind.min_width() as f32))
+            .max_width(px(MAX_COLUMN_WIDTH as f32))
+            .resizable(spec.kind != MatchColumn::Select);
+        col.sort = spec.sort;
+        col
+    }
+
+    fn perform_sort(
+        &mut self,
+        col_ix: usize,
+        _: ColumnSort,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        if let Some(key) = self.columns[col_ix].kind.sort_key() {
+            let _ = self.owner.update(cx, |ws, cx| ws.toggle_sort(key, cx));
+        }
+    }
+
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let spec = self.columns[col_ix];
+        let locale = self.locale;
+        let Some(owner) = self.owner.upgrade() else {
+            return div().into_any_element();
+        };
+        let ws = owner.read(cx);
+        if spec.kind == MatchColumn::Select {
+            let any = ws.matches.iter().any(|m| ws.selection.contains(m.id));
+            let all = any && ws.matches.iter().all(|m| ws.selection.contains(m.id));
+            return div()
+                .size_full()
+                .h_flex()
+                .justify_center()
+                .items_center()
+                .child(
+                    table_checkbox("library-select-all-checkbox")
+                        .accessibility_label(I18n::t(locale, "library", "selectAll"))
+                        .checked(all)
+                        .indeterminate(any && !all)
+                        .disabled(ws.loading_matches || ws.matches.is_empty())
+                        .on_change(move |checked, _, cx| {
+                            owner.update(cx, |ws, cx| {
+                                ws.selection.set_many(&ws.matches, *checked);
+                                cx.notify();
+                            })
+                        }),
+                )
+                .into_any_element();
+        }
+
+        let p = NeonTheme::current_palette(cx);
+        let tip = spec.kind.label(locale);
+        let label = match spec.kind {
+            MatchColumn::Data(data) => data.header_label(locale),
+            _ => tip.clone(),
+        };
+        div()
+            .id(SharedString::from(format!("library-th-{}", spec.kind.id())))
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .h_flex()
+            .items_center()
+            .pl(px(6.0))
+            .text_table_heading()
+            .text_color(
+                if matches!(
+                    spec.sort,
+                    Some(ColumnSort::Descending | ColumnSort::Ascending)
+                ) {
+                    p.accent
+                } else {
+                    p.muted
+                },
+            )
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .when_some(spec.kind.sort_key(), |el, key| {
+                el.cursor_pointer()
+                    .on_click(move |_, _, cx| owner.update(cx, |ws, cx| ws.toggle_sort(key, cx)))
+            })
+            .child(div().truncate().child(label))
+            .into_any_element()
+    }
+
+    fn render_tr(
+        &mut self,
+        row_ix: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        let owner = self.owner.upgrade();
+        let Some(ws) = owner.as_ref().map(|entity| entity.read(cx)) else {
+            return div().id(("library-placeholder", row_ix));
+        };
+        // DataTable also asks for empty rows to fill the space below a short page.
+        let Some(item) = ws.matches.get(row_ix) else {
+            return div().id(("library-placeholder", row_ix));
+        };
+        div()
+            .id(SharedString::from(format!(
+                "library-row-{}",
+                library_row_key(item)
+            )))
+            .when(ws.selection.contains(item.id), |row| {
+                row.bg(NeonTheme::current_palette(cx).selected)
+            })
+    }
+
+    fn cell_label(&self, row_ix: usize, col_ix: usize, cx: &App) -> Option<SharedString> {
+        let owner = self.owner.upgrade()?;
+        let ws = owner.read(cx);
+        Some(
+            self.columns[col_ix]
+                .kind
+                .text(ws, ws.matches.get(row_ix)?, self.locale)
+                .into(),
+        )
+    }
+
+    fn render_td(
+        &mut self,
+        row_ix: usize,
+        col_ix: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let Some(owner) = self.owner.upgrade() else {
+            return div().into_any_element();
+        };
+        let ws = owner.read(cx);
+        let Some(item) = ws.matches.get(row_ix) else {
+            return div().into_any_element();
+        };
+        let kind = self.columns[col_ix].kind;
+        let locale = self.locale;
+        let p = NeonTheme::current_palette(cx);
+        let base = || {
+            div()
+                .size_full()
+                .h_flex()
+                .items_center()
+                .gap(px(4.0))
+                .px(px(8.0))
+                .text_table()
+                .overflow_hidden()
+        };
+
+        if kind == MatchColumn::Select {
+            let id = SharedString::from(format!("library-row-check-{}", library_row_key(item)));
+            return div()
+                .size_full()
+                .h_flex()
+                .items_center()
+                .justify_center()
+                .child(ws.match_row_checkbox(id, item, Some(row_ix), locale, &owner))
+                .into_any_element();
+        }
+        if kind == MatchColumn::Data(LibraryDataColumn::Tags) {
+            return base()
+                .children(item.tags.iter().take(4).map(|tag| {
+                    div()
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded(px(4.0))
+                        .bg(p.surface_alt)
+                        .border_1()
+                        .border_color(p.border)
+                        .text_micro()
+                        .text_color(p.text)
+                        .child(tag.clone())
+                }))
+                .when(item.tags.len() > 4, |el| {
+                    el.child(
+                        div()
+                            .text_micro()
+                            .text_color(p.muted)
+                            .child(format!("+{}", item.tags.len() - 4)),
+                    )
+                })
+                .into_any_element();
+        }
+        if kind == MatchColumn::Data(LibraryDataColumn::AnalysisStatus) {
+            let label = kind.text(ws, item, locale);
+            return base()
+                .id(SharedString::from(format!(
+                    "library-row-{}-status",
+                    library_row_key(item)
+                )))
+                .aria_label(label.clone())
+                .test_support()
+                .text_color(match item.analysis_status.as_deref() {
+                    _ if ws
+                        .bulk_tracker
+                        .jobs_for_match(item.id)
+                        .any(|j| j.status == "failed") =>
+                    {
+                        p.danger_text
+                    }
+                    Some("completed") => p.success_text,
+                    Some("running" | "queued") => p.accent,
+                    Some("partial") => p.warning_text,
+                    Some("failed") => p.danger_text,
+                    _ => p.muted,
+                })
+                .child(div().min_w_0().truncate().child(label.clone()))
+                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                .into_any_element();
+        }
+        let text = div()
+            .min_w_0()
+            .truncate()
+            .child(kind.text(ws, item, locale));
+        if kind.opens_match(ws) {
+            let event = row_open_event(item);
+            let prefix = if kind == MatchColumn::Occurrence(OccurrenceColumn::Move) {
+                "library-occ-open"
+            } else {
+                "library-row-open"
+            };
+            return base()
+                .id(SharedString::from(format!(
+                    "{prefix}-{}",
+                    library_row_key(item)
+                )))
+                .test_support()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.accent)
+                .cursor_pointer()
+                .hover(move |s| s.text_color(p.accent_hover))
+                .on_click(move |_, _, cx| owner.update(cx, |_, cx| cx.emit(event.clone())))
+                .child(text)
+                .into_any_element();
+        }
+
+        use LibraryDataColumn as Data;
+        let color = match kind {
+            MatchColumn::Data(col @ (Data::WhitePr | Data::BlackPr))
+                if pr_value(item, col).is_some() =>
+            {
+                p.text
+            }
+            MatchColumn::Data(Data::PlayMode) if item.play_mode.is_some() => p.text,
+            MatchColumn::Data(Data::Black | Data::MatchLength | Data::Score)
+            | MatchColumn::Occurrence(OccurrenceColumn::Database) => p.text,
+            _ => p.muted,
+        };
+
+        let is_pr = matches!(kind, MatchColumn::Data(Data::WhitePr | Data::BlackPr));
+        base()
+            .text_color(color)
+            .child(text)
+            .when(is_pr && has_pr_warning(item), |el| {
+                let tip = if item.import_warning_count > 0 {
+                    I18n::format(
+                        locale,
+                        "library",
+                        "importNotesCount",
+                        &[("count", Param::from(item.import_warning_count as i64))],
+                    )
+                } else {
+                    I18n::t(locale, "library", "partial").into()
+                };
+                el.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "library-pr-warn-{}-{}",
+                            library_row_key(item),
+                            kind.id()
+                        )))
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .child(action_icon(ActionIconName::Warning, 12.0, p.warning_text)),
+                )
+            })
+            .into_any_element()
+    }
+}

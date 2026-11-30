@@ -1,10 +1,12 @@
 # API reference
 
-These endpoints cover common library and analysis operations. The complete contract, including parameter names and result schemas, is in [OpenAPI](../openapi.json) and served live at `GET /api/openapi.json`. Generate it and the TypeScript types used by the client directly from the Rust handlers. The generator runs without a server.
+These endpoints cover common library and analysis operations. The complete contract, including parameter names and result schemas, is in [OpenAPI](../openapi.json) and served live at `GET /api/openapi.json`. Generate the document from the Rust handlers. Run this command at the repository root with PostgreSQL stopped or running.
 
 ```sh
-npm run api:types --prefix web
+cargo run --locked --quiet -p neondojo --example openapi > docs/openapi.json
 ```
+
+For the archived browser client, `npm run api:types --prefix web` also regenerates its TypeScript declarations.
 
 ### Local access
 
@@ -35,7 +37,7 @@ The library match (`/api/library/matches`), player, saved position, annotation, 
 | GET          | `/api/library/matches`                                           | Filter and sort matches or occurrences before pagination. Limit 1–200. The cursor is bound to the filters and sort.                                                           |
 | GET          | `/api/library/duplicates`                                        | Groups of matches with the same played record in `database_id` or all library databases (excluding **Paused Matches** and saved-position context), 1–100 groups per page with a keyset cursor (`after`) and up to 50 members per group. `kind` is `identical_files` or `same_moves`. |
 | GET / PUT    | `/api/matches/{id}/metadata`                                     | Read or update match details with version checks.                                                                                                                             |
-| POST         | `/api/library/actions`                                           | Bulk action with `action`, `match_ids` and optional source or destination database and tags. Returns individual outcomes.                                                     |
+| POST         | `/api/library/actions`                                           | Bulk action with `action`, `match_ids` and optional source or destination database and tags. Returns individual outcomes. An invalid item can include an `error_code` of `too_many_tags` or `paused_match` for localized feedback alongside the diagnostic in `error`.                                                     |
 | POST         | `/api/library/export`                                            | Export `match_ids` with `format` set to `original` or `sgf`. Returns a file or ZIP.                                                                                           |
 | GET          | `/api/matches?q=&after=&limit=`                                  | Match search. Limit 1–100.                                                                                                                                                    |
 | GET          | `/api/matches/{id}`, `/api/matches/{id}/source`                  | Match summary or canonical SGF download.                                                                                                                                      |

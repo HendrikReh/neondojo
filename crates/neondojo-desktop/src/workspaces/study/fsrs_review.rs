@@ -656,7 +656,7 @@ pub fn render_fsrs_review(
                         .child(
                             ActionButton::new("fsrs-undo-step")
                                 .icon(ActionIconName::Undo)
-                                .label(I18n::t(locale, "app", "play.undo"))
+                                .label(I18n::t(locale, "play", "undo"))
                                 .shortcut("Z")
                                 .disabled(!can_undo || state.attempt_busy)
                                 .palette(palette)
@@ -1620,7 +1620,7 @@ pub fn render_practice_round(
                 right_col = right_col.child(
                     ActionButton::new("round-undo-checker")
                         .icon(ActionIconName::Undo)
-                        .label(I18n::t(locale, "app", "play.undo"))
+                        .label(I18n::t(locale, "play", "undo"))
                         .shortcut("Z")
                         .disabled(
                             state

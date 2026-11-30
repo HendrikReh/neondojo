@@ -1,3 +1,5 @@
+import { LocalRolloutAction } from './LocalRollout';
+import type { Match, Position } from '../../../shared/http/api';
 import { RolloutDetailButton } from './ImportedRolloutDialog';
 import { useMemo } from 'react';
 import EngineLabel from '../../../shared/engine/EngineLabel';
@@ -16,11 +18,10 @@ import {
   type PreviewCandidate,
 } from '../../../shared/review/candidate-preview';
 import {
+  candidateBoardKey,
   candidateLoss,
   candidateOutcomes,
-  isPlayedCandidate,
   repeatsTableDepth,
-  type CandidatePosition,
   type ComparisonCandidate,
 } from './candidate-comparison';
 import MoveExplanation from '../../../shared/review/MoveExplanation';
@@ -38,6 +39,7 @@ export default function CandidateTable({
   showCandidateDepth = false,
   played,
   position,
+  players,
   playerName,
   onPreview,
   selectedPreview,
@@ -48,7 +50,8 @@ export default function CandidateTable({
   depth?: string | null;
   showCandidateDepth?: boolean;
   played?: string;
-  position?: CandidatePosition;
+  position?: Position;
+  players?: Pick<Match, 'white' | 'black'>;
   playerName?: string;
   onPreview?: (candidate: PreviewCandidate | null) => void;
   selectedPreview?: PreviewCandidate;
@@ -65,17 +68,17 @@ export default function CandidateTable({
     ...new Set(candidates.map((candidate) => candidate.equity_kind)),
   ];
   const { unit, equity } = useCandidateEquityText();
-  const playedRows = useMemo(
-    () =>
-      candidates.map((candidate) =>
-        isPlayedCandidate(
-          candidatePreviewNotation(candidate),
-          played,
-          position,
-        ),
-      ),
-    [candidates, played, position],
-  );
+  const { playedRows, ranked } = useMemo(() => {
+    const playedKey = played && candidateBoardKey(position, played);
+    const rows = candidates.map((candidate) => ({
+      key: candidateBoardKey(position, candidatePreviewNotation(candidate)),
+      rank: candidate.rank,
+    }));
+    return {
+      playedRows: rows.map((row) => row.key === playedKey),
+      ranked: rows.sort((a, b) => a.rank - b.rank).map((row) => row.key),
+    };
+  }, [candidates, played, position]);
   const playedCandidate = candidates[playedRows.indexOf(true)];
   const preview = (candidate: ComparisonCandidate) =>
     onPreview?.({
@@ -95,6 +98,17 @@ export default function CandidateTable({
         )}
         <span>{l('perspective', { player: playerName || l('onRoll') })}</span>
       </p>
+      {position && candidates.length > 0 && (
+        <LocalRolloutAction
+          key={position.id}
+          id={position.id}
+          subject="checker"
+          position={position}
+          players={players}
+          ranked={ranked}
+          onPreview={onPreview}
+        />
+      )}
       {candidates.length === 0 ? (
         <p className="fineprint" role="status">
           {l('noCandidates')}

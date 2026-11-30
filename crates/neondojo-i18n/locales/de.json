@@ -2,12 +2,12 @@
   "rollouts": {
     "details": "Rollout-Details",
     "neongammon": "NeonGammon-Rollout",
-    "checker": "Rollout für ausgewählte Züge",
+    "checker": "Züge per Rollout vergleichen",
     "cube": "Rollout für Dopplerentscheidung",
     "loading": "Rollout-Details werden geladen …",
     "offline": "Die Datenbank ist nicht erreichbar.",
     "refresh": "Erneut versuchen",
-    "invalid": "36–1.296 Durchgänge, einen Startwert von 0 bis 4.294.967.295 und für einen verkürzten Lauf 1–24 Halbzüge eingeben.",
+    "invalid": "36–{max} Durchgänge, einen Startwert von 0 bis 4.294.967.295 und für einen verkürzten Lauf 1–24 Halbzüge eingeben.",
     "forced": "Für diesen Wurf gibt es weniger als zwei verschiedene legale Endstellungen.",
     "choose": "Legalen Zug auswählen",
     "trials": "Durchgänge je Variante",
@@ -160,6 +160,17 @@
     "all": "Alle analysierten Entscheidungen"
   },
   "analysis-catalog": {
+    "cubeOnly": "Nur Cube-Entscheidungen",
+    "noGames": "Keine Spiele",
+    "currentGame": "Aktuelles Spiel",
+    "chooseDepth": "Engine und Suchtiefe auswählen",
+    "calculate": "Berechnen",
+    "start": "Starten",
+    "deleteNamed": "„{name}“ dauerhaft löschen?",
+    "matchRevision": "Match-Revision #{revision}",
+    "studyReport": "Lernbericht",
+    "analyze": "Analysieren",
+    "analyzeAtDepth": "Analysieren ({engine} {depth})",
     "analysis": "Angezeigte Analyse",
     "automatic": "Automatisch",
     "native": "Berechnet",
@@ -196,6 +207,8 @@
     "hours": "{n} h"
   },
   "analysis-match-header": {
+    "loadingGame": "Spiel wird geladen …",
+    "gameLoadError": "Dieses Spiel konnte nicht geladen werden.",
     "id": "ID",
     "length": "Länge",
     "result": "Ergebnis",
@@ -286,6 +299,15 @@
     "caveat": "Ohne Warteschlange; die Dauer hängt von der Komplexität der Stellungen ab."
   },
   "annotation": {
+    "moveNotesGame": "Zugnotizen · Spiel {game}",
+    "event": "Ereignis Nr. {number}/{total}",
+    "noMoves": "Für dieses Spiel sind keine Züge aufgezeichnet.",
+    "emptyTag": "Gib einen Tag ein.",
+    "saveInterrupted": "Das Speichern der Notizen wurde unterbrochen.",
+    "draftConflict": "Diese Notizen wurden an anderer Stelle geändert. Dein Entwurf bleibt erhalten.",
+    "overwriteDraft": "Mit meinem Entwurf überschreiben",
+    "draftRetained": "Dein Entwurf bleibt beim Wechsel der Ansicht erhalten.",
+    "moveNotes": "Zugnotizen",
     "eyebrow": "Deine Notizen",
     "scopeLabel": "Notizen für",
     "matchTitle": "Tags & Kommentar zum Match",
@@ -337,6 +359,27 @@
     "filterByTag": "Nach Tag „{tag}“ suchen"
   },
   "app": {
+    "analysis.confirmClearDice": "Das gespeicherte Würfel-Equity-Ergebnis für alle 21 Würfe dieser Stellung löschen? Das Ergebnis bleibt gelöscht, bis du es erneut berechnest.",
+    "database.connection": "PostgreSQL-Verbindung",
+    "database.connectionHelp": "NeonDojo konnte keine Verbindung zu PostgreSQL herstellen. Aktualisiere die Verbindungsadresse und versuche es erneut.",
+    "menu.about": "Über NeonDojo",
+    "menu.services": "Dienste",
+    "menu.quit": "NeonDojo beenden",
+    "menu.file": "Ablage",
+    "menu.importFolder": "Match-Ordner importieren…",
+    "menu.exportMatch": "Aktuelles Match exportieren…",
+    "menu.backup": "Datenbank sichern…",
+    "menu.edit": "Bearbeiten",
+    "menu.undo": "Widerrufen",
+    "menu.redo": "Wiederholen",
+    "menu.cut": "Ausschneiden",
+    "menu.copy": "Kopieren",
+    "menu.paste": "Einsetzen",
+    "menu.selectAll": "Alles auswählen",
+    "menu.view": "Darstellung",
+    "menu.resetWidths": "Spaltenbreiten zurücksetzen",
+    "menu.window": "Fenster",
+    "menu.diagnostics": "Versionen und Diagnose",
     "games.choose": "Spiel auswählen",
     "games.previous": "Vorheriges Spiel",
     "games.next": "Nächstes Spiel",
@@ -595,7 +638,12 @@
     "showing": "{view} · {player} · {move}"
   },
   "candidate": {
+    "addToNamedDeck": "Zu „{name}“ hinzufügen",
+    "addedToDeck": "Zu „{name}“ hinzugefügt.",
+    "alreadyInDeck": "Bereits in „{name}“.",
     "compareMoves": "Zugvergleich",
+    "selectMoveToCompare": "Wähle einen Checkerzug, um die Engines zu vergleichen.",
+    "noComparisonResults": "Analysiere den Zug mit GNUbg oder NeonGammon oder importiere XG-Bewertungen für den Zugvergleich.",
     "comparisonSource": "{engine} – Analyse",
     "xgComparison": "Δ zeigt Engine-Equity minus XG. Pfeile markieren einen besseren oder schlechteren Rang als bei XG.",
     "sortByXgDifference": "Nach Betrag der Equity-Differenz zu XG sortieren ({engine})",
@@ -612,6 +660,7 @@
     "outcome_backgammon": "Backgammon",
     "outcomeHelp": "Gesamt enthält Gammons und Backgammons. Gammon zählt ohne Backgammons. — bedeutet nicht verfügbar.",
     "lossHelp": "Abstand zu Rang 1 in derselben Einheit; — bedeutet nicht verfügbar oder nicht vergleichbar.",
+    "status": "Status",
     "played": "Gespielt",
     "best": "Bester",
     "preview": "Vorschau",
@@ -762,6 +811,12 @@
     "scopeHint": "Jetzt lernen und Export verwenden das ausgewählte Deck."
   },
   "card-suggestion": {
+    "refresh": "Aktualisieren",
+    "previewHint": "Wähle ein Deck und klicke auf „Aktualisieren“, um die vorgeschlagenen Lernkarten zu sehen.",
+    "select": "Zum Auswählen klicken",
+    "deckCreated": "Deck erstellt",
+    "cardsAdded": "Hinzugefügt: {added} · Aktualisiert: {updated} · Insgesamt: {total}",
+    "suggestionsSaved": "Vorgeschlagene Karten hinzugefügt: {added} · Aktualisiert: {updated}",
     "suggest": "Positionen vorschlagen",
     "loading": "Positionen für dieses Match werden gesucht …",
     "noAnalysis": "Für dieses Match ist noch keine abgeschlossene lokale Analyse verfügbar.",
@@ -913,6 +968,7 @@
     "cardUnavailable": "Als Karte nicht verfügbar"
   },
   "deck-library": {
+    "deckActions": "Deckaktionen",
     "decks": "Decks verwalten",
     "find": "Decks nach Namen suchen",
     "open": "Deck öffnen",
@@ -1147,10 +1203,13 @@
     "cardAnalysis": "Analyse der Lernkarte"
   },
   "library": {
+    "tooManyMatchTags": "Höchstens 30 Tags pro Match",
+    "resumePausedMatch": "Setze das pausierte Match fort, bevor du es kopierst, verschiebst oder löschst.",
     "analyzeSelection": "Ausgewählte Matches analysieren",
     "matchesToAnalyze": "Matches zur Analyse ({count})",
     "analysisUnavailable": "Matches ohne Analysemöglichkeit ({count})",
     "analysisAccepted": "Angenommene Analyseaufträge ({count})",
+    "batchRowProgress": "Stapel · {progress}",
     "bulkAnalysisProgress": "Sammelanalyse · {completed} von {total, plural, one {# Match} other {# Matches}} analysiert",
     "retryAnalysis": "Erneut versuchen",
     "database": "Datenbank",
@@ -1186,6 +1245,8 @@
     "invalidPositionId": "Eine gültige GNUbg-Positions-ID mit 14 Zeichen eingeben.",
     "games": "Spiele",
     "resizeColumn": "Spalte {column} verbreitern oder verkleinern",
+    "narrowColumn": "Spalte {column} schmaler machen",
+    "widenColumn": "Spalte {column} verbreitern",
     "resetColumnWidths": "Spaltenbreiten zurücksetzen",
     "selection": "Auswahl",
     "sortColumn": "Nach {column} sortieren",
@@ -1259,6 +1320,7 @@
     "partial": "Teilweise",
     "noAnalysis": "Nicht analysiert",
     "prHelp": "PR: normalisierter Equity-Verlust × 500 / relevante Entscheidungen. Benötigt eine vollständige Matchanalyse; die Zählung kann von XG abweichen.",
+    "deleteMatchDetails": "ID {id} · {database} · Importiert am {date}",
     "deleteWarning": "{count, plural, one {# Match mit seinen Notizen löschen?} other {# Matches mit ihren Notizen löschen?}} Das lässt sich nicht rückgängig machen.",
     "databaseWarning": "{count, plural, one {Diese Datenbank mit ihrem # Match und dessen Notizen löschen?} other {Diese Datenbank mit allen # Matches und Notizen löschen?}}",
     "clearDatabaseWarning": "{count, plural, one {Das # Match und seine Notizen aus dieser Datenbank löschen?} other {Alle # Matches und ihre Notizen aus dieser Datenbank löschen?}}",
@@ -1427,6 +1489,10 @@
     "strength": "Spielstärke",
     "difficultyPresets": "Spielstufen",
     "difficultyFivePoint": "Spielstufen · PR für 5-Punkte-Matches",
+    "presetEngineUnavailable": "NeonGammon ist nicht verfügbar. Prüfe die Installation unter Einstellungen → Engines.",
+    "presetUnsupported": "Diese NeonGammon-Version unterstützt keine Spielstufen. Wähle unten eine Suchtiefe.",
+    "fullStrengthRequiresCubeDepth": "Volle Stärke erfordert eine verifizierte Doppleranalyse mit 2-ply.",
+    "presetUnverifiedDepth": "Für {presets} muss die Suchtiefe {depth} für Steinzüge verifiziert sein.",
     "beginner": "Einstieg",
     "casual": "Hobby",
     "intermediate": "Fortgeschritten",
@@ -1574,7 +1640,7 @@
     "counts": "{matches, plural, one {# Match} other {# Matches}} · {games, plural, one {# Spiel} other {# Spiele}}",
     "matchedAlias": "Gefundener Alias",
     "namePlatforms": "Plattform",
-    "coverage": "{rated} von {total, plural, one {# Match} other {# Matches}} gewertet",
+    "coverage": "{rated} von {total, plural, one {# wertbarem Match} other {# wertbaren Matches}} bewertet",
     "mergeWith": "Profil zur Übernahme suchen",
     "mergeTarget": "Bleibt erhalten",
     "mergeSource": "Wird übernommen",
@@ -1607,6 +1673,8 @@
     "retry": "Erneut versuchen"
   },
   "position-browser": {
+    "chooseAnotherPosition": "Andere Stellung auswählen",
+    "broadenSearch": "Suche erweitern",
     "similar": "Ähnliche Stellungen",
     "findSimilar": "Ähnliche Stellungen finden",
     "practiceResults": "Ergebnisse üben",
@@ -1969,6 +2037,7 @@
     "notes": "Notizen"
   },
   "recurring-mistakes": {
+    "searchDatabases": "Datenbanken durchsuchen",
     "title": "Meine wiederkehrenden Fehler",
     "refresh": "Fehler aktualisieren",
     "coverage": "Pro Spiel haben abgeschlossene lokale Analysen Vorrang; sonst zählen vergleichbare importierte XG- und BGBlitz-Analysen. Jede Entscheidung zählt einmal.",
@@ -2170,6 +2239,7 @@
     "invalidResponse": "Das Backend hat unvollständige Einstellungen zurückgegeben."
   },
   "study": {
+    "refreshHistory": "Übungsverlauf aktualisieren",
     "moneySession": "Money-Game-Sitzung",
     "totalScore": "Gesamtpunktestand",
     "ended": "Beendet",
@@ -2208,7 +2278,7 @@
     "tab": "Übersicht",
     "next": "Nächster Schritt",
     "dueCards": "Fällige Lernkarten",
-    "studyDue": "Fällige Karten lernen",
+    "studyDue": "Fällige Karten wiederholen",
     "deck": "Beginnt im Deck „{name}“, in dem die am längsten fällige Karte liegt.",
     "openCards": "Lernkarten & Anki öffnen",
     "openMistakes": "Fehlerübersicht öffnen",
@@ -2296,7 +2366,7 @@
     "botMatches": "Deine NeonDojo-Partien gegen den Bot zählen, sobald dein NeonDojo-Spieler Mitglied ist. Für den PR zählen sie nur im Modus Competition ohne Lernhilfen.",
     "myProfile": "Mein Spielerprofil",
     "myProfileNone": "Keines",
-    "myProfileHelp": "Study, Meine wiederkehrenden Fehler, Alle analysierten Entscheidungen und die Spielerdatenbank beginnen mit diesem virtuellen Profil. Füge deinen NeonDojo-Spieler als Mitglied hinzu, damit deine Partien gegen den Bot dazuzählen.",
+    "myProfileHelp": "Lernen, Meine wiederkehrenden Fehler, Alle analysierten Entscheidungen und die Spielerdatenbank beginnen mit diesem virtuellen Profil. Füge deinen NeonDojo-Spieler als Mitglied hinzu, damit deine Partien gegen den Bot dazuzählen.",
     "myProfileUnavailable": "Virtuelle Profile konnten nicht geladen werden.",
     "applyMyProfile": "Mein Spielerprofil wird mit der Spielerdatenbank gespeichert."
   }

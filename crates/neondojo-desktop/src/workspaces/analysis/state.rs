@@ -3,10 +3,10 @@
 //! `MonotonicRemainingTimer`), interleaved move-history rows, and HRTB-safe
 //! `BackendFacade` async helper.
 
+use crate::i18n::UiText;
 use crate::local_state::AnalysisBoardWidths;
 use gpui_kit::{App, ClickEvent, Window};
 use neondojo::{
-    analysis_catalog::AnalysisCatalogEntry,
     analysis_timing::{AnalysisRemainingTime, RemainingTimeState},
     annotations::{Annotation, AnnotationKind, AnnotationUpdate},
     api::MatchAnalysisEngine,
@@ -21,7 +21,6 @@ use neondojo::{
 use neondojo_board::default_analysis_board_width;
 use neondojo_rules::options::analysis_board_width_bounds;
 use std::collections::{BTreeMap, HashMap};
-use std::future::Future;
 use std::rc::Rc;
 use uuid::Uuid;
 
@@ -29,7 +28,6 @@ use uuid::Uuid;
 pub type ClickCb = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type ActionCb<A> = Rc<dyn Fn(A, &mut Window, &mut App)>;
 pub type Action2Cb<A, B> = Rc<dyn Fn(A, B, &mut Window, &mut App)>;
-pub type Action3Cb<A, B, C> = Rc<dyn Fn(A, B, C, &mut Window, &mut App)>;
 
 /// Maximum tags per annotation enforced by backend (`annotations::MAX_TAGS`).
 pub const MAX_ANNOTATION_TAGS: usize = 30;
@@ -41,23 +39,9 @@ pub const MAX_COMMENT_CHARS: usize = 20_000;
 pub const STATS_TWO_COLUMN_MIN_WIDTH: f32 = 1050.0;
 /// Left move-history pane fixed width in pixels.
 pub const MOVE_LIST_PANE_WIDTH: f32 = 272.0;
-
-/// Runs a `BackendFacade` future via `tokio::task::spawn_blocking` +
-/// `Handle::block_on` to avoid cross-crate SQLx HRTB `Send` inference issues.
-pub async fn run_facade<T, F, Fut>(f: F) -> Result<T, DomainError>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = Result<T, DomainError>>,
-{
-    let handle = tokio::runtime::Handle::current();
-    match tokio::task::spawn_blocking(move || handle.block_on(f())).await {
-        Ok(res) => res,
-        Err(err) => Err(DomainError::unavailable(format!(
-            "Background task interrupted: {err}"
-        ))),
-    }
-}
+pub const BOARD_SPLITTER_WIDTH: f32 = 6.0;
+// React's Analysis grid also reserves 400 logical pixels for the inspector.
+const INSPECTOR_RESERVED_WIDTH: f32 = 400.0;
 
 /// Top-level right-pane inspector tabs matching NeonDojo's 5 Analysis sub-tabs.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -196,6 +180,11 @@ pub enum ActiveBoardTarget {
     Checker {
         position_id: Uuid,
     },
+    RecordedCube {
+        move_id: Uuid,
+        unavailable: bool,
+        return_position_id: Option<Uuid>,
+    },
     Cube {
         review_id: String,
         decision_no: i32,
@@ -224,6 +213,52 @@ pub enum InterleavedMoveRow {
         evaluated: bool,
         return_position_id: Option<Uuid>,
     },
+}
+
+impl InterleavedMoveRow {
+    pub(super) fn board_target(&self) -> Option<ActiveBoardTarget> {
+        match self {
+            Self::Checker { position, .. } => Some(ActiveBoardTarget::Checker {
+                position_id: position.id,
+            }),
+            Self::CubeAction {
+                review_id: Some(id),
+                decision_no: Some(no),
+                return_position_id,
+                ..
+            } => Some(ActiveBoardTarget::Cube {
+                review_id: id.clone(),
+                decision_no: *no,
+                return_position_id: *return_position_id,
+            }),
+            Self::CubeAction {
+                move_id,
+                return_position_id,
+                ..
+            } => move_id.map(|id| ActiveBoardTarget::RecordedCube {
+                move_id: id,
+                unavailable: false,
+                return_position_id: *return_position_id,
+            }),
+        }
+    }
+
+    pub(super) fn is_selected(&self, target: Option<&ActiveBoardTarget>) -> bool {
+        match (self, target) {
+            (Self::Checker { position, .. }, Some(ActiveBoardTarget::Checker { position_id })) => {
+                position.id == *position_id
+            }
+            (
+                Self::CubeAction { review_id, .. },
+                Some(ActiveBoardTarget::Cube { review_id: id, .. }),
+            ) => review_id.as_ref() == Some(id),
+            (
+                Self::CubeAction { move_id, .. },
+                Some(ActiveBoardTarget::RecordedCube { move_id: id, .. }),
+            ) => move_id.as_ref() == Some(id),
+            _ => false,
+        }
+    }
 }
 
 /// Lightweight cloneable assessment snapshot for `MoveHistoryRow`.
@@ -266,16 +301,22 @@ pub fn build_interleaved_move_rows(
     let pos_by_id: HashMap<Uuid, &Position> = positions.iter().map(|p| (p.id, p)).collect();
 
     let match_cube_review = |mv: &StoredMove| -> Option<&ReviewDecision> {
-        cube_reviews.iter().copied().find(|r| {
-            r.move_id == Some(mv.id)
-                || (r.game_no == mv.game_no
-                    && r.decision.kind == "cube"
-                    && r.decision.player == mv.player
-                    && r.decision.played.eq_ignore_ascii_case(&mv.notation)
-                    && r.review_position
-                        .as_ref()
-                        .is_some_and(|rp| rp.position_id == mv.position_id))
-        })
+        cube_reviews
+            .iter()
+            .copied()
+            .find(|r| r.move_id == Some(mv.id))
+            .or_else(|| {
+                cube_reviews.iter().copied().find(|r| {
+                    r.move_id.is_none()
+                        && r.game_no == mv.game_no
+                        && r.decision.kind == "cube"
+                        && r.decision.player == mv.player
+                        && r.decision.played.eq_ignore_ascii_case(&mv.notation)
+                        && r.review_position
+                            .as_ref()
+                            .is_some_and(|rp| rp.position_id == mv.position_id)
+                })
+            })
     };
 
     if !source_moves.is_empty() {
@@ -296,7 +337,7 @@ pub fn build_interleaved_move_rows(
                     }
                 }
             } else if mv.kind == "cube" {
-                let review = match_cube_review(mv);
+                let review = match_cube_review(mv).filter(|r| r.review_position.is_some());
                 let sev = review.and_then(|r| parse_severity(&r.decision.severity));
                 if filter.matches_severity(sev) {
                     rows.push(InterleavedMoveRow::CubeAction {
@@ -705,14 +746,11 @@ impl BoardWidthController {
         }
     }
 
-    pub fn bounds() -> (u32, u32) {
-        let (min_w, max_w) = analysis_board_width_bounds();
-        (min_w.max(0) as u32, max_w.max(min_w) as u32)
-    }
-
-    pub fn clamp(width: i32) -> u32 {
-        let (min_w, max_w) = Self::bounds();
-        width.clamp(min_w as i32, max_w as i32) as u32
+    fn bounds(viewport_width: f32) -> (i32, i32) {
+        let (min, max) = analysis_board_width_bounds();
+        let available =
+            viewport_width - MOVE_LIST_PANE_WIDTH - BOARD_SPLITTER_WIDTH - INSPECTOR_RESERVED_WIDTH;
+        (min, (available.floor() as i32).clamp(min, max))
     }
 
     pub fn stored_for_tab(&self, tab: AnalysisDetailTab) -> Option<u32> {
@@ -738,17 +776,17 @@ impl BoardWidthController {
     /// Resolves the concrete board width in pixels for `tab`, using the stored
     /// per-tab override or falling back to NeonDojo's responsive default formula.
     pub fn effective_width(&self, tab: AnalysisDetailTab, viewport_width: f32) -> f32 {
-        let (min_w, max_w) = Self::bounds();
-        let max_avail = (viewport_width - MOVE_LIST_PANE_WIDTH - 340.0).max(min_w as f32);
+        let (min_w, max_w) = Self::bounds(viewport_width);
         if let Some(saved) = self.stored_for_tab(tab) {
             (saved as f32).clamp(min_w as f32, max_w as f32)
         } else {
-            default_analysis_board_width(viewport_width, max_avail)
+            default_analysis_board_width(viewport_width, max_w as f32)
         }
     }
 
-    pub fn set_width(&mut self, tab: AnalysisDetailTab, width: i32) -> u32 {
-        let clamped = Self::clamp(width);
+    pub fn set_width(&mut self, tab: AnalysisDetailTab, width: i32, viewport_width: f32) -> u32 {
+        let (min, max) = Self::bounds(viewport_width);
+        let clamped = width.clamp(min, max) as u32;
         *self.slot_mut(tab) = Some(clamped);
         clamped
     }
@@ -758,23 +796,23 @@ impl BoardWidthController {
             self.pre_edit_width = Some(self.stored_for_tab(tab));
         }
         let current = self.effective_width(tab, viewport_width).round() as i32;
-        self.set_width(tab, current + delta)
+        self.set_width(tab, current + delta, viewport_width)
     }
 
-    pub fn set_min(&mut self, tab: AnalysisDetailTab) -> u32 {
+    pub fn set_min(&mut self, tab: AnalysisDetailTab, viewport_width: f32) -> u32 {
         if self.pre_edit_width.is_none() {
             self.pre_edit_width = Some(self.stored_for_tab(tab));
         }
-        let (min_w, _) = Self::bounds();
-        self.set_width(tab, min_w as i32)
+        let (min_w, _) = Self::bounds(viewport_width);
+        self.set_width(tab, min_w, viewport_width)
     }
 
-    pub fn set_max(&mut self, tab: AnalysisDetailTab) -> u32 {
+    pub fn set_max(&mut self, tab: AnalysisDetailTab, viewport_width: f32) -> u32 {
         if self.pre_edit_width.is_none() {
             self.pre_edit_width = Some(self.stored_for_tab(tab));
         }
-        let (_, max_w) = Self::bounds();
-        self.set_width(tab, max_w as i32)
+        let (_, max_w) = Self::bounds(viewport_width);
+        self.set_width(tab, max_w, viewport_width)
     }
 
     pub fn reset_tab(&mut self, tab: AnalysisDetailTab) {
@@ -854,7 +892,7 @@ pub struct NoteDraft {
     pub comment: String,
     pub base_version: i64,
     pub dirty: bool,
-    pub conflict_error: Option<String>,
+    pub has_conflict: bool,
     pub server_latest: Option<ServerNoteSnapshot>,
 }
 
@@ -872,18 +910,18 @@ impl NoteDraft {
             comment: ann.comment.clone(),
             base_version: ann.version,
             dirty: false,
-            conflict_error: None,
+            has_conflict: false,
             server_latest: None,
         }
     }
 
-    pub fn add_tag(&mut self, raw: &str) -> Result<(), String> {
+    pub fn add_tag(&mut self, raw: &str) -> Result<(), UiText> {
         let normalized = raw.trim().to_string();
         if normalized.is_empty() {
-            return Err("Tag cannot be empty".to_string());
+            return Err(UiText::localized("annotation", "emptyTag"));
         }
         if normalized.chars().count() > MAX_TAG_CHARS {
-            return Err(format!("Tag exceeds {MAX_TAG_CHARS} characters"));
+            return Err(UiText::localized("annotation", "tagTooLong"));
         }
         if self
             .tags
@@ -893,7 +931,7 @@ impl NoteDraft {
             return Ok(());
         }
         if self.tags.len() >= MAX_ANNOTATION_TAGS {
-            return Err(format!("At most {MAX_ANNOTATION_TAGS} tags allowed"));
+            return Err(UiText::localized("annotation", "tooManyTags"));
         }
         self.tags.push(normalized);
         self.dirty = true;
@@ -908,18 +946,18 @@ impl NoteDraft {
         }
     }
 
-    pub fn set_comment(&mut self, comment: String) -> Result<(), String> {
+    pub fn set_comment(&mut self, comment: String) -> Result<(), UiText> {
         if self.comment != comment {
             self.comment = comment;
             self.dirty = true;
         }
         if self.comment.chars().count() > MAX_COMMENT_CHARS {
-            return Err(format!("Comment exceeds {MAX_COMMENT_CHARS} characters"));
+            return Err(UiText::localized("annotation", "commentTooLong"));
         }
         Ok(())
     }
 
-    pub fn prepare_update(&mut self, comment: String) -> Result<AnnotationUpdate, String> {
+    pub fn prepare_update(&mut self, comment: String) -> Result<AnnotationUpdate, UiText> {
         self.set_comment(comment)?;
         Ok(AnnotationUpdate {
             tags: self.tags.clone(),
@@ -935,21 +973,18 @@ pub(super) async fn save_note(
     key: NoteTargetKey,
     submitted: AnnotationUpdate,
 ) -> Result<(Annotation, AnnotationUpdate), DomainError> {
-    run_facade(move || async move {
-        let saved = facade
-            .save_annotations(
-                key.kind,
-                key.target_id,
-                AnnotationUpdate {
-                    tags: submitted.tags.clone(),
-                    comment: submitted.comment.clone(),
-                    expected_version: submitted.expected_version,
-                },
-            )
-            .await?;
-        Ok((saved, submitted))
-    })
-    .await
+    let saved = facade
+        .save_annotations(
+            key.kind,
+            key.target_id,
+            AnnotationUpdate {
+                tags: submitted.tags.clone(),
+                comment: submitted.comment.clone(),
+                expected_version: submitted.expected_version,
+            },
+        )
+        .await?;
+    Ok((saved, submitted))
 }
 
 /// Workspace-scoped cache keeping drafts alive across game/position/tab navigation.
@@ -973,7 +1008,7 @@ impl NotesDraftCache {
             comment: String::new(),
             base_version: 0,
             dirty: false,
-            conflict_error: None,
+            has_conflict: false,
             server_latest: None,
         })
     }
@@ -1024,7 +1059,7 @@ impl NotesDraftCache {
         draft.dirty = changed_comment || changed_tags;
         draft.base_version = ann.version;
         draft.server_latest = None;
-        draft.conflict_error = None;
+        draft.has_conflict = false;
     }
 
     /// Records an HTTP 409 `ErrorKind::Conflict` while preserving the user's unsaved draft.
@@ -1034,7 +1069,7 @@ impl NotesDraftCache {
         }
         let draft = self.ensure_entry(key);
         draft.dirty = true;
-        draft.conflict_error = Some(error.to_string());
+        draft.has_conflict = true;
         true
     }
 
@@ -1048,7 +1083,7 @@ impl NotesDraftCache {
     pub fn rebase_draft_version(&mut self, key: NoteTargetKey, latest_version: i64) {
         if let Some(draft) = self.drafts.get_mut(&key) {
             draft.base_version = latest_version;
-            draft.conflict_error = None;
+            draft.has_conflict = false;
         }
     }
 
@@ -1216,18 +1251,6 @@ impl CompareEngineSlot {
             Self::Gnubg => "GNUbg",
             Self::NeonGammon => "NeonGammon",
         }
-    }
-}
-
-/// Maps an analysis catalog entry's engine string to `MatchAnalysisEngine` without silent fallback.
-pub fn catalog_entry_engine(entry: &AnalysisCatalogEntry) -> Option<MatchAnalysisEngine> {
-    let lower = entry.engine.to_ascii_lowercase();
-    if lower.contains("neongammon") || lower.contains("sage") || lower == "bgsage" {
-        Some(MatchAnalysisEngine::Bgsage)
-    } else if lower.contains("gnu") || lower == "gnubg" {
-        Some(MatchAnalysisEngine::Gnubg)
-    } else {
-        None
     }
 }
 

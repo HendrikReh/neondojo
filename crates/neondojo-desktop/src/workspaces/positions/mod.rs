@@ -97,39 +97,24 @@ pub(crate) fn mistake_kind_label(locale: Locale, kind: MistakeKind) -> &'static 
     I18n::t(locale, "recurring-mistakes", key)
 }
 
-/// Spawns an abortable `BackendFacade` read query onto [`TokioBridge`] inside
-/// `spawn_blocking(move || handle.block_on(...))` so cross-crate SQLx HRTB
-/// futures never trip Rust's `Send` bound checker.
 pub(crate) fn spawn_facade_read<F, Fut, R>(cx: &App, f: F) -> Option<ReadTask<R>>
 where
     F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
+    Fut: Future<Output = R> + 'static,
     R: Send + 'static,
 {
     cx.try_global::<TokioBridge>()?;
-    let handle = TokioBridge::handle(cx);
-    Some(TokioBridge::spawn_read(cx, async move {
-        tokio::task::spawn_blocking(move || handle.block_on(f()))
-            .await
-            .expect("positions facade read task panicked")
-    }))
+    Some(TokioBridge::read(cx, f))
 }
 
-/// Spawns a non-abortable `BackendFacade` write mutation onto [`TokioBridge`]
-/// using the same SQLx HRTB `Send`-safe `spawn_blocking` bridge.
 pub(crate) fn spawn_facade_write<F, Fut, R>(cx: &App, f: F) -> Option<Task<Result<R, JoinError>>>
 where
     F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
+    Fut: Future<Output = R> + 'static,
     R: Send + 'static,
 {
     cx.try_global::<TokioBridge>()?;
-    let handle = TokioBridge::handle(cx);
-    Some(TokioBridge::spawn_write(cx, async move {
-        tokio::task::spawn_blocking(move || handle.block_on(f()))
-            .await
-            .expect("positions facade write task panicked")
-    }))
+    Some(TokioBridge::write(cx, f))
 }
 
 /// The three sibling sub-views inside the Positions workspace.
@@ -711,7 +696,7 @@ mod tests {
             database_missing: false,
         };
         let saved_id = saved.id;
-        state.upsert_saved(clone_saved_filter(&saved), Locale::En);
+        state.upsert_saved(clone_saved_filter(&saved));
         assert_eq!(state.active_id, Some(saved_id));
 
         // Simulate HTTP 409 revision conflict
@@ -724,7 +709,7 @@ mod tests {
         assert!(state.error.is_none());
 
         // Delete captures item for Undo
-        state.apply_deleted(saved, Locale::En);
+        state.apply_deleted(saved);
         assert!(state.items.is_empty());
         assert!(state.active_id.is_none());
         assert_eq!(state.deleted_undo.as_ref().map(|d| d.id), Some(saved_id));
@@ -732,10 +717,13 @@ mod tests {
 
     #[gpui_kit::test]
     fn shell_activates_positions_on_first_visit(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_context::DesktopAppContext;
         use crate::shell::{AppShell, WorkspaceId};
+        use gpui_kit::SharedString;
         cx.update(|cx| {
             gpui_kit::init(cx);
             configure_app(LocalUiState::default(), false, cx);
+            cx.global_mut::<DesktopAppContext>().set_connecting();
             let (window, shell) =
                 gpui_kit::open_window(desktop_window_options(), cx, |window, cx| {
                     cx.new(|cx| AppShell::new(None, window, cx))
@@ -745,6 +733,45 @@ mod tests {
                 shell.update(cx, |s, cx| {
                     s.select_workspace(WorkspaceId::Positions, window, cx)
                 });
+                window.render_frame(cx);
+                assert!(window.try_find("saved-positions-empty").is_none());
+                let positions = shell.read(cx).positions_workspace().unwrap().clone();
+                let saved = positions.read(cx).saved_view().clone();
+                // Complete the first read with an empty collection, then reload
+                // two bookmarks and verify the preview persists through navigation.
+                cx.global_mut::<DesktopAppContext>().connection =
+                    crate::app_context::BackendConnectionState::Idle;
+                saved.update(cx, |saved, cx| saved.set_items_for_test(vec![], cx));
+                window.render_frame(cx);
+                assert!(window.find("saved-positions-empty").visible());
+                let first = Uuid::new_v4();
+                let second = Uuid::new_v4();
+                let match_id = Uuid::new_v4();
+                saved.update(cx, |saved, cx| {
+                    saved.set_items_for_test(
+                        vec![
+                            sample_saved_hit(first, match_id, false),
+                            sample_saved_hit(second, match_id, false),
+                        ],
+                        cx,
+                    )
+                });
+                window.render_frame(cx);
+                assert!(window.find("saved-positions-preview-pane").visible());
+                assert_eq!(
+                    saved.read(cx).active_preview().map(|h| h.position.id),
+                    Some(first)
+                );
+                window.click(SharedString::from(format!("saved-row-{second}")), cx);
+                shell.update(cx, |s, cx| {
+                    s.select_workspace(WorkspaceId::Analysis, window, cx);
+                    s.select_workspace(WorkspaceId::Positions, window, cx);
+                });
+                window.render_frame(cx);
+                assert_eq!(
+                    saved.read(cx).active_preview().map(|h| h.position.id),
+                    Some(second)
+                );
                 assert!(
                     shell
                         .read(cx)
@@ -921,6 +948,22 @@ mod tests {
     }
 
     #[test]
+    fn practice_chart_single_round_tick_shows_local_time_with_seconds() {
+        let round = sample_practice_summary(Uuid::new_v4(), 0, 0.018, false);
+        let completed = round.completed_at.with_timezone(&chrono::Local);
+        let chart = ChartLayout::compute(&[round], 5).unwrap();
+        for locale in [Locale::En, Locale::De] {
+            assert_eq!(
+                chart.date_ticks(locale),
+                vec![(
+                    0.5,
+                    neondojo_i18n::format_datetime_medium_with_seconds(locale, completed)
+                )]
+            );
+        }
+    }
+
+    #[test]
     fn similar_practice_chart_geometry_rolling_windows_and_hit_test() {
         // Input arrives newest first; layout reverses chronologically.
         let r3 = sample_practice_summary(Uuid::new_v4(), 60, 0.030, false);
@@ -974,6 +1017,28 @@ mod tests {
         assert_eq!(step_selected_index(3, 0, "end"), Some(2));
     }
 
+    fn assert_result_table(
+        window: &mut Window,
+        id: &'static str,
+        head_id: &'static str,
+        row_id: String,
+    ) {
+        use gpui_kit::Role;
+        assert_eq!(window.find(id).role(), Some(Role::Table));
+        let mut table = window.within(id);
+        assert_eq!(table.find(head_id).role(), Some(Role::Row));
+        assert_eq!(
+            table.within(head_id).find(("heading", 1_usize)).role(),
+            Some(Role::ColumnHeader)
+        );
+        let row_id = SharedString::from(row_id);
+        assert_eq!(table.find(row_id.clone()).role(), Some(Role::Row));
+        assert_eq!(
+            table.within(row_id).find(("cell", 1_usize)).role(),
+            Some(Role::Cell)
+        );
+    }
+
     #[gpui_kit::test]
     async fn headless_positions_workspace_switches_all_three_subviews_and_emits_events(
         cx: &mut gpui_kit::TestAppContext,
@@ -1018,6 +1083,7 @@ mod tests {
             distance: 4,
             equity_loss: Some(0.032),
         };
+        let similar_id = similar_hit.position.id;
         let hist_r1 = sample_practice_summary(Uuid::new_v4(), 0, 0.080, false);
         let hist_r2 = sample_practice_summary(Uuid::new_v4(), 15, 0.020, true);
         let hist_r3 = sample_practice_summary(Uuid::new_v4(), 45, 0.040, false);
@@ -1063,6 +1129,13 @@ mod tests {
             assert!(window.find("saved-filter-group-notes").visible());
             assert!(window.find("saved-retained-badge").visible());
 
+            assert_result_table(
+                window,
+                "saved-positions-table",
+                "saved-positions-head",
+                format!("saved-row-{pos_id}"),
+            );
+
             // 2. Switch to All Analyzed Decisions via TextNavBar click
             window.click("positions-tab-decisions", cx);
             window.render_frame(cx);
@@ -1071,6 +1144,20 @@ mod tests {
                 PositionsSubView::DecisionSearch
             );
             assert!(window.find("decision-search-workspace").visible());
+
+            let checker_row = format!("ds-row-{}", checker_decision.ref_key());
+            let cube_row = SharedString::from(format!("ds-row-{}", cube_decision.ref_key()));
+            assert_result_table(
+                window,
+                "decision-search-table",
+                "decision-search-head",
+                checker_row.clone(),
+            );
+            window.click_at(SharedString::from(checker_row), point(px(12.), px(12.)), cx);
+            window.press("enter", cx);
+            window.press("down", cx);
+            assert_eq!(window.find(cube_row).selected(), Some(true));
+            window.press("enter", cx);
 
             window.click("ds-column-picker-btn", cx);
             window.render_frame(cx);
@@ -1094,13 +1181,7 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(window.find("ds-col-opt-loss").checked(), Some(false));
 
-            // Trigger OpenMatchInAnalysis for both checker and cube hits
             let decisions_ent = ws.read(cx).decisions_view().clone();
-            decisions_ent.update(cx, |dv, cx| {
-                dv.open_hit_in_analysis(&checker_decision, cx);
-                dv.open_hit_in_analysis(&cube_decision, cx);
-            });
-
             // A rejected page must also retire the previous player's preview and bulk references.
             for failed_page in [
                 Err("Search failed".into()),
@@ -1113,11 +1194,26 @@ mod tests {
             ] {
                 decisions_ent.update(cx, |view, cx| {
                     view.set_items_for_test(vec![checker_decision.clone()], cx);
-                    view.apply_search_page(failed_page, cx);
+                    let previous = view.begin_search();
+                    let current = view.begin_search();
+                    view.apply_search_page(current, failed_page, cx);
+                    // The earlier page completes after the current failure. It must
+                    // preserve the current error and its empty results.
+                    view.apply_search_page(
+                        previous,
+                        Ok(neondojo::recurring_mistakes::DecisionSearchPage {
+                            items: vec![],
+                            total: 0,
+                            page: 1,
+                            limit: 50,
+                        }),
+                        cx,
+                    );
                     assert!(view.items().is_empty());
                     assert!(view.practicable_page_items().is_empty());
                 });
                 window.render_frame(cx);
+                assert!(window.find("ds-load-error").visible());
                 assert!(window.try_find("ds-preview-open-analysis").is_none());
                 window.click("ds-add-page-deck-btn", cx);
                 assert!(!window.has_active_dialog(cx));
@@ -1133,6 +1229,19 @@ mod tests {
             assert!(window.find("similar-positions-workspace").visible());
             assert!(window.find("similar-practice-chart").visible());
             assert!(window.find("similar-practice-chart-callout").visible());
+
+            assert_result_table(
+                window,
+                "similar-results-table",
+                "similar-results-head",
+                format!("similar-row-{similar_id}"),
+            );
+            assert_result_table(
+                window,
+                "similar-history-table",
+                "similar-history-head",
+                format!("similar-history-row-{hist_r3_id}"),
+            );
 
             // Exercise chart keyboard navigation (Left / Right / Home / End) and window toggle
             let chart = ws.read(cx).similar_view().read(cx).chart().clone();
@@ -1344,6 +1453,13 @@ mod tests {
             });
             window.render_frame(cx);
 
+            let checkbox_id = SharedString::from(format!("saved-chk-{pos_id}"));
+            window.click(checkbox_id.clone(), cx);
+            assert_eq!(window.find(checkbox_id.clone()).checked(), Some(true));
+            assert_eq!(ws.read(cx).saved_view().read(cx).selected_ids(), &[pos_id]);
+            window.click("saved-select-page-checkbox", cx);
+            assert_eq!(window.find(checkbox_id).checked(), Some(false));
+
             // Toggle "Show played moves" via click & verify persistence on disk
             assert_eq!(
                 window.find("saved-show-played-toggle").checked(),
@@ -1374,6 +1490,39 @@ mod tests {
                     .contains(&SavedDataColumn::Decks)
             );
 
+            // Resize by dragging the existing handle, then scroll to the action column.
+            window.click("saved-column-picker-btn", cx);
+            let handle = window.find("saved-resize-origin").bounds().center();
+            window.drag(handle, point(handle.x + px(180.), handle.y), cx);
+            let width = SavedPositionColumn::Origin.spec().default_width + 180;
+            assert_eq!(
+                ws.read(cx)
+                    .saved_view()
+                    .read(cx)
+                    .table_layout()
+                    .width_for(SavedPositionColumn::Origin),
+                width
+            );
+            let saved_row = SharedString::from(format!("saved-row-{pos_id}"));
+            assert_eq!(
+                window
+                    .within(saved_row)
+                    .find(("cell", 2_usize))
+                    .bounds()
+                    .size
+                    .width,
+                px(width as f32)
+            );
+            let viewport = window.find("saved-positions-table-scroll").bounds();
+            let action = SharedString::from(format!("saved-open-{pos_id}"));
+            assert!(window.find(action.clone()).bounds().right() > viewport.right());
+            window.scroll(
+                "saved-positions-table-scroll",
+                gpui_kit::ScrollDelta::Pixels(point(px(-2000.), px(0.))),
+                cx,
+            );
+            assert!(window.find(action).bounds().right() <= viewport.right());
+
             // Surface a 409 conflict banner on Saved Searches
             let sv = ws.read(cx).saved_view().clone();
             sv.update(cx, |sv, cx| {
@@ -1386,6 +1535,39 @@ mod tests {
             });
             window.render_frame(cx);
             assert!(window.find("saved-search-conflict-banner").visible());
+
+            sv.update(cx, |view, cx| {
+                let saved = SavedPositionFilter {
+                    id: Uuid::new_v4(),
+                    name: "Blunders".into(),
+                    definition: PositionFilterDefinition::default(),
+                    version: 1,
+                    created_at: Utc::now(),
+                    updated_at: Utc::now(),
+                    database_missing: false,
+                };
+                view.saved_searches_mut().upsert_saved(saved);
+                view.delete_active_saved_search(cx);
+            });
+            for (locale, message, undo) in [
+                (Locale::En, "Search deleted.", "Undo"),
+                (Locale::De, "Suche gelöscht.", "Rückgängig"),
+                (Locale::En, "Search deleted.", "Undo"),
+            ] {
+                crate::i18n::set_locale(locale, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("saved-search-notice-banner").label(),
+                    Some(message)
+                );
+                assert_eq!(
+                    window
+                        .within("saved-search-notice-banner")
+                        .find("banner-retry")
+                        .label(),
+                    Some(undo)
+                );
+            }
 
             // Click "Find similar positions" in preview pane -> emits SavedPositionsEvent::FindSimilar
             window.click("saved-preview-find-similar", cx);
@@ -1530,7 +1712,20 @@ mod tests {
                     .rolling_window(),
                 20
             );
+            window.click("similar-empty-next", cx);
+            window.render_frame(cx);
+            let filters = ws.read(cx).similar_view().read(cx).filters();
+            assert!(filters.include_current_match);
+            assert!(!filters.same_cube && !filters.same_dice && !filters.same_score);
+            window.click("similar-empty-next", cx);
         })
         .expect("update window");
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                ws.read(cx).active_sub_view(),
+                PositionsSubView::SavedPositions
+            )
+        });
     }
 }

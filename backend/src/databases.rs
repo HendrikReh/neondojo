@@ -96,6 +96,7 @@ pub struct DatabaseVersion {
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct LibraryBulkJobStatus {
     pub id: Uuid,
+    pub match_id: Option<Uuid>,
     pub status: String,
     pub progress: i32,
     pub completed_games: i32,
@@ -106,6 +107,7 @@ impl From<&crate::model::Job> for LibraryBulkJobStatus {
     fn from(job: &crate::model::Job) -> Self {
         Self {
             id: job.id,
+            match_id: job.match_uuid,
             status: job.status.clone(),
             progress: job.progress,
             completed_games: job.completed_games,
@@ -244,6 +246,9 @@ struct LibraryCursor {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     anchor: bool,
 }
+/// Match lifecycle states accepted by the metadata editor.
+pub const METADATA_RESULT_STATES: [&str; 3] = ["unknown", "ongoing", "completed"];
+
 #[derive(Deserialize, ToSchema)]
 pub struct MetadataWrite {
     pub version: i64,
@@ -275,6 +280,14 @@ impl LibraryAction {
     }
 }
 
+/// Application-level reasons a Library batch action could not update a match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LibraryActionErrorCode {
+    TooManyTags,
+    PausedMatch,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct ActionItem {
     pub match_id: Uuid,
@@ -282,6 +295,8 @@ pub struct ActionItem {
     pub created_id: Option<Uuid>,
     pub existing_id: Option<Uuid>,
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<LibraryActionErrorCode>,
 }
 #[derive(Serialize, ToSchema)]
 pub struct ActionResponse {
@@ -294,6 +309,26 @@ pub enum ExportFormat {
     Sgf,
     Xg,
 }
+/// Safe filename component shared by archive members and the native save dialog.
+pub fn export_basename(name: &str) -> String {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or("match");
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "\"<>:|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if clean.trim_matches('.').is_empty() {
+        "match".to_string()
+    } else {
+        clean
+    }
+}
+
 impl ExportFormat {
     fn converted_extension(self) -> Option<&'static str> {
         match self {

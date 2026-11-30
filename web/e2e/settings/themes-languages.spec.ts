@@ -1,6 +1,7 @@
 import { profileText } from '../../src/settings/profiles/profile-messages';
 import { archiveBoardThemes as themes } from '../helpers/board-themes';
-import { seedLocale } from '../helpers/navigation';
+import { seedLocale, seedStorage, openWorkspace } from '../helpers/navigation';
+import { createDatabase, importSgfMatch } from '../helpers/match-fixtures';
 import { test, expect, type Locator, type Page } from '../helpers/test';
 import {
   applyAndCloseSettings,
@@ -326,6 +327,39 @@ test('bar, borne-off checkers and owned cube retain their position data in archi
   await assertArtwork(board);
 });
 
+test('an open Library error and the browser title follow language changes', async ({
+  page,
+}) => {
+  const db = await createDatabase(page, `Locale ${crypto.randomUUID()}`);
+  await importSgfMatch(page, { databaseId: db.id });
+  await seedStorage(page, { databaseId: db.id });
+  await page.goto('/');
+  await applyLanguage(page, 'en');
+  await openWorkspace(page, 'library');
+  await page.getByLabel('Select all loaded matches', { exact: true }).check();
+  await page
+    .locator('.library-batch-bar')
+    .getByRole('button', { name: 'Tags', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await dialog
+    .getByLabel('Add tags (comma separated)')
+    .fill(Array.from({ length: 31 }, (_, i) => `tag${i}`).join(','));
+  await dialog.getByRole('button', { name: 'Tags', exact: true }).click();
+  const result = page.locator('.library-action-result');
+  await result.locator('summary').click();
+  const item = result.getByRole('listitem');
+  await expect(item).toContainText('At most 30 tags per match');
+  await applyLanguage(page, 'de');
+  await expect(page).toHaveTitle('NeonDojo · Backgammon verstehen');
+  await expect(item).toContainText(
+    'Aktion fehlgeschlagen · Höchstens 30 Tags pro Match',
+  );
+  await applyLanguage(page, 'en');
+  await expect(page).toHaveTitle('NeonDojo · Understand backgammon');
+  await expect(item).toContainText('Action failed · At most 30 tags per match');
+});
+
 test('both languages switch complete views on save and persist with the theme', async ({
   page,
 }) => {
@@ -334,6 +368,11 @@ test('both languages switch complete views on save and persist with the theme', 
   await upload(page);
   for (const locale of ['en', 'de'] as const) {
     await applyLanguage(page, locale);
+    await expect(page).toHaveTitle(
+      locale === 'de'
+        ? 'NeonDojo · Backgammon verstehen'
+        : 'NeonDojo · Understand backgammon',
+    );
     const navigation = page.locator('.app-tabs');
     await expect(
       navigation.getByRole('tab', {

@@ -117,11 +117,13 @@ pub fn render_playing_section(
         .selected_index(directions.iter().position(|(direction, _)| {
             *direction == draft.draft_config.appearance.bearoff_direction
         }))
-        .children(
-            directions
-                .iter()
-                .map(|(_, key)| I18n::t(locale, "profile", key)),
-        )
+        .children(directions.iter().map(|(dir, key)| {
+            let label = I18n::t(locale, "profile", key);
+            match dir {
+                ConfigurationDirection::Left => format!("← {label}"),
+                ConfigurationDirection::Right => format!("{label} →"),
+            }
+        }))
         .disabled(disabled)
         .on_change(move |&index, window, cx| {
             (cb.on_direction)(directions[index].0.clone(), window, cx)

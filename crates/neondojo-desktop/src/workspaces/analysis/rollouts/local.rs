@@ -1,7 +1,4 @@
-use super::super::{
-    candidate_data::candidate_notation,
-    state::{ActionCb, run_facade},
-};
+use super::super::{candidate_data::candidate_notation, state::ActionCb};
 use super::{facade, field, label, read_result, results, show_dialog};
 use crate::{
     app_context::DesktopAppContext,
@@ -25,7 +22,7 @@ use neondojo::{
     position_rollouts::{CreateRolloutRequest, RolloutChoice, RolloutSubject, RolloutTargetQuery},
 };
 use neondojo_board::{BoardPosition, BoardView, project_move};
-use neondojo_i18n::{Locale, format_datetime_short_local, format_percent};
+use neondojo_i18n::{I18n, Locale, Param, format_datetime_short_local, format_percent};
 use std::{collections::HashMap, time::Duration};
 use uuid::Uuid;
 
@@ -38,7 +35,11 @@ pub(super) fn open(
     cx: &mut App,
 ) {
     let locale = current_locale(cx);
-    let title = if move_id.is_some() { "cube" } else { "checker" };
+    let (title, settings) = if move_id.is_some() {
+        ("cube", RolloutSubject::Cube.settings())
+    } else {
+        ("checker", RolloutSubject::Checker.settings())
+    };
     let view = cx.new(|cx| {
         let mut input = |v: &str, cx: &mut Context<LocalDialog>| {
             cx.new(|cx| InputState::new(window, cx).default_value(v.to_owned()))
@@ -59,10 +60,10 @@ pub(super) fn open(
             error: None,
             load_task: None,
             watchers: HashMap::new(),
-            trials: input("360", cx),
-            truncation: input("5", cx),
+            trials: input(&settings.default_trials.to_string(), cx),
+            truncation: input(&settings.truncation_plies.unwrap_or(5).to_string(), cx),
             seed: input("1", cx),
-            full_game: false,
+            full_game: settings.truncation_plies.is_none(),
         };
         state.load(cx);
         state
@@ -142,9 +143,9 @@ impl LocalDialog {
             position_id: self.position_id(),
             move_id: self.move_id,
         };
-        let task = TokioBridge::spawn_read(
+        let task = TokioBridge::read(
             cx,
-            run_facade(move || async move { facade.rollout_target(query).await }),
+            move || async move { facade.rollout_target(query).await },
         );
         self.watchers.clear();
         self.load_task = Some(cx.spawn(async move |this, cx| {
@@ -194,14 +195,13 @@ impl LocalDialog {
             return;
         };
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Job>(1);
-        let read = TokioBridge::spawn_read(cx, async move {
+        let read = TokioBridge::read(cx, move || async move {
             let source = facade.clone();
-            let events =
-                run_facade(move || async move { source.watch_job_events(id, 0).await }).await?;
+            let events = source.watch_job_events(id, 0).await?;
             futures_util::pin_mut!(events);
             while events.next().await.is_some() {
                 let source = facade.clone();
-                let snapshot = run_facade(move || async move { source.get_job(id).await }).await?;
+                let snapshot = source.get_job(id).await?;
                 let terminal = !active(&snapshot);
                 if tx.send(snapshot).await.is_err() || terminal {
                     break;
@@ -289,7 +289,6 @@ impl LocalDialog {
             (1..=24).contains(&limit).then_some(())?;
             Some(limit)
         };
-        (36..=1296).contains(&trials).then_some(())?;
         let (subject, boards) = if self.move_id.is_some() {
             (RolloutSubject::Cube, Vec::new())
         } else {
@@ -305,6 +304,9 @@ impl LocalDialog {
                 ],
             )
         };
+        (36..=subject.settings().max_trials)
+            .contains(&trials)
+            .then_some(())?;
         Some(CreateRolloutRequest {
             position_id: self.position_id(),
             move_id: self.move_id,
@@ -328,7 +330,17 @@ impl LocalDialog {
         };
         let request = self.request(cx);
         if cancel.is_none() && request.is_none() {
-            self.error = Some(label(locale, "invalid").into());
+            let subject = if self.move_id.is_some() {
+                RolloutSubject::Cube
+            } else {
+                RolloutSubject::Checker
+            };
+            self.error = Some(I18n::format(
+                locale,
+                "rollouts",
+                "invalid",
+                &[("max", Param::Int(i64::from(subject.settings().max_trials)))],
+            ));
             cx.notify();
             return;
         }
@@ -336,19 +348,16 @@ impl LocalDialog {
         self.watchers.clear();
         self.busy = true;
         self.error = None;
-        let task = TokioBridge::spawn_write(
-            cx,
-            run_facade(move || async move {
-                match cancel {
-                    Some(id) => facade.cancel_job(id).await,
-                    None => {
-                        facade
-                            .create_rollout(request.expect("validated rollout"))
-                            .await
-                    }
+        let task = TokioBridge::write(cx, move || async move {
+            match cancel {
+                Some(id) => facade.cancel_job(id).await,
+                None => {
+                    facade
+                        .create_rollout(request.expect("validated rollout"))
+                        .await
                 }
-            }),
-        );
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {

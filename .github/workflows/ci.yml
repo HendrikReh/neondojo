@@ -60,12 +60,17 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy -p neondojo -p neondojo-rules -p neondojo-i18n --all-targets -- -D warnings
       - run: cargo test -p neondojo -p neondojo-rules -p neondojo-i18n
+      - name: Verify the OpenAPI document
+        run: |
+          cargo run --locked --quiet -p neondojo --example openapi > "$RUNNER_TEMP/openapi.json"
+          diff -u docs/openapi.json "$RUNNER_TEMP/openapi.json"
 
   desktop:
     name: Desktop (macOS GPUI)
     runs-on: macos-15
     timeout-minutes: 45
     env:
+      DATABASE_URL: postgres://postgres@127.0.0.1:54329/postgres
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
     steps:
@@ -77,6 +82,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy -p neondojo-board -p neondojo-desktop --all-targets -- -D warnings
+      - name: Start PostgreSQL for the native first-run test
+        run: |
+          brew list --versions postgresql@16 || brew install postgresql@16
+          pg_bin="$(brew --prefix postgresql@16)/bin"
+          "$pg_bin/initdb" -D "$RUNNER_TEMP/pgdata" -U postgres --auth=trust --locale=C --encoding=UTF8
+          "$pg_bin/pg_ctl" -D "$RUNNER_TEMP/pgdata" -l "$RUNNER_TEMP/postgres.log" -o "-h 127.0.0.1 -p 54329" -w start
       - run: cargo test -p neondojo-board -p neondojo-desktop
 
   python-tools:
@@ -89,29 +100,3 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m unittest discover -s tools -p 'test_*.py'
-
-  web:
-    name: Web
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: web
-    env:
-      # The BGBlitz archives are not in the repository; preparation drops their
-      # themes for this run only.
-      NEONDOJO_ALLOW_MISSING_THEMES: '1'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: npm ci --no-audit --no-fund
-      - run: npm test
-      - run: npm run typecheck:e2e
-      - run: npm run build

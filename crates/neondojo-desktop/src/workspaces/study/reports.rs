@@ -14,11 +14,15 @@ use crate::i18n::current_locale;
 use crate::review::cube_details::CubeDecisionDetailsView;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
 use crate::review::preview_controls::PreviewBoardControls;
-use crate::review::severity::{SeverityStyle, classify_equity_loss};
+use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::icons::ActionIconName;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -544,7 +548,7 @@ fn render_reports_archive(
                     first.session_scores.first().copied().unwrap_or(0),
                     first.session_scores.get(1).copied().unwrap_or(0)
                 );
-                let mut card = div()
+                let card = div()
                     .id(SharedString::from(format!("money-session-{session_id}")))
                     .test_support()
                     .v_flex()
@@ -604,36 +608,22 @@ fn render_reports_archive(
                             ),
                     );
 
-                for rep in reports {
-                    card = card.child(render_report_row(
-                        rep,
-                        palette,
-                        cb.on_open_report.clone(),
-                        cx,
-                    ));
-                }
-                root = root.child(card);
+                root = root.child(card.child(report_table(
+                    SharedString::from(format!("money-reports-{session_id}")),
+                    reports,
+                    palette,
+                    cb.on_open_report.clone(),
+                    cx,
+                )));
             }
             StudyReportGroup::PointMatches { id, reports } => {
-                let mut table = div()
-                    .id(SharedString::from(format!("point-reports-{id}")))
-                    .test_support()
-                    .v_flex()
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(palette.border)
-                    .bg(palette.surface)
-                    .overflow_hidden();
-
-                for rep in reports {
-                    table = table.child(render_report_row(
-                        rep,
-                        palette,
-                        cb.on_open_report.clone(),
-                        cx,
-                    ));
-                }
-                root = root.child(table);
+                root = root.child(report_table(
+                    SharedString::from(format!("point-reports-{id}")),
+                    reports,
+                    palette,
+                    cb.on_open_report.clone(),
+                    cx,
+                ));
             }
         }
     }
@@ -654,100 +644,95 @@ fn render_reports_archive(
     root
 }
 
-fn render_report_row(
-    rep: &StudyReportSummary,
+fn report_table(
+    id: SharedString,
+    reports: Vec<&StudyReportSummary>,
     palette: NeonPalette,
     on_open: UiCallback<Uuid>,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
-    let rid = rep.id;
-    let score = format!(
-        "{}–{}",
-        rep.scores.first().copied().unwrap_or(0),
-        rep.scores.get(1).copied().unwrap_or(0)
-    );
-    let pr = rep
-        .first_attempt_rating
-        .map(|v| format_pr(locale, v))
-        .unwrap_or_else(|| "—".into());
-    let title = if let Some(g) = rep.game_no {
-        format!("{} · #{}", rep.name, g)
-    } else {
-        format!("{} ({} pt)", rep.name, rep.match_length)
-    };
-    let hover_bg = palette.surface_alt;
+    let columns = [
+        (Fill(0.), I18n::t(locale, "study", "match")),
+        (Fixed(100.), I18n::t(locale, "study", "pr")),
+        (Fixed(110.), I18n::t(locale, "library", "actions")),
+    ];
+    let cell = table::cells(&columns);
+    table::root(id, palette)
+        .accessibility_label(I18n::t(locale, "study", "archive"))
+        .row_count(reports.len() + 1)
+        .column_count(columns.len())
+        .child(table::text_header("heading", palette, &columns))
+        .children(reports.into_iter().enumerate().map(|(idx, rep)| {
+            let on_open = on_open.clone();
+            let rid = rep.id;
+            let score = format!(
+                "{}–{}",
+                rep.scores.first().copied().unwrap_or(0),
+                rep.scores.get(1).copied().unwrap_or(0)
+            );
+            let pr = rep
+                .first_attempt_rating
+                .map(|v| format_pr(locale, v))
+                .unwrap_or_else(|| "—".into());
+            let title = if let Some(g) = rep.game_no {
+                format!("{} · #{}", rep.name, g)
+            } else {
+                format!("{} ({} pt)", rep.name, rep.match_length)
+            };
+            let hover_bg = palette.surface_alt;
 
-    div()
-        .id(SharedString::from(format!("study-report-row-{rid}")))
-        .test_support()
-        .h_flex()
-        .items_center()
-        .justify_between()
-        .gap(px(12.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .border_b_1()
-        .border_color(palette.border)
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .on_click(move |_, window, cx| on_open(rid, window, cx))
-        .child(
-            div()
-                .v_flex()
-                .gap(px(2.0))
-                .flex_1()
-                .min_w(px(0.0))
-                .child(
-                    div()
-                        .text_body()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text)
-                        .truncate()
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_meta()
-                        .tabular_nums()
-                        .text_color(palette.muted)
-                        .child(format!(
-                            "{} · {} · {} · {} · {}",
-                            format_datetime_short_local(locale, rep.updated_at),
-                            score,
-                            play_mode_str_label(locale, &rep.play_mode),
-                            I18n::t(
-                                locale,
-                                "play-mode",
-                                if rep.assisted {
-                                    "assisted"
-                                } else {
-                                    "independent"
-                                }
-                            ),
-                            format_ply(locale, u32::try_from(rep.analysis_plies).unwrap_or(0)),
-                        )),
-                ),
-        )
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .text_table()
-                        .tabular_nums()
-                        .text_color(palette.text)
-                        .child(format!("PR {pr}")),
-                )
-                .child(
-                    div()
-                        .text_label()
-                        .text_color(palette.accent)
-                        .child(I18n::t(locale, "study", "open")),
-                ),
-        )
+            table::row(
+                SharedString::from(format!("study-report-row-{rid}")),
+                idx + 2,
+                palette,
+            )
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg))
+            .on_click(move |_, window, cx| on_open(rid, window, cx))
+            .child(
+                cell(1)
+                    .v_flex()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_body()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.text)
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(palette.muted)
+                            .child(format!(
+                                "{} · {} · {} · {} · {}",
+                                format_datetime_short_local(locale, rep.updated_at),
+                                score,
+                                play_mode_str_label(locale, &rep.play_mode),
+                                I18n::t(
+                                    locale,
+                                    "play-mode",
+                                    if rep.assisted {
+                                        "assisted"
+                                    } else {
+                                        "independent"
+                                    }
+                                ),
+                                format_ply(locale, u32::try_from(rep.analysis_plies).unwrap_or(0)),
+                            )),
+                    ),
+            )
+            .child(cell(2).tabular_nums().text_color(palette.text).child(pr))
+            .child(
+                cell(3)
+                    .text_label()
+                    .text_color(palette.accent)
+                    .child(I18n::t(locale, "study", "open")),
+            )
+        }))
 }
 
 fn render_open_report(
@@ -1361,22 +1346,27 @@ fn render_play_learning_review(
             ));
     }
 
-    let mut decision_list = div()
-        .id("play-learning-review-decisions")
-        .test_support()
-        .v_flex()
+    let columns = [
+        (
+            Fixed(46.),
+            I18n::t(locale, "position-browser", "moveNumber"),
+        ),
+        (Fill(0.), I18n::t(locale, "play-mode", "selected")),
+        (Fixed(96.), I18n::t(locale, "play-mode", "loss")),
+        (Fixed(94.), I18n::t(locale, "play-mode", "attempts")),
+    ];
+    let cell = table::cells(&columns);
+    let mut decision_list = table::root("play-learning-review-decisions", palette)
         .flex_1()
-        .min_w(px(360.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.surface)
-        .overflow_hidden();
-
+        .min_w(px(360.))
+        .accessibility_label(I18n::t(locale, "study", "decisions"))
+        .row_count(entries.len() + 1)
+        .column_count(columns.len())
+        .child(table::text_header("heading", palette, &columns));
     for (idx, entry) in entries.iter().enumerate() {
         let d = &entry.decision;
         let is_selected = state.selected_ref_key.as_deref() == Some(entry.key.as_str());
-        let sev = classify_equity_loss(d.equity_loss, session.error_thresholds);
+        let sev = session.error_thresholds.classify(d.equity_loss);
         let sev_style = SeverityStyle::resolve(sev, &palette);
         let rk = entry.key.clone();
         let on_sel = cb.on_select_ref.clone();
@@ -1395,97 +1385,11 @@ fn render_play_learning_review(
         let rk_att = entry.key.clone();
         let on_toggle_att = cb.on_toggle_attempts.clone();
 
-        let mut row = div()
-            .id(SharedString::from(format!("learning-review-row-{idx}")))
-            .test_support()
-            .v_flex()
-            .gap(px(4.0))
-            .px(px(10.0))
-            .py(px(7.0))
-            .border_b_1()
-            .border_color(palette.border)
-            .bg(if is_selected {
-                palette.selected
-            } else {
-                palette.surface
-            })
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .on_click(move |_, window, cx| on_sel(rk.clone(), window, cx))
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .tabular_nums()
-                                    .text_color(palette.muted)
-                                    .child(format!("{}.{}", entry.game_no, d.decision_no)),
-                            )
-                            .child(div().text_table().text_color(palette.text).child(format!(
-                                "{} → {}",
-                                localize_decision(locale, &d.played),
-                                localize_decision(locale, &d.best)
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .when(sev_style.is_error(), |this| {
-                                this.child(
-                                    div()
-                                        .text_micro()
-                                        .px(px(5.0))
-                                        .py(px(1.0))
-                                        .rounded(px(4.0))
-                                        .bg(sev_style.bg)
-                                        .text_color(sev_style.fg)
-                                        .child(sev_style.label(locale)),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .text_table()
-                                    .tabular_nums()
-                                    .text_color(palette.muted)
-                                    .child(format!(
-                                        "−{}",
-                                        format_decimal(locale, d.equity_loss, 3, 3)
-                                    )),
-                            )
-                            .when_some(matching_attempts, |this, pd| {
-                                this.child(
-                                    ActionButton::new(SharedString::from(format!(
-                                        "review-attempts-toggle-{idx}"
-                                    )))
-                                    .label(format!(
-                                        "{} ({})",
-                                        I18n::t(locale, "play-mode", "attempts"),
-                                        pd.attempts.len()
-                                    ))
-                                    .variant(ActionButtonVariant::Ghost)
-                                    .palette(palette)
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            on_toggle_att(rk_att.clone(), window, cx);
-                                        },
-                                    ),
-                                )
-                            }),
-                    ),
-            );
-
+        let mut decision = cell(2).v_flex().text_color(palette.text).child(format!(
+            "{} → {}",
+            localize_decision(locale, &d.played),
+            localize_decision(locale, &d.best)
+        ));
         if expanded && let Some(pd) = matching_attempts {
             let mut att_list = div().v_flex().gap(px(3.0)).pl(px(18.0)).pt(px(4.0));
             for (a_idx, att) in pd.attempts.iter().enumerate() {
@@ -1504,9 +1408,67 @@ fn render_play_learning_review(
                         )),
                 );
             }
-            row = row.child(att_list);
+            decision = decision.child(att_list);
         }
-
+        let row = table::row(
+            SharedString::from(format!("learning-review-row-{idx}")),
+            idx + 2,
+            palette,
+        )
+        .aria_selected(is_selected)
+        .bg(if is_selected {
+            palette.selected
+        } else {
+            palette.surface
+        })
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .on_click(move |_, window, cx| on_sel(rk.clone(), window, cx))
+        .child(
+            cell(1)
+                .text_meta()
+                .tabular_nums()
+                .text_color(palette.muted)
+                .child(format!("{}.{}", entry.game_no, d.decision_no)),
+        )
+        .child(decision)
+        .child(
+            cell(3)
+                .v_flex()
+                .items_start()
+                .gap(px(2.))
+                .text_color(palette.muted)
+                .tabular_nums()
+                .when(sev_style.is_error(), |this| {
+                    this.child(
+                        div()
+                            .text_micro()
+                            .px(px(5.))
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .bg(sev_style.bg)
+                            .text_color(sev_style.fg)
+                            .child(sev_style.label(locale)),
+                    )
+                })
+                .child(format!("−{}", format_decimal(locale, d.equity_loss, 3, 3))),
+        )
+        .child(cell(4).when_some(matching_attempts, |this, pd| {
+            this.child(
+                ActionButton::new(SharedString::from(format!("review-attempts-toggle-{idx}")))
+                    .label(format!(
+                        "{} ({})",
+                        I18n::t(locale, "play-mode", "attempts"),
+                        pd.attempts.len()
+                    ))
+                    .variant(ActionButtonVariant::Ghost)
+                    .palette(palette)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_toggle_att(rk_att.clone(), window, cx);
+                    }),
+            )
+        }));
         decision_list = decision_list.child(row);
     }
 

@@ -9,6 +9,10 @@ use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
     Window,
@@ -37,6 +41,40 @@ pub struct ProfileSectionCallbacks {
     pub on_delete: ProfileIdHandler,
     pub on_restore_all: ProfileActionHandler,
     pub on_reload_server: ProfileActionHandler,
+}
+
+/// Resolve how to leave a modified profile before submitting the activation.
+pub(super) fn confirm_profile_switch(
+    name: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl Future<Output = Option<neondojo::profiles::ProfileSourceAction>> + use<> {
+    let locale = current_locale(cx);
+    let detail = I18n::format(
+        locale,
+        "profile",
+        "switchMessage",
+        &[("name", Param::from(name))],
+    );
+    let choice = window.prompt(
+        gpui_kit::PromptLevel::Warning,
+        I18n::t(locale, "profile", "switchTitle"),
+        Some(&detail),
+        &[
+            gpui_kit::PromptButton::ok(I18n::t(locale, "profile", "saveSwitch")),
+            gpui_kit::PromptButton::new(I18n::t(locale, "profile", "discardSwitch")),
+            gpui_kit::PromptButton::cancel(I18n::t(locale, "profile", "cancel")),
+        ],
+        cx,
+    );
+    async move {
+        use neondojo::profiles::ProfileSourceAction;
+        match choice.await {
+            Ok(0) => Some(ProfileSourceAction::SaveCurrent),
+            Ok(1) => Some(ProfileSourceAction::Keep),
+            _ => None,
+        }
+    }
 }
 
 /// Translates a dotted `ConfigurationDifference.path` (e.g. `"appearance.ui_theme"`)
@@ -191,7 +229,7 @@ pub fn render_profiles_section(
             .child(I18n::t(locale, "profile", "noDifferences"))
             .into_any_element()
     } else {
-        let mut table = div()
+        let panel = div()
             .v_flex()
             .gap(px(4.0))
             .p(px(10.0))
@@ -228,61 +266,38 @@ pub fn render_profiles_section(
                                 move |_, window, cx| on_restore(window, cx)
                             }),
                     ),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .gap(px(8.0))
-                    .pb(px(4.0))
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .text_table_heading()
-                    .text_color(palette.muted)
-                    .child(div().flex_1().child(I18n::t(locale, "profile", "field")))
-                    .child(
-                        div()
-                            .w(px(110.0))
-                            .child(I18n::t(locale, "profile", "saved")),
-                    )
-                    .child(
-                        div()
-                            .w(px(110.0))
-                            .child(I18n::t(locale, "profile", "current")),
-                    ),
             );
-
-        for diff in differences {
-            table = table.child(
-                div()
-                    .h_flex()
-                    .gap(px(8.0))
-                    .py(px(3.0))
-                    .text_table()
-                    .child(
+        let columns = [
+            (Fill(0.), I18n::t(locale, "profile", "field")),
+            (Fixed(110.), I18n::t(locale, "profile", "saved")),
+            (Fixed(110.), I18n::t(locale, "profile", "current")),
+        ];
+        panel
+            .child(table::summary(
+                I18n::t(locale, "profile", "field"),
+                palette,
+                columns,
+                differences.iter().map(|diff| {
+                    [
                         div()
-                            .flex_1()
-                            .text_color(palette.text)
+                            .min_w_0()
                             .truncate()
                             .child(format_diff_path(locale, &diff.path)),
-                    )
-                    .child(
                         div()
-                            .w(px(110.0))
+                            .min_w_0()
+                            .truncate()
                             .text_color(palette.muted)
-                            .truncate()
                             .child(format_diff_value(locale, &diff.saved)),
-                    )
-                    .child(
                         div()
-                            .w(px(110.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.accent)
+                            .min_w_0()
                             .truncate()
+                            .text_color(palette.accent)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(format_diff_value(locale, &diff.current)),
-                    ),
-            );
-        }
-        table.into_any_element()
+                    ]
+                }),
+            ))
+            .into_any_element()
     };
 
     div()
@@ -371,4 +386,45 @@ pub fn render_profiles_section(
                 )))
                 .child(diff_section),
         )
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+    use gpui_kit::{AppContext, WindowOptions};
+    use neondojo::profiles::ProfileSourceAction;
+
+    #[gpui_kit::test]
+    async fn modified_profile_prompts_before_saving_or_discarding(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| crate::shell::AppShell::new(None, window, cx))
+                })
+            })
+            .unwrap();
+        for (answer, expected) in [
+            ("Save and switch", Some(true)),
+            ("Discard and switch", Some(false)),
+            ("Cancel", None),
+        ] {
+            let pending = cx
+                .update_window(window, |_, window, cx| {
+                    confirm_profile_switch("Training", window, cx)
+                })
+                .unwrap();
+            assert!(cx.pending_prompt().unwrap().1.contains("Training"));
+            cx.simulate_prompt_answer(answer);
+            assert_eq!(
+                pending
+                    .await
+                    .map(|action| matches!(action, ProfileSourceAction::SaveCurrent)),
+                expected
+            );
+        }
+    }
 }

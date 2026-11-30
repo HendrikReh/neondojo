@@ -15,24 +15,27 @@ pub mod dialogs;
 pub mod rating_trend;
 pub mod summary;
 
-use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
-use crate::tokio_bridge::{ReadTask, TokioBridge};
+pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
 use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use dialogs::{
     is_revision_conflict, open_add_virtual_member_dialog, open_create_virtual_profile_dialog,
     open_delete_virtual_profile_dialog, open_edit_player_dialog, open_merge_player_dialog,
     open_rename_virtual_profile_dialog,
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Subscription, Task, TestSupportExt, Window,
+    AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     div,
@@ -40,66 +43,21 @@ use gpui_kit::{
     px,
 };
 use neondojo::databases::{Database, DatabaseMatch, LibraryQuery};
-use neondojo::facade::BackendFacade;
 use neondojo::player_directory::{
     PlayerDetails, PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection,
     VirtualPlayerDetails, VirtualPlayerProfile,
 };
 use neondojo_i18n::{I18n, Locale, Param, format_int, format_naive_date_medium, format_pr};
 use rating_trend::PlayerRatingTrendView;
-use std::future::Future;
 use summary::{
     PlayerMatchOutcome, PlayerSelection, choose_initial_selection, compute_opponent_breakdown,
-    compute_pr_split_summary, filter_unrated_analyzable_match_ids, profile_depth,
-    rating_histories_by_profile, resolve_match_perspective,
+    filter_unrated_analyzable_match_ids, rating_histories_by_profile, resolve_match_perspective,
 };
 use uuid::Uuid;
 
 const PLAYERS_PAGE_SIZE: i64 = 50;
 const MATCHES_PAGE_SIZE: i64 = 25;
 const MAX_BULK_SCAN_MATCHES: usize = 2_000;
-
-/// Runs an abortable read against [`BackendFacade`] on Tokio's blocking pool
-/// (cross-crate SQLx HRTB `Send` workaround).
-pub(crate) fn spawn_facade_read<F, Fut, R>(cx: &App, op: F) -> Option<ReadTask<R>>
-where
-    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
-    if !cx.has_global::<TokioBridge>() {
-        return None;
-    }
-    Some(TokioBridge::spawn_read(cx, async move {
-        let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || handle.block_on(op(facade)))
-            .await
-            .expect("players facade read panicked")
-    }))
-}
-
-/// Runs a non-abortable write mutation against [`BackendFacade`] on Tokio's blocking pool.
-pub(crate) fn spawn_facade_write<F, Fut, R>(
-    cx: &App,
-    op: F,
-) -> Option<Task<Result<R, tokio::task::JoinError>>>
-where
-    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-    Fut: Future<Output = R>,
-    R: Send + 'static,
-{
-    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
-    if !cx.has_global::<TokioBridge>() {
-        return None;
-    }
-    Some(TokioBridge::spawn_write(cx, async move {
-        let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || handle.block_on(op(facade)))
-            .await
-            .expect("players facade write panicked")
-    }))
-}
 
 #[derive(Clone)]
 enum SelectedDetails {
@@ -126,6 +84,7 @@ pub struct PlayersWorkspace {
     selection: Option<PlayerSelection>,
     details: Option<SelectedDetails>,
     details_loading: bool,
+    rated_matches: usize,
     detail_scroll: ScrollHandle,
     trend_views: Vec<Entity<PlayerRatingTrendView>>,
     // Matches & Opponent Breakdown
@@ -183,6 +142,7 @@ impl PlayersWorkspace {
             selection: None,
             details: None,
             details_loading: false,
+            rated_matches: 0,
             detail_scroll: ScrollHandle::new(),
             trend_views: Vec::new(),
             databases: Vec::new(),
@@ -406,7 +366,7 @@ impl PlayersWorkspace {
                 ws.details_loading = false;
                 match res {
                     Ok(det) => {
-                        ws.rebuild_trend_views(&det, cx);
+                        ws.update_rating_views(&det, cx);
                         ws.details = Some(det);
                     }
                     Err(err) => {
@@ -418,21 +378,25 @@ impl PlayersWorkspace {
         }));
     }
 
-    fn rebuild_trend_views(&mut self, details: &SelectedDetails, cx: &mut Context<Self>) {
+    fn update_rating_views(&mut self, details: &SelectedDetails, cx: &mut Context<Self>) {
         let history = match details {
             SelectedDetails::Real(d) => &d.rating_history,
             SelectedDetails::Virtual(v) => &v.rating_history,
         };
+        self.rated_matches = history
+            .iter()
+            .map(|point| point.match_id)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
         let grouped = rating_histories_by_profile(history);
         self.trend_views = grouped
             .into_iter()
             .enumerate()
             .map(|(idx, (profile, pts))| {
-                let label = profile_depth(&profile);
                 cx.new(|cx| {
                     PlayerRatingTrendView::new(
                         format!("player-trend-{idx}-{profile}"),
-                        label,
+                        profile,
                         pts,
                         cx,
                     )
@@ -607,7 +571,7 @@ impl PlayersWorkspace {
         let sel = PlayerSelection::Real(details.profile.id);
         self.selection = Some(sel);
         let wrapped = SelectedDetails::Real(details);
-        self.rebuild_trend_views(&wrapped, cx);
+        self.update_rating_views(&wrapped, cx);
         self.details = Some(wrapped);
         self.load_players(cx);
         self.load_virtuals_and_databases(cx);
@@ -628,7 +592,7 @@ impl PlayersWorkspace {
     ) {
         self.selection = Some(PlayerSelection::Virtual(details.profile.id));
         let wrapped = SelectedDetails::Virtual(details);
-        self.rebuild_trend_views(&wrapped, cx);
+        self.update_rating_views(&wrapped, cx);
         self.details = Some(wrapped);
         self.load_virtuals_and_databases(cx);
         self.load_players(cx);
@@ -1031,7 +995,6 @@ impl PlayersWorkspace {
             rateable_count,
             game_count,
             ratings,
-            rating_history,
             is_virtual,
             is_me,
         ) = match details {
@@ -1042,7 +1005,6 @@ impl PlayersWorkspace {
                 d.rateable_match_count,
                 d.profile.game_count,
                 &d.ratings,
-                &d.rating_history,
                 false,
                 false,
             ),
@@ -1053,7 +1015,6 @@ impl PlayersWorkspace {
                 v.profile.rateable_match_count,
                 v.profile.game_count,
                 &v.ratings,
-                &v.rating_history,
                 true,
                 v.profile.is_me,
             ),
@@ -1279,11 +1240,8 @@ impl PlayersWorkspace {
             }
         };
 
-        // PR breakdown section (overall / checker / cube + per-profile badges + Analyze unrated)
-        let primary_profile = ratings.first().map(|r| r.profile.as_str());
-        let split = compute_pr_split_summary(rating_history, primary_profile);
-        let max_rated = ratings.iter().map(|r| r.match_count).max().unwrap_or(0);
-        let unrated_remaining = (rateable_count - max_rated).max(0);
+        // Count each rated match once across analysis profiles and both sides.
+        let unrated_remaining = (rateable_count - self.rated_matches as i64).max(0);
         let analyze_ent = entity.clone();
 
         let pr_card = |label: SharedString, value: Option<f64>, accent_color: Hsla| {
@@ -1315,46 +1273,47 @@ impl PlayersWorkspace {
                 )
         };
 
-        let mut profile_badges = div().h_flex().items_center().gap(px(8.0)).flex_wrap();
-        for r in ratings {
-            profile_badges = profile_badges.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(4.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .child(
-                        div()
-                            .text_meta()
-                            .text_color(p.muted)
-                            .child(profile_depth(&r.profile)),
-                    )
-                    .child(
-                        div()
-                            .text_label()
-                            .tabular_nums()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(format_pr(locale, r.value)),
-                    )
-                    .child(div().text_micro().tabular_nums().text_color(p.muted).child(
-                        I18n::format(
-                            locale,
-                            "player-directory",
-                            "coverage",
-                            &[
-                                ("rated", Param::from(r.match_count)),
-                                ("total", Param::from(rateable_count)),
-                            ],
-                        ),
-                    )),
-            );
-        }
+        let profile_rows = ratings.iter().map(|rating| {
+            div()
+                .v_flex()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_label()
+                        .text_color(p.text)
+                        .child(rating.profile.clone()),
+                )
+                .child(div().text_meta().text_color(p.muted).child(I18n::format(
+                    locale,
+                    "player-directory",
+                    "coverage",
+                    &[
+                        ("rated", Param::from(rating.match_count)),
+                        ("total", Param::from(rateable_count)),
+                    ],
+                )))
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(pr_card(
+                            I18n::t(locale, "player-directory", "prTrendTotal").into(),
+                            Some(rating.value),
+                            p.accent,
+                        ))
+                        .child(pr_card(
+                            I18n::t(locale, "player-directory", "prTrendChecker").into(),
+                            rating.checker_value,
+                            p.success_text,
+                        ))
+                        .child(pr_card(
+                            I18n::t(locale, "player-directory", "prTrendCube").into(),
+                            rating.cube_value,
+                            p.bad_text,
+                        )),
+                )
+        });
 
         let pr_section = div()
             .v_flex()
@@ -1376,65 +1335,42 @@ impl PlayersWorkspace {
                         "player-directory",
                         "pr",
                     )))
-                    .when(
-                        unrated_remaining > 0 || ratings.is_empty() && rateable_count > 0,
-                        |this| {
-                            this.child(
-                                ActionButton::new("player-analyze-unrated-btn")
-                                    .icon(ActionIconName::Analysis)
-                                    .label(I18n::format(
-                                        locale,
-                                        "player-directory",
-                                        "analyzeRest",
-                                        &[("count", Param::from(unrated_remaining.max(1)))],
-                                    ))
-                                    .disabled(self.analyzing_unrated)
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
-                                        analyze_ent
-                                            .update(cx, |ws, cx| ws.start_analyze_unrated(cx));
-                                    }),
-                            )
-                        },
-                    ),
+                    .when(unrated_remaining > 0, |this| {
+                        this.child(
+                            ActionButton::new("player-analyze-unrated-btn")
+                                .icon(ActionIconName::Analysis)
+                                .label(I18n::format(
+                                    locale,
+                                    "player-directory",
+                                    "analyzeRest",
+                                    &[("count", Param::from(unrated_remaining))],
+                                ))
+                                .disabled(self.analyzing_unrated)
+                                .palette(p)
+                                .on_click(move |_, _, cx| {
+                                    analyze_ent.update(cx, |ws, cx| ws.start_analyze_unrated(cx));
+                                }),
+                        )
+                    }),
             )
-            .child(if ratings.is_empty() && split.overall_pr.is_none() {
-                div()
-                    .text_body()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "noPr"))
-                    .into_any_element()
-            } else {
-                div()
-                    .v_flex()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .flex_wrap()
-                            .child(pr_card(
-                                I18n::t(locale, "player-directory", "prTrendTotal").into(),
-                                split
-                                    .overall_pr
-                                    .or_else(|| ratings.first().map(|r| r.value)),
-                                p.accent,
-                            ))
-                            .child(pr_card(
-                                I18n::t(locale, "player-directory", "prTrendChecker").into(),
-                                split.checker_pr,
-                                p.success_text,
-                            ))
-                            .child(pr_card(
-                                I18n::t(locale, "player-directory", "prTrendCube").into(),
-                                split.cube_pr,
-                                p.bad_text,
-                            )),
-                    )
-                    .when(!ratings.is_empty(), |this| this.child(profile_badges))
-                    .into_any_element()
-            });
+            .when(ratings.is_empty(), |section| {
+                section
+                    .child(div().text_body().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "player-directory",
+                        "noPr",
+                    )))
+                    .child(div().text_meta().text_color(p.muted).child(I18n::format(
+                        locale,
+                        "player-directory",
+                        "coverage",
+                        &[
+                            ("rated", Param::from(0_i64)),
+                            ("total", Param::from(rateable_count)),
+                        ],
+                    )))
+            })
+            .children(profile_rows);
 
         // Rating Trend charts
         let mut trends_section = div().v_flex().gap(px(10.0));
@@ -1460,7 +1396,7 @@ impl PlayersWorkspace {
         };
         let opponents = compute_opponent_breakdown(&self.matches);
         let opponent_section = (!opponents.is_empty() || matches_last_page > 1).then(|| {
-            let mut tbl = div()
+            let section = div()
                 .v_flex()
                 .gap(px(4.0))
                 .p(px(14.0))
@@ -1482,41 +1418,22 @@ impl PlayersWorkspace {
                         .when(matches_last_page > 1, |header| {
                             header.child(match_pagination("player-opponents-pagination"))
                         }),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .text_table_heading()
-                        .text_color(p.muted)
-                        .child(div().flex_1().child(I18n::t(
-                            locale,
-                            "position-browser",
-                            "opponent",
-                        )))
-                        .child(div().w(px(72.0)).child(I18n::t(
-                            locale,
-                            "player-directory",
-                            "matches",
-                        )))
-                        .child(
-                            div()
-                                .w(px(90.0))
-                                .child(I18n::t(locale, "library", "result")),
-                        )
-                        .child(div().w(px(76.0)).child(I18n::t(
-                            locale,
-                            "player-directory",
-                            "prColumn",
-                        ))),
                 );
 
-            for opp in opponents {
+            let columns = [
+                (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
+                (Fixed(72.), I18n::t(locale, "player-directory", "matches")),
+                (Fixed(90.), I18n::t(locale, "library", "result")),
+                (Fixed(76.), I18n::t(locale, "player-directory", "prColumn")),
+            ];
+            let cell = table::cells(&columns);
+            let mut tbl = table::sized("opponents-table", p, columns.map(|(width, _)| width), 6.)
+                .accessibility_label(I18n::t(locale, "player-directory", "opponentsOnMatchPage"))
+                .column_count(columns.len())
+                .row_count(opponents.len() + 1)
+                .child(table::text_header("opponents-header", p, &columns));
+
+            for (idx, opp) in opponents.into_iter().enumerate() {
                 let opp_id = opp.opponent_id;
                 let row_id = match opp_id {
                     Some(id) => format!("opponent-breakdown-row-{id}"),
@@ -1533,18 +1450,7 @@ impl PlayersWorkspace {
                     format!("{}–{}", opp.wins, opp.losses)
                 };
                 tbl = tbl.child(
-                    div()
-                        .id(SharedString::from(row_id))
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(4.0))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .text_table()
+                    table::row(SharedString::from(row_id), idx + 2, p)
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.surface_alt))
                         .on_click(move |_, window, cx| {
@@ -1554,21 +1460,19 @@ impl PlayersWorkspace {
                             });
                         })
                         .child(
-                            div()
-                                .flex_1()
+                            cell(1)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.accent)
                                 .child(opp.name),
                         )
                         .child(
-                            div()
-                                .w(px(72.0))
+                            cell(2)
                                 .text_color(p.text)
                                 .child(format_int(locale, opp.matches as i64)),
                         )
-                        .child(div().w(px(90.0)).text_color(p.text).child(record))
+                        .child(cell(3).text_color(p.text).child(record))
                         .child(
-                            div().w(px(76.0)).text_color(p.text).child(
+                            cell(4).text_color(p.text).child(
                                 opp.avg_pr
                                     .map(|v| format_pr(locale, v))
                                     .unwrap_or_else(|| "—".to_string()),
@@ -1576,7 +1480,7 @@ impl PlayersWorkspace {
                         ),
                 );
             }
-            tbl
+            section.child(table::scroll("opponents-scroll", tbl))
         });
 
         // Match list with database filter + pagination
@@ -1618,7 +1522,7 @@ impl PlayersWorkspace {
             );
         }
 
-        let mut match_table = div()
+        let mut match_section = div()
             .v_flex()
             .gap(px(4.0))
             .p(px(14.0))
@@ -1639,64 +1543,53 @@ impl PlayersWorkspace {
                         "matches",
                     )))
                     .child(db_bar),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .border_b_1()
-                    .border_color(p.border)
-                    .text_table_heading()
-                    .text_color(p.muted)
-                    .child(
-                        div()
-                            .w(px(96.0))
-                            .child(I18n::t(locale, "player-directory", "date")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(I18n::t(locale, "position-browser", "opponent")),
-                    )
-                    .child(div().w(px(86.0)).child(I18n::t(
-                        locale,
-                        "player-directory",
-                        "matchFormat",
-                    )))
-                    .child(
-                        div()
-                            .w(px(80.0))
-                            .child(I18n::t(locale, "library", "result")),
-                    )
-                    .child(
-                        div()
-                            .w(px(64.0))
-                            .child(I18n::t(locale, "player-directory", "prColumn")),
-                    )
-                    .child(div().w(px(90.0))),
             );
 
+        let columns = [
+            (Fixed(96.), I18n::t(locale, "player-directory", "date")),
+            (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
+            (
+                Fixed(86.),
+                I18n::t(locale, "player-directory", "matchFormat"),
+            ),
+            (Fixed(80.), I18n::t(locale, "library", "result")),
+            (Fixed(64.), I18n::t(locale, "player-directory", "prColumn")),
+            (Fixed(90.), I18n::t(locale, "library", "actions")),
+        ];
+        let cell = table::cells(&columns);
+        let mut match_table = table::sized(
+            "player-matches-table",
+            p,
+            columns.map(|(width, _)| width),
+            6.,
+        )
+        .accessibility_label(I18n::t(locale, "player-directory", "matches"))
+        .column_count(columns.len())
+        .row_count(self.matches.len() + 1)
+        .child(table::text_header("player-matches-header", p, &columns));
+
         if self.matches_loading && self.matches.is_empty() {
-            match_table = match_table.child(
-                div()
-                    .p(px(12.0))
-                    .text_body()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "loading")),
-            );
+            match_section = match_section
+                .child(table::scroll("player-matches-scroll", match_table))
+                .child(
+                    div()
+                        .p(px(12.0))
+                        .text_body()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "player-directory", "loading")),
+                );
         } else if self.matches.is_empty() {
-            match_table = match_table.child(
-                div()
-                    .p(px(12.0))
-                    .text_body()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "player-directory", "noMatches")),
-            );
+            match_section = match_section
+                .child(table::scroll("player-matches-scroll", match_table))
+                .child(
+                    div()
+                        .p(px(12.0))
+                        .text_body()
+                        .text_color(p.muted)
+                        .child(I18n::t(locale, "player-directory", "noMatches")),
+                );
         } else {
-            for m in &self.matches {
+            for (idx, m) in self.matches.iter().enumerate() {
                 let view = resolve_match_perspective(m);
                 let mid = m.id;
                 let ent_open = entity.clone();
@@ -1708,16 +1601,7 @@ impl PlayersWorkspace {
                     .played_on
                     .map(|d| format_naive_date_medium(locale, d))
                     .unwrap_or_else(|| "—".to_string());
-                let format_text = if m.match_length > 0 {
-                    I18n::format(
-                        locale,
-                        "app",
-                        "matchLength",
-                        &[("points", Param::from(i64::from(m.match_length)))],
-                    )
-                } else {
-                    I18n::t(locale, "app", "common.moneyGame").to_string()
-                };
+                let format_text = I18n::match_length(locale, m.match_length);
                 let score_text = match (view.player_score, view.opponent_score) {
                     (Some(ps), Some(os)) => format!("{ps}–{os}"),
                     _ => "—".to_string(),
@@ -1730,7 +1614,7 @@ impl PlayersWorkspace {
                 let opp_cell = if !view.both_sides {
                     div()
                         .id(SharedString::from(format!("match-opp-{mid}")))
-                        .flex_1()
+                        .w_full()
                         .cursor_pointer()
                         .text_color(p.accent)
                         .font_weight(FontWeight::MEDIUM)
@@ -1745,67 +1629,63 @@ impl PlayersWorkspace {
                         .into_any_element()
                 } else {
                     div()
-                        .flex_1()
+                        .w_full()
                         .text_color(p.muted)
                         .child(I18n::t(locale, "player-directory", "bothSides"))
                         .into_any_element()
                 };
 
                 match_table = match_table.child(
-                    div()
-                        .id(SharedString::from(format!("player-match-row-{mid}")))
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .text_table()
-                        .child(div().w(px(96.0)).text_color(p.muted).child(date_text))
-                        .child(opp_cell)
-                        .child(div().w(px(86.0)).text_color(p.text).child(format_text))
-                        .child(
-                            div()
-                                .w(px(80.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(score_color)
-                                .child(score_text),
-                        )
-                        .child(
-                            div().w(px(64.0)).text_color(p.text).child(
-                                view.player_pr
-                                    .map(|v| format_pr(locale, v))
-                                    .unwrap_or_else(|| "—".to_string()),
-                            ),
-                        )
-                        .child(
-                            div().w(px(90.0)).h_flex().justify_end().child(
-                                ActionButton::new(SharedString::from(format!(
-                                    "player-open-match-{mid}"
-                                )))
-                                .icon(ActionIconName::Analysis)
-                                .label(I18n::t(locale, "player-directory", "openMatch"))
-                                .ghost()
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    ent_open.update(cx, |_, cx| {
-                                        cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                            match_id: mid,
-                                            game_no: None,
-                                            position_id: None,
-                                            decision_no: None,
-                                        });
-                                    });
-                                }),
-                            ),
+                    table::row(
+                        SharedString::from(format!("player-match-row-{mid}")),
+                        idx + 2,
+                        p,
+                    )
+                    .child(cell(1).text_color(p.muted).child(date_text))
+                    .child(cell(2).child(opp_cell))
+                    .child(cell(3).text_color(p.text).child(format_text))
+                    .child(
+                        cell(4)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(score_color)
+                            .child(score_text),
+                    )
+                    .child(
+                        cell(5).text_color(p.text).child(
+                            view.player_pr
+                                .map(|v| format_pr(locale, v))
+                                .unwrap_or_else(|| "—".to_string()),
                         ),
+                    )
+                    .child(
+                        cell(6).h_flex().justify_end().child(
+                            ActionButton::new(SharedString::from(format!(
+                                "player-open-match-{mid}"
+                            )))
+                            .icon(ActionIconName::Analysis)
+                            .label(I18n::t(locale, "player-directory", "openMatch"))
+                            .ghost()
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                ent_open.update(cx, |_, cx| {
+                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
+                                        match_id: mid,
+                                        game_no: None,
+                                        position_id: None,
+                                        decision_no: None,
+                                    });
+                                });
+                            }),
+                        ),
+                    ),
                 );
             }
+            match_section =
+                match_section.child(table::scroll("player-matches-scroll", match_table));
         }
 
         if matches_last_page > 1 {
-            match_table = match_table.child(
+            match_section = match_section.child(
                 div()
                     .h_flex()
                     .justify_center()
@@ -1885,22 +1765,24 @@ impl PlayersWorkspace {
                                                     .text_color(p.text)
                                                     .child(title),
                                             )
-                                            .when(is_virtual, |this| {
-                                                this.child(
-                                                    div()
-                                                        .text_meta()
-                                                        .px(px(6.0))
-                                                        .py(px(2.0))
-                                                        .rounded(px(4.0))
-                                                        .bg(p.surface_alt)
-                                                        .text_color(p.muted)
-                                                        .child(I18n::t(
+                                            .child(
+                                                div()
+                                                    .text_meta()
+                                                    .px(px(6.0))
+                                                    .py(px(2.0))
+                                                    .rounded(px(4.0))
+                                                    .bg(p.surface_alt)
+                                                    .text_color(p.muted)
+                                                    .child(if is_virtual {
+                                                        I18n::t(locale, "virtual-player", "kind")
+                                                    } else {
+                                                        I18n::t(
                                                             locale,
-                                                            "virtual-player",
-                                                            "kind",
-                                                        )),
-                                                )
-                                            })
+                                                            "player-directory",
+                                                            "profile",
+                                                        )
+                                                    }),
+                                            )
                                             .when(is_me, |this| {
                                                 this.child(
                                                     div()
@@ -1942,7 +1824,7 @@ impl PlayersWorkspace {
                 this.child(trends_section)
             })
             .when_some(opponent_section, |this, opp| this.child(opp))
-            .child(match_table)
+            .child(match_section)
             .into_any_element()
     }
 }
@@ -2038,6 +1920,8 @@ mod tests {
             ratings: vec![PlayerRating {
                 profile: "gnubg-2ply".into(),
                 value: 4.25,
+                checker_value: Some(3.7),
+                cube_value: Some(5.5),
                 match_count: 3,
             }],
             rating_history: vec![

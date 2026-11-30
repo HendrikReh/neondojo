@@ -538,6 +538,131 @@ fn new_match_mode_radios_select_from_their_visible_descriptions(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+async fn new_match_explains_disabled_presets_and_accepts_supported_strengths(
+    cx: &mut TestAppContext,
+) {
+    use neondojo::engines::SageDifficulty;
+
+    let (window, play) = open_play(cx);
+    for locale in Locale::LANGUAGES {
+        let (unavailable, unsupported, missing_one, missing_three) = match locale {
+            Locale::En => (
+                "NeonGammon is unavailable.",
+                "does not support difficulty presets",
+                "Beginner, Casual, and Intermediate requires verified 1-ply",
+                "Full Strength requires verified 3-ply",
+            ),
+            Locale::De => (
+                "NeonGammon ist nicht verfügbar.",
+                "unterstützt keine Spielstufen",
+                "Einstieg, Hobby und Fortgeschritten muss die Suchtiefe 1-ply",
+                "Volle Stärke muss die Suchtiefe 3-ply",
+            ),
+        };
+        for (available, presets, depths, explanation, beginner, full) in [
+            (false, Some(false), vec![], Some(unavailable), false, false),
+            (
+                true,
+                Some(false),
+                vec![1, 2, 3],
+                Some(unsupported),
+                false,
+                false,
+            ),
+            (true, Some(true), vec![2, 3], Some(missing_one), false, true),
+            (
+                true,
+                Some(true),
+                vec![1, 2],
+                Some(missing_three),
+                true,
+                false,
+            ),
+            (
+                true,
+                Some(true),
+                vec![1, 3],
+                Some(I18n::t(locale, "play", "fullStrengthRequiresCubeDepth")),
+                true,
+                false,
+            ),
+            (true, Some(true), vec![1, 2, 3], None, true, true),
+            (true, None, vec![1, 2, 3], None, true, true),
+        ] {
+            let top_two_supported = available && depths.contains(&2);
+            cx.update_window(window, |_, window, cx| {
+                crate::i18n::set_locale(locale, cx);
+                play.update(cx, |ws, cx| {
+                    ws.setup_choices.bot_engine = MatchAnalysisEngine::Bgsage;
+                    ws.engines = vec![EngineInfo {
+                        id: "bgsage".into(),
+                        name: "NeonGammon".into(),
+                        available,
+                        version: None,
+                        fork: None,
+                        plies: depths,
+                        difficulty_presets: presets,
+                        max_parallel_threads: None,
+                    }];
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                let note = window.try_find("play-setup-preset-explanation");
+                if let Some(expected) = explanation {
+                    let note = note.expect("disabled presets should have an explanation");
+                    assert!(note.visible());
+                    assert!(
+                        note.label().unwrap().contains(expected),
+                        "{:?}",
+                        note.label()
+                    );
+                } else {
+                    assert!(note.is_none());
+                }
+                use super::setup_dialog::MatchStrength;
+                use crate::ui::engine_choices::PlyStrength;
+                let strengths = "play-setup-strength-group";
+                let radios: Vec<_> = window
+                    .within("play-setup-form")
+                    .find_all_by_role(gpui_kit::Role::RadioButton)
+                    .into_iter()
+                    .filter(|radio| radio.path().contains(&strengths.into()))
+                    .collect();
+                for (key, preset, supported) in [
+                    ("beginner", SageDifficulty::Beginner, beginner),
+                    ("full_strength", SageDifficulty::FullStrength, full),
+                ] {
+                    let label = I18n::t(locale, "play", key);
+                    let index = radios
+                        .iter()
+                        .position(|r| r.label().is_some_and(|s| s.starts_with(label)));
+                    assert_eq!(index.is_some(), supported);
+                    if let Some(index) = index {
+                        window.within(strengths).click(index, cx);
+                        assert_eq!(
+                            play.read(cx).setup_choices.strength,
+                            MatchStrength::Preset(preset)
+                        );
+                    }
+                }
+                if top_two_supported {
+                    let index = radios
+                        .iter()
+                        .position(|r| r.label() == Some(PlyStrength::TopTwo.label(locale).as_str()))
+                        .unwrap();
+                    window.within(strengths).click(index, cx);
+                    assert_eq!(
+                        play.read(cx).setup_choices.strength,
+                        MatchStrength::Depth(PlyStrength::TopTwo)
+                    );
+                }
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
 async fn new_match_shows_all_settings_and_keeps_actions_visible_when_resized(
     cx: &mut TestAppContext,
 ) {
@@ -788,4 +913,38 @@ async fn coach_dice_continue_the_pending_move_and_details_allow_a_retry(cx: &mut
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn training_feedback_keeps_continue_visible_with_many_alternatives(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    cx.update(|cx| {
+        let mut decision = super::tests::make_pending_decision("move", false, "bad");
+        decision.alternatives = (0..24)
+            .map(|index| neondojo::play::PlayAlternative {
+                action: "move".into(),
+                notation: "8/5 6/5".into(),
+                move_index: Some(index),
+                loss: index as f64 * 0.001,
+                equity: None,
+                probabilities: None,
+                rating_decisions: 0,
+            })
+            .collect();
+        let mut session = super::tests::make_session(PlayPhase::Move, PlayMode::Training);
+        session.pending_decision = Some(decision);
+        play.read(cx).session_entity().clone().update(cx, |se, cx| {
+            se.set_session_for_test(session, false, cx);
+        });
+    });
+    for (width, height) in [(1440., 900.), (1024., 720.)] {
+        cx.simulate_window_resize(window, size(px(width), px(height)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let body = window.find("play-feedback-dialog-body").bounds();
+            let button = window.find("play-feedback-continue").bounds();
+            assert!(button.top() >= body.top() && button.bottom() <= body.bottom());
+        })
+        .unwrap();
+    }
 }

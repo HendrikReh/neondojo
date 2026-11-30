@@ -2,8 +2,13 @@ use super::state::*;
 use super::*;
 use crate::configure_app;
 use chrono::{NaiveDate, Utc};
-use gpui_kit::{WindowOptions, test::TestWindowExt};
-use neondojo::databases::{ActionItem, ActionResponse, Database, DatabaseMatch, LibraryOccurrence};
+use gpui_kit::{
+    WindowOptions,
+    test::{TestQueryExt, TestWindowExt},
+};
+use neondojo::databases::{
+    ActionItem, ActionResponse, Database, DatabaseMatch, LibraryActionErrorCode, LibraryOccurrence,
+};
 use neondojo::duplicate_matches::{DuplicateMatchGroup, DuplicateMatchKind};
 use neondojo::model::{ImportWarning, ImportWarningKind, Job};
 use neondojo::play::{BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID, PlayMode};
@@ -61,7 +66,7 @@ fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
         tournament: Some("Berlin Open".to_string()),
         round: Some("Final".to_string()),
         place: Some("Berlin".to_string()),
-        result_state: "white_won".to_string(),
+        result_state: "completed".to_string(),
         white_score: Some(7),
         black_score: Some(5),
         white_pr: Some(4.12),
@@ -163,6 +168,7 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
                 created_id: None,
                 existing_id: None,
                 error: None,
+                error_code: None,
             },
             ActionItem {
                 match_id: dup_id,
@@ -170,12 +176,14 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
                 created_id: None,
                 existing_id: Some(dup_id),
                 error: None,
+                error_code: None,
             },
             ActionItem {
                 match_id: busy_id,
                 status: "busy".to_string(),
                 created_id: None,
                 existing_id: None,
+                error_code: None,
                 error: Some("Analysis running".to_string()),
             },
             ActionItem {
@@ -183,7 +191,8 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
                 status: "error".to_string(),
                 created_id: None,
                 existing_id: None,
-                error: Some("Database conflict".to_string()),
+                error_code: Some(LibraryActionErrorCode::TooManyTags),
+                error: Some("At most 30 tags per match".to_string()),
             },
         ],
     };
@@ -191,6 +200,15 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
     assert_eq!(summary.succeeded, 2);
     assert_eq!(summary.failed, 2);
     assert!(summary.has_failures());
+    let german = summary.format_message(Locale::De);
+    assert!(german.contains("Höchstens 30 Tags pro Match"));
+    assert!(!german.contains("At most 30 tags per match"));
+    assert!(german.contains("Analysis running"));
+    assert!(
+        summary
+            .format_message(Locale::En)
+            .contains("At most 30 tags per match")
+    );
     assert_eq!(sel.len(), 2);
     assert!(sel.contains(busy_id));
     assert!(sel.contains(err_id));
@@ -244,6 +262,112 @@ fn paused_selection_blocks_membership_mutations_and_duplicate_select_copies_skip
     assert!(sel.contains(g1_copy2_id));
     assert!(!sel.contains(g2_oldest_id));
     assert!(sel.contains(g2_copy1_id));
+}
+
+#[test]
+fn delete_preview_keeps_selected_matches_across_pages_occurrences_and_duplicate_groups() {
+    let first = sample_database(Uuid::new_v4(), "League", false, false, 1);
+    let second = sample_database(Uuid::new_v4(), "Archive", false, false, 2);
+    let mut m = sample_match(Uuid::new_v4(), 1001, first.id);
+    m.filename = "final.sgf".into();
+    let first_id = m.id;
+    let imported_at = m.created_at;
+    let mut selection = LibrarySelectionState::default();
+    selection.set_many(std::slice::from_ref(&m), true);
+    m.occurrence = Some(LibraryOccurrence {
+        id: Uuid::new_v4(),
+        game_no: 2,
+        move_no: 4,
+        database_name: first.name.clone(),
+    });
+    selection.set_many(&[m], true);
+    let oldest = sample_match(Uuid::new_v4(), 1002, second.id);
+    let mut copy = sample_match(Uuid::new_v4(), 1003, second.id);
+    copy.filename = "final.sgf".into();
+    copy.created_at = imported_at;
+    let copy_id = copy.id;
+    let group = DuplicateMatchGroup {
+        kind: DuplicateMatchKind::IdenticalFiles,
+        match_count: 2,
+        items: vec![oldest, copy],
+    };
+    selection.select_duplicate_copies(&[group]);
+
+    let preview = selection.batch_matches(&[first, second], Locale::En);
+    selection.clear();
+    assert_eq!(
+        preview.iter().map(|m| m.id).collect::<Vec<_>>(),
+        [first_id, copy_id]
+    );
+    for (m, no, database) in [
+        (&preview[0], 1001, "League"),
+        (&preview[1], 1003, "Archive"),
+    ] {
+        assert_eq!(m.filename.as_ref(), "final.sgf");
+        for (locale, label) in [(Locale::En, "Imported"), (Locale::De, "Importiert am")] {
+            let time = neondojo_i18n::format_datetime_medium_local(locale, imported_at);
+            assert_eq!(
+                m.details(locale),
+                format!("ID {no} · {database} · {label} {time}")
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+async fn delete_preview_scrolls_to_last_match_and_cancel_keeps_selection(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        TokioBridge::init(cx).unwrap();
+    });
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| LibraryWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        let handle = TokioBridge::handle(cx);
+        let _guard = handle.enter();
+        // A lazy pool lets this test open and cancel the real dialog offline.
+        let pool = sqlx::PgPool::connect_lazy_with(
+            sqlx::postgres::PgConnectOptions::new().socket("/nonexistent-neondojo-test-socket"),
+        );
+        let db = sample_database(Uuid::new_v4(), "League", false, false, 20);
+        let matches = (1..=20)
+            .map(|no| sample_match(Uuid::from_u128(no), no as i64, db.id))
+            .collect::<Vec<_>>();
+        workspace.update(cx, |ws, cx| {
+            ws.facade = Some(BackendFacade::new(neondojo::api::AppState::new(
+                pool,
+                neondojo::engine::Engine::new("gnubg".into()),
+            )));
+            ws.databases = vec![db];
+            ws.selection.set_many(&matches, true);
+            ws.open_batch_modal(dialogs::BatchDialogKind::Delete, window, cx);
+        });
+        window.render_frame(cx);
+        let last_row = SharedString::from(format!(
+            "library-delete-match-{}",
+            matches.last().unwrap().id
+        ));
+        assert!(!window.find(last_row.clone()).visible());
+        window.scroll(
+            "library-delete-match-list",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        assert!(window.find(last_row).visible());
+        assert!(window.find("library-batch-modal-confirm").visible());
+        window.click("library-batch-modal-cancel", cx);
+        assert!(window.try_find("library-delete-match-list").is_none());
+        assert_eq!(workspace.read(cx).selection.len(), matches.len());
+    })
+    .unwrap();
 }
 
 #[test]
@@ -1043,6 +1167,59 @@ pub(super) fn open_library_for_batch_action(
 }
 
 #[gpui_kit::test]
+fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_kit::TestAppContext) {
+    let db = Uuid::new_v4();
+    let (window, workspace) =
+        open_library_for_batch_action(cx, vec![sample_database(db, "Club", false, false, 2)], db);
+    cx.update_window(window, |_, window, cx| {
+        let match_id = workspace.read(cx).matches[0].id;
+        let job = sample_job(Uuid::new_v4(), match_id, "running", 40);
+        let progress_row = SharedString::from(format!("library-row-{match_id}-status"));
+        workspace.update(cx, |ws, cx| {
+            ws.matches.push(sample_match(Uuid::new_v4(), 2, db));
+            ws.selection.clear();
+            for &col in LibraryDataColumn::ALL {
+                if col != LibraryDataColumn::AnalysisStatus {
+                    ws.columns.toggle_visible(col, false);
+                }
+            }
+            ws.bulk_tracker.track_jobs(&[(job.clone(), db)], false);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("library-batch-bar").is_none());
+        assert_eq!(
+            window.find(progress_row.clone()).label(),
+            Some("Batch · Running · 40% / Completed")
+        );
+        window.click(
+            SharedString::from(format!("library-row-check-{match_id}")),
+            cx,
+        );
+        window.render_frame(cx);
+        window.find("library-batch-open-btn");
+        window.find("library-batch-edit-btn");
+        assert!(window.try_find("library-batch-resume-btn").is_none());
+        window.click("library-select-all-checkbox", cx);
+        workspace.update(cx, |ws, cx| {
+            let mut finished = neondojo::databases::LibraryBulkJobStatus::from(&job);
+            finished.status = "failed".into();
+            ws.bulk_tracker.apply_batch(vec![finished]);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("library-batch-open-btn").is_none());
+        assert!(window.try_find("library-batch-edit-btn").is_none());
+        window.find("library-batch-export-btn");
+        assert_eq!(
+            window.find(progress_row).label(),
+            Some("Batch · Failed / Completed")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
     cx: &mut gpui_kit::TestAppContext,
 ) {
@@ -1118,6 +1295,32 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
     }
 }
 
+#[test]
+fn original_export_suggests_the_imported_filename_and_multiple_matches_get_a_zip() {
+    use neondojo::databases::ExportFormat;
+    let db = Uuid::new_v4();
+    let mut selection = LibrarySelectionState::default();
+    let mut first = sample_match(Uuid::new_v4(), 1, db);
+    let name = format!("Club finals – {}.xg", "A".repeat(190));
+    first.filename = format!("archive/{name}");
+    selection.set_many(&[first], true);
+    let single = selection.batch_matches(&[], Locale::En);
+    assert_eq!(
+        dialogs::suggested_export_name(&single, ExportFormat::Original),
+        name
+    );
+    assert_eq!(
+        dialogs::suggested_export_name(&single, ExportFormat::Sgf),
+        "match.sgf"
+    );
+    selection.set_many(&[sample_match(Uuid::new_v4(), 2, db)], true);
+    let multiple = selection.batch_matches(&[], Locale::En);
+    assert_eq!(
+        dialogs::suggested_export_name(&multiple, ExportFormat::Original),
+        "neondojo-matches.zip"
+    );
+}
+
 #[gpui_kit::test]
 fn edit_result_radios_show_the_saved_result_and_cancel_discards_changes(
     cx: &mut gpui_kit::TestAppContext,
@@ -1134,10 +1337,10 @@ fn edit_result_radios_show_the_saved_result_and_cancel_discards_changes(
         window.click("library-batch-edit-btn", cx);
         window.render_frame(cx);
         assert_eq!(
-            window.within(group).find_by_label("White won").checked(),
+            window.within(group).find_by_label("Completed").checked(),
             Some(true)
         );
-        let labels = ["Unknown", "Ongoing", "White won", "Black won", "Draw"];
+        let labels = ["Unknown", "Ongoing", "Completed"];
         for (index, label) in labels.iter().enumerate() {
             window.within(group).click(index, cx);
             window.render_frame(cx);
@@ -1151,7 +1354,7 @@ fn edit_result_radios_show_the_saved_result_and_cancel_discards_changes(
         window.click("library-batch-edit-btn", cx);
         window.render_frame(cx);
         assert_eq!(
-            window.within(group).find_by_label("White won").checked(),
+            window.within(group).find_by_label("Completed").checked(),
             Some(true)
         );
     })
@@ -1384,8 +1587,9 @@ async fn table_checkboxes_reflect_page_selection_and_the_cross_page_cap(
         window.click(header, cx);
         window.render_frame(cx);
         assert_eq!(window.find(header).checked(), Some(false));
+        let selected = workspace.read(cx).selection.items();
         assert_eq!(
-            workspace.read(cx).selection.ids(),
+            selected.iter().map(|m| m.id).collect::<Vec<_>>(),
             matches[..98].iter().map(|m| m.id).collect::<Vec<_>>()
         );
     })
@@ -1466,6 +1670,18 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
             window.find("library-col-toggle-created_at").checked(),
             Some(true)
         );
+        // The width controls support a pointer click followed by keyboard-only adjustments.
+        let white = LibraryDataColumn::White;
+        let initial_width = workspace.read(cx).columns.width_of(white);
+        window.click("library-col-grow-white", cx);
+        assert!(workspace.read(cx).columns.width_of(white) > initial_width);
+        window.press("shift-tab", cx);
+        window.press("space", cx);
+        assert_eq!(workspace.read(cx).columns.width_of(white), initial_width);
+        window.press("tab", cx);
+        window.press("enter", cx);
+        assert!(workspace.read(cx).columns.width_of(white) > initial_width);
+
         window.click("library-col-toggle-created_at", cx);
         window.render_frame(cx);
         assert_eq!(
@@ -1506,6 +1722,46 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
         assert!(run.error.is_some());
     })
     .expect("headless position, columns, and import checks");
+}
+
+#[test]
+fn single_import_opens_success_or_duplicate_only_after_completion() {
+    let id = Uuid::new_v4();
+    for (status, expected) in [
+        (
+            ImportFileStatus::Imported {
+                match_id: id,
+                position_count: 4,
+                warnings: vec![],
+            },
+            Some(id),
+        ),
+        (
+            ImportFileStatus::Duplicate {
+                match_id: id,
+                warnings: vec![],
+            },
+            Some(id),
+        ),
+        (ImportFileStatus::Failed("invalid".into()), None),
+    ] {
+        let mut run = ImportRunState::start(1, 0, 0, "Unsorted");
+        run.open_single_match = true;
+        run.record_row(ImportFileRow {
+            path: "game.xg".into(),
+            display_name: "game.xg".into(),
+            status,
+        });
+        assert_eq!(run.completed_match_to_open(), None);
+        let mut cancelled = run.clone();
+        run.finish(false);
+        assert_eq!(run.completed_match_to_open(), expected);
+        run.open_single_match = false;
+        assert_eq!(run.completed_match_to_open(), None);
+        cancelled.request_stop();
+        cancelled.finish(false);
+        assert_eq!(cancelled.completed_match_to_open(), None);
+    }
 }
 
 #[test]
@@ -1608,4 +1864,75 @@ async fn headless_sidebar_switching_sort_toggle_and_visibility_lifecycle(
         assert!(window.find("library-workspace").visible());
     })
     .expect("sidebar, sort, and visibility checks");
+}
+
+#[gpui_kit::test]
+fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let db_id = Uuid::new_v4();
+        workspace.update(cx, |ws, cx| {
+            let matches = (1..=PAGE_SIZE)
+                .map(|i| sample_match(Uuid::from_u128(i as u128), i as i64, db_id))
+                .collect();
+            ws.seed_test_data(vec![], matches);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let table = workspace.read(cx).match_table.clone();
+        let table_nodes = window.find_all_by_role(gpui_kit::Role::Table);
+        assert!(
+            table_nodes
+                .iter()
+                .any(|el| el.label() == Some(I18n::t(current_locale(cx), "workspace", "database")))
+        );
+        let first_rows = table.read(cx).visible_range().rows();
+        assert_eq!(first_rows.start, 0);
+        assert!((1..PAGE_SIZE).contains(&first_rows.end));
+
+        // The native handle is the right edge of the ID column, after selection.
+        let header = window.find(("col-header", 1usize)).bounds();
+        let start = gpui_kit::point(header.right() - px(1.), header.center().y);
+        window.drag(start, start + gpui_kit::point(px(24.), px(0.)), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            table.read(cx).col_width(1),
+            Some(px((LibraryDataColumn::Id.default_width() + 24) as f32))
+        );
+    })
+    .unwrap();
+
+    cx.update_window(window, |_, window, cx| {
+        let table = workspace.read(cx).match_table.clone();
+        let width = LibraryDataColumn::Id.default_width() + 24;
+        assert_eq!(
+            cx.global::<LocalUiState>().library.column_widths.get("id"),
+            Some(&width)
+        );
+        assert_eq!(table.read(cx).col_width(1), Some(px(width as f32)));
+
+        window.scroll(
+            "library-table-scroll-container",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        let last_id = Uuid::from_u128(PAGE_SIZE as u128);
+        window.click(
+            SharedString::from(format!("library-row-check-{last_id}")),
+            cx,
+        );
+        assert!(workspace.read(cx).selection.contains(last_id));
+        assert_eq!(table.read(cx).visible_range().rows().end, PAGE_SIZE);
+    })
+    .unwrap();
 }

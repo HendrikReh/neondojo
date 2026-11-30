@@ -38,7 +38,7 @@ Tips for a particular level are marked with these labels:
 
 ## 1. Finding your way around
 
-Open NeonDojo in your browser at <http://127.0.0.1:8787>. The header is the same in every workspace.
+Open **NeonDojo.app** in Finder. [Build and launch the macOS app](https://github.com/HendrikReh/neondojo#native-macos-desktop-app-gpui). The header is the same in every workspace.
 
 ![The NeonDojo header with its seven workspaces, Help, the profile selector and Settings](images/header.webp)
 
@@ -832,7 +832,7 @@ Shortcuts are ignored while you type in a text field. When a dialog is open, onl
 
 | Symptom | What to check |
 | --- | --- |
-| The footer shows *Backend / GNUbg unavailable* | Open <http://127.0.0.1:8787/api/health>. It reports whether the database responds and which GNUbg version was found. If the page does not load, the NeonDojo backend is not running; see the [project README](https://github.com/HendrikReh/neondojo/blob/main/README.md). |
+| The footer shows *Backend / GNUbg unavailable* | In the native app, check the database connection and use **Settings → Engines → Check installation**. For the browser reference, open <http://127.0.0.1:8787/api/health>. It reports whether the database responds and which GNUbg version was found. If the page does not load, the NeonDojo backend is not running; see the [project README](https://github.com/HendrikReh/neondojo/blob/main/README.md). |
 | Analyses fail | **Settings → Engines → Check installation**. GNUbg needs its neural-network weights. Playing also needs GNUbg's embedded Python. |
 | NeonGammon is unavailable (or difficulty presets are disabled) | Enter the Python path of its environment and choose **Verify and save**. Named **Difficulty presets** require `neongammon==3.1.0` (`3.0.0` remains supported for analysis and fixed-depth play). See [NeonGammon setup](../open-sage-local.md). |
 | A move shows a dash instead of a loss | The displayed analysis does not cover this position. Run **Analyze game**, or choose another **Displayed analysis**. |

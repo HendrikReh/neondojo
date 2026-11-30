@@ -31,6 +31,7 @@ use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::modal::{ModalBusyLock, open_library_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
+use crate::ui::table;
 use crate::ui::table_checkbox;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
@@ -380,7 +381,7 @@ pub struct SavedSearchesState {
     pub busy: bool,
     pub conflict_error: Option<SharedString>,
     pub error: Option<SharedString>,
-    pub notice: Option<SharedString>,
+    pub notice_key: Option<&'static str>,
 }
 
 impl SavedSearchesState {
@@ -413,7 +414,7 @@ impl SavedSearchesState {
     }
 
     /// Applies a locally completed deletion, saving the item for one-click Undo.
-    pub fn apply_deleted(&mut self, removed: SavedPositionFilter, locale: Locale) {
+    pub fn apply_deleted(&mut self, removed: SavedPositionFilter) {
         self.items.retain(|i| i.id != removed.id);
         if self.active_id == Some(removed.id) {
             self.active_id = None;
@@ -421,15 +422,11 @@ impl SavedSearchesState {
         self.deleted_undo = Some(removed);
         self.conflict_error = None;
         self.error = None;
-        self.notice = Some(SharedString::from(I18n::t(
-            locale,
-            "position-browser",
-            "deleted",
-        )));
+        self.notice_key = Some("deleted");
     }
 
     /// Upserts a saved search into the alphabetically sorted catalog.
-    pub fn upsert_saved(&mut self, saved: SavedPositionFilter, locale: Locale) {
+    pub fn upsert_saved(&mut self, saved: SavedPositionFilter) {
         self.items.retain(|i| i.id != saved.id);
         let id = saved.id;
         self.items.push(saved);
@@ -438,11 +435,7 @@ impl SavedSearchesState {
         self.deleted_undo = None;
         self.conflict_error = None;
         self.error = None;
-        self.notice = Some(SharedString::from(I18n::t(
-            locale,
-            "position-browser",
-            "saved",
-        )));
+        self.notice_key = Some("saved");
     }
 }
 
@@ -919,7 +912,7 @@ impl SavedPositionsView {
         cx: &mut Context<Self>,
     ) {
         self.saved_searches.active_id = id;
-        self.saved_searches.notice = None;
+        self.saved_searches.notice_key = None;
         self.saved_searches.conflict_error = None;
         self.saved_searches.error = None;
         if let Some(def) = self
@@ -934,7 +927,7 @@ impl SavedPositionsView {
         cx.notify();
     }
 
-    fn active_preview(&self) -> Option<&PositionBrowserHit> {
+    pub(super) fn active_preview(&self) -> Option<&PositionBrowserHit> {
         self.preview_id
             .and_then(|id| self.items.iter().find(|h| h.position.id == id))
             .or_else(|| self.items.first())
@@ -1013,12 +1006,16 @@ impl SavedPositionsView {
         };
         let weak = cx.weak_entity();
         self.search_task = Some(cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let res = task.await;
             let _ = weak.update(cx, |view, cx| {
                 view.loading = false;
-                match res {
+                let result = match res {
+                    Ok(res) => res.map_err(|err| format_domain_error(current_locale(cx), &err)),
+                    Err(_) => {
+                        Err(I18n::t(current_locale(cx), "app", "error.invalidResponse").to_string())
+                    }
+                };
+                match result {
                     Ok(page_data) => {
                         view.total = page_data.total.unwrap_or(page_data.items.len() as i64);
                         view.items = page_data.items;
@@ -1030,8 +1027,7 @@ impl SavedPositionsView {
                         view.sync_preview_board(cx);
                     }
                     Err(err) => {
-                        let locale = current_locale(cx);
-                        view.load_error = Some(format_domain_error(locale, &err).into());
+                        view.load_error = Some(err.into());
                     }
                 }
                 cx.notify();
@@ -1155,8 +1151,7 @@ impl SavedPositionsView {
             return;
         };
         let Some(facade) = self.facade.clone() else {
-            let locale = current_locale(cx);
-            self.saved_searches.apply_deleted(active, locale);
+            self.saved_searches.apply_deleted(active);
             cx.notify();
             return;
         };
@@ -1181,7 +1176,7 @@ impl SavedPositionsView {
                 let locale = current_locale(cx);
                 match res {
                     Ok(()) => {
-                        view.saved_searches.apply_deleted(active, locale);
+                        view.saved_searches.apply_deleted(active);
                     }
                     Err(err) => {
                         view.saved_searches.record_error(locale, &err);
@@ -1204,8 +1199,7 @@ impl SavedPositionsView {
             return;
         };
         let Some(facade) = self.facade.clone() else {
-            let locale = current_locale(cx);
-            self.saved_searches.upsert_saved(deleted, locale);
+            self.saved_searches.upsert_saved(deleted);
             cx.notify();
             return;
         };
@@ -1230,7 +1224,7 @@ impl SavedPositionsView {
                 let locale = current_locale(cx);
                 match res {
                     Ok(restored) => {
-                        view.saved_searches.upsert_saved(restored, locale);
+                        view.saved_searches.upsert_saved(restored);
                     }
                     Err(err) => {
                         view.saved_searches.record_error(locale, &err);
@@ -1914,9 +1908,9 @@ impl SavedPositionsView {
             );
         }
 
-        if let Some(notice) = self.saved_searches.notice.clone() {
+        if let Some(key) = self.saved_searches.notice_key {
             let mut banner =
-                StatusBanner::new("saved-search-notice-banner", BannerKind::Info, notice)
+                StatusBanner::new("saved-search-notice-banner", BannerKind::Info, pb(key))
                     .palette(p);
             if self.saved_searches.deleted_undo.is_some() {
                 let ent_u = ent.clone();
@@ -1952,6 +1946,22 @@ impl SavedPositionsView {
         let active_cols = self.table_layout.active_columns();
 
         // Toolbar above table
+        let loading = self.loading
+            || (!self.loaded_once
+                && cx
+                    .try_global::<DesktopAppContext>()
+                    .is_some_and(|app| app.connection.is_connecting()));
+        let result_count = if loading {
+            pb("loading").to_owned()
+        } else {
+            I18n::format(
+                locale,
+                "position-browser",
+                "resultCount",
+                &[("count", Param::from(self.total))],
+            )
+        };
+
         let toolbar = div()
             .h_flex()
             .flex_wrap()
@@ -1964,14 +1974,13 @@ impl SavedPositionsView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(div().text_label().tabular_nums().text_color(p.muted).child(
-                        I18n::format(
-                            locale,
-                            "position-browser",
-                            "resultCount",
-                            &[("count", Param::from(self.total))],
-                        ),
-                    ))
+                    .child(
+                        div()
+                            .text_label()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .child(result_count),
+                    )
                     .when(sel_count > 0, |this| {
                         let ent_add = ent.clone();
                         let ent_rm = ent.clone();
@@ -2148,7 +2157,7 @@ impl SavedPositionsView {
             .child({
                 let ent_def = ent.clone();
                 ActionButton::new("saved-col-reset-defaults")
-                    .label(lib("resetColumns"))
+                    .label(lib("defaultColumns"))
                     .variant(ActionButtonVariant::Ghost)
                     .palette(p)
                     .on_click(move |_, _, cx| {
@@ -2162,17 +2171,14 @@ impl SavedPositionsView {
         });
 
         // Header row
-        let mut header_row = div()
-            .h_flex()
-            .items_center()
-            .border_b_1()
-            .border_color(p.border)
-            .bg(p.surface_alt)
+        let mut header_row = table::header("saved-positions-head", p)
+            .gap_0()
+            .px_0()
             .py(px(6.0));
 
-        for &col in &active_cols {
+        for (column_index, &col) in active_cols.iter().enumerate() {
             let w = px(self.table_layout.width_for(col) as f32);
-            let mut cell = div()
+            let mut cell = table::head(column_index + 1)
                 .h_flex()
                 .items_center()
                 .justify_between()
@@ -2195,7 +2201,7 @@ impl SavedPositionsView {
                         })),
                 );
             } else if col == SavedPositionColumn::Actions {
-                cell = cell.child("");
+                cell = cell.aria_label(lib("actions"));
             } else {
                 let mut sort_buttons = div()
                     .h_flex()
@@ -2213,6 +2219,8 @@ impl SavedPositionsView {
                         div()
                             .id(SharedString::from(format!("saved-sort-{sort_key:?}")))
                             .test_support()
+                            .role(gpui_kit::Role::Button)
+                            .aria_label(sort_field_label(locale, sort_key))
                             .h_flex()
                             .items_center()
                             .gap(px(3.0))
@@ -2237,6 +2245,7 @@ impl SavedPositionsView {
                 let start_w = self.table_layout.width_for(col);
                 let resize_handle = div()
                     .id(SharedString::from(format!("saved-resize-{}", col.id())))
+                    .test_support()
                     .w(px(6.0))
                     .h(px(18.0))
                     .flex_shrink_0()
@@ -2260,8 +2269,17 @@ impl SavedPositionsView {
 
         // Data rows
         let active_preview_id = self.active_preview().map(|h| h.position.id);
-        let mut rows_col = div().v_flex();
-        for hit in &self.items {
+        let content_width: f32 = active_cols
+            .iter()
+            .map(|&col| self.table_layout.width_for(col) as f32)
+            .sum();
+        let mut results = table::root("saved-positions-table", p)
+            .accessibility_label(pb("title"))
+            .row_count(self.items.len() + 1)
+            .column_count(active_cols.len())
+            .min_w(px(content_width + 2.0))
+            .child(header_row);
+        for (row_index, hit) in self.items.iter().enumerate() {
             let hit_id = hit.position.id;
             let player = if hit.position.player == 0 {
                 &hit.match_info.white
@@ -2272,35 +2290,36 @@ impl SavedPositionsView {
             let is_preview = active_preview_id == Some(hit_id);
             let ent_prev = ent.clone();
 
-            let mut row = div()
-                .id(SharedString::from(format!("saved-row-{hit_id}")))
-                .test_support()
-                .h_flex()
-                .items_center()
-                .min_h(px(34.0))
-                .py(px(4.0))
-                .border_b_1()
-                .border_color(p.border)
-                .bg(if is_preview { p.selected } else { p.surface })
-                .cursor_pointer()
-                .hover(move |s| {
-                    s.bg(if is_preview {
-                        p.selected
-                    } else {
-                        p.surface_alt
-                    })
+            let mut row = table::row(
+                SharedString::from(format!("saved-row-{hit_id}")),
+                row_index + 2,
+                p,
+            )
+            .gap_0()
+            .px_0()
+            .min_h(px(34.0))
+            .py(px(4.0))
+            .aria_selected(is_selected)
+            .bg(if is_preview { p.selected } else { p.surface })
+            .cursor_pointer()
+            .hover(move |s| {
+                s.bg(if is_preview {
+                    p.selected
+                } else {
+                    p.surface_alt
                 })
-                .on_click(move |_, _, cx| {
-                    ent_prev.update(cx, |v, cx| {
-                        v.preview_id = Some(hit_id);
-                        v.sync_preview_board(cx);
-                        cx.notify();
-                    });
+            })
+            .on_click(move |_, _, cx| {
+                ent_prev.update(cx, |v, cx| {
+                    v.preview_id = Some(hit_id);
+                    v.sync_preview_board(cx);
+                    cx.notify();
                 });
+            });
 
-            for &col in &active_cols {
+            for (column_index, &col) in active_cols.iter().enumerate() {
                 let w = px(self.table_layout.width_for(col) as f32);
-                let mut cell = div()
+                let mut cell = table::cell(column_index + 1)
                     .w(w)
                     .flex_shrink_0()
                     .px(px(6.0))
@@ -2313,7 +2332,7 @@ impl SavedPositionsView {
 
                 match col {
                     SavedPositionColumn::Select => {
-                        cell = cell.px_0().h_flex().justify_center().child(
+                        let checkbox =
                             table_checkbox(SharedString::from(format!("saved-chk-{hit_id}")))
                                 .accessibility_label(I18n::format(
                                     locale,
@@ -2329,17 +2348,20 @@ impl SavedPositionsView {
                                 .disabled(at_limit && !is_selected)
                                 .on_change(cx.listener(move |view, &checked, _, cx| {
                                     view.toggle_selection(&[hit_id], checked, cx);
-                                })),
-                        );
+                                }));
                         // Disabled checkboxes also bubble clicks to the preview row.
-                        row = row.child(cell.id("select-cell").on_click(|_, _, cx| {
-                            cx.stop_propagation();
-                        }));
-                        continue;
+                        cell = cell.px_0().child(
+                            div()
+                                .id("select-cell")
+                                .h_flex()
+                                .justify_center()
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(checkbox),
+                        );
                     }
                     SavedPositionColumn::Origin => {
                         let label = format!("#{} · {}", hit.match_no, hit.display_name);
-                        cell = cell.child(label);
+                        cell = cell.aria_label(label.clone()).child(label);
                     }
                     SavedPositionColumn::Database => {
                         cell = cell.child(hit.database_name.clone());
@@ -2421,7 +2443,7 @@ impl SavedPositionsView {
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         };
-                        cell = cell.child(txt);
+                        cell = cell.aria_label(txt.clone()).child(txt);
                     }
                     SavedPositionColumn::Notes => {
                         let mut parts = Vec::new();
@@ -2440,7 +2462,7 @@ impl SavedPositionsView {
                         } else {
                             parts.join(" · ")
                         };
-                        cell = cell.child(txt);
+                        cell = cell.aria_label(txt.clone()).child(txt);
                     }
                     SavedPositionColumn::Actions => {
                         let ent_open = ent.clone();
@@ -2463,7 +2485,7 @@ impl SavedPositionsView {
                 }
                 row = row.child(cell);
             }
-            rows_col = rows_col.child(row);
+            results = results.child(row);
         }
 
         let last_page = ((self.total.max(0) as usize).div_ceil(SAVED_PAGE_SIZE as usize)).max(1);
@@ -2610,7 +2632,10 @@ impl SavedPositionsView {
             );
         }
 
-        if self.items.is_empty() && !self.loading {
+        if self.items.is_empty() {
+            if loading || self.load_error.is_some() {
+                return wrapper;
+            }
             let has_filters = !SavedFilterDraft::from_definition(&self.definition)
                 .build_chips(locale, &self.databases)
                 .is_empty();
@@ -2629,20 +2654,7 @@ impl SavedPositionsView {
             );
         } else {
             wrapper = wrapper
-                .child(
-                    div()
-                        .id("saved-positions-table-scroll")
-                        .test_support()
-                        .v_flex()
-                        .w_full()
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(p.border)
-                        .bg(p.surface)
-                        .overflow_x_scroll()
-                        .child(header_row)
-                        .child(rows_col),
-                )
+                .child(table::scroll("saved-positions-table-scroll", results))
                 .child(
                     div()
                         .h_flex()
@@ -3132,7 +3144,7 @@ impl SaveSearchDialogView {
                 match res {
                     Ok(saved) => {
                         view.parent.update(cx, |parent, cx| {
-                            parent.saved_searches.upsert_saved(saved, locale);
+                            parent.saved_searches.upsert_saved(saved);
                             cx.notify();
                         });
                         window.close_dialog(cx);

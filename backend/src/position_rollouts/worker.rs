@@ -51,7 +51,9 @@ pub(crate) async fn execute(
     let checker = saved.subject == RolloutSubject::Checker;
     let operations = if checker { 2 } else { 1 };
     ensure!(
-        saved.stream_seeds.len() == operations && (!checker || saved.choices.len() == 2),
+        saved.stream_seeds.len() == operations
+            && (!checker || saved.choices.len() == 2)
+            && saved.checker_plies == saved.cube_plies,
         "Invalid saved rollout settings"
     );
     let finished = match saved.lines.len() {
@@ -72,6 +74,7 @@ pub(crate) async fn execute(
         );
         let request = json!({"operation": if checker {"rollout_checker"} else {"rollout_cube"}, "board":board,
             "context":context,"cube_enabled":saved.cube_enabled,"beaver":saved.beaver,"max_cube_value":saved.max_cube_value,
+            "decision_plies": saved.checker_plies, "bearoff_db": saved.bearoff_db,
             "trials":saved.trials,"truncation_plies":saved.truncation_plies.unwrap_or(0),"seed":saved.stream_seeds[index]});
         let trials = saved.trials;
         let output = engine

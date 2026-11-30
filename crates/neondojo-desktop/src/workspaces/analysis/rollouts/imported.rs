@@ -1,4 +1,3 @@
-use super::super::state::run_facade;
 use super::{
     facade, field, label, read_result,
     results::{outcome_text, source_line},
@@ -62,10 +61,9 @@ impl ImportedDialog {
             return;
         };
         let (id, slot) = (self.id, self.slot);
-        let read = TokioBridge::spawn_read(
-            cx,
-            run_facade(move || async move { facade.get_imported_rollout(id, slot).await }),
-        );
+        let read = TokioBridge::read(cx, move || async move {
+            facade.get_imported_rollout(id, slot).await
+        });
         cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |s, cx| {

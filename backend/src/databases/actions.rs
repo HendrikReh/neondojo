@@ -40,6 +40,7 @@ pub(super) fn action_item(
         created_id: created,
         existing_id: existing,
         error: None,
+        error_code: None,
     }
 }
 
@@ -85,6 +86,7 @@ pub(super) async fn action_one(
     }
     if source_db == PAUSED_MATCHES_DATABASE_ID && a.action != "tags" {
         return Ok(ActionItem {
+            error_code: Some(LibraryActionErrorCode::PausedMatch),
             error: Some("Resume the paused match before copying, moving or deleting it".into()),
             ..action_item(id, "invalid", None, None)
         });
@@ -167,6 +169,7 @@ pub(super) async fn action_one(
                     .await?
             {
                 return Ok(ActionItem {
+                    error_code: Some(LibraryActionErrorCode::TooManyTags),
                     error: Some(message.into()),
                     ..action_item(id, "invalid", None, None)
                 });

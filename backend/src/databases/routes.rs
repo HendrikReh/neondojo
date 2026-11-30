@@ -93,7 +93,7 @@ pub(crate) async fn update_metadata_service(
             .is_some_and(|v| v.chars().count() > 240)
         || w.round.as_ref().is_some_and(|v| v.chars().count() > 120)
         || w.place.as_ref().is_some_and(|v| v.chars().count() > 240)
-        || !["unknown", "ongoing", "completed"].contains(&w.result_state.as_str())
+        || !METADATA_RESULT_STATES.contains(&w.result_state.as_str())
         || w.white_score.is_some_and(|v| v < 0)
         || w.black_score.is_some_and(|v| v < 0)
     {
@@ -191,23 +191,7 @@ async fn build_export_service(
         }
     };
     let safe_name = |id: Uuid, name: &str| {
-        let name = name.rsplit(['/', '\\']).next().unwrap_or("match");
-        let clean: String = name
-            .chars()
-            .map(|c| {
-                if c.is_control() || "\"<>:|?*".contains(c) {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .take(180)
-            .collect();
-        let clean = if clean.trim_matches('.').is_empty() {
-            "match".to_string()
-        } else {
-            clean
-        };
+        let clean: String = export_basename(name).chars().take(180).collect();
         if let Some(extension) = r.format.converted_extension() {
             let stem = clean.rsplit_once('.').map(|(s, _)| s).unwrap_or(&clean);
             format!("{stem}-{id}.{extension}")
@@ -363,5 +347,5 @@ pub(super) async fn export(
 }
 
 #[derive(OpenApi)]
-#[openapi(paths(list_databases,create_database,update_database,delete_database,clear_database,library_matches,get_metadata,update_metadata,actions,export),components(schemas(Database,DatabaseWrite,DatabaseMatch,LibraryOccurrence,LibraryPage,MetadataWrite,LibraryAction,ActionItem,ActionResponse,ExportRequest,ExportFormat)),tags((name="Databases",description="Independent match databases and library management")))]
+#[openapi(paths(list_databases,create_database,update_database,delete_database,clear_database,library_matches,get_metadata,update_metadata,actions,export),components(schemas(Database,DatabaseWrite,DatabaseMatch,LibraryOccurrence,LibraryPage,MetadataWrite,LibraryAction,LibraryActionErrorCode,ActionItem,ActionResponse,ExportRequest,ExportFormat)),tags((name="Databases",description="Independent match databases and library management")))]
 pub struct DatabaseDoc;

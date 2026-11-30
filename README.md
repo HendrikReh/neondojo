@@ -24,7 +24,9 @@ NeonDojo is a local backgammon study app for Apple Silicon Macs. Import your mat
 
 We chose “Neon” as a nod to Arm’s Neon SIMD (single instruction, multiple data) instructions on Apple Silicon. They let the CPU apply the same operation to several values at once.
 
-NeonDojo’s headless Rust backend uses Tokio, Axum, PostgreSQL, and SQLx. The native macOS desktop client (`crates/neondojo-desktop`) runs on GPUI directly against the backend in-process via `BackendFacade` (`CoreRuntime`). The React and TypeScript web client (`web/`) runs in a desktop browser over REST and server-sent events (SSE). Smartphones and tablets are outside the supported platforms for both NeonDojo and NeonGammon.
+NeonDojo’s headless Rust backend uses Tokio, Axum, PostgreSQL, and SQLx. GPUI is the actively maintained client for macOS. It runs directly against the backend in-process through `BackendFacade` (`CoreRuntime`). The React and TypeScript client in `web/` is retained as a browser reference over REST and server-sent events. New macOS interface work goes into `crates/neondojo-desktop`. [Client comparison and maintenance decision](docs/reviews/gpui-client-retirement.md)
+
+Smartphones and tablets are outside the supported platforms for both NeonDojo and NeonGammon.
 
 ## Features
 
@@ -36,24 +38,24 @@ NeonDojo’s headless Rust backend uses Tokio, Axum, PostgreSQL, and SQLx. The n
 - **Players.** A player database with profiles, merging and virtual player profiles. [Player database](docs/reference/library.md#player-database)
 - **Extras.** Version information, engine benchmark, engine duels and database backup. [Extras](docs/reference/extras.md)
 
-[User guide](docs/user-guide/README.md) · [Features](#features) · [Quick start](#quick-start) · [Restart on port 8787](#restart-neondojo-locally-on-port-8787) · [Analyze a match](#analyze-your-first-match) · [Documentation](#documentation) · [API](docs/development/api.md) · [Verification](docs/development/testing.md) · [Repository guidance](AGENTS.md) · [Changelog](CHANGELOG.md)
+[User guide](docs/user-guide/README.md) · [Features](#features) · [Quick start](#quick-start) · [Build the macOS app](#native-macos-desktop-app-gpui) · [Analyze a match](#analyze-your-first-match) · [Documentation](#documentation) · [API](docs/development/api.md) · [Verification](docs/development/testing.md) · [Repository guidance](AGENTS.md) · [Changelog](CHANGELOG.md)
 
 ## Quick start
+
+Build and launch the [native macOS app](#native-macos-desktop-app-gpui) with Cargo and Xcode. Start [PostgreSQL](#database-and-engine) before opening the app.
 
 ### Requirements
 
 - Rust, tested with 1.100.1
 - Xcode (for Metal shader compilation when packaging the release macOS `.app` bundle; sandboxed development and test builds use `gpui-kit`'s runtime shaders)
-- Node.js 22.12 or later in the 22.x series, or Node.js 24 or later, with npm (for the web client)
 - Docker Compose for the bundled PostgreSQL 17 database, or an existing PostgreSQL server
-- Python 3.10 or later for the frontend build and development scripts
 - A local GNUbg installation with its neural network weights. Playing also requires GNUbg's embedded Python module. Analysis and playing were tested with GNUbg 1.08.003 on macOS. Earlier analysis checks used 1.05.002.
 - Optional: NeonGammon 4.0.0 as a second engine, running in a locked native ARM64 Python 3.12 environment on macOS 14 or later (3.2.2, 3.2.1, 3.2.0 and 3.1.0 through 3.1.2 also support named difficulty presets; 3.0.0 remains supported for analysis and ordinary play without presets). See [Local NeonGammon setup](docs/open-sage-local.md).
-- The BGBlitz theme archives listed in `shared/configuration-options.json`, copied into `themes/`. They are local third-party files and not part of the repository. Without them, `npm run build`, `npm run dev` and `npm test` stop and name the missing ZIP files; set `NEONDOJO_ALLOW_MISSING_THEMES=1` only when intentionally building without them. Only `npm run themes:prepare --prefix web -- --update-options` rewrites the tracked theme list. See [Board artwork](docs/reference/settings.md#board-artwork) and [Board theme formats](themes/README.md).
+- Optional board artwork: copy licensed BGBlitz ZIPs into `themes/` before packaging. The native app includes built-in themes. [Board artwork](docs/reference/settings.md#board-artwork)
 
 ### Database and engine
 
-From the repository root, create `.env` if needed and start PostgreSQL. Use the Compose command below for the bundled database. To use another server, set `DATABASE_URL` in `.env` to the intended database. If you change the Compose port with `NEONDOJO_DB_PORT`, update `DATABASE_URL` to match.
+From the repository root, create `.env` if needed and start PostgreSQL. Use the Compose command below for the bundled database. For a custom server or Compose port, set the native app’s `database_url` as described below. For a command-line backend, set `DATABASE_URL` in its working directory’s `.env`.
 
 ```sh
 [ -f .env ] || cp .env.example .env
@@ -63,6 +65,19 @@ docker compose up -d --wait db
 The backend applies migrations at startup. Cargo can compile with PostgreSQL stopped. The backend reads `.env` only from its working directory, not from parent directories. See [.env.example](.env.example) and [Environment variables](#environment-variables).
 
 Check that `gnubg --version` works. If the executable is outside the backend's `PATH`, set `GNUBG_BIN` in `.env` before the first launch or configure the executable under **Settings → Engines**. Use **Check installation** to verify that GNUbg can evaluate a position with its installed weights.
+
+### Native macOS desktop app (GPUI)
+
+From the repository root, build the app and reveal it in Finder.
+
+```sh
+./tools/build_local_desktop.sh --locked
+open -R target/local-desktop/NeonDojo.app
+```
+
+With PostgreSQL running, double-click **NeonDojo.app**. For a custom database, set `database_url` in `~/Library/Application Support/NeonDojo/bootstrap.json` before launching. The native app runs its Rust backend in-process. Press **⌘O** to import a match. The included `backend/tests/fixtures/WC2014.xg` opens in Analysis and contains 10 games and 460 positions. For development, use `cargo run -p neondojo-desktop`.
+
+For AI assessments, the local app bundle reads `OPENAI_API_KEY` and the optional `NEONDOJO_ASSESSMENT_MODEL` from the packaging checkout’s `.env` at startup, including when opened from Finder or copied to Applications. Exported values take precedence. Quit and reopen the app after editing `.env`. If you move the checkout, rebuild the bundle to record the new path.
 
 ### Environment variables
 
@@ -76,31 +91,19 @@ The backend reads these settings from its environment or from `.env` in its work
 | `NEONDOJO_DB_MAX_CONNECTIONS` | `32` | Largest number of PostgreSQL connections the backend opens (`1–1000`). Keep the sum over all backends on one server below its `max_connections` (PostgreSQL default `100`). A query waits up to 15 seconds for a free connection. |
 | `GNUBG_BIN` | `gnubg` | GNUbg executable until a path is saved in **Settings** |
 | `RUST_LOG` | `neondojo=info,tower_http=info` | Log filter |
-| `NEONDOJO_ANKI_PYTHON` | `python3` | Python with the Anki package for importing third-party Anki decks. See [Flashcards and Anki](docs/reference/study.md#flashcards-and-anki). |
+| `NEONDOJO_ANKI_PYTHON` | Anki Desktop’s Python on macOS when available, otherwise `python3` | Python with the Anki package for importing third-party Anki decks. See [Flashcards and Anki](docs/reference/study.md#flashcards-and-anki). |
 | `NEONDOJO_ANKI_CONNECT_KEY` | unset | API key for a local AnkiConnect add-on that requires one |
 | `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL` | unset, `gpt-6.1-terra` | Optional AI assessment of saved reports. See [AI assessment](docs/reference/study.md#ai-assessment). |
 
 Docker Compose and the frontend tools also recognize three variables: `NEONDOJO_DB_PORT` (default `54329`, host port in [compose.yaml](compose.yaml)), `NEONDOJO_API_URL` (default `http://127.0.0.1:8787`, Vite `/api` proxy target), and `NEONDOJO_ALLOW_MISSING_THEMES` (default unset; set to `1` only to build the theme catalog without missing BGBlitz archives; `shared/configuration-options.json` stays unchanged unless preparation runs with `--update-options`).
 
-### Native macOS desktop app (GPUI)
+## Archived React browser reference
 
-NeonDojo ships a native Apple Silicon macOS desktop application built on GPUI (`crates/neondojo-desktop`). It embeds `CoreRuntime` and `BackendFacade` in-process (connecting to the same PostgreSQL 17 database and local GNUbg / NeonGammon engines) and loads local BGBlitz `themes/*.zip` archives directly in Rust without Node.js or Python build scripts.
-
-```sh
-# Run in development
-cargo run -p neondojo-desktop
-
-# Build a signed local release NeonDojo.app bundle in target/local-desktop/NeonDojo.app
-./tools/build_local_desktop.sh
-```
-
-Desktop UI preferences and Finder-safe startup overrides (`DATABASE_URL`, `GNUBG_BINARY`, `custom_themes_dir`) are stored atomically in `~/Library/Application Support/NeonDojo/`.
-
-For AI assessments, the local app bundle reads `OPENAI_API_KEY` and the optional `NEONDOJO_ASSESSMENT_MODEL` from the packaging checkout’s `.env` at startup, including when opened from Finder or copied to Applications. Exported values take precedence. Quit and reopen the app after editing `.env`. If you move the checkout, rebuild the bundle to record the new path.
+The browser reference requires Node.js 22.12+ in the 22.x series or 24+, npm, and Python 3.10+. Its development, build, and test commands prepare the BGBlitz artwork. Supply the local ZIP archives or set `NEONDOJO_ALLOW_MISSING_THEMES=1` to use the built-in themes. [Theme preparation](themes/README.md)
 
 ### Local use with the built frontend
 
-For regular local use, the backend serves the built frontend and the API on port `8787`. Keep PostgreSQL running and stop any NeonDojo backend already listening on that port before starting the release build with `NEONDOJO_WEB_DIR` set.
+For browser reference checks, the backend serves the built frontend and the API on port `8787`. Keep PostgreSQL running and stop any NeonDojo backend already listening on that port before starting the release build with `NEONDOJO_WEB_DIR` set.
 
 ```sh
 npm ci --prefix web

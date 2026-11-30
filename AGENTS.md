@@ -12,7 +12,7 @@ Prioritize backgammon correctness, preservation of user data, database performan
 
 - Start with `git status` and inspect both staged and unstaged changes in the affected files. Preserve existing work. Read the relevant README, reference, and development sections and current specifications. Check historical plans against the implementation and tests. [README](README.md) · [Reference](docs/reference/) · [Development](docs/development/) · [Documentation](docs/)
 - Use `rg` to find existing modules, helpers, components, and tests before adding code. Make small, cohesive changes. Keep broad formatting, dependency upgrades, and unrelated cleanup out of the diff.
-- Use the documented local restart procedure (`./tools/build_local_restart.sh`) to build before stopping the running service and to reuse its database and engine settings. After startup, verify the changed workflow on port 8787 when the task calls for a live check. [Local restart](README.md#restart-neondojo-locally-on-port-8787)
+- Use `./tools/build_local_desktop.sh --locked` and the packaged app for native workflow checks. For the archived browser client, use the documented local restart procedure (`./tools/build_local_restart.sh`) to build before stopping the running service and to reuse its database and engine settings. After startup, verify the changed workflow on port 8787 when the task calls for a live check. [Local restart](README.md#restart-neondojo-locally-on-port-8787)
 - Make reversible implementation decisions independently. Clarify domain ambiguities that would materially change the data model, calculations, or user behavior.
 - Get explicit authorization for destructive Git commands, database resets, or deletion of user data. Commit, push, and publish within the requested scope.
 - Do not run the legacy helper `tools/rebuild_demo.py` against the current schema — its activation step can delete the internal saved-position collection. [Private demo data](docs/development/architecture.md#private-demo-data)
@@ -45,7 +45,7 @@ Prioritize backgammon correctness, preservation of user data, database performan
 
 ## API, jobs, and engines
 
-- Rust handlers and schemas define the OpenAPI contract. After any contract change, run `npm run api:types --prefix web`, review the regenerated OpenAPI and TypeScript files, and update affected callers. [API reference](docs/development/api.md#api-reference)
+- Rust handlers and schemas define the OpenAPI contract. After any contract change, run `cargo run --locked --quiet -p neondojo --example openapi > docs/openapi.json`, review the regenerated contract, and update affected callers. Regenerate the archived TypeScript bindings when working on the browser reference. [API reference](docs/development/api.md#api-reference)
 - Preserve structured errors, HTTP status codes, revision conflicts, and stable pagination cursors.
 - Run long analyses as persisted background jobs. Preserve atomic claims, deduplication, checkpoints, lease recovery, and protection from stale workers. Keep each started job's engine configuration and analysis profile immutable, and preserve the provenance, depth, and scope of results.
 - **Unified ply convention:** NeonDojo stores, displays, and compares all depths in XG/NeonGammon numbering (`1-ply` is the raw neural-net evaluation; GNUbg up to 5-ply, NeonGammon up to 4-ply). Convert only at the GNUbg boundary (`engine::gnubg_plies`). [Ply convention](docs/reference/settings.md#ply-convention)
@@ -81,10 +81,13 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo test --workspace
 ./tools/build_local_desktop.sh        # release macOS GPUI NeonDojo.app bundle
-npm run api:types --prefix web        # after REST/OpenAPI changes
+cargo run --locked --quiet -p neondojo --example openapi > docs/openapi.json
+python3 -m unittest discover -s tools -p 'test_*.py'
+
+# Archived browser reference only
+npm run api:types --prefix web
 npm test --prefix web
 npm run typecheck:e2e --prefix web    # Playwright strips types; catches drifted E2E mocks
-npm run test:themes --prefix web      # runs all Python tests under tools/
 npm run build --prefix web
 ./tools/build_local_restart.sh        # before stopping a running port-8787 service
 ```

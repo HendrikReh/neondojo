@@ -2760,6 +2760,7 @@ export interface components {
             /** Format: uuid */
             created_id?: string | null;
             error?: string | null;
+            error_code?: null | components["schemas"]["LibraryActionErrorCode"];
             /** Format: uuid */
             existing_id?: string | null;
             /** Format: uuid */
@@ -3814,7 +3815,10 @@ export interface components {
             /** Format: int32 */
             seed: number;
             subject: components["schemas"]["RolloutSubject"];
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.
+             */
             trials: number;
             /**
              * Format: int32
@@ -4705,6 +4709,11 @@ export interface components {
             /** Format: uuid */
             target_database_id?: string | null;
         };
+        /**
+         * @description Application-level reasons a Library batch action could not update a match.
+         * @enum {string}
+         */
+        LibraryActionErrorCode: "too_many_tags" | "paused_match";
         /** @description One stored occurrence of the searched checker position. */
         LibraryOccurrence: {
             database_name: string;
@@ -5619,6 +5628,16 @@ export interface components {
             virtual_profile?: null | components["schemas"]["VirtualPlayerRef"];
         };
         PlayerRating: {
+            /**
+             * Format: double
+             * @description Saved checker losses over the contributing unforced checker plays.
+             */
+            checker_value?: number | null;
+            /**
+             * Format: double
+             * @description Remaining losses over the contributing close cube decisions.
+             */
+            cube_value?: number | null;
             /** Format: int64 */
             match_count: number;
             profile: string;

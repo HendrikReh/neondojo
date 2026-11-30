@@ -199,9 +199,23 @@ pub fn parse_anki_scheme_url(url: &str) -> Option<AnkiSchemeRoute> {
 /// `neondojo-anki://media/{package}/` scheme, enforces the strict CSP `<meta>`
 /// tag, and synchronizes light/dark color-scheme and Anki `nightMode` styling.
 pub fn build_anki_face_document(raw_html: &str, dark_mode: bool) -> String {
-    let mut html = rewrite_media_urls(raw_html);
-    let csp_meta =
-        format!(r#"<meta http-equiv="Content-Security-Policy" content="{ANKI_CARD_CSP}">"#);
+    prepare_anki_face(raw_html, dark_mode).html
+}
+
+struct CardFaceDocument {
+    html: String,
+    policy: String,
+}
+
+fn prepare_anki_face(raw_html: &str, dark_mode: bool) -> CardFaceDocument {
+    let (mut html, media_base) = rewrite_media_urls(raw_html);
+    // WebKit treats the card and media hosts as separate origins. The base comes
+    // from the backend's validated package hash and includes its trailing slash.
+    let policy = media_base.map_or_else(
+        || ANKI_CARD_CSP.to_owned(),
+        |base| ANKI_CARD_CSP.replace("'self' data:", &format!("'self' data: {base}")),
+    );
+    let csp_meta = format!(r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#);
     let theme_style = if dark_mode {
         r#"<style data-neondojo-theme="dark">:root{color-scheme:dark;}html,body{background:#1e242d;color:#e5eaf2;margin:0;padding:12px;}</style>"#
     } else {
@@ -224,16 +238,17 @@ pub fn build_anki_face_document(raw_html: &str, dark_mode: bool) -> String {
         } else {
             "card mac"
         };
-        return format!(
+        html = format!(
             r#"<!doctype html><html><head><meta charset="utf-8">{csp_meta}{theme_style}</head><body class="{body_class}">{html}</body></html>"#
         );
+        return CardFaceDocument { html, policy };
     }
 
     if dark_mode {
         html = inject_dark_body_classes(&html);
     }
 
-    html
+    CardFaceDocument { html, policy }
 }
 
 fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
@@ -242,8 +257,9 @@ fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
         .find(&needle.to_ascii_lowercase())
 }
 
-fn rewrite_media_urls(raw_html: &str) -> String {
+fn rewrite_media_urls(raw_html: &str) -> (String, Option<String>) {
     let mut out = raw_html.to_string();
+    let mut media_base = None;
 
     // Rewrite backend's `<base href="/api/anki-media/{package}/" target="_blank">` (or without target)
     // to `<base href="neondojo-anki://media/{package}/">`. Backend only emits one `<base>`.
@@ -253,8 +269,9 @@ fn rewrite_media_urls(raw_html: &str) -> String {
         let base_end = base_start + rel_end + 1;
         let tag = &out[base_start..base_end];
         if let Some(pkg) = extract_package_from_base_tag(tag) {
-            let replacement = format!(r#"<base href="{ANKI_SCHEME}://media/{pkg}/">"#);
-            out.replace_range(base_start..base_end, &replacement);
+            let base = format!("{ANKI_SCHEME}://media/{pkg}/");
+            out.replace_range(base_start..base_end, &format!(r#"<base href="{base}">"#));
+            media_base = Some(base);
         }
     }
 
@@ -272,7 +289,7 @@ fn rewrite_media_urls(raw_html: &str) -> String {
         &format!("src='{ANKI_SCHEME}://media/"),
     );
 
-    out
+    (out, media_base)
 }
 
 fn extract_package_from_base_tag(tag: &str) -> Option<String> {
@@ -315,8 +332,7 @@ fn inject_dark_body_classes(html: &str) -> String {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::{
-        ANKI_CARD_CSP, ANKI_MEDIA_CSP, ANKI_SCHEME, AnkiSchemeRoute, build_anki_face_document,
-        parse_anki_scheme_url,
+        ANKI_MEDIA_CSP, ANKI_SCHEME, AnkiSchemeRoute, parse_anki_scheme_url, prepare_anki_face,
     };
     use neondojo::facade::BackendFacade;
     use objc2::rc::Retained;
@@ -372,7 +388,7 @@ mod macos {
         Ok {
             status: NSInteger,
             content_type: String,
-            csp: &'static str,
+            csp: String,
             body: Vec<u8>,
         },
         Err {
@@ -414,7 +430,7 @@ mod macos {
                 let k_ct = NSString::from_str("Content-Type");
                 let v_ct = NSString::from_str(&content_type);
                 let k_csp = NSString::from_str("Content-Security-Policy");
-                let v_csp = NSString::from_str(csp);
+                let v_csp = NSString::from_str(&csp);
                 let k_nosniff = NSString::from_str("X-Content-Type-Options");
                 let v_nosniff = NSString::from_str("nosniff");
                 let k_cache = NSString::from_str("Cache-Control");
@@ -520,12 +536,12 @@ mod macos {
                                     {
                                         Ok(raw_html) => {
                                             let dark = dark_mode.load(Ordering::Relaxed);
-                                            let doc = build_anki_face_document(&raw_html, dark);
+                                            let doc = prepare_anki_face(&raw_html, dark);
                                             SchemeFetchOutcome::Ok {
                                                 status: 200,
                                                 content_type: "text/html; charset=utf-8".into(),
-                                                csp: ANKI_CARD_CSP,
-                                                body: doc.into_bytes(),
+                                                csp: doc.policy,
+                                                body: doc.html.into_bytes(),
                                             }
                                         }
                                         Err(err) => SchemeFetchOutcome::Err {
@@ -539,7 +555,7 @@ mod macos {
                                         Ok(blob) => SchemeFetchOutcome::Ok {
                                             status: 200,
                                             content_type: blob.content_type,
-                                            csp: ANKI_MEDIA_CSP,
+                                            csp: ANKI_MEDIA_CSP.to_owned(),
                                             body: blob.bytes,
                                         },
                                         Err(err) => SchemeFetchOutcome::Err {
@@ -1083,14 +1099,26 @@ mod tests {
     }
 
     #[test]
+    fn card_policy_allows_bundled_images_and_audio_from_its_package() {
+        let html = format!(r#"<head><base href="/api/anki-media/{VALID_PKG}/"></head>"#);
+        let document = build_anki_face_document(&html, false);
+        let package = format!("neondojo-anki://media/{VALID_PKG}/");
+        for directive in ["img-src", "media-src"] {
+            assert!(document.contains(&format!("{directive} 'self' data: {package};")));
+        }
+    }
+
+    #[test]
     fn builds_strict_csp_and_rewrites_base_href_for_light_and_dark_modes() {
         let raw = format!(
             r#"<!doctype html><html><head><meta charset="utf-8"><base href="/api/anki-media/{VALID_PKG}/" target="_blank"><style>.card{{color:black;}}</style></head><body class="card card1 mac"><img src="pos.png"><img src="/api/anki-media/{VALID_PKG}/extra.png"></body></html>"#
         );
 
-        let light = build_anki_face_document(&raw, false);
+        let light = prepare_anki_face(&raw, false);
+        let policy = light.policy;
+        let light = light.html;
         assert!(light.contains(&format!(
-            r#"<meta http-equiv="Content-Security-Policy" content="{ANKI_CARD_CSP}">"#
+            r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#
         )));
         assert!(light.contains(&format!(
             r#"<base href="neondojo-anki://media/{VALID_PKG}/">"#
@@ -1101,7 +1129,7 @@ mod tests {
 
         let dark = build_anki_face_document(&raw, true);
         assert!(dark.contains(&format!(
-            r#"<meta http-equiv="Content-Security-Policy" content="{ANKI_CARD_CSP}">"#
+            r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#
         )));
         assert!(dark.contains(&format!(
             r#"<base href="neondojo-anki://media/{VALID_PKG}/">"#

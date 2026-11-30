@@ -28,6 +28,8 @@ type BrowseClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'stati
 /// Result of collecting and filtering dropped files & folders.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DroppedMatchBatch {
+    /// Exactly one supported file was selected directly (as opposed to a folder).
+    pub single_file: bool,
     /// Accepted supported match files in deterministic natural sort order.
     pub accepted: Vec<PathBuf>,
     /// Regular non-hidden files whose extension is not a supported match format.
@@ -123,6 +125,7 @@ pub fn collect_dropped_match_files(paths: &[PathBuf]) -> DroppedMatchBatch {
         if root.is_file() {
             if is_supported_match_file(root) {
                 if seen.insert(root.clone()) {
+                    batch.single_file = paths.len() == 1;
                     batch.accepted.push(root.clone());
                 }
             } else {
@@ -339,6 +342,21 @@ mod tests {
                 "Round 20.bgf",
             ]
         );
+    }
+
+    #[test]
+    fn only_a_direct_single_file_requests_analysis() {
+        let dir = tempdir().unwrap();
+        let folder_path = dir.path().join("Matches");
+        fs::create_dir(&folder_path).unwrap();
+        let file = folder_path.join("game.xg");
+        fs::write(&file, b"xg").unwrap();
+        let direct = collect_dropped_match_files(std::slice::from_ref(&file));
+        let folder = collect_dropped_match_files(&[folder_path]);
+        assert_eq!(direct.accepted, folder.accepted);
+        assert!(direct.single_file);
+        assert!(!folder.single_file);
+        assert!(!collect_dropped_match_files(&[file, dir.path().join("missing")]).single_file);
     }
 
     #[test]

@@ -5,12 +5,12 @@ import type {
 import type { Position } from '../../../shared/http/api';
 import { candidatePreviewNotation } from '../../../shared/review/candidate-preview';
 import {
+  candidateBoardKey,
   candidateEquityDifference,
   candidateEquityRanks,
   type CandidatePosition,
   type ComparisonCandidate,
 } from './candidate-comparison';
-import { projectMove } from '../../../shared/board/move-preview';
 
 export const comparisonEngines = ['xg', 'gnubg', 'bgsage'] as const;
 export type ComparisonEngine = (typeof comparisonEngines)[number];
@@ -77,10 +77,7 @@ export function positionComparisonRows(
     const text = notation.trim();
     const cached = boards.get(text);
     if (cached) return cached;
-    const projected = projectMove(position, text);
-    const key = projected.ok
-      ? `board:${projected.board.join(',')}`
-      : `notation:${text}`;
+    const key = candidateBoardKey(position, text);
     boards.set(text, key);
     return key;
   }

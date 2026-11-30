@@ -12617,6 +12617,16 @@
               "null"
             ]
           },
+          "error_code": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LibraryActionErrorCode"
+              }
+            ]
+          },
           "existing_id": {
             "type": [
               "string",
@@ -16391,7 +16401,8 @@
           "trials": {
             "type": "integer",
             "format": "int32",
-            "maximum": 1296,
+            "description": "Per endpoint. Checker comparisons accept up to 20,736 trials, cube rollouts up to 1,296.",
+            "maximum": 20736,
             "minimum": 36
           },
           "truncation_plies": {
@@ -19183,6 +19194,14 @@
             "format": "uuid"
           }
         }
+      },
+      "LibraryActionErrorCode": {
+        "type": "string",
+        "description": "Application-level reasons a Library batch action could not update a match.",
+        "enum": [
+          "too_many_tags",
+          "paused_match"
+        ]
       },
       "LibraryOccurrence": {
         "type": "object",
@@ -22180,6 +22199,22 @@
           "match_count"
         ],
         "properties": {
+          "checker_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Saved checker losses over the contributing unforced checker plays."
+          },
+          "cube_value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Remaining losses over the contributing close cube decisions."
+          },
           "match_count": {
             "type": "integer",
             "format": "int64"

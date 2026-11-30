@@ -7,7 +7,9 @@
 //! distinguishes immediately-abortable read queries ([`ReadTask`]) from
 //! non-abortable write mutations.
 
+use crate::app_context::DesktopAppContext;
 use gpui_kit::{App, Global, Task};
+use neondojo::facade::BackendFacade;
 use std::{
     future::Future,
     pin::Pin,
@@ -19,6 +21,7 @@ use tokio::{
     runtime::{Handle, Runtime},
     task::{AbortHandle, JoinError},
 };
+use tokio_util::task::LocalPoolHandle;
 
 /// Default graceful shutdown budget when the GPUI application exits.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -26,6 +29,7 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 struct OwnedRuntime {
     runtime: Option<Runtime>,
     handle: Handle,
+    facade_workers: LocalPoolHandle,
 }
 
 impl Drop for OwnedRuntime {
@@ -45,6 +49,14 @@ impl Drop for OwnedRuntime {
 pub struct ReadTask<R> {
     task: Task<Result<R, JoinError>>,
     abort: AbortHandle,
+}
+
+impl<R: Send + 'static> ReadTask<R> {
+    fn from_join(cx: &App, join: tokio::task::JoinHandle<R>) -> Self {
+        let abort = join.abort_handle();
+        let task = cx.background_executor().spawn(join);
+        Self { task, abort }
+    }
 }
 
 impl<R> Drop for ReadTask<R> {
@@ -86,6 +98,7 @@ impl TokioBridge {
             inner: Arc::new(OwnedRuntime {
                 runtime: Some(runtime),
                 handle,
+                facade_workers: LocalPoolHandle::new(2),
             }),
         });
         Ok(())
@@ -98,6 +111,7 @@ impl TokioBridge {
             inner: Arc::new(OwnedRuntime {
                 runtime: None,
                 handle,
+                facade_workers: LocalPoolHandle::new(2),
             }),
         });
     }
@@ -107,16 +121,43 @@ impl TokioBridge {
         cx.global::<Self>().inner.handle.clone()
     }
 
+    /// Construct SQLx futures on an async worker. Some façade futures cannot
+    /// cross threads after construction. Pinned tasks still yield during I/O
+    /// and aborting their join handle drops the actual query future.
+    fn spawn_pinned<F, Fut, R>(cx: &App, make: F) -> tokio::task::JoinHandle<R>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = R> + 'static,
+        R: Send + 'static,
+    {
+        cx.global::<Self>().inner.facade_workers.spawn_pinned(make)
+    }
+
+    pub(crate) fn read<F, Fut, R>(cx: &App, make: F) -> ReadTask<R>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = R> + 'static,
+        R: Send + 'static,
+    {
+        ReadTask::from_join(cx, Self::spawn_pinned(cx, make))
+    }
+
+    pub(crate) fn write<F, Fut, R>(cx: &App, make: F) -> Task<Result<R, JoinError>>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = R> + 'static,
+        R: Send + 'static,
+    {
+        cx.background_executor().spawn(Self::spawn_pinned(cx, make))
+    }
+
     /// Spawns an **abortable read query** onto the Tokio runtime.
     pub fn spawn_read<Fut, R>(cx: &App, fut: Fut) -> ReadTask<R>
     where
         Fut: Future<Output = R> + Send + 'static,
         R: Send + 'static,
     {
-        let join_handle = Self::handle(cx).spawn(fut);
-        let abort = join_handle.abort_handle();
-        let task = cx.background_executor().spawn(join_handle);
-        ReadTask { task, abort }
+        ReadTask::from_join(cx, Self::handle(cx).spawn(fut))
     }
 
     /// Spawns a **non-abortable write mutation** onto the Tokio runtime.
@@ -132,4 +173,26 @@ impl TokioBridge {
         let join_handle = Self::handle(cx).spawn(fut);
         cx.background_executor().spawn(join_handle)
     }
+}
+
+pub(crate) fn spawn_facade_read<F, Fut, R>(cx: &App, op: F) -> Option<ReadTask<R>>
+where
+    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
+    Fut: Future<Output = R> + 'static,
+    R: Send + 'static,
+{
+    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
+    cx.try_global::<TokioBridge>()?;
+    Some(TokioBridge::read(cx, move || op(facade)))
+}
+
+pub(crate) fn spawn_facade_write<F, Fut, R>(cx: &App, op: F) -> Option<Task<Result<R, JoinError>>>
+where
+    F: FnOnce(BackendFacade) -> Fut + Send + 'static,
+    Fut: Future<Output = R> + 'static,
+    R: Send + 'static,
+{
+    let facade = cx.try_global::<DesktopAppContext>()?.facade()?;
+    cx.try_global::<TokioBridge>()?;
+    Some(TokioBridge::write(cx, move || op(facade)))
 }

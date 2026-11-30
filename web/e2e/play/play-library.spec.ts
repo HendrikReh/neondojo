@@ -6,7 +6,10 @@ import {
 } from '../helpers/api-fixtures';
 import type { components } from '../../src/generated-api';
 import { databaseMatchFixture } from '../helpers/match-fixtures';
-import { playSessionFixture } from '../helpers/play-session-fixture';
+import {
+  openStoredPlaySession,
+  playSessionFixture,
+} from '../helpers/play-session-fixture';
 import { eitherOrder } from '../helpers/play-turn-fixtures';
 import { rollDice, playMenuItem } from '../helpers/play-board-actions';
 import { test, expect } from '../helpers/test';
@@ -182,12 +185,9 @@ for (const retry of [false, true])
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await page.addInitScript((last) => {
-      localStorage.setItem('neondojo.locale', 'en');
-      localStorage.setItem('neondojo.play-session', last);
-    }, other);
     await page.route(`**/api/play/sessions/${other}`, async (route) => {
-      if (retry && ++reads === 1) {
+      reads++;
+      if (retry && reads === 1) {
         await fulfillError(route, 'Read temporarily failed', 503);
         return;
       }
@@ -201,12 +201,12 @@ for (const retry of [false, true])
       fulfillJson<'LibraryPage'>(route, { items: [row()], next_cursor: null }),
     );
     try {
-      await page.goto('/');
-      await page.getByRole('tab', { name: 'Playing', exact: true }).click();
+      await openStoredPlaySession(page, other);
       if (retry)
         await page
           .getByRole('button', { name: 'Reload saved state', exact: true })
           .click();
+      await expect.poll(() => reads).toBe(retry ? 2 : 1);
       await expect(page.locator('.play-workspace')).toHaveAttribute(
         'aria-busy',
         'true',

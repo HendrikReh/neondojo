@@ -9,8 +9,8 @@ use crate::settings::draft_guard::{SettingsDraft, config_locale_to_locale};
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use gpui_kit::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    Window,
+    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{
         input::{Input, InputState},
@@ -50,15 +50,25 @@ pub fn render_general_section(
         .disabled(disabled)
         .on_change(move |&index, window, cx| on_locale(languages[index], window, cx));
 
-    let mut my_profile_row = div().flex().flex_row().flex_wrap().gap(px(6.0)).child({
-        let on_pick = on_my_profile.clone();
-        ActionButton::new("settings-my-profile-none")
-            .label(I18n::t(locale, "profile", "empty"))
-            .active(draft.draft_my_player_profile.is_none())
-            .disabled(disabled)
-            .palette(palette)
-            .on_click(move |_, window, cx| on_pick(None, window, cx))
-    });
+    let profile_label = I18n::t(locale, "virtual-player", "myProfile");
+    let mut my_profile_row = div()
+        .id("settings-my-profile")
+        .test_support()
+        .role(gpui_kit::accesskit::Role::Group)
+        .aria_label(profile_label)
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(6.0))
+        .child({
+            let on_pick = on_my_profile.clone();
+            ActionButton::new("settings-my-profile-none")
+                .label(I18n::t(locale, "virtual-player", "myProfileNone"))
+                .active(draft.draft_my_player_profile.is_none())
+                .disabled(disabled)
+                .palette(palette)
+                .on_click(move |_, window, cx| on_pick(None, window, cx))
+        });
 
     for vp in virtual_profiles {
         let vp_id = vp.id;
@@ -132,12 +142,12 @@ pub fn render_general_section(
                         .text_panel()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.text)
-                        .child(I18n::t(locale, "player-directory", "myProfile")),
+                        .child(profile_label),
                 )
                 .child(my_profile_row)
                 .child(div().text_meta().text_color(palette.muted).child(I18n::t(
                     locale,
-                    "player-directory",
+                    "virtual-player",
                     "myProfileHelp",
                 ))),
         )

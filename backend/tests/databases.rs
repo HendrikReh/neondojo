@@ -250,6 +250,34 @@ async fn clearing_unsorted_preserves_the_system_database_and_other_matches(pool:
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn editor_lifecycle_states_round_trip_with_independent_scores(pool: PgPool) {
+    let id = target(&pool, "Edit status").await;
+    let uri = format!("/api/matches/{id}/metadata");
+    for (version, state) in neondojo::databases::METADATA_RESULT_STATES
+        .iter()
+        .enumerate()
+    {
+        let (status, saved) = request(
+            &pool,
+            "PUT",
+            &uri,
+            Some(json!({
+                "version": version, "display_name": "Club final",
+                "result_state": state, "white_score": 3, "black_score": 2
+            })),
+        )
+        .await;
+        assert_eq!(status, 200, "{saved}");
+        let (status, reopened) = request(&pool, "GET", &uri, None).await;
+        assert_eq!(status, 200);
+        assert_eq!(reopened["result_state"], *state);
+        assert_eq!(reopened["display_name"], "Club final");
+        assert_eq!(reopened["white_score"], 3);
+        assert_eq!(reopened["black_score"], 2);
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn filters_metadata_and_scope_bound_cursor(pool: PgPool) {
     let a = target(&pool, "A").await;
     let b = target(&pool, "B").await;
@@ -376,6 +404,41 @@ async fn copy_is_independent_and_move_skips_target_duplicate(pool: PgPool) {
         .unwrap();
     assert_eq!(tags, vec!["new tag"]);
 }
+#[sqlx::test(migrations = "./migrations")]
+async fn library_action_errors_return_localizable_reasons(pool: PgPool) {
+    let id = target(&pool, "Localized errors").await;
+    let tags: Vec<_> = (1..=31).map(|n| format!("tag{n}")).collect();
+    let (status, response) = request(
+        &pool,
+        "POST",
+        "/api/library/actions",
+        Some(json!({"action":"tags","match_ids":[id],"add_tags":tags})),
+    )
+    .await;
+    assert_eq!(status, 200, "{response}");
+    let item = &response["results"][0];
+    assert_eq!(item["status"], "invalid");
+    assert_eq!(item["error_code"], "too_many_tags");
+
+    sqlx::query("UPDATE matches SET database_id=$1 WHERE id=$2")
+        .bind(neondojo::play::PAUSED_MATCHES_DATABASE_ID)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, response) = request(
+        &pool,
+        "POST",
+        "/api/library/actions",
+        Some(json!({"action":"delete","match_ids":[id]})),
+    )
+    .await;
+    assert_eq!(status, 200, "{response}");
+    let item = &response["results"][0];
+    assert_eq!(item["status"], "invalid");
+    assert_eq!(item["error_code"], "paused_match");
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn deletion_guards_active_jobs_and_nonempty_database(pool: PgPool) {
     let id = target(&pool, "Busy").await;

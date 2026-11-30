@@ -8,7 +8,7 @@ The header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match da
 
 Arrow keys and Home/End also navigate the detail tabs. The app restores the last match, game, and position locally. If that match or position no longer exists, the app forgets it and starts from the empty workspace without an error. Switching tabs preserves filters, note drafts, and SSE subscriptions. A submitted job continues to be tracked if you change the selected game or position while the request is pending.
 
-The detail tabs are **Checker**, **Statistics**, **Cube**, **Notes**, and **Study cards**. For a saved position whose source match was deleted, **Statistics** and **Cube** are hidden. The desktop **Checker** places move history on the left and position evaluation beside the board. Long lists scroll independently and keep the current move visible. The evaluation pane offers **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls** (**Match rolls** when no game is selected). **Game rolls** loads the frequencies of recorded rolls on demand (`GET /api/matches/{id}/dice?game_no=…`) when you open the tab — these are observed roll counts, not an equity analysis — refreshes if the match source revision changes, and offers a retry button if loading fails. The board and move history are ready as soon as the game's positions load.
+The detail tabs are **Checker**, **Statistics**, **Cube**, **Notes**, and **Study cards**. For a saved position whose source match was deleted, **Statistics** and **Cube** are hidden. The desktop **Checker** places move history on the left and position evaluation beside the board. Long lists scroll independently and keep the current move visible. The evaluation pane offers **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls** (**Match rolls** when no game is selected). **Game rolls** loads the frequencies of recorded rolls on demand (`GET /api/matches/{id}/dice?game_no=…`) when you open the tab — these are observed roll counts, not an equity analysis — refreshes if the match source revision changes, and offers a retry button if loading fails. The board and move history are ready as soon as the game's positions load. In the native app, you can navigate the new board while move assessments and candidate moves load. The error count shows a dash until assessments are available. During a game switch the native client hides the previous board and keeps the last confirmed position saved. If the new game fails to load, **Retry** opens the requested game once the database is available.
 
 The header shows the players, match ID and length, result, date, event, and PR per player, plus the round, location, and saved **Import notes** count when present. Date and event come from saved metadata and show `n/a` when unavailable. PR comes from **Displayed analysis** when that is a complete native whole-match analysis and shows `n/a` otherwise. PR is shown with one decimal throughout the app.
 
@@ -120,12 +120,24 @@ candidate depth. NeonGammon 2-ply analyses contain only the candidates its
 move filter searched at full depth, plus the played move. Use the column selector to choose another saved analysis.
 Select a row to show each step on the board in **Arrows** view. The preview
 uses the recorded XG path when that candidate is available, followed by the
-first local source otherwise.
-Select an engine's rank, equity or depth cell to use that engine's move. If
-the source stores only the endpoints, the preview reconstructs a legal route.
+first local source otherwise. If the source stores only the endpoints, the
+preview reconstructs a legal route.
 New GNU Backgammon analyses retain each original route available in the native
 SGF output alongside the display notation. NeonGammon's current checker API
 returns candidate end boards, so its move notation is derived from those boards.
+
+The native app loads additional engine results when you open **Compare moves**.
+Widen the inspection pane to see more figures on one line. Engine columns with
+results share the extra width. In a narrow pane, the figures wrap and you can
+scroll the table horizontally to reach the remaining engines.
+Click an engine cell, or focus it with Tab and press Enter or Space. Its outline
+and **Preview** label follow the move when the table is sorted. The board
+caption names the engine, the rank when available, and the route being shown.
+
+In the native **Candidate moves** tab, **Add to “[deck]”** saves the original
+checker decision with its displayed analysis. The adjacent menu offers other
+decks. You can keep inspecting an alternative while saving. Adding the
+decision again preserves the card’s review history and due date.
 
 Each engine column starts with the latest, deepest saved analysis of that
 engine for the selected game or match scope. A dash marks a move that the
@@ -143,7 +155,7 @@ equity ranking. The tooltip names the XG rank.
 
 The inspector shows completed trials per line, equity, XG’s recorded 95% uncertainty, and available win, gammon and backgammon chances. Checker values are shown for the mover and cube values for the doubler. Expand the settings for search levels, truncation, stopping rules, seeds and variance reduction. First-roll statistics retain XG’s own perspective and units. For the published money checker example, these are the next player’s points at the current cube value. A missing field appears as a dash. The source record includes the previous evaluation and original numeric fields for closer inspection.
 
-**Run a local comparison.** In **Compare moves**, choose **Roll out selected moves** and select two different legal plays. A legal alternative can be selected even if the original engine omitted it. In **Cube**, choose **Roll out cube decision** at the decision you want to study. For an unrated double or response, select the recorded action in move history. Both use your verified local NeonGammon 4.0.0 installation. The default is 360 trials per line, a five-half-move truncation and seed 1. You can choose 36–1,296 trials and either a full game or a truncation after 1–24 half-moves. The rollout uses 1-ply checker and cube policies. Close the inspector to continue reviewing the match. Reopen it at the same decision to see the saved runs, inspect progress or cancel the active job. A completed checker line remains available if you cancel while the second play is running.
+**Run a local comparison.** In **Candidate moves** or **Compare moves**, choose **Roll out selected moves** and select two different legal plays. A legal alternative can be selected even if the original engine omitted it. In **Cube**, choose **Roll out cube decision** at the decision you want to study. For an unrated double or response, select the recorded action in move history. Both use your verified local NeonGammon 4.0.0 installation. A checker comparison starts with 1,296 full games per move, 2-ply checker and cube play throughout, and the bundled bearoff database. To investigate a close result, increase **Trials per line** up to 20,736 and start another comparison of the same pair. Each run has its own saved result and trial count. Cube rollouts default to 360 trials, a five-half-move truncation and 1-ply play, with a maximum of 1,296 trials. Both dialogs start with seed 1 and accept at least 36 trials and an optional truncation after 1–24 half-moves. Close the inspector to continue reviewing the match. Reopen it at the same decision to see the saved runs, inspect progress or cancel the active job. A completed checker line remains available if you cancel while the second play is running.
 
 The checker table gives the difference between the two named moves. Its approximate 95% interval combines their standard errors from independently seeded simulations. **Too close to call** means that interval includes zero. For a cube offer the gap compares doubling, allowing the opponent their best response, with holding. For a response the gap compares the best acceptance with passing from the responder’s perspective. In an eligible money game the engine can identify a profitable immediate redouble (beaver) as a separate alternative. The beaver line represents the engine’s immediate recube with ownership retained. NeonGammon supplies no separate decline-after-beaver or raccoon line. The table gives line errors where available. A cube-gap interval would require the covariance between the two simulated lines. Pass has a rule-determined value.
 
@@ -267,7 +279,7 @@ Use **Search tags & comments** to combine free text (3–200 characters), an exa
 
 ### Before analysis
 
-In the native app, **Settings → Analysis** offers radio buttons for the default analysis scope. Select **Apply** to save it. In an open match, **Analysis options** offers **Whole match** and the current game number for the next analysis.
+In the native app, **Settings → Analysis** offers radio buttons for the default analysis scope. Select **Apply** to save it. In an open match, **Analysis options** offers **Entire match** and the current game number for the next analysis.
 
 Before you start a game or match analysis, **Estimated analysis time: approx. …** appears below the scope and depth selectors. It multiplies the number of checker moves in scope by the average time per move from the most recent matching, fully completed benchmark. The UI shows the benchmark date, engine version, ply depth, and checker move count. Changing the match, game, scope, depth, applied profile, or engine installation invalidates an outstanding estimate. The estimate is hidden during submission and execution.
 

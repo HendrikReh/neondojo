@@ -147,7 +147,7 @@ fn bearoff_radios_follow_the_saved_direction_and_apply(cx: &mut TestAppContext) 
         let group = "settings-bearoff-direction-group";
         window.render_frame(cx);
         assert_eq!(
-            window.within(group).find_by_label("Right").checked(),
+            window.within(group).find_by_label("Right →").checked(),
             Some(true)
         );
         settings.update(cx, |view, cx| {
@@ -159,7 +159,8 @@ fn bearoff_radios_follow_the_saved_direction_and_apply(cx: &mut TestAppContext) 
         window.render_frame(cx);
         let radios = window.within(group).find_all_by_role(Role::RadioButton);
         assert_eq!(radios.len(), 2);
-        for (radio, (label, checked)) in radios.iter().zip([("Left", true), ("Right", false)]) {
+        for (radio, (label, checked)) in radios.iter().zip([("← Left", true), ("Right →", false)])
+        {
             assert!(radio.visible());
             assert_eq!(radio.label(), Some(label));
             assert_eq!(radio.checked(), Some(checked));
@@ -167,7 +168,7 @@ fn bearoff_radios_follow_the_saved_direction_and_apply(cx: &mut TestAppContext) 
         window.within(group).click(1usize, cx);
         window.render_frame(cx);
         assert_eq!(
-            window.within(group).find_by_label("Right").checked(),
+            window.within(group).find_by_label("Right →").checked(),
             Some(true)
         );
         let draft = &settings.read(cx).draft;
@@ -186,7 +187,7 @@ fn bearoff_radios_follow_the_saved_direction_and_apply(cx: &mut TestAppContext) 
         window.within(group).click(0usize, cx);
         window.render_frame(cx);
         assert_eq!(
-            window.within(group).find_by_label("Left").checked(),
+            window.within(group).find_by_label("← Left").checked(),
             Some(true)
         );
     })
@@ -223,21 +224,21 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         );
         let scope = "settings-analysis-scope-group";
         assert_eq!(
-            window.within(scope).find_by_label("Entire match").checked(),
-            Some(true)
-        );
-        window.within(scope).click(0usize, cx);
-        window.render_frame(cx);
-        assert_eq!(
             window
                 .within(scope)
                 .find_by_label("Game analysis")
                 .checked(),
             Some(true)
         );
+        window.within(scope).click(1usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(scope).find_by_label("Entire match").checked(),
+            Some(true)
+        );
         assert_eq!(
             settings.read(cx).draft.saved_config.analysis.scope,
-            ConfigurationScope::Match
+            ConfigurationScope::Game
         );
         window.within(depths).click(4usize, cx);
         assert_eq!(settings.read(cx).draft.draft_config.analysis.plies, 5);
@@ -277,7 +278,7 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
             ConfigurationEngine::OpenSage
         );
         assert_eq!(draft.saved_config.analysis.plies, 4);
-        assert_eq!(draft.saved_config.analysis.scope, ConfigurationScope::Game);
+        assert_eq!(draft.saved_config.analysis.scope, ConfigurationScope::Match);
         assert!(!draft.is_dirty());
 
         settings.update(cx, |view, cx| {
@@ -381,7 +382,7 @@ fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
             cx.notify();
         });
         window.render_frame(cx);
-        assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "2-ply");
+        assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "1-ply");
         window.within(strengths).click(0usize, cx);
         window.within(engines).click(1usize, cx);
         window.render_frame(cx);

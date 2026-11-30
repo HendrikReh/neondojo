@@ -7,12 +7,12 @@
 //!   are all blocked until the operation finishes
 //! - Standardized `LibraryDialog` header (20px semibold title + compact 44×44 Close button)
 
-use crate::i18n::current_locale;
+use crate::i18n::{UiText, current_locale};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ParentElement, SharedString, Styled, Window,
+    AnyElement, App, ClickEvent, ParentElement, Styled, Window,
     base::StyledExt,
     component::{WindowExt, dialog::DialogEntrance},
     div,
@@ -71,8 +71,8 @@ impl ModalSize {
 /// Configuration for [`open_modal_dialog`] and [`open_library_dialog`].
 #[derive(Clone)]
 pub struct ModalConfig {
-    pub title: SharedString,
-    pub subtitle: Option<SharedString>,
+    pub title: UiText,
+    pub subtitle: Option<UiText>,
     pub size: ModalSize,
     pub centered: bool,
     pub show_close_button: bool,
@@ -80,10 +80,11 @@ pub struct ModalConfig {
     pub keyboard_closable: bool,
     pub busy: ModalBusyLock,
     pub palette: Option<NeonPalette>,
+    on_request_close: Option<ModalCloseCallback>,
 }
 
 impl ModalConfig {
-    pub fn new(title: impl Into<SharedString>) -> Self {
+    pub fn new(title: impl Into<UiText>) -> Self {
         Self {
             title: title.into(),
             subtitle: None,
@@ -94,10 +95,11 @@ impl ModalConfig {
             keyboard_closable: true,
             busy: ModalBusyLock::new(false),
             palette: None,
+            on_request_close: None,
         }
     }
 
-    pub fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
+    pub fn subtitle(mut self, subtitle: impl Into<UiText>) -> Self {
         self.subtitle = Some(subtitle.into());
         self
     }
@@ -132,6 +134,12 @@ impl ModalConfig {
         self
     }
 
+    /// Delegate Escape, backdrop and header close to a view with unsaved edits.
+    pub fn on_request_close(mut self, callback: ModalCloseCallback) -> Self {
+        self.on_request_close = Some(callback);
+        self
+    }
+
     pub fn palette(mut self, palette: NeonPalette) -> Self {
         self.palette = Some(palette);
         self
@@ -162,8 +170,20 @@ pub fn open_modal_dialog<B, F>(
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
         let is_busy = config.busy.is_busy();
-        let busy_cancel = config.busy.clone();
-        let busy_close_btn = config.busy.clone();
+        let busy = config.busy.clone();
+        let request_close = config.on_request_close.clone();
+        let allow_close = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if busy.is_busy() {
+                return false;
+            }
+            if let Some(request) = &request_close {
+                request(event, window, cx);
+                return false;
+            }
+            true
+        };
+        let close_header = allow_close.clone();
+        let confirm = allow_close.clone();
 
         let header = div()
             .h_flex()
@@ -182,10 +202,15 @@ pub fn open_modal_dialog<B, F>(
                         div()
                             .text_dialog()
                             .text_color(palette.text)
-                            .child(config.title.clone()),
+                            .child(config.title.resolve(cx)),
                     )
-                    .when_some(config.subtitle.clone(), |this, subtitle| {
-                        this.child(div().text_meta().text_color(palette.muted).child(subtitle))
+                    .when_some(config.subtitle.as_ref(), |this, subtitle| {
+                        this.child(
+                            div()
+                                .text_meta()
+                                .text_color(palette.muted)
+                                .child(subtitle.resolve(cx)),
+                        )
                     }),
             )
             .when(config.show_close_button, |this| {
@@ -199,8 +224,8 @@ pub fn open_modal_dialog<B, F>(
                         .compact()
                         .palette(palette)
                         .disabled(is_busy)
-                        .on_click(move |_, window, cx| {
-                            if !busy_close_btn.is_busy() {
+                        .on_click(move |event, window, cx| {
+                            if close_header(event, window, cx) {
                                 window.close_dialog(cx);
                             }
                         }),
@@ -221,7 +246,8 @@ pub fn open_modal_dialog<B, F>(
             .entrance(DialogEntrance::None)
             .keyboard(config.keyboard_closable)
             .overlay_closable(config.overlay_closable)
-            .on_cancel(move |_, _, _| !busy_cancel.is_busy())
+            .on_ok(confirm)
+            .on_cancel(allow_close)
             .child(
                 div()
                     .v_flex()
@@ -261,7 +287,7 @@ pub fn open_modal_dialog<B, F>(
 pub fn open_library_dialog<B, F>(
     window: &mut Window,
     cx: &mut App,
-    title: impl Into<SharedString>,
+    title: impl Into<UiText>,
     busy: ModalBusyLock,
     body: B,
     footer: Option<F>,

@@ -6,7 +6,7 @@
 //! - Point match (1–25) vs Cubeless Money blocks (1–1,000), Paired vs Random dice,
 //!   optional UUID seed, and Repeat-series prefill
 //! - Live push updates via `facade.subscribe_engine_match_updates()`
-//! - Progress bar, 2-segment win-rate bar, 95% Student-t CI calculation,
+//! - Progress bar, 2-segment win-rate bar, backend-computed 95% confidence intervals,
 //!   gammon/backgammon shares, CPU & wall ms/move
 //! - Native macOS Save dialog (`cx.prompt_for_new_path`) for SGF export
 //! - Open in Analysis emitting [`EngineMatchEvent::OpenMatchInAnalysis`]
@@ -21,6 +21,10 @@ use crate::ui::engine_choices::strength_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
+};
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
 };
 use crate::workspaces::extras::{engine_display_name, spawn_facade_read, spawn_facade_write};
 use gpui_kit::{
@@ -56,44 +60,11 @@ use uuid::Uuid;
 pub const MAX_MATCH_LENGTH: i32 = 25;
 pub const MAX_BLOCK_GAMES: i32 = 1000;
 pub const MAX_SERIES_COUNT: i32 = 1000;
-pub const MIN_UNITS_FOR_CI: usize = 20;
 
 /// Events emitted by [`EngineMatchWorkspace`] to [`super::ExtrasWorkspace`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineMatchEvent {
     OpenMatchInAnalysis(Uuid),
-}
-
-/// 0.975 quantile of Student's t distribution with `df` degrees of freedom
-/// (Cornish–Fisher expansion around the normal quantile, Abramowitz & Stegun 26.7.5).
-pub fn student_t_975(df: usize) -> f64 {
-    const Z: f64 = 1.959_963_984_540_054;
-    let n = df.max(1) as f64;
-    let z2 = Z * Z;
-    let g1 = (z2 + 1.0) * Z / 4.0;
-    let g2 = ((5.0 * z2 + 16.0) * z2 + 3.0) * Z / 96.0;
-    let g3 = (((3.0 * z2 + 19.0) * z2 + 17.0) * z2 - 15.0) * Z / 384.0;
-    let g4 = ((((79.0 * z2 + 776.0) * z2 + 1482.0) * z2 - 1920.0) * z2 - 945.0) * Z / 92_160.0;
-    Z + g1 / n + g2 / (n * n) + g3 / (n * n * n) + g4 / (n * n * n * n)
-}
-
-/// Two-sided 95% Student-t confidence interval for the sample mean of independent
-/// observations, clamped to `[min, max]`. Returns `None` for fewer than `min_samples`
-/// observations (or `< 2`).
-pub fn compute_student_t_ci_95(
-    values: &[f64],
-    min: f64,
-    max: f64,
-    min_samples: usize,
-) -> Option<[f64; 2]> {
-    let n = values.len();
-    if n < min_samples.max(2) {
-        return None;
-    }
-    let mean = values.iter().sum::<f64>() / n as f64;
-    let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1) as f64;
-    let radius = student_t_975(n - 1) * (variance / n as f64).sqrt();
-    Some([(mean - radius).max(min), (mean + radius).min(max)])
 }
 
 /// Editable setup form state for starting or repeating an engine duel series.
@@ -1136,7 +1107,7 @@ impl EngineMatchWorkspace {
         update: impl FnOnce(BackendFacade) -> Fut + Send + 'static,
         cx: &mut Context<Self>,
     ) where
-        Fut: Future<Output = Result<Series, DomainError>>,
+        Fut: Future<Output = Result<Series, DomainError>> + 'static,
     {
         if self.action_busy {
             return;
@@ -1916,57 +1887,29 @@ impl EngineMatchWorkspace {
                     "noMatches",
                 )));
             } else {
-                let mut table = div()
-                    .v_flex()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .bg(p.surface_alt)
-                            .border_b_1()
-                            .border_color(p.border)
-                            .text_table_heading()
-                            .text_color(p.muted)
-                            .child(div().w(px(120.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                series_unit_key(money_duel, paired),
-                            )))
-                            .child(div().w(px(55.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                "white",
-                            )))
-                            .child(div().w(px(90.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                if money_duel { "points" } else { "score" },
-                            )))
-                            .child(div().w(px(65.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                "games",
-                            )))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(I18n::t(locale, "engine-match", "seed")),
-                            )
-                            .child(div().w(px(180.0)).child(I18n::t(
-                                locale,
-                                "engine-match",
-                                "actions",
-                            ))),
-                    );
-
-                for m in &det.matches {
+                let columns = [
+                    (
+                        Fixed(120.),
+                        I18n::t(locale, "engine-match", series_unit_key(money_duel, paired)),
+                    ),
+                    (Fixed(55.), I18n::t(locale, "engine-match", "white")),
+                    (
+                        Fixed(90.),
+                        I18n::t(
+                            locale,
+                            "engine-match",
+                            if money_duel { "points" } else { "score" },
+                        ),
+                    ),
+                    (Fixed(65.), I18n::t(locale, "engine-match", "games")),
+                    (Fill(110.), I18n::t(locale, "engine-match", "seed")),
+                    (Fixed(180.), I18n::t(locale, "engine-match", "actions")),
+                ];
+                let cell = table::cells(&columns);
+                let mut table =
+                    table::sized("engine-match-results", p, columns.map(|(w, _)| w), 6.)
+                        .child(table::text_header("headings", p, &columns));
+                for (row_index, m) in det.matches.iter().enumerate() {
                     let idx = m.match_index;
                     let is_return = paired && idx % 2 == 1;
                     let incomplete = paired && !is_return && idx + 1 == series.completed_matches;
@@ -1990,42 +1933,28 @@ impl EngineMatchWorkspace {
                     let ent_sgf = entity.clone();
 
                     table = table.child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .border_b_1()
-                            .border_color(p.border)
-                            .text_table()
+                        table::row(("match", row_index), row_index + 2, p)
                             .text_color(p.text)
-                            .child(div().w(px(120.0)).child(unit_label))
-                            .child(div().w(px(55.0)).child(if is_return { "B" } else { "A" }))
-                            .child(div().w(px(90.0)).child(format!(
+                            .child(cell(1).child(unit_label))
+                            .child(cell(2).child(if is_return { "B" } else { "A" }))
+                            .child(cell(3).child(format!(
                                 "{}–{}",
                                 format_int(locale, i64::from(m.score_a)),
                                 format_int(locale, i64::from(m.score_b))
                             )))
+                            .child(cell(4).child(format_int(locale, i64::from(m.games))))
                             .child(
-                                div()
-                                    .w(px(65.0))
-                                    .child(format_int(locale, i64::from(m.games))),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
+                                cell(5)
                                     .mono_font()
                                     .text_meta()
                                     .text_color(p.muted)
                                     .child(m.seed.to_string()),
                             )
                             .child(
-                                div()
+                                cell(6)
                                     .h_flex()
                                     .items_center()
                                     .gap(px(6.0))
-                                    .w(px(180.0))
                                     .child(
                                         ActionButton::new(SharedString::from(format!(
                                             "duel-open-{idx}"
@@ -2061,7 +1990,7 @@ impl EngineMatchWorkspace {
                             ),
                     );
                 }
-                out = out.child(table);
+                out = out.child(table::scroll("engine-match-scroll", table));
             }
 
             if det.previous_offset.is_some() || det.next_offset.is_some() {
@@ -2243,31 +2172,29 @@ impl Render for EngineMatchWorkspace {
         }
 
         // Right pane: series results
-        let right_pane = div()
-            .v_flex()
-            .gap(px(10.0))
-            .flex_1()
-            .min_w(px(0.0))
-            .child(div().text_panel().text_color(p.text).child(I18n::t(
-                locale,
-                "engine-match",
-                "results",
-            )))
-            .child(match &self.details {
-                Some(det) if Some(det.series.id) == active_id => {
+        let right_pane = active_id.map(|id| {
+            let results = match &self.details {
+                Some(det) if det.series.id == id => {
                     self.render_results(det, p, locale, cx).into_any_element()
                 }
-                _ if active_id.is_some() => div()
+                _ => div()
                     .text_body()
                     .text_color(p.muted)
                     .child(I18n::t(locale, "engine-match", "loading"))
                     .into_any_element(),
-                _ => div()
-                    .text_body()
-                    .text_color(p.muted)
-                    .child(I18n::t(locale, "engine-match", "empty"))
-                    .into_any_element(),
-            });
+            };
+            div()
+                .v_flex()
+                .gap(px(10.0))
+                .flex_1()
+                .min_w(px(0.0))
+                .child(div().text_panel().text_color(p.text).child(I18n::t(
+                    locale,
+                    "engine-match",
+                    "results",
+                )))
+                .child(results)
+        });
 
         let retry_ent = entity.clone();
 
@@ -2296,7 +2223,7 @@ impl Render for EngineMatchWorkspace {
                     .items_start()
                     .gap(px(16.0))
                     .child(list_box)
-                    .child(right_pane),
+                    .children(right_pane),
             )
     }
 }
@@ -2492,37 +2419,6 @@ mod tests {
             assert_eq!(request.block_games, None);
         })
         .unwrap();
-    }
-
-    #[test]
-    fn student_t_975_and_ci_95_match_statistical_reference_values() {
-        // Known exact 95% two-sided t critical values: df=19 -> 2.0930, df=29 -> 2.0452
-        assert!((student_t_975(19) - 2.0930).abs() < 1e-3);
-        assert!((student_t_975(29) - 2.0452).abs() < 1e-3);
-        assert!((student_t_975(1000) - 1.9623).abs() < 1e-3);
-
-        // Fewer than 20 observations returns None when min_samples = 20.
-        let small = vec![0.5; 19];
-        assert_eq!(
-            compute_student_t_ci_95(&small, 0.0, 1.0, MIN_UNITS_FOR_CI),
-            None
-        );
-
-        // 20 paired observations alternating 0.5 and 1.0 (mean = 0.75, s ≈ 0.25649).
-        let obs: Vec<f64> = (0..20)
-            .map(|i| if i % 2 == 0 { 0.5 } else { 1.0 })
-            .collect();
-        let [lo, hi] = compute_student_t_ci_95(&obs, 0.0, 1.0, MIN_UNITS_FOR_CI).unwrap();
-        assert!(lo > 0.62 && lo < 0.64, "lo={lo}");
-        assert!(hi > 0.86 && hi < 0.88, "hi={hi}");
-        assert!(lo > 0.5, "excludes 50%");
-
-        // Clamping to [0.0, 1.0] works on extreme samples.
-        let extreme = vec![1.0; 20];
-        assert_eq!(
-            compute_student_t_ci_95(&extreme, 0.0, 1.0, MIN_UNITS_FOR_CI),
-            Some([1.0, 1.0])
-        );
     }
 
     #[test]

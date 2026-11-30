@@ -214,15 +214,37 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
 // ── 2. 5-Tab Board Width Clamping & Persistence ──────────────────────────────
 
 #[test]
+fn board_splitter_reserves_the_inspector_and_restores_a_wide_preference() {
+    let tab = AnalysisDetailTab::Overview;
+    let mut ctrl = BoardWidthController::from_persisted(crate::local_state::AnalysisBoardWidths {
+        overview: Some(1200),
+        ..Default::default()
+    });
+    assert_eq!(ctrl.effective_width(tab, 2560.0), 1200.0);
+    assert_eq!(ctrl.effective_width(tab, 1440.0), 762.0);
+    assert_eq!(ctrl.effective_width(tab, 2560.0), 1200.0);
+    assert_eq!(ctrl.adjust(tab, -16, 1440.0), 746);
+    assert_eq!(ctrl.adjust(tab, 64, 1440.0), 762);
+    assert!(ctrl.cancel_edit(tab));
+    assert_eq!(ctrl.stored_for_tab(tab), Some(1200));
+}
+
+#[test]
 fn five_tab_board_widths_clamp_independently_undo_on_escape_and_persist() {
     let mut ctrl = BoardWidthController::default();
 
     // Clamp below 320 and above 1680 independently per tab.
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Overview, 120), 320);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cube, 2500), 1680);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Statistics, 740), 740);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Notes, 620), 620);
-    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cards, 510), 510);
+    assert_eq!(
+        ctrl.set_width(AnalysisDetailTab::Overview, 120, 2560.0),
+        320
+    );
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cube, 2500, 2560.0), 1680);
+    assert_eq!(
+        ctrl.set_width(AnalysisDetailTab::Statistics, 740, 2560.0),
+        740
+    );
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Notes, 620, 2560.0), 620);
+    assert_eq!(ctrl.set_width(AnalysisDetailTab::Cards, 510, 2560.0), 510);
 
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Overview), Some(320));
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cube), Some(1680));
@@ -240,8 +262,8 @@ fn five_tab_board_widths_clamp_independently_undo_on_escape_and_persist() {
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Notes), Some(620));
 
     // Min / Max / Reset per tab without affecting sibling tabs.
-    assert_eq!(ctrl.set_min(AnalysisDetailTab::Statistics), 320);
-    assert_eq!(ctrl.set_max(AnalysisDetailTab::Statistics), 1680);
+    assert_eq!(ctrl.set_min(AnalysisDetailTab::Statistics, 2560.0), 320);
+    assert_eq!(ctrl.set_max(AnalysisDetailTab::Statistics, 2560.0), 1680);
     ctrl.reset_tab(AnalysisDetailTab::Statistics);
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Statistics), None);
     assert_eq!(ctrl.stored_for_tab(AnalysisDetailTab::Cards), Some(510));
@@ -293,7 +315,7 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         position_id: "4HPwATDgc/ABMA".to_string(),
         gnubg_match_id: "cInlAAAAAAAE".to_string(),
     };
-    let cube_review = ReviewDecision {
+    let mut cube_review = ReviewDecision {
         imported_rollout_id: None,
         id: "native:101".to_string(),
         position_uuid: None,
@@ -330,13 +352,23 @@ fn cube_only_games_build_interleaved_rows_without_checker_positions() {
         job_id: Some(Uuid::new_v4()),
     };
 
-    let rows = build_interleaved_move_rows(
-        &[],
-        &[stored_cube],
-        &HashMap::new(),
-        &[&cube_review],
-        MoveHistoryFilter::All,
+    // Another occurrence on the same board is not a review of this move.
+    cube_review.move_id = Some(Uuid::new_v4());
+    let build_rows = |reviews: &[&ReviewDecision]| {
+        build_interleaved_move_rows(
+            &[],
+            std::slice::from_ref(&stored_cube),
+            &HashMap::new(),
+            reviews,
+            MoveHistoryFilter::All,
+        )
+    };
+    let unrelated = build_rows(&[&cube_review]);
+    assert!(
+        matches!(unrelated[0].board_target(), Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == cube_move_id)
     );
+    cube_review.move_id = Some(cube_move_id);
+    let rows = build_rows(&[&cube_review]);
     assert_eq!(rows.len(), 1);
     match &rows[0] {
         InterleavedMoveRow::CubeAction {
@@ -413,13 +445,13 @@ fn notes_drafts_survive_navigation_enforce_limits_and_preserve_draft_on_409_conf
     let after_409 = cache.get(key_a).unwrap();
     assert_eq!(after_409.comment, "My edited opening note");
     assert_eq!(after_409.tags, vec!["opening", "priming"]);
-    assert!(after_409.conflict_error.is_some());
+    assert!(after_409.has_conflict);
 
     // Rebase version keeps draft text and clears conflict error.
     cache.rebase_draft_version(key_a, 2);
     assert_eq!(cache.get(key_a).unwrap().base_version, 2);
     assert_eq!(cache.get(key_a).unwrap().comment, "My edited opening note");
-    assert!(cache.get(key_a).unwrap().conflict_error.is_none());
+    assert!(!cache.get(key_a).unwrap().has_conflict);
 
     // Enforce <= 30 tags limit.
     let key_limit = NoteTargetKey {
@@ -864,6 +896,77 @@ fn init_headless_test_env(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn history_steps_through_unreviewed_double_and_take_in_both_directions(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::component::WindowExt;
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let first = sample_position(match_id, 8, 23);
+    let last = sample_position(match_id, 8, 24);
+    let moves: Vec<_> = [
+        (Some(first.id), "8/5"),
+        (None, "double"),
+        (None, "take"),
+        (Some(last.id), "6/5"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (position_uuid, notation))| StoredMove {
+        id: Uuid::new_v4(),
+        match_uuid: match_id,
+        game_no: 8,
+        move_no: 23 + i as i32,
+        player: (i % 2) as i32,
+        notation: notation.into(),
+        position_uuid,
+        kind: if position_uuid.is_some() {
+            "checker"
+        } else {
+            "cube"
+        }
+        .into(),
+        board: first.board.clone(),
+        dice: vec![],
+        position_id: first.position_id.clone(),
+        gnubg_match_id: first.gnubg_match_id.clone(),
+    })
+    .collect();
+    let double = moves[1].id;
+    let take = moves[2].id;
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.match_id = Some(match_id);
+            ws.current_game_no = Some(8);
+            ws.positions = vec![first.clone(), last.clone()];
+            ws.source_moves = moves;
+            ws.select_checker_position(first.id, window, cx);
+            for (delta, expected) in [(1, double), (1, take), (-1, double), (1, take)] {
+                ws.step_move(delta, window, cx);
+                assert!(matches!(ws.active_target, Some(ActiveBoardTarget::RecordedCube { move_id, .. }) if move_id == expected));
+                assert!(!window.has_active_dialog(cx));
+            }
+            ws.step_move(1, window, cx);
+            assert_eq!(ws.selected_checker_decision(), Some(last.id));
+            ws.step_move(-1, window, cx);
+            assert!(matches!(
+                ws.active_target,
+                Some(ActiveBoardTarget::RecordedCube { move_id, return_position_id: Some(id), .. })
+                    if move_id == take && id == first.id
+            ));
+            assert!(!window.has_active_dialog(cx));
+        });
+    }).unwrap();
+}
+
+#[gpui_kit::test]
 async fn cube_game_select_jumps_to_the_confirmed_game_and_back_to_all(cx: &mut TestAppContext) {
     use neondojo_i18n::Locale;
     init_headless_test_env(cx);
@@ -994,12 +1097,22 @@ async fn catalog_pages_follow_checker_navigation_and_reject_stale_continuations(
             let (epoch, query) = ws.begin_catalog_read(None);
             assert_eq!(query.position_id, Some(first.id));
             assert!(ws.apply_catalog_page(epoch, page("xg", Some("first-next")), false));
+            let read_epoch = ws.position_epoch;
+            assert!(ws.accepts_position_result(read_epoch, first.id, Some("job:chosen")));
+            assert!(!ws.accepts_position_result(read_epoch, first.id, None));
+            assert!(!ws.accepts_position_result(read_epoch, first.id, Some("job:old")));
+            assert!(!ws.accepts_position_result(
+                read_epoch.wrapping_sub(1),
+                first.id,
+                Some("job:chosen")
+            ));
             assert_eq!(ws.effective_compare_ids(&first)[0].as_deref(), Some("xg"));
             let (continuation, query) = ws.begin_catalog_read(ws.catalog_next_cursor.clone());
             assert_eq!(query.position_id, Some(first.id));
             assert_eq!(query.cursor.as_deref(), Some("first-next"));
 
             ws.select_checker_position(second.id, window, cx);
+            assert!(!ws.accepts_position_result(read_epoch, first.id, Some("job:chosen")));
             assert!(ws.catalog_items.is_empty());
             assert!(ws.catalog_next_cursor.is_none());
             assert_eq!(ws.catalog_selected_id.as_deref(), Some("job:chosen"));
@@ -1087,7 +1200,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         );
         let scope = "analysis-match-scope-group";
         assert_eq!(
-            window.within(scope).find_by_label("Whole match").checked(),
+            window.within(scope).find_by_label("Entire match").checked(),
             Some(true)
         );
         window.within(scope).click(1usize, cx);
@@ -1279,11 +1392,20 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
 async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection_notes_and_invalidation(
     cx: &mut TestAppContext,
 ) {
+    use gpui_kit::{Bounds, WindowBounds, px, size};
+
     init_headless_test_env(cx);
 
     let (window, entity) = cx
         .update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1440.), px(900.)),
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| AnalysisWorkspace::new(window, cx))
             })
         })
@@ -1412,7 +1534,195 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-move-history-pane").visible());
         assert!(window.find("analysis-board-pane").visible());
         assert!(window.find("analysis-game-plan-panel").visible());
-        assert!(window.find("analysis-candidate-table").visible());
+        assert_eq!(
+            window.find("analysis-candidate-table").role(),
+            Some(gpui_kit::Role::Table)
+        );
+        assert_eq!(
+            window.find("candidate-row-0").role(),
+            Some(gpui_kit::Role::Row)
+        );
+        assert_eq!(
+            window.find("candidate-equity-0").role(),
+            Some(gpui_kit::Role::Cell)
+        );
+        window.click("catalog-dropdown-trigger", cx);
+        window.click("catalog-del-job:1", cx);
+        for (locale, cancel, delete) in [
+            (neondojo_i18n::Locale::De, "Abbrechen", "Löschen"),
+            (neondojo_i18n::Locale::En, "Cancel", "Delete"),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("confirm-del-analysis-cancel").label(),
+                Some(cancel)
+            );
+            assert_eq!(window.find("confirm-del-analysis-ok").label(), Some(delete));
+        }
+        window.click("confirm-del-analysis-cancel", cx);
+        window.click("catalog-dropdown-trigger", cx);
+
+        // The selected archived GNUbg analysis continues to supply the board and
+        // candidates when new jobs use the NeonGammon calculation profile.
+        entity.update(cx, |ws, cx| {
+            ws.catalog_selected = ws.catalog_items.pop();
+            ws.job_controller.update(cx, |jobs, _| {
+                jobs.options.engine = MatchAnalysisEngine::Bgsage
+            });
+            assert_eq!(ws.calculation_engine(cx), MatchAnalysisEngine::Bgsage);
+            assert_eq!(ws.position_result.as_ref().unwrap().engine, "GNUbg");
+            let pending = DiceTabState::Submitting {
+                position_id: pos1_id,
+                engine: MatchAnalysisEngine::Bgsage,
+            };
+            let previous = std::mem::replace(&mut ws.dice_state, pending);
+            let controller = ws.job_controller.clone();
+            for engine in [MatchAnalysisEngine::Gnubg, MatchAnalysisEngine::Bgsage] {
+                ws.on_job_event(
+                    &controller,
+                    &super::jobs::AnalysisJobEvent::DiceSubmissionFailed {
+                        position_id: pos1_id,
+                        engine,
+                        message: "unavailable".into(),
+                    },
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    matches!(ws.dice_state, DiceTabState::Failed { .. }),
+                    engine == MatchAnalysisEngine::Bgsage
+                );
+            }
+            ws.dice_state = previous;
+            ws.catalog_items.push(ws.catalog_selected.take().unwrap());
+            ws.job_controller.update(cx, |jobs, _| {
+                jobs.options.engine = MatchAnalysisEngine::Gnubg
+            });
+        });
+
+        use gpui_kit::{
+            InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point,
+        };
+        let start = window.find("analysis-board-splitter").bounds().center();
+        let finish = point(window.viewport_size().width - px(1.), start.y);
+        let before = cx.global::<LocalUiState>().analysis_board_widths.overview;
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        for x in [start.x + px(20.), start.x + px(40.), finish.x] {
+            window.dispatch_event(
+                MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: point(x, start.y),
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(
+                cx.global::<LocalUiState>().analysis_board_widths.overview,
+                before
+            );
+        }
+        let resized = entity.read(cx).board_widths.widths.overview;
+        assert_eq!(resized, Some(762));
+        let inspector = window.find("analysis-inspector-pane").bounds();
+        assert_eq!(inspector.size.width, px(400.));
+        assert_eq!(inspector.right(), window.viewport_size().width);
+        let candidate = window.find("candidate-move-1").bounds();
+        assert!(
+            inspector.contains(&candidate.origin) && inspector.contains(&candidate.bottom_right())
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: finish,
+                modifiers: Default::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert_eq!(
+            cx.global::<LocalUiState>().analysis_board_widths.overview,
+            resized
+        );
+
+        entity.update(cx, |ws, cx| {
+            let deck_id = Uuid::new_v4();
+            ws.decks = vec![neondojo::learning::Deck {
+                id: deck_id,
+                name: "Opening errors".into(),
+                version: 0,
+                card_count: 0,
+                due_count: 0,
+                created_at: Utc::now(),
+            }];
+            ws.selected_deck_id = Some(deck_id);
+            // Automatic selection still saves the exact source rendered with this decision.
+            ws.catalog_selected_id = None;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("candidate-row-1", cx);
+        let alternative = entity.read(cx).preview.clone();
+        assert_eq!(alternative.candidate.as_ref().unwrap().route, "13/10 6/5");
+        assert_eq!(
+            window.find("candidate-add-card").label(),
+            Some("Add to “Opening errors”")
+        );
+        window.click("candidate-add-card", cx);
+        let ws = entity.read(cx);
+        assert_eq!(ws.preview, alternative);
+        let request = ws.checker_card_request().unwrap();
+        assert_eq!(
+            (request.position_id, request.match_id, request.game_no),
+            (Some(pos1_id), Some(match_id), Some(1))
+        );
+        assert_eq!(request.analysis_id.as_deref(), Some("job:1"));
+        let second_deck = Uuid::new_v4();
+        entity.update(cx, |ws, cx| {
+            let mut deck = ws.decks[0].clone();
+            deck.id = second_deck;
+            deck.name = "Rematch".into();
+            ws.decks.push(deck);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("popup", cx);
+        window.render_frame(cx);
+        let mut menu = window.within("popup-menu");
+        assert_eq!(menu.find(2_usize).label(), Some("Rematch"));
+        menu.click(2_usize, cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).selected_deck_id, Some(second_deck));
+        assert_eq!(entity.read(cx).preview, alternative);
+        assert_eq!(
+            window.find("candidate-add-card").label(),
+            Some("Add to “Rematch”")
+        );
+        entity.update(cx, |ws, cx| {
+            ws.active_target = Some(ActiveBoardTarget::Cube {
+                review_id: "cube".into(),
+                decision_no: 1,
+                return_position_id: Some(pos1_id),
+            });
+            assert!(ws.checker_card_request().is_none());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("candidate-add-card").is_none());
+        entity.update(cx, |ws, cx| ws.select_checker_position(pos1_id, window, cx));
 
         // Switch to Dice Equity 6x6 tab and click cell (6, 1) -> projects hypothetical dice preview!
         window.click("checker-subtab-dice", cx);
@@ -1536,10 +1846,6 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             cx.notify();
         });
         window.render_frame(cx);
-        window.click("stats-open-game-2", cx);
-        assert_eq!(entity.read(cx).current_game_no, Some(2));
-        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Overview);
-
         // Seed a 409 conflict draft on Notes and verify banner renders cleanly.
         entity.update(cx, |ws, cx| {
             let key = NoteTargetKey {
@@ -1559,6 +1865,49 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.render_frame(cx);
         assert!(window.find("analysis-notes-inspector").visible());
         assert!(window.find("notes-conflict-banner").visible());
+        window.click("note-add-tag-btn", cx);
+        for (locale, checker, statistics, warning, load, overwrite, empty_tag) in [
+            (
+                neondojo_i18n::Locale::De,
+                "Checkerzug",
+                "Statistik",
+                "Diese Notizen wurden an anderer Stelle geändert. Dein Entwurf bleibt erhalten.",
+                "Neueste Version laden und Entwurf verwerfen",
+                "Mit meinem Entwurf überschreiben",
+                "Gib einen Tag ein.",
+            ),
+            (
+                neondojo_i18n::Locale::En,
+                "Checker",
+                "Statistics",
+                "These notes were changed elsewhere. Your draft has been preserved.",
+                "Load latest and discard draft",
+                "Overwrite with my draft",
+                "Enter a tag.",
+            ),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("analysis-tab-overview").label(), Some(checker));
+            assert_eq!(
+                window.find("analysis-tab-statistics").label(),
+                Some(statistics)
+            );
+            assert_eq!(window.find("notes-conflict-banner").label(), Some(warning));
+            assert_eq!(
+                window.find("notes-validation-error").label(),
+                Some(empty_tag)
+            );
+            assert_eq!(
+                window.find("notes-conflict-load-latest").label(),
+                Some(load)
+            );
+            assert_eq!(
+                window.find("notes-conflict-overwrite").label(),
+                Some(overwrite)
+            );
+        }
+
         let field = entity.read(cx).comment_input.clone();
         let state = field.read(cx);
         assert!(state.input_bounds().size.height >= state.line_height().unwrap() * 4.);
@@ -1591,6 +1940,29 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.click("analysis-tab-cards", cx);
         window.render_frame(cx);
         assert!(window.find("analysis-cards-inspector").visible());
+        for (locale, create, add, refresh) in [
+            (
+                neondojo_i18n::Locale::De,
+                "Deck erstellen",
+                "Aktuelle Position hinzufügen",
+                "Aktualisieren",
+            ),
+            (
+                neondojo_i18n::Locale::En,
+                "Create deck",
+                "Add current position",
+                "Refresh",
+            ),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("cards-create-deck-btn").label(), Some(create));
+            assert_eq!(window.find("cards-add-current-position").label(), Some(add));
+            assert_eq!(
+                window.find("cards-refresh-suggestions").label(),
+                Some(refresh)
+            );
+        }
 
         // Switch to Game 2 (cube-only position_count == 0) — renders without errors!
         entity.update(cx, |ws, cx| {
@@ -1614,6 +1986,16 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-workspace").visible());
         let jc_id_after = entity.read(cx).job_controller.entity_id();
         assert_eq!(jc_id_before, jc_id_after);
+
+        // Exercise the Statistics drill-down last. This test has no database connection.
+        window.click("analysis-tab-statistics", cx);
+        window.render_frame(cx);
+        window.click("stats-open-game-2", cx);
+        assert_eq!(entity.read(cx).current_game_no, Some(2));
+        assert_eq!(entity.read(cx).active_tab, AnalysisDetailTab::Overview);
+
+        window.render_frame(cx);
+        assert!(window.find("analysis-game-error").visible());
 
         // invalidate_match clears cached match state and returns to Welcome drop screen.
         entity.update(cx, |ws, cx| ws.invalidate_match(match_id, cx));
@@ -1744,7 +2126,77 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
     })
     .unwrap();
 
-    for width in [1440.0, 1920.0] {
+    cx.simulate_window_resize(
+        window,
+        gpui_kit::size(gpui_kit::px(1650.), gpui_kit::px(1000.)),
+    );
+    cx.update_window(window, |_, window, cx| {
+        entity.update(cx, |ws, cx| {
+            ws.positions[0].dice = vec![6, 2];
+            ws.positions[0].notation = "24/18 13/11".into();
+            ws.compare_slots[0][0].notation = "24/18 13/11".into();
+            ws.compare_slots[0][0].xg_equity_rank = Some(1);
+            ws.compare_slots[1][0].notation = "24/18 13/11".into();
+            ws.compare_slots[1][0].path = Some("13/11 24/18".into());
+            // A second row sorts ahead of the selected move by absolute equity difference.
+            for (candidates, equity) in ws.compare_slots.iter_mut().zip([0.01, 0.10]) {
+                let mut other = candidates[0].clone();
+                other.notation = "24/16".into();
+                other.path = Some("24/18 18/16".into());
+                other.equity = Some(equity);
+                other.rank = 2;
+                other.xg_equity_rank = Some(2);
+                candidates.push(other);
+            }
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("compare-cell-0-0", cx);
+        assert!(
+            window
+                .find("preview-summary")
+                .label()
+                .unwrap()
+                .contains("XG · #1 · 24/18 13/11")
+        );
+        window.press("tab", cx);
+        window.press("enter", cx);
+        assert!(
+            window
+                .find("preview-summary")
+                .label()
+                .unwrap()
+                .contains("GNUbg · #1 · 13/11 24/18")
+        );
+        window.click("compare-cell-0-2", cx);
+        assert!(
+            window
+                .find("preview-summary")
+                .label()
+                .unwrap()
+                .contains("GNUbg · #1 · 13/11 24/18")
+        );
+        window.click("compare-sort-delta-1", cx);
+        assert_eq!(window.find("compare-cell-1-1").selected(), Some(true));
+        assert!(
+            window
+                .find("preview-summary")
+                .label()
+                .unwrap()
+                .contains("GNUbg · #1 · 13/11 24/18")
+        );
+        entity.update(cx, |ws, cx| {
+            ws.compare_sort_delta = None;
+            ws.compare_slots[0].truncate(1);
+            ws.compare_slots[1].truncate(1);
+            ws.compare_slots[1][0].path = None;
+            ws.preview.reset();
+            cx.notify();
+        });
+    })
+    .unwrap();
+
+    for width in [1024.0, 1440.0, 1920.0, 2560.0] {
         cx.simulate_window_resize(
             window,
             gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.0)),
@@ -1764,6 +2216,34 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                 assert!(window.find("rollout-checker").visible());
                 let header = window.find("compare-move-header").bounds();
                 let played = window.find("compare-move-0").bounds();
+                let inspector = window.find("analysis-checker-inspector").bounds();
+                assert_eq!(
+                    window.find("analysis-compare-matrix").role(),
+                    Some(gpui_kit::Role::Table)
+                );
+                assert_eq!(
+                    window.find("compare-move-header").role(),
+                    Some(gpui_kit::Role::ColumnHeader)
+                );
+                assert_eq!(
+                    window.find("compare-cell-0-0").role(),
+                    Some(gpui_kit::Role::Button)
+                );
+                let table = window.find("analysis-compare-matrix").bounds();
+                let xg = window.find("compare-cell-0-0").bounds();
+                let gnu = window.find("compare-cell-0-1").bounds();
+                let empty = window.find("compare-cell-0-2").bounds();
+                if width == 1024.0 {
+                    assert!(table.size.width > inspector.size.width);
+                } else if width >= 1920.0 {
+                    assert!((table.right() - inspector.right()).abs() <= gpui_kit::px(1.0));
+                    assert!((xg.size.width - gnu.size.width).abs() <= gpui_kit::px(1.0));
+                    assert!(xg.size.width > empty.size.width);
+                    let loss = window.find("compare-loss-0-1").bounds();
+                    let depth = window.find("compare-depth-0-1").bounds();
+                    assert_eq!(loss.top(), depth.top());
+                    assert!(depth.left() > loss.right());
+                }
                 assert_eq!(header.left(), played.left());
                 assert_eq!(header.right(), played.right());
                 if dice[0] == dice[1] {
@@ -1772,6 +2252,20 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
                     assert!(played.size.width <= gpui_kit::px(130.0));
                     short_width = played.size.width;
                 }
+            }
+            if width == 1024.0 {
+                window.scroll(
+                    "analysis-compare-scroll",
+                    gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                        gpui_kit::px(-800.0),
+                        gpui_kit::px(0.0),
+                    )),
+                    cx,
+                );
+                window.render_frame(cx);
+                let last = window.find("compare-cell-0-2").bounds();
+                let viewport = window.find("analysis-compare-scroll").bounds();
+                assert!(last.right() <= viewport.right());
             }
         })
         .unwrap();
@@ -1783,9 +2277,12 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
 
         // Adjust board width on Overview tab and verify LocalUiState persistence.
         entity.update(cx, |ws, cx| {
-            ws.board_widths.set_width(AnalysisDetailTab::Overview, 780);
-            ws.board_widths.set_width(AnalysisDetailTab::Notes, 540);
-            ws.board_widths.set_width(AnalysisDetailTab::Cards, 440);
+            ws.board_widths
+                .set_width(AnalysisDetailTab::Overview, 780, 2560.0);
+            ws.board_widths
+                .set_width(AnalysisDetailTab::Notes, 540, 2560.0);
+            ws.board_widths
+                .set_width(AnalysisDetailTab::Cards, 440, 2560.0);
             if cx.has_global::<LocalUiState>() {
                 let w = ws.board_widths.widths;
                 gpui_kit::BorrowAppContext::update_global::<LocalUiState, _>(cx, |s, _| {
@@ -1954,6 +2451,99 @@ async fn over_limit_note_survives_match_switch_and_delayed_conflict_resolution(
             assert_eq!(update.comment, "Corrected");
             ws.apply_note_conflict_resolution(key, &original, &latest, false, window, cx);
             assert_eq!(drafts.read(cx).get(key).unwrap().comment, "Corrected");
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn failed_game_switch_hides_previous_board_and_keeps_confirmed_selection(
+    cx: &mut TestAppContext,
+) {
+    init_headless_test_env(cx);
+    let (win, entity) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    cx.update_window(win, |_, window, cx| {
+        let mid = Uuid::new_v4();
+        let pos = sample_position(mid, 1, 4);
+        let pid = pos.id;
+        entity.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(mid);
+            ws.current_game_no = Some(1);
+            ws.positions.push(pos);
+            ws.select_checker_position(pid, window, cx);
+            ws.comparison.error = Some("Previous game comparison failed".into());
+            ws.select_game(8, None, None, window, cx);
+            assert!(ws.active_target.is_none());
+            assert!(ws.positions.is_empty());
+            assert!(ws.comparison.error.is_none());
+            let saved = cx.global::<LocalUiState>().workspace_selection.unwrap();
+            assert_eq!((saved.game_no, saved.position_id), (1, Some(pid)));
+        });
+        window.render_frame(cx);
+        assert!(
+            !window
+                .try_find("board-next-move")
+                .is_some_and(|el| el.visible())
+        );
+        assert!(window.find("banner-retry").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestAppContext) {
+    use super::AssessmentStatus;
+    use neondojo::move_assessments::{GameMoveAssessments, MoveAssessment};
+    init_headless_test_env(cx);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let mid = Uuid::new_v4();
+            let first = sample_position(mid, 8, 1);
+            let pid = first.id;
+            ws.match_id = Some(mid);
+            ws.current_game_no = Some(8);
+            ws.positions = vec![first];
+            ws.select_checker_position(pid, window, cx);
+            ws.assessment_status = AssessmentStatus::Loading;
+            let epoch = ws.game_epoch;
+            assert!(!ws.apply_game_assessments(epoch.wrapping_sub(1), None));
+            assert!(ws.assessment_status == AssessmentStatus::Loading);
+            let assessed = GameMoveAssessments {
+                match_id: mid,
+                game_no: 8,
+                analysis_id: None,
+                job_id: None,
+                items: vec![MoveAssessment {
+                    position_id: pid,
+                    severity: MoveSeverity::Blunder,
+                    equity_loss: 0.15,
+                    best_move: None,
+                    source: AssessmentSource::Imported,
+                    engine: "XG".into(),
+                    depth: None,
+                    depth_plies: None,
+                    job_id: None,
+                }],
+            };
+            assert!(ws.apply_game_assessments(epoch, Some(assessed)));
+            assert!(!ws.apply_game_assessments(epoch.wrapping_sub(1), None));
+            assert!(ws.assessment_status == AssessmentStatus::Ready);
+            assert_eq!(ws.error_positions, vec![pid]);
+            assert_eq!(ws.active_checker_position_id(), Some(pid));
         });
     })
     .unwrap();

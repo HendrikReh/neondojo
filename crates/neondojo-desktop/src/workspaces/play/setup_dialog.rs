@@ -25,8 +25,8 @@ pub use crate::ui::play_mode::PLAY_MODES;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::dialogs::{PlayArgCallback, PlayVoidCallback};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, InteractiveElement, IntoElement, ParentElement, Styled,
-    TestSupportExt,
+    AnyElement, App, ClickEvent, Entity, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, TestSupportExt,
     base::StyledExt,
     component::{
         Disableable,
@@ -42,7 +42,8 @@ use neondojo::configuration::ProfileConfiguration;
 use neondojo::engines::SageDifficulty;
 use neondojo::play::{CreatePlaySession, PlayMode, PlaySession};
 use neondojo::settings::{EngineInfo, supports_top_two};
-use neondojo_i18n::{I18n, Locale, format_decimal, format_ply};
+use neondojo_i18n::{I18n, Locale, format_decimal, format_list, format_ply};
+use std::collections::BTreeMap;
 
 /// Supported point match lengths plus `0` for Money game (`PlaySetupForm.tsx:228`).
 pub const SETUP_MATCH_LENGTHS: &[i32] = &[0, 1, 3, 5, 7, 9, 11, 15, 21, 25];
@@ -52,6 +53,85 @@ pub const SETUP_MATCH_LENGTHS: &[i32] = &[0, 1, 3, 5, 7, 9, 11, 15, 21, 25];
 pub(super) enum MatchStrength {
     Depth(PlyStrength),
     Preset(SageDifficulty),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PresetUnavailable {
+    EngineUnavailable,
+    UnsupportedPresets,
+    UnverifiedDepth(i32),
+    UnverifiedCubeDepth,
+}
+
+impl PresetUnavailable {
+    fn for_preset(info: &EngineInfo, preset: SageDifficulty) -> Option<Self> {
+        if !info.available {
+            Some(Self::EngineUnavailable)
+        } else if info.difficulty_presets == Some(false) {
+            Some(Self::UnsupportedPresets)
+        } else if !info.plies.contains(&preset.checker_plies()) {
+            Some(Self::UnverifiedDepth(preset.checker_plies()))
+        } else if preset == SageDifficulty::FullStrength && !info.plies.contains(&2) {
+            Some(Self::UnverifiedCubeDepth)
+        } else {
+            None
+        }
+    }
+
+    fn message(self, locale: Locale, presets: &[&str]) -> String {
+        match self {
+            Self::EngineUnavailable => I18n::t(locale, "play", "presetEngineUnavailable").into(),
+            Self::UnsupportedPresets => I18n::t(locale, "play", "presetUnsupported").into(),
+            Self::UnverifiedCubeDepth => {
+                I18n::t(locale, "play", "fullStrengthRequiresCubeDepth").into()
+            }
+            Self::UnverifiedDepth(depth) => I18n::format(
+                locale,
+                "play",
+                "presetUnverifiedDepth",
+                &[
+                    ("presets", format_list(locale, presets).into()),
+                    ("depth", format_ply(locale, depth as u32).into()),
+                ],
+            ),
+        }
+    }
+}
+
+const MATCH_PRESETS: [SageDifficulty; 4] = [
+    SageDifficulty::Beginner,
+    SageDifficulty::Casual,
+    SageDifficulty::Intermediate,
+    SageDifficulty::FullStrength,
+];
+
+fn preset_label_and_pr(preset: SageDifficulty) -> (&'static str, f64) {
+    match preset {
+        SageDifficulty::Beginner => ("beginner", 20.3),
+        SageDifficulty::Casual => ("casual", 15.8),
+        SageDifficulty::Intermediate => ("intermediate", 9.3),
+        SageDifficulty::FullStrength => ("full_strength", 1.0),
+    }
+}
+
+fn unavailable_preset_message(info: &EngineInfo, locale: Locale) -> Option<String> {
+    let mut reasons = BTreeMap::new();
+    for preset in MATCH_PRESETS {
+        if let Some(reason) = PresetUnavailable::for_preset(info, preset) {
+            reasons.entry(reason).or_insert_with(Vec::new).push(I18n::t(
+                locale,
+                "play",
+                preset_label_and_pr(preset).0,
+            ));
+        }
+    }
+    (!reasons.is_empty()).then(|| {
+        reasons
+            .into_iter()
+            .map(|(reason, names)| reason.message(locale, &names))
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
 }
 
 impl MatchStrength {
@@ -65,16 +145,11 @@ impl MatchStrength {
             .collect();
         if engine == MatchAnalysisEngine::Bgsage
             && let Some(info) = engine_info(engines, engine)
-            && info.difficulty_presets == Some(true)
         {
-            use SageDifficulty::{Beginner, Casual, FullStrength, Intermediate};
             choices.extend(
-                [Beginner, Casual, Intermediate, FullStrength]
+                MATCH_PRESETS
                     .into_iter()
-                    .filter(|preset| {
-                        info.plies.contains(&preset.checker_plies())
-                            && (*preset != FullStrength || info.plies.contains(&2))
-                    })
+                    .filter(|&preset| PresetUnavailable::for_preset(info, preset).is_none())
                     .map(Self::Preset),
             );
         }
@@ -86,12 +161,7 @@ impl MatchStrength {
             Self::Depth(strength) => return strength.label(locale),
             Self::Preset(preset) => preset,
         };
-        let (key, five_point_pr) = match preset {
-            SageDifficulty::Beginner => ("beginner", 20.3),
-            SageDifficulty::Casual => ("casual", 15.8),
-            SageDifficulty::Intermediate => ("intermediate", 9.3),
-            SageDifficulty::FullStrength => ("full_strength", 1.0),
-        };
+        let (key, five_point_pr) = preset_label_and_pr(preset);
         let mut label = I18n::t(locale, "play", key).to_string();
         if preset == SageDifficulty::FullStrength {
             label.push_str(" · ");
@@ -301,6 +371,12 @@ pub fn render_play_setup_form(
         move |&engine, window, cx| (cb.on_engine)(engine, window, cx),
     )
     .disabled(busy);
+    let preset_explanation = if choices.bot_engine == MatchAnalysisEngine::Bgsage {
+        engine_info(engines, choices.bot_engine)
+            .and_then(|info| unavailable_preset_message(info, locale))
+    } else {
+        None
+    };
     let strengths = MatchStrength::choices(engines, choices.bot_engine);
     let selected = strengths
         .iter()
@@ -396,6 +472,19 @@ pub fn render_play_setup_form(
                         .child(I18n::t(locale, "play", "strength")),
                 )
                 .child(strength_row)
+                .when_some(preset_explanation, |el, explanation| {
+                    el.child(
+                        div()
+                            .id("play-setup-preset-explanation")
+                            .test_support()
+                            .role(gpui_kit::accesskit::Role::Note)
+                            .aria_label(explanation.clone())
+                            .w_full()
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(explanation),
+                    )
+                })
                 .child(div().text_meta().text_color(p.muted).child(I18n::t(
                     locale,
                     "play",

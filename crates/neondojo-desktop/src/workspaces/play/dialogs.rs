@@ -18,6 +18,10 @@ use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
+use crate::ui::table::{
+    self,
+    ColumnWidth::{Fill, Fixed},
+};
 use crate::workspaces::play::interruption::{
     PlayInterruption, board_array, is_money_game_finished, parse_play_severity,
 };
@@ -499,47 +503,36 @@ pub fn render_decision_details(
 
     // Ranked alternatives table
     if !decision.alternatives.is_empty() {
-        let mut table = div()
-            .id("play-feedback-alternatives")
-            .test_support()
-            .v_flex()
-            .gap(px(4.0))
-            .p(px(10.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.surface)
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .pb(px(4.0))
-                    .border_b_1()
-                    .border_color(p.border)
-                    .text_table_heading()
-                    .text_color(p.muted)
+        let widths = [Fill(80.), Fixed(62.), Fixed(72.), Fixed(148.)];
+        let mut table = table::sized(
+            "play-feedback-alternatives",
+            p,
+            widths.into_iter().take(if full { 4 } else { 2 }),
+            6.,
+        )
+        .child(
+            table::header("headings", p)
+                .child(widths[0].apply(table::head(1)).child(I18n::t(
+                    locale,
+                    "play-mode",
+                    "selected",
+                )))
+                .child(widths[1].apply(table::head(2)).text_right().child("Δ"))
+                .when(full, |this| {
+                    this.child(widths[2].apply(table::head(3)).text_right().child(I18n::t(
+                        locale,
+                        "play-mode",
+                        "equity",
+                    )))
                     .child(
-                        div()
-                            .flex_1()
-                            .child(I18n::t(locale, "play-mode", "selected")),
-                    )
-                    .child(div().w(px(62.0)).text_right().child("Δ"))
-                    .when(full, |this| {
-                        this.child(div().w(px(72.0)).text_right().child(I18n::t(
+                        widths[3].apply(table::head(4)).text_right().child(I18n::t(
                             locale,
                             "play-mode",
-                            "equity",
-                        )))
-                        .child(
-                            div().w(px(148.0)).text_right().child(I18n::t(
-                                locale,
-                                "play-mode",
-                                "probabilities",
-                            )),
-                        )
-                    }),
-            );
+                            "probabilities",
+                        )),
+                    )
+                }),
+        );
 
         for (idx, alt) in decision.alternatives.iter().enumerate() {
             let is_move = alt.action == "move";
@@ -558,70 +551,66 @@ pub fn render_decision_details(
                 }
             });
             table = table.child(
-                div()
-                    .id(SharedString::from(format!("play-feedback-alt-{idx}")))
-                    .test_support()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .rounded(px(5.0))
-                    .bg(if selected { p.selected } else { p.surface })
-                    .when(is_move, |this| {
-                        this.cursor_pointer()
-                            .hover(move |s| s.bg(p.selected))
-                            .on_click(move |_: &ClickEvent, window, cx| on_select(idx, window, cx))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_table()
-                            .font_weight(if idx == 0 {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(p.text)
-                            .truncate()
-                            .child(localize_decision(locale, &alt.notation)),
-                    )
-                    .child(
-                        div()
-                            .w(px(62.0))
+                table::row(
+                    SharedString::from(format!("play-feedback-alt-{idx}")),
+                    idx + 2,
+                    p,
+                )
+                .bg(if selected { p.selected } else { p.surface })
+                .when(is_move, |this| {
+                    this.cursor_pointer()
+                        .hover(move |s| s.bg(p.selected))
+                        .on_click(move |_: &ClickEvent, window, cx| on_select(idx, window, cx))
+                })
+                .child(
+                    widths[0]
+                        .apply(table::cell(1))
+                        .text_table()
+                        .font_weight(if idx == 0 {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(p.text)
+                        .truncate()
+                        .child(localize_decision(locale, &alt.notation)),
+                )
+                .child(
+                    widths[1]
+                        .apply(table::cell(2))
+                        .text_right()
+                        .text_table()
+                        .tabular_nums()
+                        .text_color(p.text)
+                        .child(format_decimal(locale, alt.loss, 3, 3)),
+                )
+                .when(full, |this| {
+                    this.child(
+                        widths[2]
+                            .apply(table::cell(3))
                             .text_right()
                             .text_table()
                             .tabular_nums()
-                            .text_color(p.text)
-                            .child(format_decimal(locale, alt.loss, 3, 3)),
+                            .text_color(p.muted)
+                            .child(
+                                alt.equity
+                                    .map(|eq| format_equity(locale, eq))
+                                    .unwrap_or_else(|| "—".to_string()),
+                            ),
                     )
-                    .when(full, |this| {
-                        this.child(
-                            div()
-                                .w(px(72.0))
-                                .text_right()
-                                .text_table()
-                                .tabular_nums()
-                                .text_color(p.muted)
-                                .child(
-                                    alt.equity
-                                        .map(|eq| format_equity(locale, eq))
-                                        .unwrap_or_else(|| "—".to_string()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(148.0))
-                                .text_right()
-                                .text_meta()
-                                .tabular_nums()
-                                .text_color(p.muted)
-                                .child(probs_text.unwrap_or_else(|| "—".to_string())),
-                        )
-                    }),
+                    .child(
+                        widths[3]
+                            .apply(table::cell(4))
+                            .text_right()
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .child(probs_text.unwrap_or_else(|| "—".to_string())),
+                    )
+                }),
             );
         }
-        details = details.child(table);
+        details = details.child(table::scroll("play-feedback-scroll", table));
     }
 
     // Move explanation comparing best play vs chosen play (`crate::review::move_explanation`)
@@ -700,7 +689,7 @@ pub fn render_feedback_body(
     let tutor_warning = session.play_mode == PlayMode::Tutor && decision.warning;
 
     let can_continue = decision.action.is_some() && session.play_mode != PlayMode::Coach;
-    let build_actions = || {
+    let actions = {
         let on_retry = cb.on_retry.clone();
         let on_reveal = cb.on_reveal.clone();
         let on_continue = cb.on_continue.clone();
@@ -767,9 +756,8 @@ pub fn render_feedback_body(
         );
     }
 
-    if tutor_warning {
-        panel = panel.child(build_actions());
-    }
+    // A long candidate table can fill the dialog before the primary action.
+    panel = panel.child(actions);
 
     if !quiet && decision.revealed {
         panel = panel.child(render_decision_details(
@@ -784,10 +772,6 @@ pub fn render_feedback_body(
             &cb,
             cx,
         ));
-    }
-
-    if !tutor_warning {
-        panel = panel.child(build_actions());
     }
 
     if !quiet && decision.original_action.is_some() {

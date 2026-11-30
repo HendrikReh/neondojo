@@ -926,9 +926,9 @@ impl LibraryWorkspace {
                                         "library-dup-check-{g_idx}-{m_idx}"
                                     )),
                                     item,
-                                    checked,
+                                    None,
                                     locale,
-                                    cx,
+                                    &entity,
                                 ))
                                 .child(
                                     div()

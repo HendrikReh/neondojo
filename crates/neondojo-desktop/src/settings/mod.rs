@@ -60,7 +60,7 @@ use gpui_kit::{
 };
 use neondojo::configuration::{
     ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection, ConfigurationPlay,
-    ConfigurationProfile, RestoreConfiguration, UpdateConfiguration, differences,
+    ConfigurationProfile, RestoreConfiguration, UpdateConfiguration,
 };
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
@@ -200,8 +200,7 @@ impl SettingsDialogView {
             .map(|c| c.bootstrap.gnubg_binary.clone())
             .unwrap_or_else(|| "gnubg".into());
 
-        let base_config =
-            default_profile_configuration(locale, palette_id, mode, &local_state.board_theme);
+        let base_config = default_profile_configuration(locale, palette_id, mode, &local_state);
         let base_host = default_host_settings(&gnubg_bin);
         let draft = SettingsDraft::new(base_config.clone(), 1, base_host.clone(), None);
 
@@ -632,9 +631,9 @@ impl SettingsDialogView {
             }
             GuardedDestination::Profiles => {
                 self.category = SettingsCategory::Profiles;
-                self.recompute_profile_differences();
                 cx.notify();
             }
+            GuardedDestination::SwitchProfile(id) => self.activate_profile(id, window, cx),
             GuardedDestination::OpeningBook => {
                 let book = &self.draft.draft_config.opening_book;
                 let provider = match book.provider {
@@ -652,16 +651,6 @@ impl SettingsDialogView {
                     book.xg_path.clone(),
                 );
             }
-        }
-    }
-
-    fn recompute_profile_differences(&mut self) {
-        if let Some(active) = self
-            .profiles
-            .iter()
-            .find(|p| Some(p.id) == self.active_profile_id)
-        {
-            self.profile_differences = differences(&active.configuration, &self.draft.draft_config);
         }
     }
 
@@ -951,11 +940,35 @@ impl SettingsDialogView {
             expected_target_revision: target.revision,
             expected_source_revision: self.active_profile_revision,
             source_action: ProfileSourceAction::Keep,
-            current_configuration: self.draft.draft_config.clone(),
+            current_configuration: self.draft.saved_config.clone(),
         };
-        self.run_profile_mutation(window, cx, async move {
-            facade.activate_profile(id, input).await
-        });
+        if self.profile_differences.is_empty() {
+            self.run_profile_mutation(window, cx, async move {
+                facade.activate_profile(id, input).await
+            });
+            return;
+        }
+
+        let choice = profiles::confirm_profile_switch(&target.name, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(source_action) = choice.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.run_profile_mutation(window, cx, async move {
+                    facade
+                        .activate_profile(
+                            id,
+                            ActivateConfigurationProfile {
+                                source_action,
+                                ..input
+                            },
+                        )
+                        .await
+                });
+            });
+        })
+        .detach();
     }
 
     fn overwrite_profile(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -1099,6 +1112,7 @@ impl Render for SettingsDialogView {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
         let system_dark = ResolvedMode::from_window_appearance(window.appearance()).is_dark();
+        let pane_height = (f32::from(window.viewport_size().height) - 240.0).clamp(180.0, 620.0);
         let apply_label = I18n::t(locale, "profile", "apply");
         let disabled = self.saving || self.verifying_sage;
         let entity = cx.entity();
@@ -1499,7 +1513,13 @@ impl Render for SettingsDialogView {
                     on_activate: Rc::new({
                         let ent = entity.clone();
                         move |id, window, cx| {
-                            ent.update(cx, |v, cx| v.activate_profile(id, window, cx));
+                            ent.update(cx, |v, cx| {
+                                v.request_destination(
+                                    GuardedDestination::SwitchProfile(id),
+                                    window,
+                                    cx,
+                                )
+                            });
                         }
                     }),
                     on_overwrite: Rc::new({
@@ -1553,8 +1573,7 @@ impl Render for SettingsDialogView {
                     .h_flex()
                     .items_start()
                     .gap(px(18.0))
-                    .min_h(px(500.0))
-                    .max_h(px(620.0))
+                    .h(px(pane_height))
                     .child(sidebar)
                     .child(
                         div()
@@ -1562,9 +1581,9 @@ impl Render for SettingsDialogView {
                             .v_flex()
                             .flex_1()
                             .min_w(px(0.0))
-                            .max_h(px(620.0))
+                            .max_h(px(pane_height))
                             .when(self.category == SettingsCategory::Board, |this| {
-                                this.h(px(620.0)).overflow_hidden()
+                                this.h(px(pane_height)).overflow_hidden()
                             })
                             .when(self.category != SettingsCategory::Board, |this| {
                                 this.overflow_y_scroll().pr(px(4.0))
@@ -1686,7 +1705,6 @@ pub fn open_settings_dialog(
     busy: ModalBusyLock,
     on_applied: Option<OnSettingsApplied>,
 ) -> Entity<SettingsDialogView> {
-    let locale = current_locale(cx);
     let view = cx.new(|cx| {
         SettingsDialogView::new(
             initial_category,
@@ -1699,9 +1717,15 @@ pub fn open_settings_dialog(
         )
     });
 
-    let config = ModalConfig::new(I18n::t(locale, "settings", "title"))
-        .subtitle(I18n::t(locale, "settings", "description"))
+    let close_view = view.clone();
+    let config = ModalConfig::new(crate::i18n::UiText::localized("settings", "title"))
+        .subtitle(crate::i18n::UiText::localized("settings", "description"))
         .size(ModalSize::Custom(1040.0))
+        .on_request_close(Rc::new(move |_, window, cx| {
+            close_view.update(cx, |view, cx| {
+                view.request_destination(GuardedDestination::Close, window, cx)
+            });
+        }))
         .busy_lock(busy);
 
     let view_for_body = view.clone();
