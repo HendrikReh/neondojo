@@ -37,7 +37,11 @@ use gpui_kit::{
     App, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::{WindowExt, tooltip::Tooltip},
+    component::{
+        WindowExt,
+        radio::{Radio, RadioGroup},
+        tooltip::Tooltip,
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -69,7 +73,7 @@ pub struct CheckerCallbacks {
     pub on_dice_manual_retry: ClickCb,
     pub on_dice_recalculate_dialog: ClickCb,
     pub on_dice_delete: Action2Cb<Uuid, Uuid>,
-    pub on_toggle_observed_scope: ActionCb<bool>,
+    pub on_select_observed_scope: ActionCb<bool>,
     pub on_retry_observed_rolls: ClickCb,
 }
 
@@ -97,6 +101,7 @@ pub struct CheckerViewProps<'a> {
     pub selected_dice_cell: Option<[u8; 2]>,
     pub observed_rolls: Option<&'a DiceStats>,
     pub observed_rolls_game_only: bool,
+    pub has_current_game: bool,
     pub observed_rolls_error: Option<&'a str>,
     pub callbacks: CheckerCallbacks,
     pub palette: NeonPalette,
@@ -1644,8 +1649,7 @@ fn open_delete_dice_confirm(
 fn render_observed_rolls_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
-    let on_scope_game = props.callbacks.on_toggle_observed_scope.clone();
-    let on_scope_match = props.callbacks.on_toggle_observed_scope.clone();
+    let on_scope = props.callbacks.on_select_observed_scope.clone();
     let on_retry = props.callbacks.on_retry_observed_rolls.clone();
 
     let scope_bar = div()
@@ -1654,23 +1658,16 @@ fn render_observed_rolls_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl 
         .justify_between()
         .gap(px(8.0))
         .child(
-            div()
-                .h_flex()
-                .gap(px(6.0))
+            RadioGroup::horizontal("observed-roll-scope")
+                .flex_none()
+                .selected_index(Some(usize::from(!props.observed_rolls_game_only)))
                 .child(
-                    ActionButton::new("observed-scope-game")
+                    Radio::new("observed-scope-game")
                         .label(I18n::t(locale, "app", "analysis.observedGame"))
-                        .active(props.observed_rolls_game_only)
-                        .palette(p)
-                        .on_click(move |_, w, cx| on_scope_game(true, w, cx)),
+                        .disabled(!props.has_current_game),
                 )
-                .child(
-                    ActionButton::new("observed-scope-match")
-                        .label(I18n::t(locale, "app", "analysis.observed"))
-                        .active(!props.observed_rolls_game_only)
-                        .palette(p)
-                        .on_click(move |_, w, cx| on_scope_match(false, w, cx)),
-                ),
+                .child(I18n::t(locale, "app", "analysis.observed"))
+                .on_change(move |&index, window, cx| on_scope(index == 0, window, cx)),
         )
         .when_some(props.observed_rolls, |el, stats| {
             el.child(

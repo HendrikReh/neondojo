@@ -2444,6 +2444,43 @@ async fn headless_persists_per_tab_widths_emits_workspace_events_and_renders_com
         window.click("checker-subtab-observed", cx);
         window.render_frame(cx);
         assert!(window.find("analysis-observed-rolls-bars").visible());
+        let scope = "observed-roll-scope";
+        assert_eq!(
+            window.within(scope).find_by_label("Game rolls").checked(),
+            Some(true)
+        );
+        window.within(scope).click(1usize, cx);
+        assert_eq!(
+            window.within(scope).find_by_label("Match rolls").checked(),
+            Some(true)
+        );
+        assert_eq!(entity.read(cx).observed_rolls_game_no(), None);
+        assert!(window.try_find("analysis-observed-rolls-bars").is_none());
+        window.within(scope).click(0usize, cx);
+        assert_eq!(
+            window.within(scope).find_by_label("Game rolls").checked(),
+            Some(true)
+        );
+        assert_eq!(entity.read(cx).observed_rolls_game_no(), Some(1));
+        assert_eq!(entity.read(cx).selected_checker_decision(), Some(pos1_id));
+
+        entity.update(cx, |ws, cx| {
+            ws.current_game_no = None;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(scope).find_by_label("Game rolls").disabled(),
+            Some(true)
+        );
+        assert_eq!(
+            window.within(scope).find_by_label("Match rolls").checked(),
+            Some(true)
+        );
+        assert_eq!(
+            window.find("checker-subtab-observed").label(),
+            Some("Match rolls")
+        );
 
         // Adjust board width on Overview tab and verify LocalUiState persistence.
         entity.update(cx, |ws, cx| {

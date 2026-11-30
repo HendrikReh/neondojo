@@ -2044,6 +2044,11 @@ impl AnalysisWorkspace {
         }
     }
 
+    fn observed_rolls_game_no(&self) -> Option<i32> {
+        self.current_game_no
+            .filter(|_| self.observed_rolls_game_only)
+    }
+
     fn load_observed_rolls(&mut self, match_id: Uuid, cx: &mut Context<Self>) {
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
@@ -2052,11 +2057,7 @@ impl AnalysisWorkspace {
             return;
         };
         self.observed_rolls_error = None;
-        let game_no = if self.observed_rolls_game_only {
-            self.current_game_no
-        } else {
-            None
-        };
+        let game_no = self.observed_rolls_game_no();
         let read = TokioBridge::read(cx, move || async move {
             facade.match_dice(match_id, game_no).await
         });
@@ -2064,9 +2065,7 @@ impl AnalysisWorkspace {
         self.rolls_load_task = Some(cx.spawn(async move |this, cx| {
             let res = read.await;
             let _ = this.update(cx, |ws, cx| {
-                if ws.match_id != Some(match_id)
-                    || ws.current_game_no.filter(|_| ws.observed_rolls_game_only) != game_no
-                {
+                if ws.match_id != Some(match_id) || ws.observed_rolls_game_no() != game_no {
                     return;
                 }
                 match res {
@@ -3791,13 +3790,18 @@ impl Render for AnalysisWorkspace {
                             e.update(cx, |ws, cx| ws.delete_dice_job(pid, jid, cx))
                         })
                     },
-                    on_toggle_observed_scope: {
+                    on_select_observed_scope: {
                         let e = ent.clone();
                         Rc::new(move |game_only, _, cx| {
                             e.update(cx, |ws, cx| {
+                                let previous_game = ws.observed_rolls_game_no();
                                 ws.observed_rolls_game_only = game_only;
-                                if let Some(mid) = ws.match_id {
-                                    ws.load_observed_rolls(mid, cx);
+                                if ws.observed_rolls_game_no() != previous_game {
+                                    ws.observed_rolls = None;
+                                    ws.observed_rolls_error = None;
+                                    if let Some(mid) = ws.match_id {
+                                        ws.load_observed_rolls(mid, cx);
+                                    }
                                 }
                                 cx.notify();
                             })
@@ -3848,7 +3852,8 @@ impl Render for AnalysisWorkspace {
                         dice_state: &self.dice_state,
                         selected_dice_cell: self.selected_dice_cell,
                         observed_rolls: self.observed_rolls.as_ref(),
-                        observed_rolls_game_only: self.observed_rolls_game_only,
+                        observed_rolls_game_only: self.observed_rolls_game_no().is_some(),
+                        has_current_game: self.current_game_no.is_some(),
                         observed_rolls_error: self.observed_rolls_error.as_deref(),
                         callbacks: checker_callbacks,
                         palette: p,
