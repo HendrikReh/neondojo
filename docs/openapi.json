@@ -16396,6 +16396,16 @@
               }
             }
           },
+          "decision_plies": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Simulation decision depth. Checker rollouts accept 1 or 2 (default 2), cube rollouts only 1.",
+            "maximum": 2,
+            "minimum": 1
+          },
           "move_id": {
             "type": [
               "string",

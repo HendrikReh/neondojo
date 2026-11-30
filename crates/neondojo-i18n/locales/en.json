@@ -59,6 +59,7 @@
     "streamSeeds": "Random stream seeds",
     "threads": "Threads",
     "model": "Model",
+    "simulationDepth": "Simulation depth",
     "checkerPolicy": "Checker search depth (ply)",
     "cubePolicy": "Cube search depth (ply)",
     "on": "On",

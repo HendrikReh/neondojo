@@ -69,6 +69,7 @@ pub(super) fn open(
             validation_error: None,
             load_task: None,
             watchers: HashMap::new(),
+            decision_plies: settings.decision_plies,
             trials: input(&settings.default_trials.to_string(), cx),
             truncation: input(&settings.truncation_plies.unwrap_or(5).to_string(), cx),
             seed: input("1", cx),
@@ -105,6 +106,7 @@ struct LocalDialog {
     validation_error: Option<String>,
     load_task: Option<Task<()>>,
     watchers: HashMap<Uuid, Task<()>>,
+    decision_plies: i32,
     trials: Entity<InputState>,
     truncation: Entity<InputState>,
     seed: Entity<InputState>,
@@ -352,6 +354,7 @@ impl LocalDialog {
             move_id: self.move_id,
             subject,
             boards,
+            decision_plies: Some(self.decision_plies),
             trials,
             truncation_plies,
             seed,
@@ -557,6 +560,26 @@ impl Render for LocalDialog {
                     .gap(px(7.))
                     .child(input("trials", &self.trials, Some(trials_hint)))
                     .child(input("seed", &self.seed, None))
+                    .when(subject == RolloutSubject::Checker, |row| {
+                        row.child(
+                            div()
+                                .v_flex()
+                                .gap(px(2.))
+                                .child(label(locale, "simulationDepth"))
+                                .child(div().h_flex().gap(px(2.)).children(
+                                    (1..=subject.settings().decision_plies).map(|depth| {
+                                        ActionButton::new(("rollout-depth", depth as usize))
+                                            .label(format!("{depth}-ply"))
+                                            .active(self.decision_plies == depth)
+                                            .tab_stop()
+                                            .on_click(cx.listener(move |s, _, _, cx| {
+                                                s.decision_plies = depth;
+                                                cx.notify();
+                                            }))
+                                    }),
+                                )),
+                        )
+                    })
                     .when(!self.full_game, |el| {
                         el.child(input(
                             "halfMoves",
