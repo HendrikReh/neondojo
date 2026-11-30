@@ -3,7 +3,7 @@
 
 use crate::local_state::LocalUiState;
 use crate::review::cube_details::{CubeEquityUnit, CubeEvaluationData};
-use gpui_kit::{App, BorrowAppContext, Window};
+use gpui_kit::{App, BorrowAppContext, Window, component::checkbox::Checkbox};
 use std::collections::btree_map::Entry;
 use std::rc::Rc;
 
@@ -35,6 +35,18 @@ use neondojo_board::{
 use neondojo_i18n::{I18n, Locale, Param, format_int};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
+
+pub(super) fn independent_only_checkbox(
+    id: &'static str,
+    checked: bool,
+    locale: Locale,
+    on_change: UiCallback<bool>,
+) -> Checkbox {
+    Checkbox::new(id)
+        .label(I18n::t(locale, "recurring-mistakes", "independentOnly"))
+        .checked(checked)
+        .on_change(move |&checked, window, cx| on_change(checked, window, cx))
+}
 
 /// Sentinel deck ID representing all cards across the collection.
 pub const ALL_CARDS_DECK: &str = "__all__";

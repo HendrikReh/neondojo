@@ -586,10 +586,9 @@ impl StudyWorkspace {
         cx.notify();
     }
 
-    fn toggle_independent_only(&mut self, cx: &mut Context<Self>) {
-        self.independent_only = !self.independent_only;
-        let next = self.independent_only;
-        update_local_ui_state(cx, |s| s.study.independent_only = next);
+    fn set_independent_only(&mut self, checked: bool, cx: &mut Context<Self>) {
+        self.independent_only = checked;
+        update_local_ui_state(cx, |s| s.study.independent_only = checked);
         self.load_overview(cx);
         self.load_mistakes(cx);
         cx.notify();
@@ -3200,9 +3199,11 @@ impl Render for StudyWorkspace {
                             ws.update(cx, |w, cx| w.save_new_cards_per_day(val, window, cx))
                         }
                     }),
-                    on_toggle_independent: Rc::new({
+                    on_set_independent: Rc::new({
                         let ws = ws_entity.clone();
-                        move |_, cx| ws.update(cx, |w, cx| w.toggle_independent_only(cx))
+                        move |checked, _, cx| {
+                            ws.update(cx, |w, cx| w.set_independent_only(checked, cx))
+                        }
                     }),
                     on_refresh: Rc::new({
                         let ws = ws_entity.clone();
@@ -4104,9 +4105,11 @@ impl Render for StudyWorkspace {
                             })
                         }
                     }),
-                    on_toggle_independent: Rc::new({
+                    on_set_independent: Rc::new({
                         let ws = ws_entity.clone();
-                        move |_, cx| ws.update(cx, |w, cx| w.toggle_independent_only(cx))
+                        move |checked, _, cx| {
+                            ws.update(cx, |w, cx| w.set_independent_only(checked, cx))
+                        }
                     }),
                     on_refresh: Rc::new({
                         let ws = ws_entity.clone();
@@ -4616,6 +4619,47 @@ mod tests {
             }
             _ => panic!("expected grouped money session first"),
         }
+    }
+
+    #[gpui_kit::test]
+    fn independent_only_checkboxes_share_the_saved_study_filter(cx: &mut gpui_kit::TestAppContext) {
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            let mut state = LocalUiState::default();
+            state.study.independent_only = true;
+            configure_app(state, false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            let overview = "study-overview-independent-toggle";
+            let mistakes = "mistakes-independent-toggle";
+            let remove = "filter-chip-remove-independent";
+            window.render_frame(cx);
+            assert_eq!(window.find(overview).checked(), Some(true));
+            window.click(overview, cx);
+            assert!(!cx.global::<LocalUiState>().study.independent_only);
+            window.click("study-tab-mistakes", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(mistakes).checked(), Some(false));
+            assert!(window.try_find(remove).is_none());
+            window.click(mistakes, cx);
+            window.render_frame(cx);
+            assert!(window.find(remove).visible());
+            assert!(cx.global::<LocalUiState>().study.independent_only);
+            window.click("study-tab-overview", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(overview).checked(), Some(true));
+            window.click("study-tab-mistakes", cx);
+            window.click(remove, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(mistakes).checked(), Some(false));
+            assert!(!study.read(cx).independent_only);
+            assert!(!cx.global::<LocalUiState>().study.independent_only);
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
