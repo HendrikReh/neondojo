@@ -17,7 +17,9 @@ use super::columns::{
     effective_sort_direction, toggle_position_selection, toggled_sort_direction,
 };
 use super::practice_board::position_to_board_position;
-use super::{ALL_GAME_PLANS, game_plan_label, spawn_facade_read, spawn_facade_write};
+use super::{
+    ALL_GAME_PLANS, filter_radios, game_plan_label, spawn_facade_read, spawn_facade_write,
+};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::i18n::{current_locale, format_domain_error};
 use crate::local_state::LocalUiState;
@@ -1690,19 +1692,17 @@ impl SavedPositionsView {
             );
 
             // Group 2: Position (board/match context)
-            let plans: Vec<_> = std::iter::once(None)
-                .chain(ALL_GAME_PLANS.iter().copied().map(Some))
-                .collect();
-            let plan_row = RadioGroup::horizontal("sf-plan-group")
-                .flex_none()
-                .selected_index(plans.iter().position(|&plan| plan == self.draft.game_plan))
-                .children(plans.iter().map(|plan| {
-                    plan.map_or_else(|| pb("any"), |plan| game_plan_label(locale, plan))
-                }))
-                .on_change(cx.listener(move |view, &index: &usize, _, cx| {
-                    view.draft.game_plan = plans[index];
+            let plan_row = filter_radios(
+                "sf-plan-group",
+                ALL_GAME_PLANS,
+                self.draft.game_plan,
+                pb("any"),
+                |plan| game_plan_label(locale, plan).into(),
+                cx.listener(|view, &plan, _, cx| {
+                    view.draft.game_plan = plan;
                     cx.notify();
-                }));
+                }),
+            );
 
             let crawford_choices = [(None, "any"), (Some(true), "yes"), (Some(false), "no")];
             let crawford_row = RadioGroup::horizontal("sf-crawford-group")
