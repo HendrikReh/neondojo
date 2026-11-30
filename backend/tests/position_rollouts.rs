@@ -8,16 +8,17 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-async fn fixture(pool: &PgPool) -> (AppState, Uuid, Uuid, Uuid) {
-    let sgf =
-        "(;GM[6]FF[4]PW[A]PB[B]MI[length:5][ws:0][bs:0];W[31hefe];B[double];W[take];B[42qusu])";
+async fn fixture(pool: &PgPool, match_length: u32) -> (AppState, Uuid, Uuid, Uuid) {
+    let sgf = format!(
+        "(;GM[6]FF[4]PW[A]PB[B]MI[length:{match_length}][ws:0][bs:0];W[31hefe];B[double];W[take];B[42qusu])"
+    );
     let saved = store::import_match(
         pool,
         "rollout.sgf",
         "sgf",
         sgf.as_bytes(),
-        sgf,
-        &import::parse_sgf(sgf).unwrap(),
+        &sgf,
+        &import::parse_sgf(&sgf).unwrap(),
     )
     .await
     .unwrap();
@@ -50,7 +51,7 @@ async fn fixture(pool: &PgPool) -> (AppState, Uuid, Uuid, Uuid) {
 async fn target_accepts_all_legal_boards_and_rejects_identical_selections_before_engine_probe(
     pool: PgPool,
 ) {
-    let (state, _, position, _) = fixture(&pool).await;
+    let (state, _, position, _) = fixture(&pool, 5).await;
     let app = api::router(state);
     let (code, view) = send(
         &app,
@@ -73,7 +74,7 @@ async fn target_accepts_all_legal_boards_and_rejects_identical_selections_before
 async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube_response(
     pool: PgPool,
 ) {
-    let (state, match_id, position, response) = fixture(&pool).await;
+    let (state, match_id, position, response) = fixture(&pool, 5).await;
     let app = api::router(state.clone());
     let (code, install) = send(
         &app,
@@ -208,7 +209,7 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
 
 #[sqlx::test(migrations = "./migrations")]
 async fn competition_restricts_target_submission_history_progress_and_cancellation(pool: PgPool) {
-    let (state, mat, position, _) = fixture(&pool).await;
+    let (state, mat, position, _) = fixture(&pool, 5).await;
     let job:Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,result) VALUES(gen_random_uuid(),'rollout',$1,1,'queued',$2) RETURNING id")
         .bind(mat).bind(json!({"occurrence_id":position,"subject":"checker","lines":[]})).fetch_one(&pool).await.unwrap();
     sqlx::query("INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id,library_match_id) VALUES(gen_random_uuid(),$1,'','','',$2)")
@@ -247,7 +248,7 @@ async fn competition_restricts_target_submission_history_progress_and_cancellati
 
 #[sqlx::test(migrations = "./migrations")]
 async fn history_filters_the_requested_subject_before_limiting_a_shared_occurrence(pool: PgPool) {
-    let (state, mat, position, _) = fixture(&pool).await;
+    let (state, mat, position, _) = fixture(&pool, 5).await;
     let checker_move: Uuid =
         sqlx::query_scalar("SELECT id FROM match_moves WHERE position_uuid=$1")
             .bind(position)
@@ -399,7 +400,7 @@ async fn checker_comparison_issue_54(pool: PgPool) {
 async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_attachments(
     pool: PgPool,
 ) {
-    let (state, mat, saved_pos, _) = fixture(&pool).await;
+    let (state, mat, saved_pos, _) = fixture(&pool, 0).await;
     let unsaved_pos: Uuid = sqlx::query_scalar(
         "SELECT id FROM positions WHERE match_uuid=$1 AND id<>$2 ORDER BY ordinal LIMIT 1",
     )
@@ -415,8 +416,8 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
             .await
             .unwrap();
 
-    // Mark source as XG with non-empty original bytes and attach XG rollout metadata.
-    sqlx::query("UPDATE matches SET format='xg', original=$2 WHERE id=$1")
+    // Model an imported XG money session with recorded rules and rollout attachments.
+    sqlx::query("UPDATE matches SET format='xg', original=$2, beaver_enabled=true, max_cube_value=64 WHERE id=$1")
         .bind(mat)
         .bind(&b"synthetic-xg-bytes"[..])
         .execute(&pool)
@@ -579,8 +580,21 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
     assert!(after_records[0].rollout_slots.is_empty());
     assert!(!after_records[1].cube_rollout);
 
-    // Attempting a new local rollout on a retained XG position with empty original bytes
-    // returns a clean 422 message rather than an RGMH parse error.
+    let retained_rules: (bool, i32) =
+        sqlx::query_as("SELECT beaver_enabled, max_cube_value FROM matches WHERE id=$1")
+            .bind(host)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(retained_rules, (true, 64));
+
+    // A money position retained before migration 0104 has neither the original
+    // file nor its recorded rules. Reject the request before probing an engine.
+    sqlx::query("UPDATE matches SET beaver_enabled=NULL, max_cube_value=NULL WHERE id=$1")
+        .bind(host)
+        .execute(&pool)
+        .await
+        .unwrap();
     let choices = target["choices"].as_array().unwrap();
     let (code, body) = send(
         &app,
@@ -607,7 +621,7 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
 
 #[sqlx::test(migrations = "./migrations")]
 async fn live_play_source_revision_advance_preserves_earlier_rollouts(pool: PgPool) {
-    let (state, mat, position, _) = fixture(&pool).await;
+    let (state, mat, position, _) = fixture(&pool, 5).await;
     let initial_rev: i64 = sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1")
         .bind(mat)
         .fetch_one(&pool)
@@ -673,7 +687,7 @@ async fn open_watch_job_events_stream_terminates_when_restore_begins(pool: PgPoo
     use std::time::Duration;
     use tower::ServiceExt;
 
-    let (state, mat, position, _) = fixture(&pool).await;
+    let (state, mat, position, _) = fixture(&pool, 5).await;
     let job_id: Uuid = sqlx::query_scalar(
         "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
          VALUES(gen_random_uuid(),$1,'rollout',2,'running',$2) RETURNING id",
