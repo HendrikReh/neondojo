@@ -6,9 +6,25 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+Migrations `0098` through `0107` run at startup. They add engine duel checkpoints, saved position rollouts and AI assessment settings, and repair records used in analysis and player statistics.
+
+### Added
+
+- Open `NeonDojo.app` on Apple Silicon to use all seven workspaces, including Anki review, directly on macOS. Press ⌘K to open its command palette. The native app is now the maintained client. The React client remains available as a browser reference. [Native macOS app](README.md#native-macos-desktop-app-gpui)
+- Inspect a saved XG checker or cube rollout in **Analysis**, including its trial count, uncertainty and first-roll statistics when present. With a verified NeonGammon 4.0.0 installation, compare two legal checker plays at 1-ply or 2-ply, or roll out a cube decision. Each run keeps its settings and results with the decision. [Position rollouts](docs/reference/analysis.md#position-rollouts)
+- Choose an AI assessment provider and model in **Settings → AI provider** and save its API key in the macOS Keychain. [AI assessments](docs/reference/study.md)
+- Import BGBlitz board archives from **Settings → Board**. [Board artwork](docs/reference/settings.md#board-artwork)
+
+### Changed
+
+- Importing a single match in the native library opens it in **Analysis**, including when the file is a duplicate. Folder imports show each file’s relative path and outcome. [Match library](docs/reference/library.md#match-databases)
+- Engine duels save completed games so an interrupted duel can resume. [Engine duels](docs/reference/extras.md)
+
 ### Fixed
 
 - On macOS, Playing now paces checker animations with Core Video while a move is in flight. The window returns to its normal idle pacing when the animation settles or is cancelled.
+- Checker review preserves each candidate’s equity units and recorded depth. Cube review keeps its game and filters when you open a recorded decision and return to the list.
+- Player performance ratings use the decision count for each component. Moving a match into or out of **Engine Duels** now updates its eligibility for player statistics.
 
 ## [1.5.1] - 2026-11-27
 
