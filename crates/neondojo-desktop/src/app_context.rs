@@ -632,6 +632,7 @@ pub(crate) async fn shutdown_core_runtime(runtime: Arc<CoreRuntime>) {
 /// Builds localized [`BoardLabels`] for [`BoardView`] player bars.
 pub fn localized_board_labels(locale: Locale) -> BoardLabels {
     BoardLabels {
+        locale,
         pips: I18n::t(locale, "app", "board.pips").into(),
         off: I18n::t(locale, "app", "board.off").into(),
         crawford: I18n::t(locale, "app", "board.crawford").into(),

@@ -29,9 +29,9 @@ use gpui_kit::{
 };
 use neondojo::play::{PlayPhase, PlaySession};
 use neondojo_board::{
-    ActiveVisual, BearoffDirection, BoardDiceInteraction, BoardEvent, BoardInteractionState,
-    BoardPosition, BoardThemeConfig, BoardView, BoardViewMode, DieUsage, MovePreview, PlayFrame,
-    PlayOrientation, ThemeAtlasCache, apply_absolute_steps, project_move,
+    ActiveVisual, BearoffDirection, BoardEvent, BoardPosition, BoardThemeConfig, BoardView,
+    BoardViewMode, DieUsage, MovePreview, PlayFrame, PlayOrientation, ThemeAtlasCache,
+    apply_absolute_steps, project_move,
 };
 use neondojo_i18n::{I18n, Param, format_int};
 use neondojo_rules::backgammon::initial_board;
@@ -351,6 +351,7 @@ impl PlayBoardStage {
         let history_view = self.snapshot.review.effective_view_mode(Some(session));
 
         let turn_ref = self.turn.read(cx);
+        let checker = turn_ref.checker();
         let human_u8 = u8::try_from(session.human_player).unwrap_or(0).min(1);
         let selected_steps: Vec<(i32, i32)> = if !self.snapshot.paused
             && fb.pending.and_then(|d| d.action.as_deref()) == Some("move")
@@ -359,15 +360,11 @@ impl PlayBoardStage {
         {
             mv.steps.iter().map(|s| (s.from, s.to)).collect()
         } else {
-            turn_ref.step_pairs()
+            checker.step_pairs()
         };
-        let draft_dice = turn_ref.dice();
-        let sources = turn_ref.sources(self.snapshot.can_move && !animating);
-        let hovered = self.hovered_source;
-        let destinations = turn_ref.destinations_for(self.snapshot.can_move && !animating, hovered);
+        let draft_dice = checker.dice();
+        let can_move = self.snapshot.can_move && !animating && !self.snapshot.busy;
         let completed = turn_ref.completed_move_index(self.snapshot.can_move);
-        let can_swap = turn_ref.can_swap(self.snapshot.can_move, animating);
-        let used_dice = turn_ref.used_dice();
 
         let base_board = board_array(&session.position.board);
         let live_board = apply_absolute_steps(&base_board, &selected_steps, human_u8);
@@ -446,34 +443,26 @@ impl PlayBoardStage {
         let interaction = if review_active {
             None
         } else {
-            Some(BoardInteractionState {
-                enabled_points: sources.clone(),
-                source_points: sources,
-                destination_points: destinations,
-                hovered_source: hovered,
-                dice: Some(BoardDiceInteraction {
-                    can_swap,
-                    can_confirm,
-                    can_roll: self.snapshot.roll_ready && prev_roll.is_some(),
-                    can_pass: self.snapshot.can_pass || self.snapshot.can_continue_coach_pass,
-                    used: if animating || pending_roll.is_some() {
-                        [DieUsage::Unused, DieUsage::Unused]
-                    } else if prev_roll.is_some() {
-                        [DieUsage::Used, DieUsage::Used]
-                    } else {
-                        used_dice
-                    },
-                    previous_roll: prev_roll,
-                    opening: opening_values,
-                    rolling: matches!(visual, Some(ActiveVisual::Dice { rolling: true, .. }))
-                        || matches!(
-                            pending_roll,
-                            Some(PlayActionKind::Roll | PlayActionKind::OpeningRoll)
-                        ),
-                }),
-                can_double: self.snapshot.roll_ready && may_double,
-                cube_interactive: self.snapshot.roll_ready,
-            })
+            let mut interaction = checker.interaction_state_at(can_move, self.hovered_source);
+            let dice = interaction.dice.get_or_insert_default();
+            dice.can_confirm = can_confirm;
+            dice.can_roll = self.snapshot.roll_ready && prev_roll.is_some();
+            dice.can_pass = self.snapshot.can_pass || self.snapshot.can_continue_coach_pass;
+            if animating || pending_roll.is_some() {
+                dice.used = [DieUsage::Unused, DieUsage::Unused];
+            } else if prev_roll.is_some() {
+                dice.used = [DieUsage::Used, DieUsage::Used];
+            }
+            dice.previous_roll = prev_roll;
+            dice.opening = opening_values;
+            dice.rolling = matches!(visual, Some(ActiveVisual::Dice { rolling: true, .. }))
+                || matches!(
+                    pending_roll,
+                    Some(PlayActionKind::Roll | PlayActionKind::OpeningRoll)
+                );
+            interaction.can_double = self.snapshot.roll_ready && may_double;
+            interaction.cube_interactive = self.snapshot.roll_ready;
+            Some(interaction)
         };
 
         let direction = if session.bearoff_direction == "left" {
@@ -524,7 +513,7 @@ impl PlayBoardStage {
         let before_roll = matches!(session.phase, PlayPhase::Roll);
         let turn = self.turn.read(cx);
         let forced_pass = turn.forced_pass(self.snapshot.can_move);
-        let steps_len = turn.steps().len();
+        let steps_len = turn.checker().steps().len();
         let completed_idx = turn.completed_move_index(self.snapshot.can_move);
         let missing_paths = turn.missing_checker_paths(self.snapshot.can_move);
         let human_u8 = u8::try_from(session.human_player).unwrap_or(0).min(1);
