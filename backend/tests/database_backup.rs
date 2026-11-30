@@ -1386,3 +1386,52 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
         assert_eq!(rebound_unverified[side]["open_sage"]["python"], "");
     }
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn repair_legacy_retained_checker_labels_preserves_empty_candidates_array(pool: PgPool) {
+    let (match_id, _) = insert_match(&pool, "empty-candidates.sgf").await;
+    sqlx::query(
+        "INSERT INTO match_games (match_uuid, game_no, position_count, crawford, cube_enabled, white_score, black_score)
+         VALUES ($1, 1, 1, false, false, 0, 0)",
+    )
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let analysis_id: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO imported_analyses (id, match_uuid, position_uuid, source_ordinal, game_no, source_move_no, kind, data)
+         VALUES (gen_random_uuid(), $1, NULL, 0, 1, 1, 'checker', $2)
+         RETURNING id",
+    )
+    .bind(match_id)
+    .bind(serde_json::json!({
+        "engine": "NeonGammon",
+        "method": "evaluation",
+        "depth_plies": 2,
+        "depth": "2-ply cubeful",
+        "raw": { "version": "1", "native_id": "test" },
+        "candidates": []
+    }))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query("SELECT repair_legacy_retained_checker_labels($1)")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let data: serde_json::Value =
+        sqlx::query_scalar("SELECT data FROM imported_analyses WHERE id = $1")
+            .bind(analysis_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(data["depth"], "2-ply cubeless");
+    assert_eq!(
+        data["candidates"],
+        serde_json::json!([]),
+        "empty candidates array must stay [] instead of collapsing to null"
+    );
+}

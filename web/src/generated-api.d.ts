@@ -1480,7 +1480,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["patch_metadata"];
         trace?: never;
     };
     "/api/matches/{id}/move-assessments": {
@@ -3824,6 +3824,11 @@ export interface components {
         };
         CreateRolloutRequest: {
             boards: number[][];
+            /**
+             * Format: int32
+             * @description Simulation decision depth. Checker rollouts accept 1 or 2 (default 2), cube rollouts only 1.
+             */
+            decision_plies?: number | null;
             /** Format: uuid */
             move_id?: string | null;
             /** Format: uuid */
@@ -6340,6 +6345,8 @@ export interface components {
         SetAutoSync: {
             enabled: boolean;
         };
+        /** @enum {string} */
+        Side: "front" | "back";
         /**
          * @description Engine work per checker turn. CPU time covers all engine threads; both
          *     include cube decisions but exclude process startup, replay and checks.
@@ -7399,7 +7406,7 @@ export interface operations {
             header?: never;
             path: {
                 id: string;
-                side: string;
+                side: components["schemas"]["Side"];
             };
             cookie?: never;
         };
@@ -11316,6 +11323,39 @@ export interface operations {
         };
     };
     update_metadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MetadataWrite"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseMatch"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    patch_metadata: {
         parameters: {
             query?: never;
             header?: never;

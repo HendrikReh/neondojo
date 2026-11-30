@@ -134,6 +134,7 @@ export default {
     cubefulUnit: 'Cubeful-Equity',
     cubelessUnit: 'Cubeless-Equity',
     streamSeeds: 'Seeds der Würfelfolgen',
+    simulationDepth: 'Simulationstiefe',
     checkerPolicy: 'Spielstärke der Züge',
     cubePolicy: 'Spielstärke der Cube-Entscheidungen',
     cubeLimit: 'Höchster Cube-Wert',

@@ -855,7 +855,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/Side"
             }
           }
         ],
@@ -6725,6 +6725,55 @@
           "Databases"
         ],
         "operationId": "update_metadata",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetadataWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseMatch"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Databases"
+        ],
+        "operationId": "patch_metadata",
         "parameters": [
           {
             "name": "id",
@@ -16396,6 +16445,16 @@
               }
             }
           },
+          "decision_plies": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Simulation decision depth. Checker rollouts accept 1 or 2 (default 2), cube rollouts only 1.",
+            "maximum": 2,
+            "minimum": 1
+          },
           "move_id": {
             "type": [
               "string",
@@ -24586,6 +24645,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "Side": {
+        "type": "string",
+        "enum": [
+          "front",
+          "back"
+        ]
       },
       "SideCostSummary": {
         "type": "object",

@@ -1020,7 +1020,7 @@ async fn history_steps_through_unreviewed_double_and_take_in_both_directions(
 }
 
 #[gpui_kit::test]
-async fn cube_game_select_jumps_to_the_confirmed_game_and_back_to_all(cx: &mut TestAppContext) {
+async fn cube_filters_select_directly_and_reset_together(cx: &mut TestAppContext) {
     use neondojo_i18n::Locale;
     init_headless_test_env(cx);
     let (window, workspace) = cx
@@ -1081,6 +1081,34 @@ async fn cube_game_select_jumps_to_the_confirmed_game_and_back_to_all(cx: &mut T
     cx.update_window(window, |_, window, cx| {
         assert_eq!(workspace.read(cx).cube_filter.game_no, Some(12));
         assert_eq!(workspace.read(cx).cube_filter.player, Some(1));
+        let player = "cube-filter-player";
+        let severity = "cube-filter-severity";
+        let errors = "cube-filter-errors-only";
+        assert_eq!(
+            window.within(player).find_by_label("Black").checked(),
+            Some(true)
+        );
+        assert_eq!(window.find(errors).checked(), Some(true));
+        window.within(severity).click(4usize, cx);
+        window.within(player).click(1usize, cx);
+        window.click(errors, cx);
+        window.render_frame(cx);
+        let filter = &workspace.read(cx).cube_filter;
+        assert_eq!(filter.game_no, Some(12));
+        assert_eq!(filter.player, Some(0));
+        assert_eq!(filter.severity, Some(MoveSeverity::VeryBad));
+        assert!(!filter.errors_only);
+        assert_eq!(
+            window
+                .within(severity)
+                .find_by_label("Large Blunder (???)")
+                .checked(),
+            Some(true)
+        );
+        assert_eq!(
+            window.within(player).find_by_label("White").checked(),
+            Some(true)
+        );
         crate::i18n::set_locale(Locale::De, cx);
         window.render_frame(cx);
         assert_eq!(window.find(picker).value(), Some("Spiel 12"));
@@ -1095,11 +1123,27 @@ async fn cube_game_select_jumps_to_the_confirmed_game_and_back_to_all(cx: &mut T
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(workspace.read(cx).cube_filter.game_no, None);
-        assert_eq!(workspace.read(cx).cube_filter.player, Some(1));
+        assert_eq!(workspace.read(cx).cube_filter.player, Some(0));
         assert_eq!(
             window.find(picker).value(),
             Some("Alle Spiele dieser Analyse (3)")
         );
+        window.click("cube-filter-reset", cx);
+        window.render_frame(cx);
+        assert!(!workspace.read(cx).cube_filter.has_active_filters());
+        assert_eq!(
+            window.within("cube-filter-player").find(0usize).checked(),
+            Some(true)
+        );
+        assert_eq!(
+            window.within("cube-filter-severity").find(0usize).checked(),
+            Some(true)
+        );
+        assert_eq!(
+            window.find("cube-filter-errors-only").checked(),
+            Some(false)
+        );
+        assert!(window.try_find("cube-filter-reset").is_none());
     })
     .unwrap();
 }

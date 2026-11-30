@@ -2,12 +2,11 @@
 //! `BoardReview` keyboard action helper (`useBoardReviewShortcuts.ts`).
 
 use crate::i18n::current_locale;
-use crate::keybindings::CTX_BOARD_REVIEW;
+use crate::keybindings::{CTX_BOARD_REVIEW, CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
-use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
-use gpui_kit::component::radio::RadioGroup;
+use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt, div,
@@ -41,28 +40,64 @@ pub(crate) fn move_preview_radios(
         .on_change(move |&index, window, cx| on_change(choices[index].0, window, cx))
 }
 
-/// Canonical identifier string for a [`BoardViewMode`] inside `TextNavBar`.
-pub const fn view_mode_id(mode: BoardViewMode) -> &'static str {
-    match mode {
+fn view_mode_label(locale: Locale, mode: BoardViewMode) -> &'static str {
+    let key = match mode {
         BoardViewMode::Before => "before",
         BoardViewMode::Arrows => "arrows",
         BoardViewMode::After => "after",
-    }
+    };
+    I18n::t(locale, "board-review", key)
 }
 
-/// Parses a [`BoardViewMode`] from its canonical ID.
-pub fn parse_view_mode(id: &str) -> Option<BoardViewMode> {
-    match id {
-        "before" => Some(BoardViewMode::Before),
-        "arrows" => Some(BoardViewMode::Arrows),
-        "after" => Some(BoardViewMode::After),
-        _ => None,
-    }
-}
-
-/// Localized label for a [`BoardViewMode`] (`Initial` / `Arrows` / `Final`).
-pub fn view_mode_label(locale: Locale, mode: BoardViewMode) -> &'static str {
-    I18n::t(locale, "board-review", view_mode_id(mode))
+pub(crate) fn board_view_radios(
+    id: &'static str,
+    locale: Locale,
+    selected: BoardViewMode,
+    show_arrows: bool,
+    on_mode: Option<ModeSelectHandler>,
+) -> RadioGroup {
+    use BoardViewMode::{After, Arrows, Before};
+    let modes: &'static [BoardViewMode] = if show_arrows {
+        &[Before, Arrows, After]
+    } else {
+        &[Before, After]
+    };
+    RadioGroup::horizontal(id)
+        .flex_none()
+        .selected_index(modes.iter().position(|&mode| mode == selected))
+        .children(modes.iter().enumerate().map(|(index, &mode)| {
+            let label = view_mode_label(locale, mode);
+            let radio = Radio::new(label).label(label);
+            let radio = radio.when_some(on_mode.clone(), |radio, handler| {
+                let select = move |target: usize, window: &mut Window, cx: &mut App| {
+                    for _ in target..index {
+                        window.focus_prev(cx);
+                    }
+                    for _ in index..target {
+                        window.focus_next(cx);
+                    }
+                    handler(modes[target], window, cx);
+                };
+                let prev = select.clone();
+                let next = select.clone();
+                let first = select.clone();
+                let count = modes.len();
+                radio
+                    .key_context(CTX_TEXT_NAV)
+                    .on_action(move |_: &NavPrev, w, cx| prev((index + count - 1) % count, w, cx))
+                    .on_action(move |_: &NavNext, w, cx| next((index + 1) % count, w, cx))
+                    .on_action(move |_: &NavFirst, w, cx| first(0, w, cx))
+                    .on_action(move |_: &NavLast, w, cx| select(count - 1, w, cx))
+            });
+            match mode {
+                Before => radio.tooltip(format!("{label} (←)")),
+                After => radio.tooltip(format!("{label} (→)")),
+                Arrows => radio,
+            }
+        }))
+        .when_some(on_mode, |group, handler| {
+            group.on_change(move |&index, window, cx| handler(modes[index], window, cx))
+        })
 }
 
 /// Maps `BoardReview` keyboard arrows (`Left` → `Before`, `Right` → `After`)
@@ -147,36 +182,7 @@ impl RenderOnce for PreviewBoardControls {
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
 
-        let items = vec![
-            TextNavItem::new("before", view_mode_label(locale, BoardViewMode::Before))
-                .element_id("preview-mode-before")
-                .tooltip(format!(
-                    "{} (←)",
-                    view_mode_label(locale, BoardViewMode::Before)
-                )),
-            TextNavItem::new("arrows", view_mode_label(locale, BoardViewMode::Arrows))
-                .element_id("preview-mode-arrows"),
-            TextNavItem::new("after", view_mode_label(locale, BoardViewMode::After))
-                .element_id("preview-mode-after")
-                .tooltip(format!(
-                    "{} (→)",
-                    view_mode_label(locale, BoardViewMode::After)
-                )),
-        ];
-
-        let mut nav = TextNavBar::new("preview-mode-nav", items)
-            .active(Some(view_mode_id(self.mode)))
-            .density(TextNavDensity::Compact)
-            .palette(p);
-
-        if let Some(on_mode) = self.on_mode {
-            nav = nav.on_select(move |id, window, cx| {
-                if let Some(next) = parse_view_mode(id) {
-                    on_mode(next, window, cx);
-                }
-            });
-        }
-
+        let modes = board_view_radios("preview-mode-nav", locale, self.mode, true, self.on_mode);
         let summary = match (&self.preview_player, &self.preview_move) {
             (Some(player), Some(mv)) => Some(I18n::format(
                 locale,
@@ -201,21 +207,25 @@ impl RenderOnce for PreviewBoardControls {
             .justify_between()
             .gap(px(12.0))
             .w_full()
-            .child(div().h_flex().items_center().gap(px(10.0)).child(nav).when(
-                self.can_reset,
-                |this| {
-                    let mut btn = ActionButton::new("preview-mode-reset")
-                        .icon(ActionIconName::Reset)
-                        .tooltip(I18n::t(locale, "board-review", "reset"))
-                        .variant(ActionButtonVariant::Ghost)
-                        .dense_nav()
-                        .palette(p);
-                    if let Some(cb) = self.on_reset {
-                        btn = btn.on_click(move |event, window, cx| cb(event, window, cx));
-                    }
-                    this.child(btn)
-                },
-            ))
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(modes)
+                    .when(self.can_reset, |this| {
+                        let mut btn = ActionButton::new("preview-mode-reset")
+                            .icon(ActionIconName::Reset)
+                            .tooltip(I18n::t(locale, "board-review", "reset"))
+                            .variant(ActionButtonVariant::Ghost)
+                            .dense_nav()
+                            .palette(p);
+                        if let Some(cb) = self.on_reset {
+                            btn = btn.on_click(move |event, window, cx| cb(event, window, cx));
+                        }
+                        this.child(btn)
+                    }),
+            )
             .when_some(summary, |this, text| {
                 this.child(
                     div()

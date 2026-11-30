@@ -130,6 +130,7 @@ export default {
     cubefulUnit: 'Cubeful equity',
     cubelessUnit: 'Cubeless equity',
     streamSeeds: 'Dice stream seeds',
+    simulationDepth: 'Simulation depth',
     checkerPolicy: 'Checker policy',
     cubePolicy: 'Cube policy',
     cubeLimit: 'Maximum cube value',

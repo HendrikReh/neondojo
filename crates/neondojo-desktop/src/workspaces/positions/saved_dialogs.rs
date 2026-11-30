@@ -3,6 +3,7 @@
 //! - [`PositionDeckTransferDialog`]: Analysis readiness pre-check + deck transfer
 //!   with inline Create Deck and per-position outcome reporting.
 
+use super::deck_picker::deck_picker;
 use super::saved_positions::{SavedPositionsView, clone_saved_filter};
 use super::{spawn_facade_read, spawn_facade_write};
 use crate::i18n::{current_locale, format_domain_error};
@@ -419,7 +420,7 @@ impl PositionDeckTransferDialog {
 }
 
 impl Render for PositionDeckTransferDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
@@ -485,69 +486,40 @@ impl Render for PositionDeckTransferDialog {
         }
 
         if ready > 0 {
-            let mut deck_list = div().h_flex().flex_wrap().gap(px(6.0));
-            for deck in &self.decks {
-                let id = deck.id;
-                let ent_d = ent.clone();
-                let count_txt = I18n::format(
-                    locale,
-                    "position-browser",
-                    "deckCount",
-                    &[("count", Param::from(deck.card_count))],
-                );
-                deck_list = deck_list.child(
-                    ActionButton::new(SharedString::from(format!("transfer-deck-{id}")))
-                        .label(format!("{} ({count_txt})", deck.name))
-                        .active(self.selected_deck_id == Some(id))
-                        .disabled(disabled)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_d.update(cx, |v, cx| {
-                                v.selected_deck_id = Some(id);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+            let deck_list = deck_picker(
+                "transfer-deck-picker",
+                &self.decks,
+                self.selected_deck_id,
+                disabled,
+                |view, id| view.selected_deck_id = Some(id),
+                window,
+                cx,
+            );
 
-            body = body
-                .child(
-                    div()
-                        .v_flex()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .text_label()
-                                .text_color(p.text)
-                                .child(pb("chooseDeck")),
-                        )
-                        .child(deck_list),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(&self.new_deck_input).id("transfer-new-deck-in")),
-                        )
-                        .child({
-                            let ent_cr = ent.clone();
-                            ActionButton::new("transfer-create-deck-btn")
-                                .icon(ActionIconName::Add)
-                                .label(pb("createDeck"))
-                                .disabled(
-                                    disabled
-                                        || self.new_deck_input.read(cx).value().trim().is_empty(),
-                                )
-                                .palette(p)
-                                .on_click(move |_, window, cx| {
-                                    ent_cr.update(cx, |v, cx| v.create_deck(window, cx));
-                                })
-                        }),
-                );
+            body = body.child(deck_list).child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.new_deck_input).id("transfer-new-deck-in")),
+                    )
+                    .child({
+                        let ent_cr = ent.clone();
+                        ActionButton::new("transfer-create-deck-btn")
+                            .icon(ActionIconName::Add)
+                            .label(pb("createDeck"))
+                            .disabled(
+                                disabled || self.new_deck_input.read(cx).value().trim().is_empty(),
+                            )
+                            .palette(p)
+                            .on_click(move |_, window, cx| {
+                                ent_cr.update(cx, |v, cx| v.create_deck(window, cx));
+                            })
+                    }),
+            );
         }
 
         if let Some(err) = self.error.clone() {
@@ -606,5 +578,140 @@ impl Render for PositionDeckTransferDialog {
         );
 
         body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::modal::open_library_dialog;
+    use gpui_kit::{AnyElement, App, Role, WindowOptions, test::TestWindowExt};
+
+    fn deck(name: &str) -> Deck {
+        Deck {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            card_count: 1,
+            due_count: 0,
+            version: 1,
+            created_at: chrono::Utc::now(),
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn position_deck_picker_switches_to_search_and_keeps_the_chosen_deck(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let picker = "transfer-deck-picker";
+        let (window, parent) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| SavedPositionsView::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        let dialog = cx
+            .update_window(window, |_, window, cx| {
+                let busy = ModalBusyLock::new_entity(false, cx);
+                let dialog = cx.new(|cx| {
+                    PositionDeckTransferDialog::new(
+                        None,
+                        vec![Uuid::new_v4()],
+                        HashMap::new(),
+                        busy.clone(),
+                        parent,
+                        window,
+                        cx,
+                    )
+                });
+                let body = dialog.clone();
+                open_library_dialog(
+                    window,
+                    cx,
+                    "Add to deck",
+                    busy,
+                    move |_, _| body.clone().into_any_element(),
+                    None::<fn(&mut Window, &mut App) -> AnyElement>,
+                );
+                window.render_frame(cx);
+                assert!(window.try_find(picker).is_none());
+                dialog.update(cx, |view, cx| {
+                    view.readiness = Some(PositionAnalysisReadiness {
+                        analysis_required: 0,
+                        unavailable: 0,
+                        first_analysis_required: None,
+                    });
+                    view.decks = ["Openings", "Blitz", "Holding", "Race"].map(deck).into();
+                    view.selected_deck_id = Some(view.decks[0].id);
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(
+                    window
+                        .within(picker)
+                        .find_all_by_role(Role::RadioButton)
+                        .len(),
+                    4
+                );
+                window.within(picker).click(1usize, cx);
+                assert_eq!(
+                    dialog.read(cx).selected_deck_id,
+                    Some(dialog.read(cx).decks[1].id)
+                );
+                assert_eq!(
+                    window
+                        .within(picker)
+                        .find_by_label("Blitz (1 card in deck)")
+                        .checked(),
+                    Some(true)
+                );
+                dialog.update(cx, |view, cx| {
+                    let new_deck = deck("Bearoff");
+                    view.selected_deck_id = Some(new_deck.id);
+                    view.decks.push(new_deck);
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find(picker).value(),
+                    Some("Bearoff (1 card in deck)")
+                );
+                window.click(picker, cx);
+                window.input("hold", cx);
+                dialog
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.update_window(window, |_, window, cx| {
+            assert_eq!(
+                dialog.read(cx).selected_deck_id,
+                Some(dialog.read(cx).decks[4].id)
+            );
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(picker).value(),
+                Some("Holding (1 card in deck)")
+            );
+            assert_eq!(
+                dialog.read(cx).selected_deck_id,
+                Some(dialog.read(cx).decks[2].id)
+            );
+            assert!(window.has_active_dialog(cx));
+            dialog.update(cx, |view, cx| {
+                view.transferring = true;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find(picker).disabled(), Some(true));
+        })
+        .unwrap();
     }
 }

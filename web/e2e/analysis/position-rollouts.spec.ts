@@ -124,6 +124,9 @@ test('runs, reopens and previews a local checker comparison and rolls its source
     '20736',
   );
   await expect(dialog.getByLabel('Simulation length')).toHaveValue('full');
+  const depth = dialog.getByLabel('Simulation depth');
+  await expect(depth).toHaveValue('2');
+  await depth.selectOption('1');
   await expect(dialog.getByLabel('Other play')).not.toHaveValue('-1');
   await expect(dialog.locator('.rollout-play .board-shell')).toHaveCount(2);
   await dialog.getByLabel('Trials per line').fill('36');
@@ -141,6 +144,11 @@ test('runs, reopens and previews a local checker comparison and rolls its source
     .click();
   await launch.click();
   await expect(dialog.getByRole('status')).toHaveText('Completed');
+  await expect(depth).toHaveValue('2');
+  await dialog.getByText('Saved rollout settings', { exact: true }).click();
+  await expect(dialog.locator('dd').filter({ hasText: /^1-ply$/ })).toHaveCount(
+    2,
+  );
   await page.screenshot({ path: info.outputPath('local-checker-rollout.png') });
   await dialog.getByRole('rowheader').getByRole('button').first().click();
   await expect(dialog).toBeHidden();

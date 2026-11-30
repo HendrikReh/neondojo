@@ -16,9 +16,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/library/matches", get(library_matches))
         .route(
             "/api/matches/{id}/metadata",
-            get(get_metadata)
-                .put(update_metadata)
-                .patch(update_metadata),
+            get(get_metadata).put(update_metadata).patch(patch_metadata),
         )
         .route("/api/library/actions", post(actions))
         .route("/api/library/export", post(export))
@@ -357,6 +355,15 @@ pub(super) async fn update_metadata(
     Ok(Json(update_metadata_service(&s, id, w).await?))
 }
 
+#[utoipa::path(patch,path="/api/matches/{id}/metadata",params(("id"=Uuid,Path)),request_body=MetadataWrite,responses((status=200,body=DatabaseMatch),(status=409,body=ErrorBody)),tag="Databases")]
+pub(super) async fn patch_metadata(
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(w): Json<MetadataWrite>,
+) -> ApiResult<Json<DatabaseMatch>> {
+    Ok(Json(update_metadata_service(&s, id, w).await?))
+}
+
 #[utoipa::path(post,path="/api/library/actions",request_body=LibraryAction,responses((status=200,body=ActionResponse),(status=409,body=ErrorBody,description="Target is reserved for paused sessions"),(status=422,body=ErrorBody)),tag="Databases")]
 pub(super) async fn actions(
     State(s): State<AppState>,
@@ -390,7 +397,7 @@ pub(super) async fn export(
 }
 
 #[derive(OpenApi)]
-#[openapi(paths(list_databases,create_database,update_database,delete_database,clear_database,library_matches,get_metadata,update_metadata,actions,export),components(schemas(Database,DatabaseWrite,DatabaseMatch,LibraryOccurrence,LibraryPage,MetadataWrite,LibraryAction,LibraryActionErrorCode,ActionItem,ActionResponse,ExportRequest,ExportFormat)),tags((name="Databases",description="Independent match databases and library management")))]
+#[openapi(paths(list_databases,create_database,update_database,delete_database,clear_database,library_matches,get_metadata,update_metadata,patch_metadata,actions,export),components(schemas(Database,DatabaseWrite,DatabaseMatch,LibraryOccurrence,LibraryPage,MetadataWrite,LibraryAction,LibraryActionErrorCode,ActionItem,ActionResponse,ExportRequest,ExportFormat)),tags((name="Databases",description="Independent match databases and library management")))]
 pub struct DatabaseDoc;
 
 #[cfg(test)]

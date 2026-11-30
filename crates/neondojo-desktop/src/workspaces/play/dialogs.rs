@@ -25,6 +25,7 @@ use crate::ui::table::{
 use crate::workspaces::play::interruption::{
     PlayInterruption, board_array, is_money_game_finished, parse_play_severity,
 };
+use gpui_kit::component::radio::RadioGroup;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
@@ -1101,21 +1102,17 @@ pub fn render_resign_dialog_body(
         &[("player", Param::from(opponent))],
     );
 
-    let mut level_row = div().h_flex().gap(px(8.0));
-    for &lvl in ResignLevel::ALL {
-        let on_sel = on_select_level.clone();
-        level_row = level_row.child(
-            ActionButton::new(SharedString::from(format!(
-                "play-resign-level-{}",
-                lvl.as_i32()
-            )))
-            .label(I18n::t(locale, "game-result", lvl.reason_key()))
-            .active(selected_level == lvl)
-            .disabled(busy)
-            .palette(p)
-            .on_click(move |_: &ClickEvent, window, cx| on_sel(lvl, window, cx)),
-        );
-    }
+    let levels = ResignLevel::ALL;
+    let level_row = RadioGroup::horizontal("play-resign-levels")
+        .flex_none()
+        .disabled(busy)
+        .selected_index(levels.iter().position(|&level| level == selected_level))
+        .children(
+            levels
+                .iter()
+                .map(|level| I18n::t(locale, "game-result", level.reason_key())),
+        )
+        .on_change(move |&index, window, cx| on_select_level(levels[index], window, cx));
 
     div()
         .id("play-resign-dialog-body")

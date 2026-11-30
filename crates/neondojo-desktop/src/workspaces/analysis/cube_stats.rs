@@ -9,14 +9,13 @@
 //!   responsive `≥ 1050px` 2-column layout switch.
 
 use super::AnalysisWorkspace;
-use super::state::{
-    Action2Cb, ActionCb, ClickCb, CubeFilterState, STATS_TWO_COLUMN_MIN_WIDTH, parse_severity,
-};
+use super::state::{Action2Cb, ActionCb, STATS_TWO_COLUMN_MIN_WIDTH, parse_severity};
 use crate::i18n::current_locale;
 use crate::review::cube_details::{CubeDecisionDetailsView, CubeEquityUnit, CubeEvaluationData};
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::table::{
     self,
@@ -29,6 +28,7 @@ use gpui_kit::{
     component::{
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
+        switch::Switch,
     },
     div,
     prelude::FluentBuilder,
@@ -51,18 +51,13 @@ use neondojo_i18n::{I18n, Locale, format_decimal, format_pr, localize_decision};
 #[derive(Clone)]
 pub struct CubeCallbacks {
     pub on_select_decision: Action2Cb<String, i32>,
-    pub on_toggle_errors_only: ClickCb,
-    pub on_cycle_player: ClickCb,
-    pub on_cycle_severity: ClickCb,
-    pub on_reset_filters: ClickCb,
     pub on_calculate_chances: ActionCb<String>,
 }
 
 pub struct CubeViewProps<'a> {
     pub decisions: &'a [ReviewDecision],
     pub selected: Option<&'a ReviewDecision>,
-    pub filter: &'a CubeFilterState,
-    pub game_filter: Div,
+    pub filter_bar: gpui_kit::AnyElement,
     pub players: [SharedString; 2],
     pub loading: bool,
     pub calculating_chances_for: Option<&'a str>,
@@ -90,11 +85,105 @@ impl SearchableListItem for CubeGameOption {
 }
 
 impl AnalysisWorkspace {
-    pub(super) fn render_cube_game_filter(
+    fn refresh_cube_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(match_id) = self.match_id {
+            self.load_cube_decisions(match_id, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_cube_filters(
         &self,
+        players: &[SharedString; 2],
+        p: NeonPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> impl IntoElement + use<> {
+        let locale = current_locale(cx);
+        let player = filter_radios(
+            "cube-filter-player",
+            &[0, 1],
+            self.cube_filter.player,
+            I18n::t(locale, "workspace", "all"),
+            |side| players[side as usize].clone(),
+            cx.listener(|ws, &side, window, cx| {
+                ws.cube_filter.player = side;
+                ws.refresh_cube_filters(window, cx);
+            }),
+        );
+        let severity = filter_radios(
+            "cube-filter-severity",
+            &[
+                MoveSeverity::Doubtful,
+                MoveSeverity::Bad,
+                MoveSeverity::Blunder,
+                MoveSeverity::VeryBad,
+            ],
+            self.cube_filter.severity,
+            I18n::t(locale, "review-statistics", "allSeverities"),
+            |severity| {
+                let style = SeverityStyle::resolve(severity, &p);
+                format!("{} ({})", style.label(locale), style.symbol).into()
+            },
+            cx.listener(|ws, &severity, window, cx| {
+                ws.cube_filter.severity = severity;
+                ws.refresh_cube_filters(window, cx);
+            }),
+        );
+        let labeled = |label: &'static str, radios: gpui_kit::component::radio::RadioGroup| {
+            div()
+                .v_flex()
+                .min_w_0()
+                .gap(px(4.))
+                .child(div().text_meta().text_color(p.muted).child(label))
+                .child(radios)
+        };
+        div()
+            .id("analysis-cube-filter-bar")
+            .test_support()
+            .v_flex()
+            .w_full()
+            .gap(px(6.))
+            .pb(px(8.))
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(
+                        Switch::new("cube-filter-errors-only")
+                            .label(I18n::t(locale, "review-statistics", "inaccuracies"))
+                            .checked(self.cube_filter.errors_only)
+                            .on_change(cx.listener(|ws, &checked, window, cx| {
+                                ws.cube_filter.errors_only = checked;
+                                ws.refresh_cube_filters(window, cx);
+                            })),
+                    )
+                    .child(self.render_cube_game_filter(window, cx))
+                    .when(self.cube_filter.has_active_filters(), |row| {
+                        row.child(
+                            ActionButton::new("cube-filter-reset")
+                                .label(I18n::t(locale, "review-statistics", "resetFilters"))
+                                .ghost()
+                                .palette(p)
+                                .on_click(cx.listener(|ws, _, window, cx| {
+                                    ws.cube_filter.reset();
+                                    ws.refresh_cube_filters(window, cx);
+                                })),
+                        )
+                    }),
+            )
+            .child(labeled(I18n::t(locale, "library", "player"), player))
+            .child(labeled(
+                I18n::t(locale, "review-statistics", "filterSeverity"),
+                severity,
+            ))
+    }
+
+    fn render_cube_game_filter(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let locale = current_locale(cx);
         // Games arrive together after opening a match. Rebuild the menu when they arrive
         // or when the match or language changes, preserving keyboard focus on ordinary renders.
@@ -133,10 +222,7 @@ impl AnalysisWorkspace {
                         let _ = workspace.update(cx, |ws, cx| {
                             if ws.cube_filter.game_no != *number {
                                 ws.cube_filter.game_no = *number;
-                                if let Some(match_id) = ws.match_id {
-                                    ws.load_cube_decisions(match_id, window, cx);
-                                }
-                                cx.notify();
+                                ws.refresh_cube_filters(window, cx);
                             }
                         });
                     }
@@ -180,68 +266,6 @@ pub fn to_cube_evaluation_data(
 pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
-
-    let on_err = props.callbacks.on_toggle_errors_only.clone();
-    let on_pl = props.callbacks.on_cycle_player.clone();
-    let on_sev = props.callbacks.on_cycle_severity.clone();
-    let on_reset = props.callbacks.on_reset_filters.clone();
-
-    let player_prefix = I18n::t(locale, "library", "player");
-    let player_lbl = match props.filter.player {
-        Some(0) => format!("{player_prefix}: {}", props.players[0]),
-        Some(1) => format!("{player_prefix}: {}", props.players[1]),
-        _ => format!("{player_prefix}: {}", I18n::t(locale, "workspace", "all")),
-    };
-    let sev_prefix = I18n::t(locale, "review-statistics", "filterSeverity");
-    let sev_lbl = match props.filter.severity {
-        Some(MoveSeverity::Doubtful) => format!("{sev_prefix}: ?!"),
-        Some(MoveSeverity::Bad) => format!("{sev_prefix}: ?"),
-        Some(MoveSeverity::Blunder) => format!("{sev_prefix}: ??"),
-        Some(MoveSeverity::VeryBad) => format!("{sev_prefix}: ???"),
-        _ => I18n::t(locale, "review-statistics", "allSeverities").to_string(),
-    };
-
-    let filter_bar = div()
-        .id("analysis-cube-filter-bar")
-        .test_support()
-        .h_flex()
-        .items_center()
-        .flex_wrap()
-        .gap(px(6.0))
-        .pb(px(8.0))
-        .border_b_1()
-        .border_color(p.border)
-        .child(
-            ActionButton::new("cube-filter-errors-only")
-                .label(I18n::t(locale, "review-statistics", "inaccuracies"))
-                .active(props.filter.errors_only)
-                .palette(p)
-                .on_click(move |ev, w, cx| on_err(ev, w, cx)),
-        )
-        .child(
-            ActionButton::new("cube-filter-player")
-                .label(player_lbl)
-                .active(props.filter.player.is_some())
-                .palette(p)
-                .on_click(move |ev, w, cx| on_pl(ev, w, cx)),
-        )
-        .child(
-            ActionButton::new("cube-filter-severity")
-                .label(sev_lbl)
-                .active(props.filter.severity.is_some())
-                .palette(p)
-                .on_click(move |ev, w, cx| on_sev(ev, w, cx)),
-        )
-        .child(props.game_filter)
-        .when(props.filter.has_active_filters(), |el| {
-            el.child(
-                ActionButton::new("cube-filter-reset")
-                    .label(I18n::t(locale, "review-statistics", "resetFilters"))
-                    .ghost()
-                    .palette(p)
-                    .on_click(move |ev, w, cx| on_reset(ev, w, cx)),
-            )
-        });
 
     let details_panel = if let Some(dec) = props.selected {
         let response = matches!(dec.decision.played.as_str(), "take" | "drop");
@@ -419,7 +443,7 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
         .test_support()
         .v_flex()
         .gap(px(10.0))
-        .child(filter_bar)
+        .child(props.filter_bar)
         .child(details_panel)
         .child(list_section)
 }

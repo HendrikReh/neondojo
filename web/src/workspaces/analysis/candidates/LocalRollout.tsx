@@ -206,6 +206,7 @@ function LocalRolloutDialog({
   );
   const [full, setFull] = useState(settings.truncation_plies === null);
   const [seed, setSeed] = useState('1');
+  const [decisionPlies, setDecisionPlies] = useState(settings.decision_plies);
   const checker = subject === 'checker';
   const key = checker ? 'position_id' : 'move_id';
   useEffect(() => {
@@ -268,6 +269,7 @@ function LocalRolloutDialog({
         [key]: id,
         subject,
         boards: checker ? [choices[a].board, choices[b].board] : [],
+        decision_plies: decisionPlies,
         trials: Number(trials),
         truncation_plies: full ? null : Number(halfMoves),
         seed: Number(seed),
@@ -406,6 +408,24 @@ function LocalRolloutDialog({
                   onChange={(e) => setTrials(e.target.value)}
                 />
               </label>
+              {checker && (
+                <label>
+                  {l('simulationDepth')}
+                  <select
+                    value={decisionPlies}
+                    onChange={(e) => setDecisionPlies(Number(e.target.value))}
+                  >
+                    {Array.from(
+                      { length: settings.decision_plies },
+                      (_, i) => i + 1,
+                    ).map((depth) => (
+                      <option key={depth} value={depth}>
+                        {depth}-ply
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 {l('policy')}
                 <select
