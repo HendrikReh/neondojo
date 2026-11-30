@@ -562,15 +562,26 @@ async fn probe_operation(profile: &SageSnapshot, rollouts: bool) -> Result<Value
     crate::engine::with_shared_access(async {
         tokio::time::timeout(Duration::from_secs(120), async {
             let _single = PROBE.lock().await;
-            let _threads = acquire_threads(profile, Workload::Foreground).await?;
-            let mut worker = Worker::start(profile).await?;
+            let min_threads =
+                u32::try_from(super::EngineId::NeonGammon.min_threads()).unwrap_or(2);
+            let budget = HostCpuBudget::host().await;
+            let mut probe_profile = profile.clone();
+            probe_profile.threads = profile
+                .threads
+                .clamp(min_threads, budget.foreground_reserve().max(min_threads));
+            let _threads = budget
+                .acquire(probe_profile.threads, Workload::Foreground)
+                .await?;
+            let mut worker = Worker::start(&probe_profile).await?;
             let (identity, _) = worker
-                .exchange(json!({"operation":"initialize", "profile":profile}))
+                .exchange(json!({"operation":"initialize", "profile":probe_profile}))
                 .await?;
             let result = if rollouts {
-                validate_identity(profile,&identity)?;
+                validate_identity(profile, &identity)?;
                 worker.exchange(json!({"operation":"probe_rollouts"})).await?.0
-            } else { identity };
+            } else {
+                identity
+            };
             worker.shutdown().await?;
             Ok(result)
         })

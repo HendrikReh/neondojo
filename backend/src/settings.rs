@@ -262,6 +262,23 @@ pub(crate) async fn load_play_settings(
     Ok((settings, thresholds))
 }
 
+pub(crate) async fn clamp_background_sage_threads(requested: u32) -> u32 {
+    let min_threads = u32::try_from(EngineId::NeonGammon.min_threads()).unwrap_or(2);
+    crate::engine::cpu::HostCpuBudget::host()
+        .await
+        .clamp_background_threads(requested, min_threads)
+}
+
+pub(crate) async fn clamp_background_gnubg_threads(configured: Option<i32>) -> Option<i32> {
+    let threads = configured?;
+    let requested = u32::try_from(threads).ok()?;
+    let min_threads = u32::try_from(EngineId::Gnubg.min_threads()).unwrap_or(1);
+    let clamped = crate::engine::cpu::HostCpuBudget::host()
+        .await
+        .clamp_background_threads(requested, min_threads);
+    i32::try_from(clamped).ok()
+}
+
 pub(crate) async fn snapshot_for_analysis(
     state: &AppState,
     requested_plies: Option<i32>,
@@ -269,10 +286,30 @@ pub(crate) async fn snapshot_for_analysis(
 ) -> anyhow::Result<(AppSettings, EngineSnapshot)> {
     let saved = load_row(state).await?;
     let plies = requested_plies.unwrap_or(saved.settings.analysis_plies);
-    let mut snapshot = analysis_snapshot(state, &saved.settings, requested_engine, plies).await?;
+    let mut snapshot =
+        background_analysis_snapshot(state, &saved.settings, requested_engine, plies).await?;
     snapshot.gnubg_move_filter =
         crate::engine::GnubgMoveFilter::for_analysis(&snapshot.engine_id, plies);
     Ok((saved.settings, snapshot))
+}
+
+async fn background_analysis_snapshot(
+    state: &AppState,
+    settings: &AppSettings,
+    requested_engine: Option<&str>,
+    plies: i32,
+) -> anyhow::Result<EngineSnapshot> {
+    let gnubg_threads = clamp_background_gnubg_threads(settings.gnubg_threads).await;
+    let sage_threads = clamp_background_sage_threads(settings.sage_analysis_threads()).await;
+    snapshot_for(
+        state,
+        requested_engine.unwrap_or(&settings.analysis_engine),
+        &settings.gnubg_path,
+        gnubg_threads,
+        sage_threads,
+        plies,
+    )
+    .await
 }
 
 pub(crate) async fn snapshot_for_practice(

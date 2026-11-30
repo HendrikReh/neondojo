@@ -1252,6 +1252,50 @@ class ResignationAndRolloutTests(unittest.TestCase):
         self.assertEqual(chk_v41['errors'], [0.04])
         self.assertEqual(pm_v41, 1)
 
+    def test_rollout_reads_unbeavered_dt_equity_and_gates_by_release_flag(self):
+        board = [0] * 26
+        board[6], board[19] = 2, -2
+        money_ctx = dict(cube_value=1, cube_owner='centered', away1=0, away2=0, is_crawford=False, jacoby=True)
+
+        _, runtime = self.make_runtime(beaver_se_scaled=True)
+        runtime.models = object()
+        runtime.rollout_models = object()
+        runtime.identity = {'package_version': '4.1.0', 'artifact_fingerprint': '0' * 64}
+        runtime.release = dict(PROBE.RELEASES['4.0.0'], rollouts=True)
+
+        class UnbeaveredAnalyzer:
+            def __init__(self, **kwargs):
+                self.trials = kwargs['n_trials']
+
+            def cube_action(self, b, **kwargs):
+                kwargs['progress_callback'](self.trials, self.trials)
+                return SimpleNamespace(
+                    eval_level='Rollout',
+                    equity_nd=-0.2, equity_dt=-2.0, equity_dt_unbeavered=-1.15, equity_dp=1.0,
+                    equity_nd_se=0.01, equity_dt_se=0.04,
+                    optimal_equity=-0.2, should_double=True, should_take=True,
+                    is_beaver=True,
+                    probs=SimpleNamespace(to_list=lambda: [0.4, 0.1, 0.01, 0.2, 0.02]),
+                )
+
+        runtime.sage.BgBotAnalyzer = UnbeaveredAnalyzer
+        cube_out = runtime.rollout(dict(
+            operation='rollout_cube', board=board, context=money_ctx,
+            beaver=True, max_cube_value=1024, decision_plies=1,
+            bearoff_db=False, trials=36, truncation_plies=2, seed=17,
+        ), lambda *_: None)
+        # Uses equity_dt_unbeavered directly instead of equity_dt / 2 (-1.0).
+        self.assertEqual(cube_out['equities'], [-0.2, -1.15, 1.0, -2.0])
+
+        # Manifest rollouts=False rejects rollouts without hardcoding version numbers.
+        runtime.release = dict(PROBE.RELEASES['3.2.2'], rollouts=False)
+        with self.assertRaisesRegex(ValueError, 'Rollouts are not supported'):
+            runtime.rollout(dict(
+                operation='rollout_cube', board=board, context=money_ctx,
+                beaver=True, max_cube_value=1024, decision_plies=1,
+                bearoff_db=False, trials=36, truncation_plies=2, seed=17,
+            ), lambda *_: None)
+
     def test_probe_rollouts_enforces_thread_budget(self):
         def make_probe_runtime(events):
             _, runtime = self.make_runtime(thread_events=events)

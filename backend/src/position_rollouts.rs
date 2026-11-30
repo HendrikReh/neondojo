@@ -212,11 +212,7 @@ pub(crate) async fn submit(
     let installed = crate::settings::open_sage::load(&state.pool)
         .await?
         .snapshot;
-    let verified = installed
-        .filter(|s| {
-            s.threads == sage.threads && s.artifact_fingerprint == sage.artifact_fingerprint
-        })
-        .and_then(|s| s.rollouts);
+    let verified = cached_rollout_capabilities(installed.as_ref(), sage);
     let capabilities = match verified {
         Some(known) => known,
         None => SageEngine::rollout_capabilities(sage)
@@ -306,3 +302,77 @@ async fn create(
     ))
 )]
 pub struct RolloutDoc;
+
+fn cached_rollout_capabilities(
+    installed: Option<&crate::engines::SageSnapshot>,
+    sage: &crate::engines::SageSnapshot,
+) -> Option<crate::engines::RolloutCapabilities> {
+    installed
+        .filter(|s| {
+            s.package_version == sage.package_version
+                && s.artifact_fingerprint == sage.artifact_fingerprint
+        })
+        .and_then(|s| s.rollouts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engines::{RolloutCapabilities, SageSnapshot};
+
+    fn sample_snapshot(
+        version: &str,
+        fingerprint: &str,
+        threads: u32,
+        rollouts: Option<RolloutCapabilities>,
+    ) -> SageSnapshot {
+        SageSnapshot {
+            python: "/usr/bin/python3".into(),
+            package_version: version.into(),
+            artifact_fingerprint: fingerprint.into(),
+            threads,
+            plies: 2,
+            adapter_version: 1,
+            one_ply_verified: true,
+            rollouts,
+            cubeless: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn cached_rollout_capabilities_ignores_thread_count_and_checks_identity() {
+        let caps = RolloutCapabilities {
+            checker: true,
+            cube: true,
+        };
+        let fp = "a".repeat(64);
+        let installed = sample_snapshot("4.0.0", &fp, 4, Some(caps));
+
+        // Different thread count with same (package_version, artifact_fingerprint) hits cache.
+        let non_default_threads = sample_snapshot("4.0.0", &fp, 7, None);
+        assert_eq!(
+            cached_rollout_capabilities(Some(&installed), &non_default_threads),
+            Some(caps)
+        );
+
+        // Different package_version misses cache.
+        let other_version = sample_snapshot("4.1.0", &fp, 4, None);
+        assert_eq!(
+            cached_rollout_capabilities(Some(&installed), &other_version),
+            None
+        );
+
+        // Different artifact_fingerprint misses cache.
+        let other_fp = sample_snapshot("4.0.0", &"b".repeat(64), 4, None);
+        assert_eq!(
+            cached_rollout_capabilities(Some(&installed), &other_fp),
+            None
+        );
+
+        // Missing installation misses cache.
+        assert_eq!(
+            cached_rollout_capabilities(None, &non_default_threads),
+            None
+        );
+    }
+}
