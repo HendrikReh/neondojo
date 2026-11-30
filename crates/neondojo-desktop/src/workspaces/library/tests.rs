@@ -1289,7 +1289,7 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
         ],
         source,
     );
-    let shortcut = |id| SharedString::from(format!("library-batch-target-{id}"));
+    let group = "library-batch-destination-radios";
     let picker = "library-batch-destination-select";
     let actions = ["library-batch-move-btn", "library-batch-copy-btn"];
     cx.update_window(window, |_, window, cx| {
@@ -1298,15 +1298,19 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
             window.click(action, cx);
             window.render_frame(cx);
             assert!(window.try_find(picker).is_none());
-            assert!(
-                window
-                    .try_find(shortcut(PAUSED_MATCHES_DATABASE_ID))
-                    .is_none()
-            );
-            for id in [source, league, finals, club] {
-                window.find(shortcut(id));
+            let radios = window
+                .within(group)
+                .find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), 4);
+            for (radio, label) in radios.iter().zip(["Source", "League", "Finals", "Club"]) {
+                assert_eq!(radio.label(), Some(label));
+                assert_eq!(radio.checked(), Some(label == "League"));
             }
-            window.click(shortcut(club), cx);
+            window.within(group).click(3usize, cx);
+            assert_eq!(
+                window.within(group).find_by_label("Club").checked(),
+                Some(true)
+            );
             window.click("library-batch-modal-cancel", cx);
         }
         workspace.update(cx, |ws, cx| {
@@ -1327,7 +1331,7 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
             window.render_frame(cx);
             window.click(action, cx);
             window.render_frame(cx);
-            assert!(window.try_find(shortcut(club)).is_none());
+            assert!(window.try_find(group).is_none());
             assert_eq!(window.find(picker).value(), Some("League"));
             window.click(picker, cx);
             window.input("arch", cx);
@@ -1473,7 +1477,7 @@ fn export_dialog_has_three_one_click_radio_formats(cx: &mut gpui_kit::TestAppCon
 }
 
 #[gpui_kit::test]
-async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_databases(
+async fn import_destination_switches_from_radios_to_search_at_five_eligible_databases(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let (window, workspace) = cx.update(|cx| {
@@ -1486,7 +1490,7 @@ async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_d
     });
     let [unsorted, league, practice, finals, archive] = std::array::from_fn(|_| Uuid::new_v4());
     let picker = "library-import-destination-select";
-    let league_shortcut = SharedString::from(format!("library-import-dest-{league}"));
+    let group = "library-import-destination-radios";
 
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
@@ -1509,7 +1513,25 @@ async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_d
             workspace.read(cx).effective_import_database_id(),
             Some(practice)
         );
-        window.click(league_shortcut.clone(), cx);
+        let radios = window
+            .within(group)
+            .find_all_by_role(gpui_kit::Role::RadioButton);
+        assert_eq!(radios.len(), 4);
+        assert_eq!(
+            window
+                .within(group)
+                .find_by_label("Import into: Practice")
+                .checked(),
+            Some(true)
+        );
+        window.within(group).click(1usize, cx);
+        assert_eq!(
+            window
+                .within(group)
+                .find_by_label("Import into: League")
+                .checked(),
+            Some(true)
+        );
         assert_eq!(
             workspace.read(cx).effective_import_database_id(),
             Some(league)
@@ -1526,7 +1548,7 @@ async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_d
             cx.notify();
         });
         window.render_frame(cx);
-        assert!(window.try_find(league_shortcut.clone()).is_none());
+        assert!(window.try_find(group).is_none());
         assert_eq!(window.find(picker).value(), Some("League"));
         window.click(picker, cx);
         window.input("arch", cx);
@@ -1571,7 +1593,13 @@ async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_d
         });
         window.render_frame(cx);
         assert!(window.try_find(picker).is_none());
-        assert!(window.find(league_shortcut).visible());
+        assert_eq!(
+            window
+                .within(group)
+                .find_by_label("Import into: Practice")
+                .checked(),
+            Some(true)
+        );
         assert_eq!(
             workspace.read(cx).effective_import_database_id(),
             Some(practice)
@@ -2015,7 +2043,7 @@ fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
 }
 
 #[gpui_kit::test]
-async fn library_disables_dest_chips_while_running_and_accepts_drops_when_drop_zone_hidden(
+async fn library_disables_destination_radios_while_running_and_accepts_drops_when_drop_zone_hidden(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let (window, workspace) = cx.update(|cx| {
@@ -2028,7 +2056,7 @@ async fn library_disables_dest_chips_while_running_and_accepts_drops_when_drop_z
     });
 
     let [unsorted, league] = std::array::from_fn(|_| Uuid::new_v4());
-    let league_chip = SharedString::from(format!("library-import-dest-{league}"));
+    let group = "library-import-destination-radios";
 
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
@@ -2046,17 +2074,30 @@ async fn library_disables_dest_chips_while_running_and_accepts_drops_when_drop_z
         });
         window.render_frame(cx);
 
-        // Destination chips must be disabled while an import is running.
-        assert_eq!(window.find(league_chip.clone()).disabled(), Some(true));
+        assert_eq!(
+            window
+                .within(group)
+                .find_by_label("Import into: League")
+                .disabled(),
+            Some(true)
+        );
+        window.within(group).click(1usize, cx);
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(unsorted)
+        );
         assert!(!workspace.read(cx).show_drop_zone);
 
-        // Once idle, chips are re-enabled and LibraryWorkspace root stays mounted as drop target.
         workspace.update(cx, |ws, cx| {
             ws.import_run = None;
             cx.notify();
         });
         window.render_frame(cx);
-        assert_ne!(window.find(league_chip).disabled(), Some(true));
+        window.within(group).click(1usize, cx);
+        assert_eq!(
+            workspace.read(cx).effective_import_database_id(),
+            Some(league)
+        );
         assert!(window.find("library-workspace").visible());
     })
     .unwrap();
