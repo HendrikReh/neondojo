@@ -22,7 +22,8 @@ use crate::i18n::current_locale;
 use crate::keybindings::CTX_STUDY_EXERCISE;
 use crate::review::cube_details::CubeDecisionDetailsView;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
-use crate::review::preview_controls::PreviewBoardControls;
+pub use crate::review::preview_controls::ArrowComparisonTarget;
+use crate::review::preview_controls::{PreviewBoardControls, move_preview_radios};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
@@ -54,14 +55,6 @@ use neondojo_i18n::{
 };
 use std::rc::Rc;
 use uuid::Uuid;
-
-/// Tracks which move arrows are previewed after checking/revealing an answer.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum ArrowComparisonTarget {
-    #[default]
-    BestPlay,
-    YourMove,
-}
 
 /// Idempotent request-ID tracker for FSRS review submissions (`review_card`).
 ///
@@ -568,34 +561,24 @@ pub fn render_fsrs_review(
     } else {
         left_col = left_col.child(div().h(px(420.0)).w_full().child(state.board_view.clone()));
         if revealed.is_some() && card.kind == "checker" {
-            let on_target_best = cb.on_arrow_target.clone();
-            let on_target_yours = cb.on_arrow_target.clone();
+            let on_target = cb.on_arrow_target;
             let on_mode = cb.on_preview_mode.clone();
             left_col = left_col
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            ActionButton::new("fsrs-arrow-best")
-                                .label(I18n::t(locale, "learning", "best"))
-                                .active(state.arrow_target == ArrowComparisonTarget::BestPlay)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_target_best(ArrowComparisonTarget::BestPlay, window, cx)
-                                }),
-                        )
-                        .child(
-                            ActionButton::new("fsrs-arrow-yours")
-                                .label(I18n::t(locale, "learning", "chosenAnswer"))
-                                .active(state.arrow_target == ArrowComparisonTarget::YourMove)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_target_yours(ArrowComparisonTarget::YourMove, window, cx)
-                                }),
+                .child(move_preview_radios(
+                    "fsrs-arrow-target",
+                    state.arrow_target,
+                    [
+                        (
+                            ArrowComparisonTarget::BestPlay,
+                            I18n::t(locale, "learning", "best"),
                         ),
-                )
+                        (
+                            ArrowComparisonTarget::YourMove,
+                            I18n::t(locale, "learning", "chosenAnswer"),
+                        ),
+                    ],
+                    move |target, window, cx| on_target(target, window, cx),
+                ))
                 .child(
                     PreviewBoardControls::new("fsrs-preview-controls", state.preview_mode)
                         .palette(palette)
