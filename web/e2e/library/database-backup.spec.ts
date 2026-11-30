@@ -161,6 +161,11 @@ test('exports a backup and restores it only after confirmation', async ({
     ]);
     return response;
   };
+  const peer = await page.context().newPage();
+  await gotoWorkspace(peer, 'library');
+  const target = peer.getByRole('button', { name: /Target fixture/ });
+  await expect(target).toBeVisible();
+
   let restoredResponse = await confirmRestore();
   if (restoredResponse.status() === 409) {
     await expect(restoreError).toContainText('Database is busy');
@@ -168,6 +173,11 @@ test('exports a backup and restores it only after confirmation', async ({
     restoredResponse = await confirmRestore();
   }
   expect(restoredResponse.status(), 'Database restore status').toBe(204);
+  await expect(target).toHaveCount(0);
+  await expect(
+    peer.getByRole('button', { name: /Transfer fixture/ }),
+  ).toBeVisible();
+  await peer.close();
   await expect(dialog.getByRole('status')).toContainText('Backup restored.');
   await expect(
     dialog.getByRole('button', { name: 'Reload NeonDojo' }),

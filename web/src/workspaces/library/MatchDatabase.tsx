@@ -191,6 +191,15 @@ export default function MatchDatabase({
       : match.id === selectedMatchId;
   const reloadPage = useCallback(() => setRevision((n) => n + 1), []);
   useLibraryJobRefresh(query.items, visible, reloadPage);
+  useEffect(() => {
+    if (!visible) return;
+    const stream = new EventSource('/api/database-backup/events');
+    stream.onmessage = () => {
+      reloadPage();
+      setDuplicateRefresh((n) => n + 1);
+    };
+    return () => stream.close();
+  }, [visible, reloadPage]);
   const active = query.databases.find((d) => d.id === databaseId);
   const selectionIsCurrent = query.resultScope === query.matchScope;
 

@@ -570,6 +570,7 @@ fn busy() -> ApiError {
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/database-backup", get(export).post(import))
+        .route("/api/database-backup/events", get(restore_events))
         .route("/api/database-backup/check", post(check))
 }
 
@@ -944,8 +945,27 @@ async fn import(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[utoipa::path(get, path="/api/database-backup/events", responses((status=200, body=String, content_type="text/event-stream", description="Library refresh hints on connection, reconnection and committed database replacement.")), tag="Database backup")]
+async fn restore_events(State(state): State<AppState>) -> impl IntoResponse {
+    use axum::response::{
+        Sse,
+        sse::{Event, KeepAlive},
+    };
+    let mut restores = state.subscribe_database_restores();
+    let stream = async_stream::stream! {
+        loop {
+            yield Ok::<_, std::convert::Infallible>(Event::default().data("refresh"));
+            tokio::select! {
+                _ = state.shutdown.cancelled() => break,
+                changed = restores.changed() => if changed.is_err() { break },
+            }
+        }
+    };
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
 #[derive(OpenApi)]
-#[openapi(paths(export, check, import, target_counts))]
+#[openapi(paths(export, check, import, target_counts, restore_events))]
 pub(crate) struct BackupDoc;
 
 #[cfg(test)]

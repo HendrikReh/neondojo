@@ -140,6 +140,7 @@ pub struct LibraryWorkspace {
     _matches_task: Option<ReadTask<()>>,
     _notes_task: Option<ReadTask<()>>,
     _duplicates_task: Option<ReadTask<()>>,
+    restore_watch: Option<gpui_kit::Task<()>>,
     job_watch: Option<job_watch::LibraryJobWatch>,
     _subscriptions: Vec<Subscription>,
 }
@@ -380,6 +381,7 @@ impl LibraryWorkspace {
             _matches_task: None,
             _notes_task: None,
             _duplicates_task: None,
+            restore_watch: None,
             job_watch: None,
             _subscriptions: subscriptions,
         };
@@ -438,6 +440,7 @@ impl LibraryWorkspace {
                 self.sync_job_watcher(cx);
             }
         } else {
+            self.restore_watch = None;
             self.job_watch = None;
         }
         cx.notify();
@@ -781,6 +784,29 @@ impl LibraryWorkspace {
     // ── Backend Async Queries (TokioBridge + Epoch Guards) ───────────────────
 
     pub(super) fn reload_all(&mut self, cx: &mut Context<Self>) {
+        if self.visible
+            && self.restore_watch.is_none()
+            && let Some(facade) = self.facade.clone()
+        {
+            let subscribed = TokioBridge::read(cx, move || async move {
+                facade.state().subscribe_database_restores()
+            });
+            self.restore_watch = Some(cx.spawn(async move |this, cx| {
+                let Ok(mut restores) = subscribed.await else {
+                    return;
+                };
+                // Cover a restore committed between the initial query and subscription.
+                restores.mark_changed();
+                while restores.changed().await.is_ok() {
+                    if this
+                        .update(cx, |ws, cx| ws.refresh_on_library_mutated(cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
         self.load_databases(cx);
         self.load_matches(cx);
     }
@@ -815,6 +841,8 @@ impl LibraryWorkspace {
                         {
                             ws.selected_database_id = None;
                             ws.persist_library_prefs(cx);
+                            ws.page = 1;
+                            ws.load_matches(cx);
                         }
                         ws.databases = dbs;
                         cx.notify();
