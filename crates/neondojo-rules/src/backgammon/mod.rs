@@ -10,7 +10,10 @@ pub mod notation;
 mod rules;
 pub use board::{initial_board, local_board, valid_board};
 pub use cube::{CubeOutcome, proper_cube_outcome, too_good_to_double};
-pub use rules::{CheckerPath, apply_checker_turn, checker_paths, expand_joined_play};
+pub use rules::{
+    AbsoluteCheckerTurn, CheckerPath, apply_checker_turn, checker_paths, checker_turn_from_path,
+    expand_joined_play,
+};
 
 #[cfg(test)]
 mod tests {

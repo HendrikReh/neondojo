@@ -2,6 +2,7 @@
 //! formatting, and Tokio/SQLx-safe facade dispatch for the Study workspace.
 
 use crate::local_state::LocalUiState;
+use crate::review::checker_turn::{InteractiveCheckerTurn, compute_checker_turns};
 use crate::review::cube_details::{CubeEquityUnit, CubeEvaluationData};
 use gpui_kit::{App, BorrowAppContext, Window, component::checkbox::Checkbox};
 use std::collections::btree_map::Entry;
@@ -25,15 +26,14 @@ use neondojo::learning::{CardBrowseItem, CardKind, Rating};
 use neondojo::match_analysis::{CubeEquityUnit as BackendCubeUnit, CubeEvaluation};
 use neondojo::match_assessment::TopicName;
 use neondojo::model::Position;
-use neondojo::play::{CheckerTurn, PlayMode, PlayStep};
+use neondojo::play::{PlayMode, PlayStep};
 use neondojo::practice::evaluation::PracticeVerdict;
 use neondojo::recurring_mistakes::MistakeKind;
 use neondojo_board::{
-    BoardDiceInteraction, BoardInteractionState, BoardPosition, DieUsage, MovePreview,
-    apply_absolute_steps, project_move,
+    BoardInteractionState, BoardPosition, MovePreview, apply_absolute_steps, project_move,
 };
 use neondojo_i18n::{I18n, Locale, Param, format_int};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub(super) fn independent_only_checkbox(
@@ -315,15 +315,12 @@ pub struct CheckerExerciseController {
     pub board_before: [i32; 26],
     pub player: u8,
     pub dice: [i32; 2],
-    pub legal_turns: Vec<CheckerTurn>,
-    pub chosen_steps: Vec<PlayStep>,
-    pub chosen_dice: Vec<i32>,
-    pub selected_source: Option<i32>,
+    turn: InteractiveCheckerTurn,
 }
 
 impl CheckerExerciseController {
     /// Initializes interactive legal turns synchronously from `position` using `facade`
-    /// (or directly from `neondojo::play::compute_checker_turns` without DB access).
+    /// (or directly from `neondojo_rules::backgammon::checker_paths` without DB access).
     pub fn from_position(position: &Position, facade: Option<&BackendFacade>) -> Self {
         let bp = position_to_board_position(position);
         let dice = [
@@ -335,30 +332,7 @@ impl CheckerExerciseController {
                 f.checker_turns(&bp.board, i32::from(bp.player), dice)
                     .unwrap_or_default()
             } else {
-                neondojo::backgammon::checker_paths(&bp.board, i32::from(bp.player), dice)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|path| {
-                        let absolute = |pt: i32| if bp.player == 0 { pt } else { 25 - pt };
-                        let (steps, used_dice): (Vec<_>, Vec<_>) = path
-                            .steps
-                            .into_iter()
-                            .map(|(from, to, die)| {
-                                (
-                                    PlayStep {
-                                        from: absolute(from as i32),
-                                        to: absolute(if to == 0 { -1 } else { to as i32 }),
-                                    },
-                                    die,
-                                )
-                            })
-                            .unzip();
-                        CheckerTurn {
-                            steps,
-                            dice: used_dice,
-                        }
-                    })
-                    .collect()
+                compute_checker_turns(&bp.board, i32::from(bp.player), dice).unwrap_or_default()
             }
         } else {
             Vec::new()
@@ -368,212 +342,69 @@ impl CheckerExerciseController {
             board_before: bp.board,
             player: bp.player,
             dice,
-            legal_turns,
-            chosen_steps: Vec::new(),
-            chosen_dice: Vec::new(),
-            selected_source: None,
+            turn: InteractiveCheckerTurn::new(bp.dice, legal_turns),
         }
     }
 
     /// Returns `true` if no legal checker moves exist (forced pass / dance).
     pub fn is_forced_pass(&self) -> bool {
-        self.legal_turns.is_empty()
-            || (self.legal_turns.len() == 1 && self.legal_turns[0].steps.is_empty())
+        self.turn.is_forced_pass()
     }
 
     /// Returns `true` if the current prefix forms a complete legal turn.
     pub fn is_complete(&self) -> bool {
-        if self.is_forced_pass() {
-            return true;
-        }
-        self.legal_turns
-            .iter()
-            .any(|turn| turn.steps.len() == self.chosen_steps.len() && self.matches_prefix(turn))
+        self.turn.is_complete()
     }
 
-    /// Returns the board state after applying `chosen_steps`.
+    /// Returns `true` if at least one checker step has been entered.
+    pub fn has_steps(&self) -> bool {
+        !self.turn.steps().is_empty()
+    }
+
+    /// Returns the entered steps in backend [`PlayStep`] form.
+    pub fn play_steps(&self) -> Vec<PlayStep> {
+        self.turn.play_steps()
+    }
+
+    /// Active dice in display order (accounting for dice swap).
+    pub fn displayed_dice(&self) -> Vec<u8> {
+        self.turn.dice()
+    }
+
+    /// Returns the board state after applying the entered steps.
     pub fn current_board(&self) -> [i32; 26] {
-        let pairs: Vec<(i32, i32)> = self.chosen_steps.iter().map(|s| (s.from, s.to)).collect();
-        apply_absolute_steps(&self.board_before, &pairs, self.player)
+        apply_absolute_steps(&self.board_before, &self.turn.step_pairs(), self.player)
     }
 
     /// Pops the last entered checker step (`Z` shortcut).
     pub fn undo_step(&mut self) -> bool {
-        self.selected_source = None;
-        self.chosen_dice.pop();
-        self.chosen_steps.pop().is_some()
+        self.turn.undo().is_some()
     }
 
     /// Clears all entered steps.
     pub fn reset(&mut self) {
-        self.chosen_steps.clear();
-        self.chosen_dice.clear();
-        self.selected_source = None;
+        self.turn.reset();
     }
 
-    /// Handles a board point click: selects a source, or commits a step to a
-    /// legal destination (or auto-commits when a source has a single destination).
-    pub fn handle_point_click(&mut self, point: i32) -> bool {
-        // Clicking a legal destination of the currently selected source commits that step.
-        if let Some(src) = self.selected_source {
-            if let Some(step_die) = self.next_step_die(src, point) {
-                self.chosen_steps.push(PlayStep {
-                    from: src,
-                    to: point,
-                });
-                self.chosen_dice.push(step_die);
-                self.selected_source = None;
-                return true;
-            }
-            if src == point {
-                // Clicking selected source again advances using its primary destination (highest die).
-                let dests = self.destinations_from(src);
-                if let Some(&first_dest) = dests.first()
-                    && let Some(die) = self.next_step_die(src, first_dest)
-                {
-                    self.chosen_steps.push(PlayStep {
-                        from: src,
-                        to: first_dest,
-                    });
-                    self.chosen_dice.push(die);
-                    self.selected_source = None;
-                    return true;
-                }
-                self.selected_source = None;
-                return true;
-            }
-        }
+    /// Swaps the priority order of two non-double dice before any step is played.
+    pub fn swap_dice(&mut self) -> bool {
+        self.turn.swap_dice(true)
+    }
 
-        // Otherwise check if clicked point is a legal source.
-        let dests = self.destinations_from(point);
-        if dests.is_empty() {
-            return false;
-        }
-        if dests.len() == 1 {
-            let dest = dests[0];
-            if let Some(die) = self.next_step_die(point, dest) {
-                self.chosen_steps.push(PlayStep {
-                    from: point,
-                    to: dest,
-                });
-                self.chosen_dice.push(die);
-                self.selected_source = None;
-                return true;
-            }
-        }
-        self.selected_source = Some(point);
-        true
+    /// Updates hovered checker source for live destination dot preview.
+    pub fn set_hover(&mut self, point: Option<i32>) -> bool {
+        self.turn.set_hover(point)
+    }
+
+    /// Handles a board point click, advancing one step using the preferred (or sole legal) die.
+    pub fn handle_point_click(&mut self, point: i32) -> bool {
+        self.turn.click_point(point).is_some()
     }
 
     /// Builds [`BoardInteractionState`] for rendering clickable points, hover
-    /// destinations, and used-die indicators on [`neondojo_board::BoardView`].
+    /// destinations, dice swap, and used-die indicators on [`neondojo_board::BoardView`].
     pub fn interaction_state(&self) -> BoardInteractionState {
-        let sources = self.legal_sources();
-        let destinations = self
-            .selected_source
-            .map(|src| self.destinations_from(src))
-            .unwrap_or_default();
-        let mut enabled: BTreeSet<i32> = sources.iter().copied().collect();
-        enabled.extend(destinations.iter().copied());
-
-        let used = self.compute_die_usage();
-        BoardInteractionState {
-            enabled_points: enabled.into_iter().collect(),
-            source_points: sources,
-            destination_points: destinations,
-            hovered_source: self.selected_source,
-            dice: Some(BoardDiceInteraction {
-                can_swap: false,
-                can_confirm: self.is_complete(),
-                can_roll: false,
-                can_pass: self.is_forced_pass(),
-                used,
-                previous_roll: None,
-                opening: None,
-                rolling: false,
-            }),
-            can_double: false,
-            cube_interactive: false,
-        }
-    }
-
-    fn matches_prefix(&self, turn: &CheckerTurn) -> bool {
-        if turn.steps.len() < self.chosen_steps.len() {
-            return false;
-        }
-        self.chosen_steps
-            .iter()
-            .zip(turn.steps.iter())
-            .all(|(a, b)| a.from == b.from && a.to == b.to)
-    }
-
-    fn legal_sources(&self) -> Vec<i32> {
-        let idx = self.chosen_steps.len();
-        let mut set = BTreeSet::new();
-        for turn in &self.legal_turns {
-            if self.matches_prefix(turn)
-                && let Some(step) = turn.steps.get(idx)
-            {
-                set.insert(step.from);
-            }
-        }
-        set.into_iter().collect()
-    }
-
-    fn destinations_from(&self, source: i32) -> Vec<i32> {
-        let idx = self.chosen_steps.len();
-        let mut set = BTreeSet::new();
-        for turn in &self.legal_turns {
-            if self.matches_prefix(turn)
-                && let Some(step) = turn.steps.get(idx)
-                && step.from == source
-            {
-                set.insert(step.to);
-            }
-        }
-        set.into_iter().collect()
-    }
-
-    fn next_step_die(&self, from: i32, to: i32) -> Option<i32> {
-        let idx = self.chosen_steps.len();
-        for turn in &self.legal_turns {
-            if self.matches_prefix(turn)
-                && let Some(step) = turn.steps.get(idx)
-                && step.from == from
-                && step.to == to
-            {
-                return turn.dice.get(idx).copied();
-            }
-        }
-        None
-    }
-
-    fn compute_die_usage(&self) -> [DieUsage; 2] {
-        let [d0, d1] = self.dice;
-        if d0 == d1 && d0 > 0 {
-            let count = self.chosen_dice.len();
-            return [
-                match count {
-                    0 => DieUsage::Unused,
-                    1 => DieUsage::Half,
-                    _ => DieUsage::Used,
-                },
-                match count {
-                    0..=2 => DieUsage::Unused,
-                    3 => DieUsage::Half,
-                    _ => DieUsage::Used,
-                },
-            ];
-        }
-        let mut used = [DieUsage::Unused, DieUsage::Unused];
-        for &die in &self.chosen_dice {
-            if die == d0 && used[0] == DieUsage::Unused {
-                used[0] = DieUsage::Used;
-            } else if die == d1 && used[1] == DieUsage::Unused {
-                used[1] = DieUsage::Used;
-            }
-        }
-        used
+        self.turn.interaction_state(true, self.is_complete())
     }
 }
 

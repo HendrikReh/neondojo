@@ -14,6 +14,7 @@ use crate::keybindings::{CTX_MODAL, CloseModal};
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::{ActionIconName, action_icon};
+use gpui_kit::base::FocusTrapElement;
 use gpui_kit::{
     AnyElement, App, BoxShadow, ClickEvent, CursorStyle, ElementId, FocusHandle,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -66,6 +67,7 @@ pub struct PlayBoardDialogState {
     pub offset: (f32, f32),
     dragging: Option<DragOrigin>,
     focused_key: Option<String>,
+    previous_focus: Option<FocusHandle>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -81,6 +83,7 @@ impl PlayBoardDialogState {
             offset: (0.0, 0.0),
             dragging: None,
             focused_key: None,
+            previous_focus: None,
         }
     }
 
@@ -88,7 +91,8 @@ impl PlayBoardDialogState {
         self.dragging.is_some()
     }
 
-    /// Resets drag offset when switching to a different dialog identity.
+    /// Resets drag offset when switching to a different dialog identity, saving
+    /// and restoring prior focus across modal dialog open/close transitions.
     pub fn sync_dialog_key(
         &mut self,
         key: Option<&str>,
@@ -101,6 +105,7 @@ impl PlayBoardDialogState {
         if same {
             return;
         }
+        let was_open = self.focused_key.is_some();
         self.focused_key = key.map(str::to_string);
         self.offset = (0.0, 0.0);
         self.dragging = None;
@@ -108,7 +113,15 @@ impl PlayBoardDialogState {
         // Non-modal empty-state PlaySetupDialog passes `modal = false, focus_on_open = false`
         // so entering empty Play NEVER steals focus from the app header tabs!
         if key.is_some() && (modal || focus_on_open) {
+            if !was_open {
+                self.previous_focus = window.focused(cx);
+            }
             self.focus_handle.focus(window, cx);
+        } else if key.is_none()
+            && let Some(prev) = self.previous_focus.take()
+            && self.focus_handle.contains_focused(window, cx)
+        {
+            prev.focus(window, cx);
         }
     }
 
@@ -230,7 +243,7 @@ pub fn render_play_board_dialog(
                         .text_dialog()
                         .text_color(p.text)
                         .truncate()
-                        .child(props.heading),
+                        .child(props.heading.clone()),
                 )
                 .child(
                     div()
@@ -260,9 +273,11 @@ pub fn render_play_board_dialog(
     }
 
     let body_scroller_id = SharedString::from(format!("{}-body", props.id));
-    let mut card = div()
+    let card = div()
         .id(props.id.clone())
         .test_support()
+        .role(gpui_kit::accesskit::Role::Dialog)
+        .aria_label(props.heading.clone())
         .v_flex()
         .gap(px(12.0))
         .w_full()
@@ -301,9 +316,9 @@ pub fn render_play_board_dialog(
             el.child(div().v_flex().flex_shrink_0().child(footer))
         });
 
-    if props.modal {
+    let card: AnyElement = if props.modal {
         let close_modal = on_close.clone();
-        card = card
+        let inner = card
             .track_focus(&state.focus_handle)
             .key_context(CTX_MODAL)
             .on_action(move |_: &CloseModal, window, cx| {
@@ -313,17 +328,27 @@ pub fn render_play_board_dialog(
                     cb(window, cx);
                 }
             });
+        div()
+            .size_full()
+            .v_flex()
+            .justify_center()
+            .child(inner)
+            .focus_trap(
+                SharedString::from(format!("{}-focus-trap", props.id)),
+                &state.focus_handle,
+            )
+            .into_any_element()
     } else {
         let close_non_modal = on_close.clone();
-        card =
-            card.track_focus(&state.focus_handle)
-                .on_action(move |_: &CloseModal, window, cx| {
-                    if can_dismiss && let Some(cb) = close_non_modal.as_ref() {
-                        cx.stop_propagation();
-                        cb(window, cx);
-                    }
-                });
-    }
+        card.track_focus(&state.focus_handle)
+            .on_action(move |_: &CloseModal, window, cx| {
+                if can_dismiss && let Some(cb) = close_non_modal.as_ref() {
+                    cx.stop_propagation();
+                    cb(window, cx);
+                }
+            })
+            .into_any_element()
+    };
 
     let backdrop_bg = if props.modal {
         p.overlay

@@ -22,6 +22,7 @@ impl LibraryWorkspace {
         &self,
         p: NeonPalette,
         locale: Locale,
+        window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.entity();
@@ -30,9 +31,16 @@ impl LibraryWorkspace {
             .selected_database_id
             .and_then(|id| self.databases.iter().find(|d| d.id == id))
             .map(clone_database);
+        let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
+
+        let all_focus = window
+            .use_keyed_state("library-db-all-focus", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
 
         let mut collections = div()
             .id("library-database-list")
+            .role(gpui_kit::accesskit::Role::List)
             .v_flex()
             .gap(px(2.0))
             .flex_1()
@@ -41,9 +49,14 @@ impl LibraryWorkspace {
             .child({
                 let is_all = self.selected_database_id.is_none();
                 let ent = entity.clone();
-                div()
-                    .id("library-db-all")
-                    .test_support()
+                let all_label = I18n::t(locale, "library", "allDatabases");
+                gpui_kit::base::Button::new("library-db-all")
+                    .tab_stop(true)
+                    .selected(is_all)
+                    .track_focus(&all_focus)
+                    .accessibility_label(SharedString::from(format!(
+                        "{all_label} ({total_matches})"
+                    )))
                     .h_flex()
                     .items_center()
                     .justify_between()
@@ -51,6 +64,9 @@ impl LibraryWorkspace {
                     .px(px(10.0))
                     .py(px(7.0))
                     .rounded(px(6.0))
+                    .border_1()
+                    .border_color(transparent)
+                    .focus_visible(move |s| s.border_2().border_color(p.accent))
                     .cursor_pointer()
                     .bg(if is_all { p.selected } else { p.surface_alt })
                     .text_color(if is_all { p.accent } else { p.text })
@@ -79,7 +95,7 @@ impl LibraryWorkspace {
                                         FontWeight::MEDIUM
                                     })
                                     .truncate()
-                                    .child(I18n::t(locale, "library", "allDatabases")),
+                                    .child(all_label),
                             ),
                     )
                     .child(
@@ -102,10 +118,24 @@ impl LibraryWorkspace {
                 ActionIconName::Database
             };
             let ent = entity.clone();
+            let row_id = SharedString::from(format!("library-db-{db_id}"));
+            let row_focus = window
+                .use_keyed_state(
+                    SharedString::from(format!("{row_id}-focus")),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone();
 
-            let row = div()
-                .id(SharedString::from(format!("library-db-{db_id}")))
-                .test_support()
+            let row = gpui_kit::base::Button::new(row_id)
+                .tab_stop(true)
+                .selected(selected)
+                .track_focus(&row_focus)
+                .accessibility_label(SharedString::from(format!(
+                    "{display_name} ({})",
+                    db.match_count
+                )))
                 .h_flex()
                 .items_center()
                 .justify_between()
@@ -113,6 +143,9 @@ impl LibraryWorkspace {
                 .px(px(10.0))
                 .py(px(7.0))
                 .rounded(px(6.0))
+                .border_1()
+                .border_color(transparent)
+                .focus_visible(move |s| s.border_2().border_color(p.accent))
                 .cursor_pointer()
                 .bg(if selected { p.selected } else { p.surface_alt })
                 .text_color(if selected { p.accent } else { p.text })

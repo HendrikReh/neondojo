@@ -12,6 +12,7 @@ use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, tabular_nums_features};
 use crate::ui::action_button::ActionButton;
 use chrono::{DateTime, Local, Utc};
+use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::{
     App, BorderStyle, Bounds, Context, Corners, FocusHandle, Focusable, Font, FontWeight, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
@@ -606,7 +607,11 @@ impl Render for SimilarPracticeChartView {
         div()
             .id("similar-practice-chart")
             .test_support()
-            .track_focus(&self.focus_handle)
+            .role(gpui_kit::accesskit::Role::Figure)
+            .aria_label(I18n::t(locale, "position-browser", "practiceLossOverTime"))
+            .track_focus(&self.focus_handle.clone().tab_stop(true))
+            .tab_index(0)
+            .focus_visible(move |s| s.border_2().border_color(p.accent))
             .on_key_down(cx.listener(Self::handle_key_down))
             .v_flex()
             .gap(px(10.0))

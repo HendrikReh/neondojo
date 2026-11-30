@@ -3,6 +3,7 @@
 //! Consumed by Analysis, Playing review, Saved Positions, and Study without any
 //! cross-workspace dependencies.
 
+pub mod checker_turn;
 pub mod cube_details;
 pub mod move_explanation;
 pub mod move_history_row;

@@ -11,6 +11,7 @@
 
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, tabular_nums_features};
+use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::{
     App, BorderStyle, Bounds, Context, Corners, FocusHandle, Focusable, Font, FontWeight, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
@@ -581,13 +582,17 @@ impl Render for PlayerRatingTrendView {
             .child(
                 div()
                     .id(SharedString::from(format!("{}-canvas", self.id)))
-                    .track_focus(&focus)
+                    .role(gpui_kit::accesskit::Role::Figure)
+                    .aria_label(I18n::t(locale, "player-directory", "prTrend"))
+                    .track_focus(&focus.tab_stop(true))
+                    .tab_index(0)
                     .w_full()
                     .h(px(184.0))
                     .rounded(px(6.0))
                     .border_1()
                     .border_color(p.border)
                     .bg(p.surface_alt)
+                    .focus_visible(move |s| s.border_2().border_color(p.accent))
                     .cursor_pointer()
                     .on_mouse_move(move |event: &MouseMoveEvent, _window, cx| {
                         ent_move.update(cx, |chart, cx| {

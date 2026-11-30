@@ -1532,8 +1532,16 @@ pub fn render_flashcards_browser(
     let splitter = div()
         .id("card-preview-splitter")
         .test_support()
+        .role(gpui_kit::accesskit::Role::Splitter)
+        .aria_orientation(gpui_kit::accesskit::Orientation::Vertical)
+        .aria_label(I18n::t(locale, "card-search", "resizePreview"))
         .key_context(CTX_SPLITTER)
-        .track_focus(&state.splitter_focus)
+        .track_focus(&state.splitter_focus.clone().tab_stop(true))
+        .tab_index(0)
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
+        .focus_visible(move |s| s.border_2().border_color(palette.accent))
         .v_flex()
         .items_center()
         .justify_center()
@@ -1986,6 +1994,8 @@ pub struct DuplicateCardsModalState {
     pub error: Option<String>,
     /// Selected `keep_id` per `duplicate_key`.
     pub keep_choice: BTreeMap<String, Uuid>,
+    pub load_gen: u64,
+    pub load_task: Option<gpui_kit::Task<()>>,
 }
 
 pub fn open_duplicate_cards_dialog(
