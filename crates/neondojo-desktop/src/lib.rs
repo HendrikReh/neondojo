@@ -19,7 +19,7 @@ pub mod workspaces;
 use app_context::{DesktopAppContext, resolve_bootstrap_config};
 use assets::NeonAssets;
 use gpui_kit::{
-    App, AppContext, BorrowAppContext, Bounds, WindowBounds, WindowOptions, point, px, size,
+    App, AppContext, BorrowAppContext, Bounds, Pixels, WindowBounds, WindowOptions, point, px, size,
 };
 use i18n::init_locale;
 use keybindings::{
@@ -77,8 +77,17 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
     );
 }
 
+/// Keep the windowed review layout usable on small desktops and give it room on larger ones.
+fn initial_window_bounds(usable: Bounds<Pixels>) -> Bounds<Pixels> {
+    let preferred = usable
+        .size
+        .map(|length| (length * 0.85).round())
+        .max(&size(px(1440.), px(900.)));
+    Bounds::centered_at(usable.center(), preferred.min(&usable.size))
+}
+
 /// Resolves the initial [`WindowBounds`] from persisted [`LocalUiState::window_bounds`],
-/// falling back to a centered `1440×900` window.
+/// using the primary display’s usable area for a first launch.
 pub fn resolve_initial_window_bounds(state: &LocalUiState, cx: &App) -> WindowBounds {
     if let Some(saved) = state.window_bounds.and_then(WindowBoundsPref::sanitized) {
         let rect = Bounds::new(
@@ -91,7 +100,11 @@ pub fn resolve_initial_window_bounds(state: &LocalUiState, cx: &App) -> WindowBo
             WindowBounds::Windowed(rect)
         }
     } else {
-        WindowBounds::Windowed(Bounds::centered(None, size(px(1440.0), px(900.0)), cx))
+        let bounds = cx.primary_display().map_or_else(
+            || Bounds::new(Default::default(), size(px(1440.), px(900.))),
+            |display| initial_window_bounds(display.visible_bounds()),
+        );
+        WindowBounds::Windowed(bounds)
     }
 }
 
@@ -1163,8 +1176,38 @@ mod tests {
         .expect("route cross-workspace events");
     }
 
+    pub(super) fn supported_desktop_viewports() -> Vec<(f32, f32)> {
+        serde_json::from_str(include_str!(
+            "../../../tests/fixtures/desktop-viewports.json"
+        ))
+        .expect("desktop viewport width and height pairs")
+    }
+
+    #[test]
+    fn supported_desktop_viewports_open_a_centered_window_within_the_usable_display() {
+        for (width, height) in supported_desktop_viewports()
+            .into_iter()
+            .chain([(1280., 800.)])
+        {
+            // A second display can have a negative origin; the Dock and menu bar take space.
+            let usable = Bounds::new(
+                gpui_kit::point(px(-width), px(28.)),
+                size(px(width), px(height - 96.)),
+            );
+            let window = initial_window_bounds(usable);
+            assert_eq!(window.center(), usable.center());
+            assert!(
+                window.size.width <= usable.size.width && window.size.height <= usable.size.height
+            );
+            assert!(
+                window.size.width >= usable.size.width * 0.84
+                    && window.size.height >= usable.size.height * 0.84
+            );
+        }
+    }
+
     #[gpui_kit::test]
-    async fn tier1_desktop_viewports_render_all_workspaces_without_overflow_or_overlap(
+    async fn supported_desktop_viewports_render_all_workspaces_without_overflow_or_overlap(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use gpui_kit::point;
@@ -1174,7 +1217,7 @@ mod tests {
             configure_app(LocalUiState::default(), false, cx);
         });
 
-        for &(width, height) in &[(1800.0_f32, 1169.0_f32), (2560.0, 1440.0), (3840.0, 2160.0)] {
+        for (width, height) in supported_desktop_viewports() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     point(px(0.0), px(0.0)),

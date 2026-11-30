@@ -4,10 +4,12 @@
 //! checkers. Index 0 is Black's bar, and index 25 is White's bar.
 
 pub mod board;
+pub mod cube;
 pub mod ids;
 pub mod notation;
 mod rules;
 pub use board::{initial_board, local_board, valid_board};
+pub use cube::{CubeOutcome, proper_cube_outcome, too_good_to_double};
 pub use rules::{CheckerPath, apply_checker_turn, checker_paths, expand_joined_play};
 
 #[cfg(test)]

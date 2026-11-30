@@ -44,7 +44,7 @@ test('exports a backup and restores it only after confirmation', async ({
     await page.setViewportSize({ width, height });
     await expect(review).toBeInViewport();
     await page.screenshot({
-      path: testInfo.outputPath(`database-backup-${width}.png`),
+      path: testInfo.outputPath(`database-backup-${width}x${height}.png`),
     });
   }
   await page.setViewportSize({ width: 1800, height: 1169 });

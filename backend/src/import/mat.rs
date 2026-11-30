@@ -21,6 +21,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 
+/// Maximum MAT transcript size accepted for import (32 MiB), matching XG.
+const MAX_FILE: usize = 32 * 1024 * 1024;
 /// Games a single transcript may lose to rejected moves before the import fails.
 const MAX_TRUNCATED_GAMES: usize = 20;
 /// GNUbg runs one recovery may start, including the first full attempt.

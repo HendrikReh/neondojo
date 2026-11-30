@@ -143,7 +143,7 @@ test('move history filters the selected game by the saved grade without moving t
     await expect(filter).toBeInViewport({ ratio: 1 });
     await expect(rows.nth(2)).toBeInViewport({ ratio: 1 });
     await page.screenshot({
-      path: testInfo.outputPath(`move-history-${width}.png`),
+      path: testInfo.outputPath(`move-history-${width}x${height}.png`),
     });
   }
 });

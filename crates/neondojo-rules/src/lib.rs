@@ -6,3 +6,5 @@
 
 pub mod backgammon;
 pub mod options;
+
+pub use backgammon::{CubeOutcome, proper_cube_outcome, too_good_to_double};

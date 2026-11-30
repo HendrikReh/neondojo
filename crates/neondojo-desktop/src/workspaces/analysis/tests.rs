@@ -896,6 +896,59 @@ fn init_headless_test_env(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{px, size};
+
+    init_headless_test_env(cx);
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let match_id = Uuid::new_v4();
+            let position = sample_position(match_id, 1, 1);
+            let position_id = position.id;
+            ws.welcome_mode = false;
+            ws.match_id = Some(match_id);
+            ws.positions = vec![position];
+            ws.select_checker_position(position_id, window, cx);
+        });
+    })
+    .unwrap();
+
+    for (width, height) in crate::tests::supported_desktop_viewports() {
+        cx.simulate_window_resize(window, size(px(width), px(height)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let pane = window.find("analysis-board-pane").bounds();
+            let inspector = window.find("analysis-inspector-pane").bounds();
+            let history = window.find("analysis-move-history-pane").bounds();
+            let board = workspace
+                .read(cx)
+                .board_view
+                .read(cx)
+                .last_hitboxes()
+                .board_bounds;
+            let ids = window.find("analysis-board-ids").bounds();
+            assert!(history.right() <= pane.left() && pane.right() <= inspector.left());
+            assert!(inspector.right() <= px(width) + px(1.));
+            assert!(
+                board.size.width >= pane.size.width * 0.84,
+                "{width}×{height}: painted board {board:?} in {pane:?}"
+            );
+            assert!(pane.contains(&board.origin) && board.bottom() <= ids.top());
+            assert!(ids.bottom() <= pane.bottom());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 async fn history_steps_through_unreviewed_double_and_take_in_both_directions(
     cx: &mut TestAppContext,
 ) {

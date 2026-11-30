@@ -273,11 +273,9 @@ test('real XG review opens checker and cube decisions with original source and r
   await expect(
     page.getByLabel('Angezeigte Analyse', { exact: true }),
   ).toHaveAttribute('title', /eXtreme Gammon · Importiert/);
-  await expect(
-    page.locator(
-      '.analysis-panel > .source-analysis .candidate-comparison-table .candidate-marker-played',
-    ),
-  ).toBeVisible();
+  const candidates = page.getByRole('tabpanel', { name: 'Zugkandidaten', exact: true });
+  const comparison = candidates.locator('.candidate-comparison-table');
+  await expect(comparison.locator('.candidate-marker-played')).toBeVisible();
   for (const side of ['Gewinne', 'Niederlagen']) {
     for (const outcome of ['Gesamt', 'Gammon', 'Backgammon']) {
       await expect(
@@ -288,39 +286,35 @@ test('real XG review opens checker and cube decisions with original source and r
       ).toBeVisible();
     }
   }
-  await expect(
-    page.locator(
-      '.analysis-panel > .source-analysis .candidate-comparison-table',
-    ),
-  ).toContainText('Verlust');
+  await expect(comparison).toContainText('Verlust');
   await expect(
     page.locator('.board-shell a[href*="bgblitz.com/themes.html"]'),
   ).toHaveCount(0);
-  const comparison = page.locator(
-    '.analysis-panel > .source-analysis .candidate-comparison-table',
-  );
   let previousTableWidth: number | undefined;
-  let previousBoardWidth: number | undefined;
+  let previous: { viewportWidth: number; boardWidth: number } | undefined;
   const boardWidth = () =>
     page
       .locator('.board-panel .board-shell')
       .evaluate((board) => board.getBoundingClientRect().width);
   for (const viewport of DESKTOP_VIEWPORTS) {
     await page.setViewportSize(viewport);
-    if (previousBoardWidth !== undefined) {
-      await expect.poll(boardWidth).toBeGreaterThan(previousBoardWidth + 50);
+    if (previous) {
+      const addedWidth = viewport.width - previous.viewportWidth;
+      await expect.poll(boardWidth).toBeGreaterThanOrEqual(
+        previous.boardWidth + addedWidth * 0.15 - 1,
+      );
     }
-    previousBoardWidth = await boardWidth();
+    previous = { viewportWidth: viewport.width, boardWidth: await boardWidth() };
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     ).toBe(true);
     await page.screenshot({
-      path: test.info().outputPath(`review-${viewport.width}.png`),
+      path: test.info().outputPath(`review-${viewport.width}x${viewport.height}.png`),
     });
-    const candidateWidth = await page
-      .locator('.analysis-panel > .source-analysis .source-candidates')
+    const candidateWidth = await candidates
+      .locator('.source-candidates')
       .evaluate((wrapper) => ({
         available: wrapper.clientWidth,
         used: wrapper.scrollWidth,
@@ -373,7 +367,7 @@ test('real XG review opens checker and cube decisions with original source and r
     const board = (await page.locator('.board-panel').boundingBox())!;
     expect(pane.x).toBeGreaterThanOrEqual(board.x + board.width);
     await page.screenshot({
-      path: testInfo.outputPath(`cube-evaluation-${width}.png`),
+      path: testInfo.outputPath(`cube-evaluation-${width}x${height}.png`),
     });
   }
   await page.getByRole('button', { name: 'Cube-Details', exact: true }).click();

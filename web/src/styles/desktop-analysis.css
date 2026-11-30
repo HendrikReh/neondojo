@@ -696,7 +696,7 @@
   }
 
   .analysis-cards .add-cards > :is(.learning-controls, .create-deck, label) {
-    max-inline-size: 960px;
+    max-inline-size: 1080px;
   }
 
   .analysis-cards .add-cards > label {

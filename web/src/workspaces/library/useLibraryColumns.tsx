@@ -22,8 +22,8 @@ import { useResizableColumns } from '../../shared/hooks/useResizableColumns';
 // The numbers of flexible columns only count towards the table's minimum
 // width; library.css keeps Tags narrow until the window is wide.
 const automaticWidths: Partial<Record<LibraryColumn, number>> = {
-  white: 140,
-  black: 140,
+  white: 110,
+  black: 110,
   white_pr: 76,
   black_pr: 76,
   play_mode: 176,

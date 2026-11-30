@@ -15,7 +15,7 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for the React/TypeScript c
 - Keep header rendering and keyboard navigation driven by the same workspace order in `web/src/app/App.tsx`. When changing that order, update the [analysis reference](../docs/reference/analysis.md#analysis-workspace), [UI navigation](../docs/ui-navigation.md), and [text-navigation.spec.ts](e2e/layout/text-navigation.spec.ts).
 - Localize visible text and format numbers consistently in German and English.
 - Preserve focus, accessible labels, table controls, and unsaved drafts across loading, empty, error, conflict, and disabled states.
-- Visually verify affected desktop layouts at relevant logical viewports such as `1800 × 1169`, `2560 × 1440`, and `3840 × 2160`.
+- Visually verify affected desktop layouts at the [supported desktop resolutions](../README.md#supported-desktop-resolutions).
 
 ## Workspace-specific UI invariants
 

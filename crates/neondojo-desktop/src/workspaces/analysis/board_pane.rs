@@ -23,7 +23,9 @@ use neondojo::{
     model::{MoveSeverity, Position},
     review_decisions::ReviewDecision,
 };
-use neondojo_board::{BoardPosition, BoardView, BoardViewMode, MovePreview, project_move};
+use neondojo_board::{
+    BoardGeometry, BoardPosition, BoardView, BoardViewMode, MovePreview, project_move,
+};
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, localize_decision};
 
 /// Hypothetical roll preview triggered by clicking a cell in the 6×6 Dice Equity matrix.
@@ -226,8 +228,6 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
             .filter(|_| props.cube_decision.is_none())
             .map(|pos| pos.notation.clone())
     };
-
-    let max_board_height = (props.width_px * 0.695).max(240.0);
 
     let mut root = div()
         .id("analysis-board-pane")
@@ -488,7 +488,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
             .w_full()
             .flex_1()
             .min_h(px(240.0))
-            .max_h(px(max_board_height))
+            .max_h(px(props.width_px / BoardGeometry::BuiltIn.aspect_ratio()))
             .rounded(px(8.0))
             .overflow_hidden()
             .border_1()

@@ -597,11 +597,33 @@ test('move assessments stay scoped while switching games during a delayed respon
   await expect(page.getByRole('tooltip')).toContainText('Fixture engine');
 });
 
-for (const viewport of [
-  { width: 1800, height: 1169, minBoardWidth: 650, minTableWidth: 670 },
-  { width: 2560, height: 1440, minBoardWidth: 780, minTableWidth: 1100 },
-  { width: 3840, height: 2160, minBoardWidth: 1350, minTableWidth: 1900 },
-]) {
+test.describe('13.6-inch Retina display', () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test('keeps the board and move navigation visible at scaled workspace sizes', async ({ page }, info) => {
+    await openAnalyzedMatch(page);
+    for (const [width, height] of [[1280, 832], [1470, 956], [1710, 1112]]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.locator('.board-panel .board')).toBeInViewport({ ratio: 0.99 });
+      await expect(page.getByRole('button', { name: 'Next move', exact: true })).toBeInViewport();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`retina-${width}x${height}.png`) });
+    }
+  });
+});
+
+// Minimum usable widths of the painted board and candidate table in a populated review.
+const overviewMinimums: Record<number, [number, number]> = {
+  1710: [610, 600],
+  1800: [650, 670],
+  1920: [650, 740],
+  2560: [780, 1100],
+  3008: [940, 1400],
+  3360: [1100, 1600],
+  3840: [1350, 1900],
+};
+for (const viewport of [...DESKTOP_VIEWPORTS, { width: 1800, height: 1169 }]) {
+  const [minBoardWidth, minTableWidth] = overviewMinimums[viewport.width];
   test(`desktop overview keeps analysis panes visible at ${viewport.width}x${viewport.height}`, async ({
     page,
   }, testInfo) => {
@@ -639,14 +661,14 @@ for (const viewport of [
     const board = page.locator('.board-panel .board');
     await expect(board).toBeInViewport({ ratio: 0.99 });
     expect((await board.boundingBox())!.width).toBeGreaterThanOrEqual(
-      viewport.minBoardWidth,
+      minBoardWidth,
     );
     const candidates = page.locator(
       '.overview-evaluation .candidate-comparison-table',
     );
     await expect(candidates).toBeVisible();
     const tableWidth = (await candidates.boundingBox())!.width;
-    expect(tableWidth).toBeGreaterThanOrEqual(viewport.minTableWidth);
+    expect(tableWidth).toBeGreaterThanOrEqual(minTableWidth);
     expect(tableWidth).toBeLessThan(evaluationBounds.width);
     expect(evaluationBounds.y + evaluationBounds.height).toBeLessThanOrEqual(
       viewport.height,

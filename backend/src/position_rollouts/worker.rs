@@ -36,6 +36,24 @@ impl LocalRolloutResult {
     }
 }
 
+fn next_rollout_progress_percent(
+    last_percent: &mut Option<i32>,
+    index: usize,
+    operations: usize,
+    trials: i32,
+    completed: u32,
+) -> Option<i32> {
+    let percent = (index as i32 * trials + completed as i32) * 100 / (operations as i32 * trials);
+    // Only a validated, persisted checkpoint is allowed to finish a line.
+    let limit = ((index + 1) * 100 / operations - 1) as i32;
+    let clamped = percent.min(limit);
+    if *last_percent == Some(clamped) {
+        return None;
+    }
+    *last_percent = Some(clamped);
+    Some(clamped)
+}
+
 pub(crate) async fn execute(
     state: &AppState,
     job: &Job,
@@ -62,6 +80,7 @@ pub(crate) async fn execute(
         3 | 4 if !checker => 1,
         _ => anyhow::bail!("Invalid saved rollout checkpoint"),
     };
+    let mut last_percent = None;
     for index in finished..operations {
         let absolute = if checker {
             &saved.choices[index].board
@@ -79,11 +98,15 @@ pub(crate) async fn execute(
         let trials = saved.trials;
         let output = engine
             .rollout(request, |n| {
-                let percent =
-                    (index as i32 * trials + n as i32) * 100 / (operations as i32 * trials);
-                // Only a validated, persisted checkpoint is allowed to finish a line.
-                let limit = ((index + 1) * 100 / operations - 1) as i32;
-                crate::jobs::progress(&state.pool, job.id, token, percent.min(limit))
+                let next =
+                    next_rollout_progress_percent(&mut last_percent, index, operations, trials, n);
+                async move {
+                    if let Some(percent) = next {
+                        crate::jobs::progress(&state.pool, job.id, token, percent).await
+                    } else {
+                        Ok(())
+                    }
+                }
             })
             .await?;
         if checker {
@@ -140,6 +163,42 @@ pub(crate) async fn execute(
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        last_percent = Some(percent);
     }
     Ok(serde_json::to_value(saved)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_rollout_progress_percent;
+
+    #[test]
+    fn rollout_progress_deduplicates_unchanged_percentages_across_1296_trials() {
+        for operations in [1usize, 2usize] {
+            let trials = 1296i32;
+            let mut last_percent = None;
+            let mut emitted = Vec::new();
+            for index in 0..operations {
+                for completed in 0..=trials as u32 {
+                    if let Some(percent) = next_rollout_progress_percent(
+                        &mut last_percent,
+                        index,
+                        operations,
+                        trials,
+                        completed,
+                    ) {
+                        emitted.push(percent);
+                    }
+                }
+                let checkpoint = (((index + 1) * 100 / operations) as i32).min(99);
+                last_percent = Some(checkpoint);
+            }
+            assert!(
+                emitted.len() <= 100,
+                "expected <= 100 progress writes for {operations} operations, got {}",
+                emitted.len()
+            );
+            assert!(emitted.windows(2).all(|w| w[0] < w[1]));
+        }
+    }
 }

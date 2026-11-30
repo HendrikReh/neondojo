@@ -1306,7 +1306,11 @@ impl AppShell {
             return;
         }
         let count = batch.accepted.len();
-        self.last_dropped_files = batch.accepted.clone();
+        self.last_dropped_files = batch
+            .accepted
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
         self.select_workspace(WorkspaceId::Library, window, cx);
         if let Some(library) = self.workspaces.library.clone() {
             library.update(cx, |ws, cx| ws.start_import_batch(batch, cx));

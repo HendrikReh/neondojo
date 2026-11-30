@@ -5,7 +5,7 @@ use crate::{
     databases::{self, LibraryBulkJobStatus},
     domain_error::DomainError,
 };
-use std::time::Duration;
+use std::{future::Future, pin::Pin, time::Duration};
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
@@ -65,45 +65,47 @@ impl LibraryJobScope {
 
 impl BackendFacade {
     /// Follow the current Library page until its receiver closes or the task is cancelled.
-    pub async fn follow_library_jobs(
-        &self,
-        scope: &LibraryJobScope,
+    pub fn follow_library_jobs<'a>(
+        &'a self,
+        scope: &'a LibraryJobScope,
         tx: mpsc::Sender<LibraryJobSnapshot>,
-    ) {
-        // Subscribe before reading so commits during a query are queued.
-        let mut hints = self.state.subscribe_job_updates();
-        let mut changed_job = None;
-        let recheck = Duration::from_secs(15);
-        let mut safety_read =
-            tokio::time::interval_at(tokio::time::Instant::now() + recheck, recheck);
-        safety_read.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            // Multiple commits, lag or listener reconnect require one full reconciliation.
-            if !hints.is_empty() {
-                hints = hints.resubscribe();
-                changed_job = None;
-            }
-            let result = scope.snapshot(self, changed_job).await;
-            let retry = result.is_err();
-            match result {
-                Ok(snapshot) => {
-                    if tx.send(snapshot).await.is_err() {
-                        return;
-                    }
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            // Subscribe before reading so commits during a query are queued.
+            let mut hints = self.state.subscribe_job_updates();
+            let mut changed_job = None;
+            let recheck = Duration::from_secs(15);
+            let mut safety_read =
+                tokio::time::interval_at(tokio::time::Instant::now() + recheck, recheck);
+            safety_read.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                // Multiple commits, lag or listener reconnect require one full reconciliation.
+                if !hints.is_empty() {
+                    hints = hints.resubscribe();
+                    changed_job = None;
                 }
-                Err(err) => tracing::warn!(%err, "Could not read Library job status"),
+                let result = scope.snapshot(self, changed_job).await;
+                let retry = result.is_err();
+                match result {
+                    Ok(snapshot) => {
+                        if tx.send(snapshot).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(err) => tracing::warn!(%err, "Could not read Library job status"),
+                }
+                let hint = tokio::select! {
+                    _ = safety_read.tick(), if retry || scope.pending || !scope.bulk.is_empty() => Ok(None),
+                    _ = tx.closed() => return,
+                    hint = hints.recv() => hint,
+                };
+                changed_job = match hint {
+                    Ok(_) if retry => None,
+                    Ok(job) => job,
+                    Err(broadcast::error::RecvError::Lagged(_)) => None,
+                    Err(broadcast::error::RecvError::Closed) => return,
+                };
             }
-            let hint = tokio::select! {
-                _ = safety_read.tick(), if retry || scope.pending || !scope.bulk.is_empty() => Ok(None),
-                _ = tx.closed() => return,
-                hint = hints.recv() => hint,
-            };
-            changed_job = match hint {
-                Ok(_) if retry => None,
-                Ok(job) => job,
-                Err(broadcast::error::RecvError::Lagged(_)) => None,
-                Err(broadcast::error::RecvError::Closed) => return,
-            };
-        }
+        })
     }
 }

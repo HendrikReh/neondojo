@@ -494,7 +494,7 @@ test('play-turn latency starts independently and has its own history metric', as
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
     await page.screenshot({
-      path: testInfo.outputPath(`play-latency-${width}.png`),
+      path: testInfo.outputPath(`play-latency-${width}x${height}.png`),
     });
   }
 });

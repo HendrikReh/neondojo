@@ -25,13 +25,31 @@ use walkdir::WalkDir;
 type DropFilesHandler = Rc<dyn Fn(DroppedMatchBatch, &mut Window, &mut App) + 'static>;
 type BrowseClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// File to import and its label relative to the parent of the selected item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchImportFile {
+    pub path: PathBuf,
+    pub display_name: String,
+}
+
+impl MatchImportFile {
+    fn new(root: &Path, path: PathBuf) -> Self {
+        let display_name = path
+            .strip_prefix(root.parent().unwrap_or(root))
+            .unwrap_or(&path)
+            .display()
+            .to_string();
+        Self { path, display_name }
+    }
+}
+
 /// Result of collecting and filtering dropped files & folders.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DroppedMatchBatch {
     /// Exactly one supported file was selected directly (as opposed to a folder).
     pub single_file: bool,
     /// Accepted supported match files in deterministic natural sort order.
-    pub accepted: Vec<PathBuf>,
+    pub accepted: Vec<MatchImportFile>,
     /// Regular non-hidden files whose extension is not a supported match format.
     pub skipped_unsupported: usize,
     /// Hidden files/folders (including `.DS_Store` and `._*` AppleDouble files) ignored.
@@ -126,7 +144,9 @@ pub fn collect_dropped_match_files(paths: &[PathBuf]) -> DroppedMatchBatch {
             if is_supported_match_file(root) {
                 if seen.insert(root.clone()) {
                     batch.single_file = paths.len() == 1;
-                    batch.accepted.push(root.clone());
+                    batch
+                        .accepted
+                        .push(MatchImportFile::new(root, root.clone()));
                 }
             } else {
                 batch.skipped_unsupported += 1;
@@ -155,7 +175,7 @@ pub fn collect_dropped_match_files(paths: &[PathBuf]) -> DroppedMatchBatch {
             let path = entry.into_path();
             if is_supported_match_file(&path) {
                 if seen.insert(path.clone()) {
-                    batch.accepted.push(path);
+                    batch.accepted.push(MatchImportFile::new(root, path));
                 }
             } else {
                 batch.skipped_unsupported += 1;
@@ -164,9 +184,9 @@ pub fn collect_dropped_match_files(paths: &[PathBuf]) -> DroppedMatchBatch {
     }
 
     batch.accepted.sort_by(|a, b| {
-        let a_str = a.to_string_lossy();
-        let b_str = b.to_string_lossy();
-        natural_cmp(&a_str, &b_str).then_with(|| a.cmp(b))
+        let a_str = a.path.to_string_lossy();
+        let b_str = b.path.to_string_lossy();
+        natural_cmp(&a_str, &b_str).then_with(|| a.path.cmp(&b.path))
     });
 
     batch
@@ -353,10 +373,41 @@ mod tests {
         fs::write(&file, b"xg").unwrap();
         let direct = collect_dropped_match_files(std::slice::from_ref(&file));
         let folder = collect_dropped_match_files(&[folder_path]);
-        assert_eq!(direct.accepted, folder.accepted);
+        assert_eq!(direct.accepted[0].path, folder.accepted[0].path);
+        assert_eq!(direct.accepted[0].display_name, "game.xg");
+        assert_eq!(folder.accepted[0].display_name, "Matches/game.xg");
         assert!(direct.single_file);
         assert!(!folder.single_file);
         assert!(!collect_dropped_match_files(&[file, dir.path().join("missing")]).single_file);
+    }
+
+    #[test]
+    fn folder_labels_distinguish_same_named_matches_and_keep_each_selected_root() {
+        let dir = tempdir().unwrap();
+        let matches = dir.path().join("Matches");
+        let other = dir.path().join("Other");
+        for folder in [
+            matches.join("Finals"),
+            matches.join("Qualifiers"),
+            other.clone(),
+        ] {
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("Game 1.mat"), b"mat").unwrap();
+        }
+        let batch = collect_dropped_match_files(&[matches, other]);
+        let labels: Vec<_> = batch
+            .accepted
+            .iter()
+            .map(|file| file.display_name.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Matches/Finals/Game 1.mat",
+                "Matches/Qualifiers/Game 1.mat",
+                "Other/Game 1.mat"
+            ]
+        );
     }
 
     #[test]
@@ -383,7 +434,13 @@ mod tests {
         let file_names: Vec<String> = batch
             .accepted
             .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .map(|file| {
+                file.path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect();
 
         assert_eq!(

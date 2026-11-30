@@ -1,17 +1,13 @@
 //! Moves the existing library entry together with the versioned play checkpoint.
 use super::{PlayPhase, PlaySession, Saved, library, present_with_results};
-use crate::api::{ApiError, ApiResult, AppState};
-use crate::json_errors::Json;
-use axum::http::StatusCode;
+use crate::{api::AppState, domain_error::DomainError};
 use uuid::Uuid;
 
-fn conflict(message: &str) -> ApiError {
-    ApiError(StatusCode::CONFLICT, message.into())
-}
-
-pub(super) fn require_active(session: &PlaySession) -> ApiResult<()> {
+pub(super) fn require_active(session: &PlaySession) -> Result<(), DomainError> {
     if session.paused {
-        return Err(conflict("Resume the paused match before playing"));
+        return Err(DomainError::conflict(
+            "Resume the paused match before playing",
+        ));
     }
     Ok(())
 }
@@ -20,17 +16,17 @@ pub(super) async fn transition(
     state: &AppState,
     saved: Saved,
     pausing: bool,
-) -> ApiResult<Json<PlaySession>> {
+) -> Result<PlaySession, DomainError> {
     let mut session = saved.state.0;
     if pausing {
         require_active(&session)?;
         if session.money_session_ended
             || (matches!(session.phase, PlayPhase::MatchOver) && session.match_length != 0)
         {
-            return Err(ApiError::invalid("This match has already finished"));
+            return Err(DomainError::invalid("This match has already finished"));
         }
     } else if !session.paused {
-        return Err(conflict("This match is not paused"));
+        return Err(DomainError::conflict("This match is not paused"));
     }
     let paused_db = library::PAUSED_MATCHES_DATABASE_ID;
     let bot_db = library::BOT_DATABASE_ID;
@@ -49,7 +45,8 @@ pub(super) async fn transition(
     let (destination, origin) = if pausing {
         (paused_db, Some(linked.map_or(bot_db, |(_, db)| db)))
     } else {
-        let (id, _) = linked.ok_or_else(|| conflict("The paused library match is missing"))?;
+        let (id, _) =
+            linked.ok_or_else(|| DomainError::conflict("The paused library match is missing"))?;
         // All eligible destinations are locked before checking for independent copies.
         let destination: Uuid = sqlx::query_scalar(
             "SELECT db.id
@@ -67,7 +64,7 @@ pub(super) async fn transition(
         .fetch_optional(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?
-        .ok_or_else(|| conflict("Move an independent copy out of the previous database, Bot Matches or Unsorted before resuming"))?;
+        .ok_or_else(|| DomainError::conflict("Move an independent copy out of the previous database, Bot Matches or Unsorted before resuming"))?;
         (destination, None)
     };
 
@@ -83,7 +80,7 @@ pub(super) async fn transition(
     .await
     .map_err(anyhow::Error::from)?;
     if updated.rows_affected() != 1 {
-        return Err(conflict(
+        return Err(DomainError::conflict(
             "Session changed; reload before pausing or resuming",
         ));
     }
@@ -99,7 +96,9 @@ pub(super) async fn transition(
                     .as_database_error()
                     .is_some_and(|error| error.is_unique_violation())
                 {
-                    conflict("The destination database already contains a copy of this match")
+                    DomainError::conflict(
+                        "The destination database already contains a copy of this match",
+                    )
                 } else {
                     anyhow::Error::from(error).into()
                 }
@@ -114,7 +113,7 @@ pub(super) async fn transition(
         )
         .await?
     } else {
-        return Err(conflict("The paused library match is missing"));
+        return Err(DomainError::conflict("The paused library match is missing"));
     });
     tx.commit().await.map_err(anyhow::Error::from)?;
     state.browse_wake.notify_one();
@@ -122,5 +121,5 @@ pub(super) async fn transition(
     session.paused = pausing;
     let session = present_with_results(session, saved.sgf).await?;
     super::open_sage::schedule_warmup(&session, state);
-    Ok(Json(session))
+    Ok(session)
 }

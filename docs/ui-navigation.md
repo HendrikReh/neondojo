@@ -43,7 +43,7 @@ spacing between labels in one light (`graphite` light) and one dark (`club`
 dark) palette, while `web/e2e/settings/ui-themes.spec.ts` verifies all six light/dark
 theme palettes. It also checks the header order with mouse and keyboard,
 keyboard focus in the analysis and notes tabs, and the absence of horizontal
-overflow at the desktop viewports 1800×1169, 2560×1440 and 3840×2160. Related
+overflow at all [supported desktop resolutions](../README.md#supported-desktop-resolutions). Related
 workflow tests cover settings, notes, sources and board views.
 
 ## Search results

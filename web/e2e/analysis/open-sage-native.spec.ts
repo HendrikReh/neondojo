@@ -79,7 +79,7 @@ test('independent native engines, immutable sessions and desktop settings', asyn
     await expect(
       dialog.getByLabel('Analysis engine', { exact: true }),
     ).toBeVisible();
-    await page.screenshot({ path: info.outputPath(`settings-${width}.png`) });
+    await page.screenshot({ path: info.outputPath(`settings-${width}x${height}.png`) });
   }
   await dialog.getByRole('button', { name: 'Playing', exact: true }).click();
   await expect(
@@ -167,7 +167,7 @@ test('NeonGammon Top-2 is opt-in and saved with the match', async ({
     await expect(strength).toBeInViewport();
     await playing
       .getByRole('dialog')
-      .screenshot({ path: info.outputPath(`top-two-${width}.png`) });
+      .screenshot({ path: info.outputPath(`top-two-${width}x${height}.png`) });
   }
   const create = page.waitForResponse(
     (response) =>

@@ -198,6 +198,7 @@ pub(crate) async fn create_series(
         .bind(dice::VERSION)
         .bind(configuration.count * configuration.mode.matches_per_unit())
         .fetch_one(&state.pool).await.map_err(anyhow::Error::from)?;
+    state.duel_wake.notify_one();
     state.notify_engine_match_update(series.id);
     Ok(series)
 }
@@ -264,6 +265,7 @@ pub(crate) async fn resume_series(state: &AppState, id: Uuid) -> Result<Series, 
             "Only cancelled engine duels with unfinished matches or blocks can be resumed",
         ));
     };
+    state.duel_wake.notify_one();
     state.notify_engine_match_update(series.id);
     Ok(series)
 }
