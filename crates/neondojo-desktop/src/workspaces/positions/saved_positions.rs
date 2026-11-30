@@ -34,6 +34,7 @@ use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, open_library_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
+use crate::workspaces::scope_picker::database_scope_choices;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
@@ -1483,52 +1484,35 @@ impl SavedPositionsView {
         &self,
         p: NeonPalette,
         locale: Locale,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         let ent = cx.entity();
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
         let applied_draft = SavedFilterDraft::from_definition(&self.definition);
         let chips = applied_draft.build_chips(locale, &self.databases);
 
-        // Database cycle/selector chips
         let db_missing = self
             .draft
             .database_id
             .is_some_and(|id| !self.databases.iter().any(|d| d.id == id));
-        let mut db_bar = div()
-            .h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(4.0))
-            .child({
-                let ent_all = ent.clone();
-                ActionButton::new("saved-db-all")
-                    .label(pb("allDatabases"))
-                    .active(self.draft.database_id.is_none())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_all.update(cx, |v, cx| {
-                            v.draft.database_id = None;
-                            cx.notify();
-                        });
-                    })
-            });
-        for db in &self.databases {
-            let db_id = db.id;
-            let ent_db = ent.clone();
-            db_bar = db_bar.child(
-                ActionButton::new(SharedString::from(format!("saved-db-{db_id}")))
-                    .label(db.name.clone())
-                    .active(self.draft.database_id == Some(db_id))
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_db.update(cx, |v, cx| {
-                            v.draft.database_id = Some(db_id);
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let mut db_bar =
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .child(database_scope_choices(
+                    "saved-database-filter",
+                    &self.databases,
+                    self.draft.database_id,
+                    |view, database, cx| {
+                        view.draft.database_id = database;
+                        cx.notify();
+                    },
+                    window,
+                    cx,
+                ));
         if db_missing && let Some(id) = self.draft.database_id {
             db_bar = db_bar.child(
                 div()
@@ -2789,7 +2773,7 @@ impl SavedPositionsView {
 }
 
 impl Render for SavedPositionsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
 
@@ -2800,7 +2784,7 @@ impl Render for SavedPositionsView {
             .gap(px(12.0))
             .w_full()
             .flex_1()
-            .child(self.render_filter_controls(p, locale, cx))
+            .child(self.render_filter_controls(p, locale, window, cx))
             .child(
                 div()
                     .h_flex()
@@ -2852,5 +2836,81 @@ pub(super) fn sort_field_label(locale: Locale, sort: PositionBrowserSort) -> &'s
         PositionBrowserSort::Decks => pb("decks"),
         PositionBrowserSort::Tags => lib("tags"),
         PositionBrowserSort::Comment => lib("comment"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::scope_picker::test_database;
+    use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    async fn database_filter_edits_the_draft_until_search(cx: &mut TestAppContext) {
+        let picker = "saved-database-filter";
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| SavedPositionsView::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        let league = cx
+            .update_window(window, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.databases = ["League", "Training", "Club", "Finals"]
+                        .map(test_database)
+                        .into();
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(
+                    window
+                        .within(picker)
+                        .find_all_by_role(Role::RadioButton)
+                        .len(),
+                    5
+                );
+                window.within(picker).click(1usize, cx);
+                let league = view.read(cx).databases[0].id;
+                assert_eq!(view.read(cx).draft.database_id, Some(league));
+                assert_eq!(view.read(cx).definition.database_id, None);
+                window.click("saved-filter-search-btn", cx);
+                assert_eq!(view.read(cx).definition.database_id, Some(league));
+                view.update(cx, |view, cx| {
+                    view.databases.push(test_database("Archive"));
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(window.find(picker).value(), Some("League"));
+                // A saved search may reference a database removed from the library.
+                view.update(cx, |view, cx| {
+                    view.databases[0] = test_database("Replacement");
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(view.read(cx).draft.database_id, Some(league));
+                window.click(picker, cx);
+                window.input("arch", cx);
+                league
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let archive = view.read(cx).databases[4].id;
+            assert_eq!(window.find(picker).value(), Some("Archive"));
+            assert_eq!(view.read(cx).draft.database_id, Some(archive));
+            assert_eq!(view.read(cx).definition.database_id, Some(league));
+            window.click("saved-filter-search-btn", cx);
+            assert_eq!(view.read(cx).definition.database_id, Some(archive));
+        })
+        .unwrap();
     }
 }

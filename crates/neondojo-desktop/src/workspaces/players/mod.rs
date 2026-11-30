@@ -15,6 +15,7 @@ pub mod dialogs;
 pub mod rating_trend;
 pub mod summary;
 
+use super::scope_picker::database_scope_choices;
 use crate::events::WorkspaceEvent;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
@@ -1040,8 +1041,9 @@ impl PlayersWorkspace {
         &self,
         p: NeonPalette,
         locale: Locale,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let entity = cx.entity().clone();
         let error_banner = self.error_message.clone().map(|msg| {
             StatusBanner::new("players-error-banner", BannerKind::Error, msg).palette(p)
@@ -1559,43 +1561,19 @@ impl PlayersWorkspace {
         });
 
         // Match list with database filter + pagination
-        let mut db_bar = div().h_flex().items_center().gap(px(4.0)).flex_wrap();
-        {
-            let ent = entity.clone();
-            db_bar = db_bar.child(
-                ActionButton::new("player-matches-db-all")
-                    .label(I18n::t(locale, "player-directory", "all"))
-                    .active(self.selected_database_id.is_none())
-                    .ghost()
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |ws, cx| {
-                            ws.selected_database_id = None;
-                            ws.matches_page = 1;
-                            ws.load_selected_matches(cx);
-                        });
-                    }),
-            );
-        }
-        for db in &self.databases {
-            let db_id = db.id;
-            let active = self.selected_database_id == Some(db_id);
-            let ent = entity.clone();
-            db_bar = db_bar.child(
-                ActionButton::new(SharedString::from(format!("player-matches-db-{db_id}")))
-                    .label(db.name.clone())
-                    .active(active)
-                    .ghost()
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |ws, cx| {
-                            ws.selected_database_id = Some(db_id);
-                            ws.matches_page = 1;
-                            ws.load_selected_matches(cx);
-                        });
-                    }),
-            );
-        }
+        let db_bar = database_scope_choices(
+            "player-matches-database",
+            &self.databases,
+            self.selected_database_id,
+            |ws, database, cx| {
+                ws.selected_database_id = database;
+                ws.matches_page = 1;
+                ws.load_selected_matches(cx);
+                cx.notify();
+            },
+            window,
+            cx,
+        );
 
         let mut match_section = div()
             .v_flex()
@@ -1907,7 +1885,7 @@ impl PlayersWorkspace {
 impl EventEmitter<WorkspaceEvent> for PlayersWorkspace {}
 
 impl Render for PlayersWorkspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
 
@@ -1926,7 +1904,7 @@ impl Render for PlayersWorkspace {
                     .flex_1()
                     .min_h(px(0.0))
                     .child(self.render_master_list(p, locale, cx))
-                    .child(self.render_detail_pane(p, locale, cx)),
+                    .child(self.render_detail_pane(p, locale, window, cx)),
             )
     }
 }
@@ -2029,12 +2007,25 @@ mod tests {
             assert!(window.find("virtual-player-strip").visible());
 
             workspace.update(cx, |ws, cx| {
+                ws.databases = vec![crate::workspaces::scope_picker::test_database("League")];
                 ws.on_player_updated(sample_details, cx);
                 assert_eq!(ws.current_selection(), Some(PlayerSelection::Real(pid)));
                 assert_eq!(ws.trend_views.len(), 1);
             });
             window.render_frame(cx);
             assert!(window.find("player-trend-0-gnubg-2ply").visible());
+
+            workspace.update(cx, |ws, cx| {
+                ws.matches_page = 2;
+                cx.notify();
+            });
+            let scope = "player-matches-database";
+            window.within(scope).click(1usize, cx);
+            let ws = workspace.read(cx);
+            assert_eq!(ws.selected_database_id, Some(ws.databases[0].id));
+            assert_eq!(ws.matches_page, 1);
+            window.within(scope).click(0usize, cx);
+            assert_eq!(workspace.read(cx).selected_database_id, None);
 
             window.click("player-action-edit", cx);
             window.render_frame(cx);

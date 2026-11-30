@@ -1,9 +1,11 @@
-//! Searchable player and database filters for Study and analyzed decisions.
+//! Shared player and database scope filters for the native workspaces.
 
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::ui::destination_picker::MAX_ONE_CLICK_DESTINATIONS;
 use crate::workspaces::library::state::database_display_name;
 use gpui_kit::SharedString;
+use gpui_kit::component::radio::RadioGroup;
 use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window,
@@ -123,6 +125,34 @@ impl SearchableListItem for DatabaseScope {
     }
 }
 
+/// Keep short lists visible in workspaces that offer one-click database filters.
+pub(crate) fn database_scope_choices<V: 'static>(
+    id: &'static str,
+    databases: &[Database],
+    selected: Option<Uuid>,
+    on_select: fn(&mut V, Option<Uuid>, &mut Context<V>),
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> impl IntoElement + use<V> {
+    if databases.len() > MAX_ONE_CLICK_DESTINATIONS {
+        return database_scope_picker(id, databases, selected, on_select, window, cx)
+            .into_any_element();
+    }
+
+    let locale = current_locale(cx);
+    let all = I18n::t(locale, "recurring-mistakes", "allDatabases");
+    let ids: Vec<_> = std::iter::once(None)
+        .chain(databases.iter().map(|db| Some(db.id)))
+        .collect();
+    RadioGroup::horizontal(id)
+        .flex_none()
+        .selected_index(ids.iter().position(|&id| id == selected))
+        .child(all)
+        .children(databases.iter().map(|db| database_display_name(db, locale)))
+        .on_change(cx.listener(move |view, &index, _, cx| on_select(view, ids[index], cx)))
+        .into_any_element()
+}
+
 pub(crate) fn database_scope_picker<V: 'static>(
     id: &'static str,
     databases: &[Database],
@@ -159,9 +189,12 @@ pub(crate) fn database_scope_picker<V: 'static>(
         .collect();
         SelectState::new(SearchableVec::new(options), None, window, cx).searchable(true)
     });
-    if state.read(cx).selected_value() != Some(&selected) {
-        state.update(cx, |state, cx| {
-            state.set_selected_value(&selected, window, cx)
+    let missing = selected.is_some_and(|id| !databases.iter().any(|db| db.id == id));
+    let available = (!missing).then_some(selected);
+    if state.read(cx).selected_value().copied() != available {
+        state.update(cx, |state, cx| match available {
+            Some(scope) => state.set_selected_value(&scope, window, cx),
+            None => state.set_selected_index(None, window, cx),
         });
     }
     let palette = NeonTheme::current_palette(cx);
@@ -174,8 +207,28 @@ pub(crate) fn database_scope_picker<V: 'static>(
                 Select::new(&state)
                     .id(id)
                     .accessibility_label(label)
-                    .placeholder(all)
+                    .placeholder(if missing {
+                        I18n::t(locale, "position-browser", "missing")
+                    } else {
+                        all
+                    })
                     .search_placeholder(I18n::t(locale, "recurring-mistakes", "searchDatabases")),
             ),
         )
+}
+
+#[cfg(test)]
+pub(super) fn test_database(name: &str) -> Database {
+    let now = chrono::Utc::now();
+    Database {
+        id: Uuid::new_v4(),
+        name: name.into(),
+        description: String::new(),
+        version: 1,
+        is_default: false,
+        is_system: false,
+        created_at: now,
+        updated_at: now,
+        match_count: 0,
+    }
 }
