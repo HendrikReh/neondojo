@@ -1047,8 +1047,6 @@ pub enum RoundDiagnosis {
 }
 
 impl RoundDiagnosis {
-    pub const ALL: &'static [Self] = &[Self::Pattern, Self::Principle, Self::Calculation];
-
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Pattern => "pattern",
@@ -1443,22 +1441,28 @@ pub fn render_practice_round(
             ));
         }
 
-        // Reflection: diagnosis chips + lesson input + mark for review + Next card
-        let mut diag_row = div().h_flex().flex_wrap().gap(px(6.0));
-        for diag in RoundDiagnosis::ALL {
-            let active = state.diagnosis == Some(*diag);
-            let on_diag = cb.on_set_diagnosis.clone();
-            let d = *diag;
-            diag_row = diag_row.child(
-                ActionButton::new(SharedString::from(format!("round-diag-{}", d.as_str())))
-                    .label(I18n::t(locale, "card-practice", d.as_str()))
-                    .active(active)
-                    .palette(palette)
-                    .on_click(move |_, window, cx| {
-                        on_diag(if active { None } else { Some(d) }, window, cx)
-                    }),
-            );
-        }
+        let diagnoses = [
+            None,
+            Some(RoundDiagnosis::Pattern),
+            Some(RoundDiagnosis::Principle),
+            Some(RoundDiagnosis::Calculation),
+        ];
+        let on_diagnosis = cb.on_set_diagnosis;
+        let diag_row = RadioGroup::horizontal("round-diagnosis")
+            .flex_none()
+            .selected_index(
+                diagnoses
+                    .iter()
+                    .position(|&choice| choice == state.diagnosis),
+            )
+            .children(diagnoses.iter().map(|choice| {
+                I18n::t(
+                    locale,
+                    "card-practice",
+                    choice.map_or("noDiagnosis", RoundDiagnosis::as_str),
+                )
+            }))
+            .on_change(move |&index, window, cx| on_diagnosis(diagnoses[index], window, cx));
 
         let on_mark = cb.on_toggle_mark.clone();
         let on_adv = cb.on_advance.clone();
@@ -1512,9 +1516,7 @@ pub fn render_practice_round(
                     ),
             );
     } else {
-        // Confidence rating (Sure / Unsure)
-        let on_sure = cb.on_set_confidence.clone();
-        let on_unsure = cb.on_set_confidence.clone();
+        let on_confidence = cb.on_set_confidence;
         right_col = right_col.child(
             div()
                 .v_flex()
@@ -1525,23 +1527,12 @@ pub fn render_practice_round(
                     "confidence",
                 )))
                 .child(
-                    div()
-                        .h_flex()
-                        .gap(px(6.0))
-                        .child(
-                            ActionButton::new("round-conf-sure")
-                                .label(I18n::t(locale, "card-practice", "sure"))
-                                .active(state.confidence == Some(true))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| on_sure(true, window, cx)),
-                        )
-                        .child(
-                            ActionButton::new("round-conf-unsure")
-                                .label(I18n::t(locale, "card-practice", "unsure"))
-                                .active(state.confidence == Some(false))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| on_unsure(false, window, cx)),
-                        ),
+                    RadioGroup::horizontal("round-confidence")
+                        .flex_none()
+                        .selected_index(state.confidence.map(|sure| usize::from(!sure)))
+                        .child(I18n::t(locale, "card-practice", "sure"))
+                        .child(I18n::t(locale, "card-practice", "unsure"))
+                        .on_change(move |&index, window, cx| on_confidence(index == 0, window, cx)),
                 ),
         );
 

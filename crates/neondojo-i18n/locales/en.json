@@ -702,6 +702,7 @@
     "sure": "Sure",
     "unsure": "Unsure",
     "diagnosis": "What made this difficult?",
+    "noDiagnosis": "No diagnosis",
     "pattern": "Missed pattern",
     "principle": "Unclear principle",
     "calculation": "Calculation",
