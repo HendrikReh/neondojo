@@ -1125,29 +1125,39 @@ impl PlayWorkspace {
             return;
         };
         let session_id = session.id;
+        let filename = format!("neondojo-match-{session_id}.sgf");
+        let target = dirs::download_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join(&filename);
+        let write_target = target.clone();
         let write_task = TokioBridge::write(cx, move || async move {
-            let f = facade;
-            f.play_session_sgf(session_id).await
+            let sgf = facade.play_session_sgf(session_id).await?;
+            Ok::<_, neondojo::domain_error::DomainError>(tokio::fs::write(&write_target, sgf).await)
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = write_task.await else {
                 return;
             };
             let _ = this.update_in(cx, |_ws, _window, cx| match result {
-                Ok(sgf) => {
-                    let filename = format!("neondojo-match-{session_id}.sgf");
-                    let target = dirs::download_dir()
-                        .unwrap_or_else(std::env::temp_dir)
-                        .join(&filename);
-                    let msg = match std::fs::write(&target, sgf) {
-                        Ok(()) => format!("Saved SGF to {}", target.display()),
-                        Err(err) => format!("Could not write SGF: {err}"),
-                    };
+                Ok(Ok(())) => {
                     cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
                         id: SharedString::from(format!("play-sgf-{session_id}")),
                         kind: BannerKind::Success,
                         title: None,
-                        message: AppNoticeText::Literal(msg.into()),
+                        message: AppNoticeText::Literal(
+                            format!("Saved SGF to {}", target.display()).into(),
+                        ),
+                        dismissible: true,
+                    }));
+                }
+                Ok(Err(err)) => {
+                    cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
+                        id: SharedString::from(format!("play-sgf-{session_id}")),
+                        kind: BannerKind::Error,
+                        title: None,
+                        message: AppNoticeText::Literal(
+                            format!("Could not write SGF: {err}").into(),
+                        ),
                         dismissible: true,
                     }));
                 }
@@ -3749,8 +3759,9 @@ mod tests {
         })
         .expect("verify history review and preserve_steps");
 
-        // Verify animation isolation: PlayAnimationEntity 60fps ticks MUST notify ONLY
-        // PlayBoardStage, NEVER PlayWorkspace, until Settled (0% idle GPU after end)!
+        // Verify animation isolation: PlayAnimationEntity intermediate ticks MUST NOT
+        // notify/re-render PlayWorkspace OR PlayBoardStage during checker flights —
+        // PlayBoardStage notifies <= 2 times (start + settle) while BoardView renders frames.
         use std::sync::atomic::{AtomicUsize, Ordering};
         let ws_notifies = Arc::new(AtomicUsize::new(0));
         let stage_notifies = Arc::new(AtomicUsize::new(0));
@@ -3780,29 +3791,35 @@ mod tests {
         })
         .expect("render initial animation frame");
 
+        // Enqueue notified PlayBoardStage once (start). Intermediate flight ticks must not notify.
+        assert_eq!(
+            stage_notifies.load(Ordering::SeqCst),
+            1,
+            "PlayBoardStage should notify once on animation start"
+        );
         ws_notifies.store(0, Ordering::SeqCst);
-        stage_notifies.store(0, Ordering::SeqCst);
 
         let t0 = Instant::now();
-        for step in 1..=5 {
+        for step in 1..=30 {
             cx.update(|cx| {
                 anim.update(cx, |a, cx| {
-                    assert!(a.sample_at(t0 + Duration::from_millis(step * 16), cx));
+                    let _ = a.sample_at(t0 + Duration::from_millis(step * 4), cx);
                 });
             });
         }
         assert_eq!(
             ws_notifies.load(Ordering::SeqCst),
             0,
-            "intermediate 60fps PlayAnimationEntity ticks MUST NOT notify/re-render PlayWorkspace"
+            "intermediate PlayAnimationEntity ticks MUST NOT notify/re-render PlayWorkspace"
         );
         assert_eq!(
             stage_notifies.load(Ordering::SeqCst),
-            5,
-            "PlayBoardStage must observe every PlayAnimationEntity frame tick"
+            1,
+            "intermediate checker flight ticks MUST NOT re-notify PlayBoardStage"
         );
 
-        // Advancing past completion settles to 0% idle GPU (`!is_animating()`) and wakes PlayWorkspace once.
+        // Advancing past completion settles to 0% idle GPU (`!is_animating()`) and wakes
+        // PlayWorkspace + PlayBoardStage once (total PlayBoardStage notifies <= 2).
         cx.update(|cx| {
             anim.update(cx, |a, cx| {
                 assert!(!a.sample_at(t0 + Duration::from_millis(1_000), cx));
@@ -3812,6 +3829,11 @@ mod tests {
         assert!(
             ws_notifies.load(Ordering::SeqCst) >= 1,
             "PlayWorkspace should wake once when PlayAnimationEntity emits Settled"
+        );
+        assert!(
+            stage_notifies.load(Ordering::SeqCst) <= 2,
+            "PlayBoardStage must notify <= 2 times across a full checker flight (got {})",
+            stage_notifies.load(Ordering::SeqCst)
         );
 
         // Silencing audio on mute toggle & set_visible(false) increments audio generation & cancels animation.

@@ -512,6 +512,7 @@ pub struct SavedPositionsView {
     persist_path: Option<PathBuf>,
     visible: bool,
     loaded_once: bool,
+    table_focus: gpui_kit::FocusHandle,
 
     // Filters & saved searches
     definition: PositionFilterDefinition,
@@ -689,6 +690,7 @@ impl SavedPositionsView {
             persist_path,
             visible: false,
             loaded_once: false,
+            table_focus: cx.focus_handle(),
             definition: PositionFilterDefinition::default(),
             draft: SavedFilterDraft::default(),
             inputs,
@@ -717,6 +719,59 @@ impl SavedPositionsView {
             search_task: None,
             meta_task: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    fn handle_table_key_down(
+        &mut self,
+        event: &gpui_kit::KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.items.is_empty() {
+            return;
+        }
+        let current = self
+            .preview_id
+            .and_then(|id| self.items.iter().position(|h| h.position.id == id))
+            .unwrap_or(0);
+        match event.keystroke.key.as_str() {
+            "up" => {
+                let next = current.saturating_sub(1);
+                self.preview_id = Some(self.items[next].position.id);
+                self.sync_preview_board(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "down" => {
+                let next = (current + 1).min(self.items.len() - 1);
+                self.preview_id = Some(self.items[next].position.id);
+                self.sync_preview_board(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "home" => {
+                self.preview_id = Some(self.items[0].position.id);
+                self.sync_preview_board(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "end" => {
+                self.preview_id = Some(self.items[self.items.len() - 1].position.id);
+                self.sync_preview_board(cx);
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "enter" => {
+                if let Some(hit) = self.items.get(current) {
+                    let mid = hit.position.match_uuid;
+                    let gno = hit.position.game_no;
+                    let pid = hit.position.id;
+                    self.emit_open_position(mid, gno, pid, cx);
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -2308,8 +2363,9 @@ impl SavedPositionsView {
                     p.surface_alt
                 })
             })
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 ent_prev.update(cx, |v, cx| {
+                    v.table_focus.focus(window, cx);
                     v.preview_id = Some(hit_id);
                     v.sync_preview_board(cx);
                     cx.notify();
@@ -2653,7 +2709,14 @@ impl SavedPositionsView {
             );
         } else {
             wrapper = wrapper
-                .child(table::scroll("saved-positions-table-scroll", results))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .track_focus(&self.table_focus)
+                        .on_key_down(cx.listener(Self::handle_table_key_down))
+                        .child(table::scroll("saved-positions-table-scroll", results)),
+                )
                 .child(
                     div()
                         .h_flex()
@@ -2727,7 +2790,9 @@ impl SavedPositionsView {
             .test_support()
             .v_flex()
             .gap(px(10.0))
-            .w(px(430.0))
+            .w(gpui_kit::relative(0.34))
+            .min_w(px(420.0))
+            .max_w(px(920.0))
             .flex_shrink_0()
             .p(px(12.0))
             .rounded(px(8.0))

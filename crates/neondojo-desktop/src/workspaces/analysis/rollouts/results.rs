@@ -1,14 +1,27 @@
 use super::super::{candidate_data::candidate_notation, state::ActionCb};
 use super::{field, label, rows};
-use crate::{theme::NeonTypographyExt, ui::action_button::ActionButton};
+use crate::{
+    theme::{NeonPalette, NeonTypographyExt},
+    ui::{
+        action_button::ActionButton,
+        banners::{BannerKind, StatusBanner},
+        table::{
+            self,
+            ColumnWidth::{Fill, Fixed},
+        },
+    },
+};
 use gpui_kit::{
-    IntoElement, ParentElement, Styled, base::StyledExt, component::WindowExt, div, px,
+    FontWeight, IntoElement, ParentElement, SharedString, Styled, base::StyledExt,
+    component::WindowExt, div, prelude::FluentBuilder, px,
 };
 use neondojo::{
     model::Position,
     position_rollouts::{LocalRolloutResult, RolloutSubject},
 };
-use neondojo_i18n::{Locale, format_decimal, format_equity_digits, format_int, format_percent};
+use neondojo_i18n::{
+    I18n, Locale, format_decimal, format_equity_digits, format_int, format_percent,
+};
 
 pub(super) fn outcome_text(locale: Locale, probabilities: &[f64]) -> String {
     let names = ["win", "winGammon", "winBg", "lose", "loseGammon", "loseBg"];
@@ -35,6 +48,7 @@ pub(super) fn local(
     result: &LocalRolloutResult,
     pos: Option<&Position>,
     preview: Option<ActionCb<String>>,
+    p: NeonPalette,
 ) -> impl IntoElement + use<> {
     let number = |n| format_decimal(locale, n, 3, 5);
     let equity = |n| format_equity_digits(locale, n, 4);
@@ -108,48 +122,166 @@ pub(super) fn local(
             body = body.child(format!("{} · {name}", if i == 0 { "A" } else { "B" }));
         }
     }
-    for (i, line) in result.lines.iter().enumerate() {
-        let mut caption = source_line(locale, &line.label);
-        if checker && let Some(p) = pos {
-            caption = candidate_notation(locale, p, &line.label);
-        }
-        let mut row = div()
-            .v_flex()
-            .gap(px(2.))
-            .child(div().text_label().child(caption));
-        let precision = if !checker && line.label == "double_pass" {
-            label(locale, "ruleValue").to_owned()
-        } else {
-            field(
-                locale,
-                "se",
-                line.standard_error
-                    .map(number)
-                    .unwrap_or_else(|| "—".into()),
-            )
-        };
-        row = row.child(format!(
-            "{} · {} · {precision}",
-            equity(line.equity),
-            field(locale, "trials", format_int(locale, i64::from(line.trials)))
-        ));
-        if let Some(probabilities) = &line.probabilities {
-            row = row.child(outcome_text(locale, probabilities));
-        }
-        if checker && let Some(cb) = &preview {
-            let cb = cb.clone();
-            let notation = line.label.clone();
-            row = row.child(
-                ActionButton::new(("rollout-preview", i))
-                    .tab_stop()
-                    .label(label(locale, "preview"))
-                    .on_click(move |_, w, cx| {
-                        w.close_dialog(cx);
-                        cb(notation.clone(), w, cx);
-                    }),
+    if !result.lines.is_empty() {
+        let best_idx = result
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.equity.is_finite())
+            .max_by(|(_, a), (_, b)| a.equity.total_cmp(&b.equity))
+            .map(|(idx, _)| idx);
+
+        let widths = [
+            Fill(118.),
+            Fixed(66.),
+            Fixed(58.),
+            Fixed(68.),
+            Fixed(50.),
+            Fixed(44.),
+            Fixed(44.),
+            Fixed(44.),
+            Fixed(44.),
+            Fixed(44.),
+            Fixed(44.),
+        ];
+        let headings = [
+            if checker {
+                I18n::t(locale, "app", "common.move")
+            } else {
+                I18n::t(locale, "board-review", "cubeOption")
+            },
+            I18n::t(locale, "app", "common.equity"),
+            label(locale, "se"),
+            label(locale, "confidence95"),
+            label(locale, "trials"),
+            "W",
+            "WG",
+            "WBG",
+            "L",
+            "LG",
+            "LBG",
+        ];
+        let mut grid = table::sized("local-rollout-comparison-grid", p, widths, 4.).child(
+            table::header("headings", p).gap(px(4.)).children(
+                headings.into_iter().enumerate().map(|(i, heading)| {
+                    widths[i]
+                        .apply(table::head(i + 1))
+                        .when(i > 0, |cell| cell.text_right())
+                        .child(heading)
+                }),
+            ),
+        );
+
+        for (i, line) in result.lines.iter().enumerate() {
+            let is_leading = best_idx == Some(i);
+            let mut caption = source_line(locale, &line.label);
+            if checker && let Some(pos) = pos {
+                caption = candidate_notation(locale, pos, &line.label);
+            }
+            let (se_text, ci_text) = if !checker && line.label == "double_pass" {
+                (label(locale, "ruleValue").to_owned(), "—".to_owned())
+            } else if let Some(se) = line.standard_error {
+                (
+                    number(se),
+                    format!("±{}", format_decimal(locale, 1.96 * se, 3, 4)),
+                )
+            } else {
+                ("—".to_owned(), "—".to_owned())
+            };
+            let probs = line.probabilities.as_deref();
+            let prob_cell = |idx: usize| -> String {
+                probs
+                    .and_then(|slice| slice.get(idx))
+                    .map(|&v| format_percent(locale, v, 1))
+                    .unwrap_or_else(|| "—".to_owned())
+            };
+
+            let move_cell = widths[0]
+                .apply(table::cell(1))
+                .h_flex()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .font_weight(if is_leading {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(if is_leading { p.accent } else { p.text })
+                        .child(caption),
+                )
+                .when(checker && preview.is_some(), |el| {
+                    let cb = preview.as_ref().expect("checked").clone();
+                    let notation = line.label.clone();
+                    el.child(
+                        ActionButton::new(SharedString::from(format!("rollout-preview-{i}")))
+                            .tab_stop()
+                            .dense_nav()
+                            .label(label(locale, "preview"))
+                            .palette(p)
+                            .on_click(move |_, w, cx| {
+                                w.close_dialog(cx);
+                                cb(notation.clone(), w, cx);
+                            }),
+                    )
+                });
+
+            grid = grid.child(
+                table::row(
+                    SharedString::from(format!("rollout-line-{}", line.label)),
+                    i + 2,
+                    p,
+                )
+                .gap(px(4.))
+                .bg(if is_leading { p.selected } else { p.surface })
+                .text_table()
+                .tabular_nums()
+                .child(move_cell)
+                .child(
+                    widths[1]
+                        .apply(table::cell(2))
+                        .text_right()
+                        .font_weight(if is_leading {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(p.text)
+                        .child(equity(line.equity)),
+                )
+                .child(
+                    widths[2]
+                        .apply(table::cell(3))
+                        .text_right()
+                        .text_color(p.muted)
+                        .child(se_text),
+                )
+                .child(
+                    widths[3]
+                        .apply(table::cell(4))
+                        .text_right()
+                        .text_color(p.muted)
+                        .child(ci_text),
+                )
+                .child(
+                    widths[4]
+                        .apply(table::cell(5))
+                        .text_right()
+                        .text_color(p.muted)
+                        .child(format_int(locale, i64::from(line.trials))),
+                )
+                .children((0..6).map(|idx| {
+                    widths[5 + idx]
+                        .apply(table::cell(6 + idx))
+                        .text_right()
+                        .text_color(if idx % 3 == 0 { p.text } else { p.muted })
+                        .child(prob_cell(idx))
+                })),
             );
         }
-        body = body.child(row);
+
+        body = body.child(table::scroll("local-rollout-comparison-scroll", grid));
     }
     if let Some(pr) = &result.pre_roll_probabilities {
         body = body.child(field(locale, "preRoll", outcome_text(locale, pr)));
@@ -170,7 +302,14 @@ pub(super) fn local(
                 format!("[{}, {}]", equity(lo), equity(hi)),
             ));
             if lo <= 0. && hi >= 0. {
-                body = body.child(label(locale, "tooClose"));
+                body = body.child(
+                    StatusBanner::new(
+                        "rollout-too-close-banner",
+                        BannerKind::Warning,
+                        label(locale, "tooClose"),
+                    )
+                    .palette(p),
+                );
             }
         } else {
             body = body.child(label(locale, "noInterval"));

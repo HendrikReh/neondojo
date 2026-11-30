@@ -19,13 +19,14 @@ use crate::workspaces::play::dialogs::{GameResultSummaryView, PlayArgCallback, P
 use crate::workspaces::play::interruption::parse_play_severity;
 use gpui_kit::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    SharedString, Styled, TestSupportExt, base::StyledExt, div, prelude::FluentBuilder, px,
+    uniform_list,
 };
 use neondojo::play::{PlayDecision, PlayHistorySnapshot, PlayHistorySnapshots, PlaySession};
 use neondojo_board::BoardViewMode;
 use neondojo_i18n::{I18n, format_decimal, format_int, format_ply, localize_decision};
 use std::collections::HashMap;
+use std::rc::Rc;
 use uuid::Uuid;
 
 /// Version-pinned historical turn inspection state (`usePlayReview.ts`).
@@ -244,105 +245,156 @@ pub fn render_play_history_panel(
     );
     let depth_label = format_ply(locale, session.analysis_plies.max(1) as u32);
 
-    let mut list = div()
-        .id("play-history-list")
-        .test_support()
-        .v_flex()
-        .flex_1()
-        .min_h(px(0.0))
-        .overflow_y_scroll()
-        .gap(px(4.0))
-        .pr(px(4.0));
-
-    for (index, turn) in session.history.iter().enumerate() {
-        let decision = rated.get(&index).copied();
-        let assessment = decision.and_then(|d| {
-            let loss = d.loss.or(d.first_loss)?;
-            let sev_str = d.severity.as_deref().or(d.first_severity.as_deref())?;
-            Some(MoveAssessmentBadge {
-                equity_loss: loss,
-                severity: parse_play_severity(Some(sev_str)),
-                source: AssessmentSource::Engine,
-                engine: SharedString::from(engine_label.clone()),
-                depth: Some(SharedString::from(depth_label.clone())),
-            })
-        });
-        let player_u8 = u8::try_from(turn.player).unwrap_or(0).min(1);
-        let pname = if player_u8 == 0 {
-            white_name
-        } else {
-            black_name
-        };
-        let dice: Vec<u8> = turn
-            .dice
-            .iter()
-            .filter_map(|&d| u8::try_from(d).ok().filter(|&v| (1..=6).contains(&v)))
-            .collect();
-        let on_select = cb.on_select.clone();
-        let mut row = MoveHistoryRow::new(
-            SharedString::from(format!("play-history-row-{index}")),
-            format!("{}", index + 1),
-            player_u8,
-            pname.to_string(),
-            turn.notation.clone(),
-        )
-        .dice(dice)
-        .assessment(assessment)
-        .selected(current == Some(index))
-        .palette(p);
-
-        if !disabled {
-            row = row.on_click(move |_: &ClickEvent, window, cx| on_select(index, window, cx));
-        }
-
-        let corrected_note = decision.and_then(|d| {
-            let orig = d.original_notation.as_deref()?;
-            let final_n = d.notation.as_deref()?;
-            if orig == final_n {
-                return None;
-            }
-            let loss_part = d
-                .first_loss
-                .map(|l| format!(" · {}", format_decimal(locale, l, 3, 3)))
-                .unwrap_or_default();
-            Some(format!(
-                "{}: {}{}",
-                I18n::t(locale, "play-mode", "first"),
-                localize_decision(locale, orig),
-                loss_part
-            ))
-        });
-
-        let game_result = results.get(&index).copied();
-
-        let item = div()
-            .v_flex()
-            .gap(px(4.0))
-            .child(row)
-            .when_some(corrected_note, |this, note| {
-                this.child(
-                    div()
-                        .pl(px(36.0))
-                        .text_micro()
-                        .tabular_nums()
-                        .text_color(p.muted)
-                        .child(note),
-                )
-            })
-            .when_some(game_result, |this, res| {
-                this.child(
-                    GameResultSummaryView::new(
-                        SharedString::from(format!("play-history-result-{index}")),
-                        res.clone(),
-                        white_name.to_string(),
-                        black_name.to_string(),
-                    )
-                    .palette(p),
-                )
-            });
-
-        list = list.child(item);
+    struct PreparedHistoryItem {
+        row_id: SharedString,
+        result_id: SharedString,
+        index: usize,
+        player_u8: u8,
+        player_name: SharedString,
+        notation: String,
+        dice: Vec<u8>,
+        assessment: Option<MoveAssessmentBadge>,
+        selected: bool,
+        corrected_note: Option<String>,
+        game_result: Option<neondojo::model::GameResult>,
     }
+
+    let session_id = session.id;
+    let prepared: Rc<Vec<PreparedHistoryItem>> = Rc::new(
+        session
+            .history
+            .iter()
+            .enumerate()
+            .map(|(index, turn)| {
+                let decision = rated.get(&index).copied();
+                let assessment = decision.and_then(|d| {
+                    let loss = d.loss.or(d.first_loss)?;
+                    let sev_str = d.severity.as_deref().or(d.first_severity.as_deref())?;
+                    Some(MoveAssessmentBadge {
+                        equity_loss: loss,
+                        severity: parse_play_severity(Some(sev_str)),
+                        source: AssessmentSource::Engine,
+                        engine: SharedString::from(engine_label.clone()),
+                        depth: Some(SharedString::from(depth_label.clone())),
+                    })
+                });
+                let player_u8 = u8::try_from(turn.player).unwrap_or(0).min(1);
+                let pname = if player_u8 == 0 {
+                    white_name
+                } else {
+                    black_name
+                };
+                let dice: Vec<u8> = turn
+                    .dice
+                    .iter()
+                    .filter_map(|&d| u8::try_from(d).ok().filter(|&v| (1..=6).contains(&v)))
+                    .collect();
+                let corrected_note = decision.and_then(|d| {
+                    let orig = d.original_notation.as_deref()?;
+                    let final_n = d.notation.as_deref()?;
+                    if orig == final_n {
+                        return None;
+                    }
+                    let loss_part = d
+                        .first_loss
+                        .map(|l| format!(" · {}", format_decimal(locale, l, 3, 3)))
+                        .unwrap_or_default();
+                    Some(format!(
+                        "{}: {}{}",
+                        I18n::t(locale, "play-mode", "first"),
+                        localize_decision(locale, orig),
+                        loss_part
+                    ))
+                });
+                let game_result = results.get(&index).copied().cloned();
+                PreparedHistoryItem {
+                    row_id: SharedString::from(format!("play-history-row-{session_id}-{index}")),
+                    result_id: SharedString::from(format!(
+                        "play-history-result-{session_id}-{index}"
+                    )),
+                    index,
+                    player_u8,
+                    player_name: SharedString::from(pname.to_string()),
+                    notation: turn.notation.clone(),
+                    dice,
+                    assessment,
+                    selected: current == Some(index),
+                    corrected_note,
+                    game_result,
+                }
+            })
+            .collect(),
+    );
+
+    let total_turns = prepared.len();
+    let on_select = cb.on_select.clone();
+    let white_owned = white_name.to_string();
+    let black_owned = black_name.to_string();
+    let list = uniform_list(
+        "play-history-list",
+        total_turns,
+        move |range, _window, _cx| {
+            let mut out = Vec::with_capacity(range.len());
+            for idx in range {
+                let Some(entry) = prepared.get(idx) else {
+                    continue;
+                };
+                let select_cb = on_select.clone();
+                let turn_idx = entry.index;
+                let mut row = MoveHistoryRow::new(
+                    entry.row_id.clone(),
+                    format!("{}", entry.index + 1),
+                    entry.player_u8,
+                    entry.player_name.clone(),
+                    entry.notation.clone(),
+                )
+                .dice(entry.dice.clone())
+                .assessment(entry.assessment.clone())
+                .selected(entry.selected)
+                .palette(p);
+
+                if !disabled {
+                    row = row.on_click(move |_: &ClickEvent, window, cx| {
+                        select_cb(turn_idx, window, cx)
+                    });
+                }
+
+                let item = div()
+                    .w_full()
+                    .v_flex()
+                    .gap(px(4.0))
+                    .pb(px(4.0))
+                    .child(row)
+                    .when_some(entry.corrected_note.clone(), |this, note| {
+                        this.child(
+                            div()
+                                .pl(px(36.0))
+                                .text_micro()
+                                .tabular_nums()
+                                .text_color(p.muted)
+                                .child(note),
+                        )
+                    })
+                    .when_some(entry.game_result.clone(), |this, res| {
+                        this.child(
+                            GameResultSummaryView::new(
+                                entry.result_id.clone(),
+                                res,
+                                white_owned.clone(),
+                                black_owned.clone(),
+                            )
+                            .palette(p),
+                        )
+                    });
+                out.push(item.into_any_element());
+            }
+            out
+        },
+    )
+    .test_support()
+    .flex_1()
+    .min_h(px(0.0))
+    .pr(px(4.0));
 
     let on_export = cb.on_export_sgf.clone();
     let on_review = cb.on_open_learning_review.clone();

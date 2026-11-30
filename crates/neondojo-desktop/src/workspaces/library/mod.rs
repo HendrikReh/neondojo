@@ -133,6 +133,7 @@ pub struct LibraryWorkspace {
     db_epoch: u64,
     matches_epoch: u64,
     pending_job_refresh: bool,
+    dirty_while_hidden: bool,
     notes_epoch: u64,
     duplicates_epoch: u64,
     _databases_task: Option<ReadTask<()>>,
@@ -372,6 +373,7 @@ impl LibraryWorkspace {
             db_epoch: 0,
             matches_epoch: 0,
             pending_job_refresh: false,
+            dirty_while_hidden: false,
             notes_epoch: 0,
             duplicates_epoch: 0,
             _databases_task: None,
@@ -430,6 +432,7 @@ impl LibraryWorkspace {
         }
         self.refresh_facade_from_global(cx);
         if visible {
+            self.dirty_while_hidden = false;
             if self.facade.is_some() {
                 self.reload_all(cx);
                 self.sync_job_watcher(cx);
@@ -496,7 +499,14 @@ impl LibraryWorkspace {
     }
 
     /// Refreshes databases, match table, and active duplicate results after an external mutation.
+    /// When the workspace is hidden, records `dirty_while_hidden` and defers reloading until
+    /// `set_visible(true)` so background progress ticks never trigger hidden DB queries.
     pub fn refresh_on_library_mutated(&mut self, cx: &mut Context<Self>) {
+        if !self.visible {
+            self.dirty_while_hidden = true;
+            return;
+        }
+        self.dirty_while_hidden = false;
         self.refresh_facade_from_global(cx);
         if self.facade.is_some() {
             self.reload_all(cx);

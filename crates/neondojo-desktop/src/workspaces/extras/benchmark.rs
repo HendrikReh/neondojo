@@ -12,7 +12,6 @@
 use crate::app_context::DesktopAppContext;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
-use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
@@ -402,6 +401,9 @@ pub struct BenchmarkWorkspace {
     runs: Vec<BenchmarkRun>,
     queue_active: bool,
     loading: bool,
+    history_loading: bool,
+    refresh_pending: bool,
+    dirty_while_hidden: bool,
     starting: Option<BenchmarkMode>,
     cancelling: Option<Uuid>,
     deleting: Option<Uuid>,
@@ -437,6 +439,9 @@ impl BenchmarkWorkspace {
             runs: Vec::new(),
             queue_active: false,
             loading: false,
+            history_loading: false,
+            refresh_pending: false,
+            dirty_while_hidden: false,
             starting: None,
             cancelling: None,
             deleting: None,
@@ -458,6 +463,7 @@ impl BenchmarkWorkspace {
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         if visible {
+            self.dirty_while_hidden = false;
             if self._push_task.is_none() {
                 self.start_push_listener(cx);
             }
@@ -472,35 +478,24 @@ impl BenchmarkWorkspace {
         else {
             return;
         };
-        if !cx.has_global::<TokioBridge>() {
-            return;
-        }
         let mut rx = facade.subscribe_benchmark_updates();
-        let handle = TokioBridge::handle(cx);
         let task = cx.spawn(async move |this, cx| {
-            loop {
-                let recv = handle
-                    .spawn(async move {
-                        let res = rx.recv().await;
-                        (rx, res)
-                    })
-                    .await;
-                let Ok((next_rx, outcome)) = recv else {
-                    break;
-                };
-                rx = next_rx;
-                match outcome {
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        let alive = this
-                            .update(cx, |ws, cx| {
-                                ws.reload_history_only(cx);
-                            })
-                            .is_ok();
-                        if !alive {
-                            break;
+            while let Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
+                rx.recv().await
+            {
+                let alive = this
+                    .update(cx, |ws, cx| {
+                        if !ws.visible {
+                            ws.dirty_while_hidden = true;
+                        } else if ws.history_loading || ws.loading {
+                            ws.refresh_pending = true;
+                        } else {
+                            ws.reload_history_only(cx);
                         }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
                 }
             }
         });
@@ -577,11 +572,16 @@ impl BenchmarkWorkspace {
         else {
             return;
         };
+        self.history_loading = true;
+        self.refresh_pending = false;
         self._history_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = read_task.await else {
+                let _ = this.update(cx, |ws, _| ws.history_loading = false);
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                ws.history_loading = false;
+                let refresh_again = std::mem::take(&mut ws.refresh_pending);
                 match res {
                     Ok(hist) => {
                         let was_active = ws.queue_active;
@@ -595,6 +595,9 @@ impl BenchmarkWorkspace {
                     Err(err) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
                     }
+                }
+                if refresh_again && ws.visible {
+                    ws.reload_history_only(cx);
                 }
                 cx.notify();
             });

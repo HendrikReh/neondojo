@@ -24,7 +24,7 @@ use neondojo::{
     review_decisions::ReviewDecision,
 };
 use neondojo_board::{BoardPosition, BoardView, BoardViewMode, MovePreview, project_move};
-use neondojo_i18n::{I18n, Locale, format_decimal, localize_decision};
+use neondojo_i18n::{I18n, Locale, Param, format_decimal, localize_decision};
 
 /// Hypothetical roll preview triggered by clicking a cell in the 6×6 Dice Equity matrix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,7 +227,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
             .map(|pos| pos.notation.clone())
     };
 
-    let board_height = (props.width_px * 0.695).clamp(240.0, 740.0);
+    let max_board_height = (props.width_px * 0.695).max(240.0);
 
     let mut root = div()
         .id("analysis-board-pane")
@@ -276,8 +276,13 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.text)
                                     .child(format!(
-                                        "Cube decision #{} · Played: {} · Best: {}",
-                                        cube.decision.decision_no, played_lbl, best_lbl
+                                        "{} #{} · {}: {} · {}: {}",
+                                        I18n::t(locale, "play", "cubeDecision"),
+                                        cube.decision.decision_no,
+                                        I18n::t(locale, "candidate", "played"),
+                                        played_lbl,
+                                        I18n::t(locale, "cube-context", "best"),
+                                        best_lbl
                                     )),
                             )
                             .child(div().text_micro().tabular_nums().text_color(st.fg).child(
@@ -331,8 +336,21 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
     let on_copy = props.callbacks.on_copy_position_id.clone();
 
     let error_caption = match (props.error_total, props.error_index) {
-        (Some(total), Some(idx)) => format!("Error {}/{}", idx + 1, total),
-        (Some(total), None) => format!("{total} errors"),
+        (Some(total), Some(idx)) => I18n::format(
+            locale,
+            "board-review",
+            "errorOrdinal",
+            &[
+                ("index", Param::from((idx + 1) as i64)),
+                ("total", Param::from(total as i64)),
+            ],
+        ),
+        (Some(total), None) => I18n::format(
+            locale,
+            "board-review",
+            "errorTotal",
+            &[("total", Param::from(total as i64))],
+        ),
         (None, _) => "—".to_string(),
     };
 
@@ -440,9 +458,13 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                         .icon(ActionIconName::Copy)
                         .dense_nav()
                         .tooltip(if props.copied_feedback {
-                            "Copied Position ID"
+                            I18n::t(locale, "library", "copied").to_string()
                         } else {
-                            "Copy Position ID"
+                            format!(
+                                "{}: {}",
+                                I18n::t(locale, "library", "copy"),
+                                I18n::t(locale, "app", "app.positionId")
+                            )
                         })
                         .shortcut("Cmd+Shift+C")
                         .variant(if props.copied_feedback {
@@ -458,13 +480,15 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
 
     root = root.child(nav_row);
 
-    // Embedded GPU BoardView canvas
+    // Embedded GPU BoardView canvas (fills available viewport height up to natural aspect ratio)
     root = root.child(
         div()
             .id("analysis-board-canvas-frame")
             .test_support()
             .w_full()
-            .h(px(board_height))
+            .flex_1()
+            .min_h(px(240.0))
+            .max_h(px(max_board_height))
             .rounded(px(8.0))
             .overflow_hidden()
             .border_1()

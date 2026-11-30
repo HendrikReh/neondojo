@@ -361,17 +361,7 @@ pub fn board_array(slice: &[i32]) -> [i32; 26] {
 
 /// Converts a backend [`Position`] into a [`BoardPosition`] for `neondojo_board::BoardView`.
 pub fn position_to_board_position(pos: &Position) -> BoardPosition {
-    BoardPosition {
-        board: board_array(&pos.board),
-        player: u8::try_from(pos.player).unwrap_or(0).min(1),
-        dice: pos
-            .dice
-            .iter()
-            .filter_map(|&d| u8::try_from(d).ok().filter(|&v| (1..=6).contains(&v)))
-            .collect(),
-        gnubg_match_id: pos.gnubg_match_id.clone(),
-        notation: pos.notation.clone(),
-    }
+    crate::review::position_to_board_position(pos)
 }
 
 /// Parses mover-relative native history notation (e.g. `"bar/22 6/5"`, `"3/off 1/off"`)

@@ -49,8 +49,9 @@ use crate::workspaces::positions::PositionsWorkspace;
 use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement, IntoElement, ParentElement, PathPromptOptions, Render,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
+    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -60,7 +61,7 @@ use gpui_kit::{
 };
 use neondojo::api::{VersionInfo, version_info};
 use neondojo::runtime::CoreRuntime;
-use neondojo_i18n::{AppError, I18n, Locale, Param};
+use neondojo_i18n::{I18n, Locale, Param};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1249,17 +1250,20 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if batch.accepted.is_empty() {
+            let skipped = (batch.skipped_unsupported + batch.ignored_hidden) as i64;
+            let locale = current_locale(cx);
             self.push_notice(
                 AppNotice {
                     id: "drop-empty".into(),
                     kind: BannerKind::Warning,
                     title: None,
-                    message: AppError::app("error.generic")
-                        .with_diagnostic(format!(
-                            "Skipped {} unsupported, {} hidden.",
-                            batch.skipped_unsupported, batch.ignored_hidden
-                        ))
-                        .into(),
+                    message: SharedString::from(I18n::format(
+                        locale,
+                        "library",
+                        "importSkipped",
+                        &[("count", Param::from(skipped))],
+                    ))
+                    .into(),
                     dismissible: true,
                 },
                 cx,
@@ -1517,9 +1521,6 @@ impl AppShell {
                             }),
                     ),
             )
-            .when_some(self.open_popover, |this, popover| {
-                this.child(self.render_header_popover(popover, p, cx))
-            })
     }
 
     fn render_header_popover(
@@ -1530,7 +1531,8 @@ impl AppShell {
     ) -> impl IntoElement {
         let locale = current_locale(cx);
         let shell = cx.entity();
-        match popover {
+        let shell_backdrop = shell.clone();
+        let card = match popover {
             HeaderPopover::Help => div()
                 .id("header-help-popover")
                 .test_support()
@@ -1545,6 +1547,7 @@ impl AppShell {
                 .border_1()
                 .border_color(p.border)
                 .bg(p.surface)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     ActionButton::new("help-user-guide")
                         .icon(ActionIconName::Link)
@@ -1596,6 +1599,7 @@ impl AppShell {
                 .border_1()
                 .border_color(p.border)
                 .bg(p.surface)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(div().text_meta().text_color(p.muted).child(I18n::t(
                     locale,
                     "profile",
@@ -1618,7 +1622,19 @@ impl AppShell {
                             });
                         }),
                 ),
-        }
+        };
+        div()
+            .id("header-popover-backdrop")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                shell_backdrop.update(cx, |s, cx| {
+                    s.open_popover = None;
+                    cx.notify();
+                });
+            })
+            .child(card)
     }
 
     fn resume_analysis(
@@ -1847,7 +1863,7 @@ impl AppShell {
             )
     }
 
-    fn render_footer(&self, p: NeonPalette, cx: &App) -> impl IntoElement {
+    fn render_footer(&self, p: NeonPalette, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let gnubg_label =
             FooterEngineStatus::engine_label(locale, "GNUbg", self.engine_status.gnubg_health);
@@ -1862,6 +1878,16 @@ impl AppShell {
             "ui-appearance",
             if p.mode.is_dark() { "dark" } else { "light" },
         );
+        let active_jobs = self
+            .workspaces
+            .analysis
+            .as_ref()
+            .map(|a| a.read(cx).active_job_count(cx))
+            .unwrap_or(0);
+        let shell_engines_a = cx.entity();
+        let shell_engines_b = cx.entity();
+        let shell_appearance = cx.entity();
+        let shell_jobs = cx.entity();
 
         div()
             .id("app-footer")
@@ -1879,23 +1905,76 @@ impl AppShell {
                 div()
                     .h_flex()
                     .items_center()
-                    .gap(px(14.0))
+                    .gap(px(10.0))
                     .child(
-                        EngineStatusDot::new(
-                            "footer-gnubg-status",
-                            self.engine_status.gnubg_health,
-                            gnubg_label,
-                        )
-                        .palette(p),
+                        div()
+                            .id("footer-gnubg-trigger")
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_alt))
+                            .on_click(move |_, window, cx| {
+                                shell_engines_a.update(cx, |s, cx| {
+                                    s.open_settings_modal_at(SettingsCategory::Engines, window, cx);
+                                });
+                            })
+                            .child(
+                                EngineStatusDot::new(
+                                    "footer-gnubg-status",
+                                    self.engine_status.gnubg_health,
+                                    gnubg_label,
+                                )
+                                .palette(p),
+                            ),
                     )
                     .child(
-                        EngineStatusDot::new(
-                            "footer-neongammon-status",
-                            self.engine_status.neongammon_health,
-                            sage_label,
+                        div()
+                            .id("footer-neongammon-trigger")
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_alt))
+                            .on_click(move |_, window, cx| {
+                                shell_engines_b.update(cx, |s, cx| {
+                                    s.open_settings_modal_at(SettingsCategory::Engines, window, cx);
+                                });
+                            })
+                            .child(
+                                EngineStatusDot::new(
+                                    "footer-neongammon-status",
+                                    self.engine_status.neongammon_health,
+                                    sage_label,
+                                )
+                                .palette(p),
+                            ),
+                    )
+                    .when(active_jobs > 0, |this| {
+                        this.child(
+                            div()
+                                .id("footer-active-jobs")
+                                .test_support()
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(p.selected)
+                                .text_micro()
+                                .tabular_nums()
+                                .text_color(p.accent)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.surface_alt))
+                                .on_click(move |_, window, cx| {
+                                    shell_jobs.update(cx, |s, cx| {
+                                        s.select_workspace(WorkspaceId::Analysis, window, cx);
+                                    });
+                                })
+                                .child(format!(
+                                    "{} · {active_jobs}",
+                                    I18n::t(locale, "analysis-catalog", "running")
+                                )),
                         )
-                        .palette(p),
-                    ),
+                    }),
             )
             .child(
                 div()
@@ -1905,7 +1984,26 @@ impl AppShell {
                     .text_meta()
                     .tabular_nums()
                     .text_color(p.muted)
-                    .child(format!("{palette_label} · {mode_label}"))
+                    .child(
+                        div()
+                            .id("footer-appearance-trigger")
+                            .test_support()
+                            .px(px(6.0))
+                            .py(px(2.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.surface_alt).text_color(p.text))
+                            .on_click(move |_, window, cx| {
+                                shell_appearance.update(cx, |s, cx| {
+                                    s.open_settings_modal_at(
+                                        SettingsCategory::Appearance,
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            })
+                            .child(format!("{palette_label} · {mode_label}")),
+                    )
                     .child(format!("NeonDojo {}", self.version.release)),
             )
     }
@@ -2090,6 +2188,13 @@ impl Render for AppShell {
             .on_action(|_: &OpenNeonGammonManual, _, cx| {
                 cx.open_url(NEONGAMMON_MANUAL_URL);
             })
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && this.open_popover.is_some() {
+                    this.open_popover = None;
+                    cx.notify();
+                }
+            }))
+            .relative()
             .child(self.render_header(p, cx))
             .when_some(db_failure, |this, (url, msg)| {
                 let retry_shell = shell_for_db_retry.clone();
@@ -2128,6 +2233,9 @@ impl Render for AppShell {
             .when_some(notices_strip, |this, strip| this.child(strip))
             .child(div().v_flex().flex_1().min_h(px(0.0)).child(content))
             .child(self.render_footer(p, cx))
+            .when_some(self.open_popover, |this, popover| {
+                this.child(self.render_header_popover(popover, p, cx))
+            })
     }
 }
 

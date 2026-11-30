@@ -260,6 +260,23 @@ pub struct AnalysisWorkspace {
     cube_load_task: Option<gpui_kit::Task<()>>,
     history_cube_load_task: Option<gpui_kit::Task<()>>,
     rolls_load_task: Option<ReadTask<()>>,
+    last_emitted_job_status: HashMap<Uuid, String>,
+    interleaved_rows_cache:
+        std::cell::RefCell<Option<(InterleavedRowsKey, Vec<InterleavedMoveRow>)>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InterleavedRowsKey {
+    current_game_no: Option<i32>,
+    move_filter: MoveHistoryFilter,
+    positions_len: usize,
+    positions_first: Option<Uuid>,
+    positions_last: Option<Uuid>,
+    source_moves_len: usize,
+    assessments_len: usize,
+    cube_decisions_len: usize,
+    cube_first_id: Option<String>,
+    history_cube_id: Option<String>,
 }
 
 impl EventEmitter<WorkspaceEvent> for AnalysisWorkspace {}
@@ -432,6 +449,8 @@ impl AnalysisWorkspace {
             cube_load_task: None,
             history_cube_load_task: None,
             rolls_load_task: None,
+            last_emitted_job_status: HashMap::new(),
+            interleaved_rows_cache: std::cell::RefCell::new(None),
         };
 
         if let Some(sel) = saved_selection
@@ -457,6 +476,10 @@ impl AnalysisWorkspace {
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         cx.notify();
+    }
+
+    pub fn active_job_count(&self, cx: &App) -> usize {
+        self.job_controller.read(cx).active_job_count()
     }
 
     /// Updates the board/checker/cube/dice artwork configuration live.
@@ -659,9 +682,11 @@ impl AnalysisWorkspace {
                 }
             }
             AnalysisJobEvent::MatchJobUpdated { match_id, job } => {
-                cx.emit(WorkspaceEvent::AnalysisJobChanged {
-                    match_id: Some(*match_id),
-                });
+                if self.record_job_status_transition(job) {
+                    cx.emit(WorkspaceEvent::AnalysisJobChanged {
+                        match_id: Some(*match_id),
+                    });
+                }
                 if self.match_id == Some(*match_id)
                     && matches!(job.status.as_str(), "completed" | "failed")
                 {
@@ -678,9 +703,11 @@ impl AnalysisWorkspace {
                 }
             }
             AnalysisJobEvent::PositionAnalysisJobUpdated { position_id, job } => {
-                cx.emit(WorkspaceEvent::AnalysisJobChanged {
-                    match_id: self.match_id,
-                });
+                if self.record_job_status_transition(job) {
+                    cx.emit(WorkspaceEvent::AnalysisJobChanged {
+                        match_id: self.match_id,
+                    });
+                }
                 if self.active_checker_position_id() == Some(*position_id)
                     && job.status == "completed"
                 {
@@ -695,9 +722,11 @@ impl AnalysisWorkspace {
                 engine,
                 job,
             } => {
-                cx.emit(WorkspaceEvent::AnalysisJobChanged {
-                    match_id: self.match_id,
-                });
+                if self.record_job_status_transition(job) {
+                    cx.emit(WorkspaceEvent::AnalysisJobChanged {
+                        match_id: self.match_id,
+                    });
+                }
                 if self.active_checker_position_id() == Some(*position_id)
                     && self.calculation_engine(cx) == *engine
                 {
@@ -796,7 +825,40 @@ impl AnalysisWorkspace {
         }
     }
 
+    fn record_job_status_transition(&mut self, job: &neondojo::model::Job) -> bool {
+        let changed = self
+            .last_emitted_job_status
+            .get(&job.id)
+            .is_none_or(|prev| prev != &job.status);
+        if changed {
+            if matches!(job.status.as_str(), "completed" | "failed") {
+                self.last_emitted_job_status.remove(&job.id);
+            } else {
+                self.last_emitted_job_status
+                    .insert(job.id, job.status.clone());
+            }
+        }
+        changed
+    }
+
     pub(crate) fn interleaved_rows(&self) -> Vec<InterleavedMoveRow> {
+        let key = InterleavedRowsKey {
+            current_game_no: self.current_game_no,
+            move_filter: self.move_filter,
+            positions_len: self.positions.len(),
+            positions_first: self.positions.first().map(|p| p.id),
+            positions_last: self.positions.last().map(|p| p.id),
+            source_moves_len: self.source_moves.len(),
+            assessments_len: self.assessments.len(),
+            cube_decisions_len: self.cube_decisions.len(),
+            cube_first_id: self.cube_decisions.first().map(|c| c.id.clone()),
+            history_cube_id: self.history_cube_review.as_ref().map(|r| r.id.clone()),
+        };
+        if let Some((cached_key, cached_rows)) = self.interleaved_rows_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return cached_rows.clone();
+        }
         let mut current_game_cubes: Vec<&ReviewDecision> = self
             .cube_decisions
             .iter()
@@ -807,13 +869,15 @@ impl AnalysisWorkspace {
         {
             current_game_cubes.push(row);
         }
-        build_interleaved_move_rows(
+        let rows = build_interleaved_move_rows(
             &self.positions,
             &self.source_moves,
             &self.assessments,
             &current_game_cubes,
             self.move_filter,
-        )
+        );
+        *self.interleaved_rows_cache.borrow_mut() = Some((key, rows.clone()));
+        rows
     }
 
     fn sync_board(&self, cx: &mut App) {
@@ -2987,6 +3051,7 @@ impl Render for AnalysisWorkspace {
         // Welcome drop screen when no match is open or user requested quick import
         if self.welcome_mode || self.match_id.is_none() {
             let entity = cx.entity().clone();
+            let entity_browse = entity.clone();
             return div()
                 .id("analysis-welcome-drop-screen")
                 .test_support()
@@ -3001,6 +3066,29 @@ impl Render for AnalysisWorkspace {
                     div().w_full().max_w(px(640.0)).child(
                         MatchDropZone::new("analysis-welcome-dropzone")
                             .palette(p)
+                            .on_browse(move |_, _, cx| {
+                                let ent = entity_browse.clone();
+                                let prompt = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+                                    files: true,
+                                    directories: false,
+                                    multiple: true,
+                                    prompt: None,
+                                });
+                                cx.spawn(async move |cx| {
+                                    if let Ok(Ok(Some(paths))) = prompt.await
+                                        && !paths.is_empty()
+                                    {
+                                        let batch =
+                                            crate::ui::drop_zone::collect_dropped_match_files(
+                                                &paths,
+                                            );
+                                        ent.update(cx, |_, cx| {
+                                            cx.emit(WorkspaceEvent::ImportMatchFiles(batch));
+                                        });
+                                    }
+                                })
+                                .detach();
+                            })
                             .on_drop_batch(move |batch, _, cx| {
                                 entity.update(cx, |_, cx| {
                                     cx.emit(WorkspaceEvent::ImportMatchFiles(batch))
@@ -3023,14 +3111,10 @@ impl Render for AnalysisWorkspace {
             .is_none_or(|m| m.source_available);
         let rows = self.interleaved_rows();
 
-        // Determine BoardReview context shadowing Left/Right when previewing a move/candidate
+        // Determine BoardReview context shadowing Left/Right only while actively previewing a custom move/roll
         let mut key_ctx = KeyContext::default();
         key_ctx.add(CTX_ANALYSIS);
-        if self.preview.is_custom_preview()
-            || (self.active_tab == AnalysisDetailTab::Overview
-                && self.checker_subtab == CheckerSubTab::Candidates
-                && self.position_result.is_some())
-        {
+        if self.preview.is_custom_preview() {
             key_ctx.add(CTX_BOARD_REVIEW);
         }
 

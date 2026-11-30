@@ -28,6 +28,17 @@ pub enum PlayAnimationEvent {
     Settled,
 }
 
+/// Stage-visible summary of animation state used to gate `PlayBoardStage`
+/// notifications to actual phase transitions (start, dice-rolling phase,
+/// opening dice update, cancel, settle) rather than every 60–120fps tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct AnimationStageKey {
+    pub animating: bool,
+    pub pending_roll: Option<PlayActionKind>,
+    pub dice_rolling: bool,
+    pub opening_dice: Option<[Option<u8>; 2]>,
+}
+
 /// Isolated GPUI entity owning `BoardAnimationState` and `PlayAudioEngine`.
 pub struct PlayAnimationEntity {
     #[cfg(target_os = "macos")]
@@ -95,6 +106,27 @@ impl PlayAnimationEntity {
 
     pub fn current_visual(&self) -> Option<&ActiveVisual> {
         self.current_visual.as_ref()
+    }
+
+    pub(crate) fn stage_key(&self) -> AnimationStageKey {
+        let (dice_rolling, opening_dice) = match &self.current_visual {
+            Some(ActiveVisual::Dice {
+                rolling,
+                opening,
+                dice,
+                ..
+            }) => (
+                *rolling,
+                opening.then_some([dice.first().copied(), dice.get(1).copied()]),
+            ),
+            _ => (false, None),
+        };
+        AnimationStageKey {
+            animating: self.is_animating(),
+            pending_roll: self.pending_roll,
+            dice_rolling,
+            opening_dice,
+        }
     }
 
     pub fn batch_seq(&self) -> u64 {
@@ -235,19 +267,27 @@ impl PlayAnimationEntity {
 
     /// Advances the internal animation timeline to `now` (usable directly in tests
     /// with deterministic synthetic `Instant` offsets).
+    ///
+    /// Notifies observers only when stage-visible state transitions (e.g. settle or
+    /// dice-roll phase changes), letting `BoardView::request_animation_frame()` act
+    /// as the sole 60–120fps visual driver without re-rendering `PlayBoardStage` on
+    /// intermediate checker flight frames.
     pub fn sample_at(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
+        let prev_key = self.stage_key();
         self.tick_count = self.tick_count.saturating_add(1);
         let tick = self.state.sample(now);
         self.dispatch_tick_sounds(&tick.sounds);
         self.current_visual = tick.visual;
-        cx.notify();
 
-        if !tick.needs_next_frame && !self.state.is_active() {
+        let settled = !tick.needs_next_frame && !self.state.is_active();
+        if settled {
             self.current_visual = None;
             self.settle(cx);
-            return false;
         }
-        true
+        if self.stage_key() != prev_key {
+            cx.notify();
+        }
+        !settled
     }
 
     fn settle(&mut self, cx: &mut Context<Self>) {

@@ -13,7 +13,7 @@ use gpui_kit::{
     div, prelude::FluentBuilder, px, rgb, uniform_list,
 };
 use neondojo::model::{GameResult, GameResultReason, MatchGame};
-use neondojo_i18n::{I18n, format_decimal, localize_decision};
+use neondojo_i18n::{I18n, Param, format_decimal, localize_decision};
 use std::rc::Rc;
 
 /// Callbacks wired from `AnalysisWorkspace` into the move history pane.
@@ -82,8 +82,24 @@ pub fn render_move_history_pane(
         }));
 
     let header_title = current_game
-        .map(|g| format!("Game {} · {} moves", g.game_no, total_rows))
-        .unwrap_or_else(|| format!("Moves ({total_rows})"));
+        .map(|g| {
+            format!(
+                "{} · {total_rows} {}",
+                I18n::format(
+                    locale,
+                    "analysis-catalog",
+                    "game",
+                    &[("number", Param::from(g.game_no))]
+                ),
+                I18n::t(locale, "library", "move")
+            )
+        })
+        .unwrap_or_else(|| {
+            format!(
+                "{} ({total_rows})",
+                I18n::t(locale, "app", "app.moveHistory")
+            )
+        });
 
     let list_body = if let Some(status) = empty_status.filter(|_| total_rows == 0) {
         div()
@@ -97,11 +113,9 @@ pub fn render_move_history_pane(
             .into_any_element()
     } else if total_rows == 0 {
         let empty_msg = if current_game.is_some_and(|g| g.position_count == 0) {
-            "Cube-only game — no checker rolls recorded."
-        } else if filter != MoveHistoryFilter::All {
-            "No moves match the active filter."
+            I18n::t(locale, "analysis-catalog", "cubeOnly")
         } else {
-            "No moves in this game."
+            I18n::t(locale, "app", "app.noPositions")
         };
         div()
             .id("analysis-move-list-empty")
@@ -145,7 +159,7 @@ pub fn render_move_history_pane(
                             });
                             let on_click = list_callbacks.on_select_row.clone();
                             let mut elem = MoveHistoryRow::new(
-                                SharedString::from(format!("move-row-{ix}")),
+                                SharedString::from(format!("move-row-{pid}")),
                                 format!("{}", position.ply),
                                 player,
                                 list_players[usize::from(player)].clone(),
@@ -347,7 +361,7 @@ pub fn render_move_history_pane(
                             .bg(p.warning_bg)
                             .text_micro()
                             .text_color(p.warning_text)
-                            .child("Crawford"),
+                            .child(I18n::t(locale, "review-statistics", "crawford")),
                     )
                 }),
         )
@@ -397,8 +411,12 @@ fn render_game_result_footer(
                 .tabular_nums()
                 .text_color(p.muted)
                 .child(format!(
-                    "Score: {}–{} · Cube {}",
-                    result.scores_after[0], result.scores_after[1], result.cube
+                    "{}: {}–{} · {} {}",
+                    I18n::t(locale, "library", "score"),
+                    result.scores_after[0],
+                    result.scores_after[1],
+                    I18n::t(locale, "app", "common.cube"),
+                    result.cube
                 )),
         )
 }

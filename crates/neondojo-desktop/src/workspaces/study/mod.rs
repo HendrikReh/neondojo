@@ -125,6 +125,11 @@ pub struct StudyWorkspace {
     // Active modal handle for interactive mistake practice board clicks
     active_mistake_modal: Option<Entity<MistakePracticeModalState>>,
 
+    // Resizable Flashcards preview pane drag state
+    dragging_preview_splitter: bool,
+    preview_drag_start_x: f32,
+    preview_drag_start_width: u32,
+
     // Abortable read guards & live push tasks
     _board_subs: Vec<Subscription>,
     _push_tasks: Vec<Task<()>>,
@@ -234,6 +239,9 @@ impl StudyWorkspace {
             history,
             anki_sync_modal: None,
             active_mistake_modal: None,
+            dragging_preview_splitter: false,
+            preview_drag_start_x: 0.0,
+            preview_drag_start_width: DEFAULT_CARD_PREVIEW_WIDTH,
             _board_subs: vec![fsrs_sub, round_sub],
             _push_tasks: Vec::new(),
             overview_read: None,
@@ -364,18 +372,28 @@ impl StudyWorkspace {
             loop {
                 match assess_rx.recv().await {
                     Ok(report_id) => {
-                        let _ = this.update(cx, |ws, cx| {
-                            if ws.reports.open_report_id == Some(report_id) {
-                                ws.load_assessment_for_open_report(cx);
-                            }
-                        });
+                        if this
+                            .update(cx, |ws, cx| {
+                                if ws.visible && ws.reports.open_report_id == Some(report_id) {
+                                    ws.load_assessment_for_open_report(cx);
+                                }
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        let _ = this.update(cx, |ws, cx| {
-                            if ws.reports.open_report_id.is_some() {
-                                ws.load_assessment_for_open_report(cx);
-                            }
-                        });
+                        if this
+                            .update(cx, |ws, cx| {
+                                if ws.visible && ws.reports.open_report_id.is_some() {
+                                    ws.load_assessment_for_open_report(cx);
+                                }
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
@@ -389,12 +407,19 @@ impl StudyWorkspace {
                 anki_rx.recv().await,
                 Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
             ) {
-                let _ = this.update(cx, |ws, cx| {
-                    ws.refresh_anki_sync_modal(cx);
-                    if let Some(deck_id) = ws.flashcards.selected_deck_uuid() {
-                        ws.load_deck_auto_sync(deck_id, cx);
-                    }
-                });
+                if this
+                    .update(cx, |ws, cx| {
+                        if ws.visible {
+                            ws.refresh_anki_sync_modal(cx);
+                            if let Some(deck_id) = ws.flashcards.selected_deck_uuid() {
+                                ws.load_deck_auto_sync(deck_id, cx);
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
             }
         });
 
@@ -3956,6 +3981,25 @@ impl Render for StudyWorkspace {
                                 ws.update(cx, |w, cx| w.adjust_preview_width(delta, cx))
                             }
                         }),
+                        on_start_preview_drag: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |start_x, _, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.dragging_preview_splitter = true;
+                                    w.preview_drag_start_x = start_x;
+                                    w.preview_drag_start_width = w.flashcards.preview_width;
+                                    cx.notify();
+                                })
+                            }
+                        }),
+                        on_reset_preview_width: Rc::new({
+                            let ws = ws_entity.clone();
+                            move |_, cx| {
+                                ws.update(cx, |w, cx| {
+                                    w.set_preview_width(DEFAULT_CARD_PREVIEW_WIDTH, cx)
+                                })
+                            }
+                        }),
                         on_toggle_tools: Rc::new({
                             let ws = ws_entity.clone();
                             move |_, cx| {
@@ -4309,18 +4353,19 @@ impl Render for StudyWorkspace {
             .on_action(cx.listener(|this, _: &RateEasy, _, cx| {
                 this.submit_fsrs_rating(Rating::Easy, cx);
             }))
-            // Splitter keyboard actions for resizable card preview pane
+            // Splitter keyboard actions for resizable right-side card preview pane:
+            // moving the divider Left grows the right preview pane, Right shrinks it.
             .on_action(cx.listener(|this, _: &SplitterShrink, _, cx| {
-                this.adjust_preview_width(-24, cx);
-            }))
-            .on_action(cx.listener(|this, _: &SplitterGrow, _, cx| {
                 this.adjust_preview_width(24, cx);
             }))
+            .on_action(cx.listener(|this, _: &SplitterGrow, _, cx| {
+                this.adjust_preview_width(-24, cx);
+            }))
             .on_action(cx.listener(|this, _: &SplitterShrinkFast, _, cx| {
-                this.adjust_preview_width(-80, cx);
+                this.adjust_preview_width(80, cx);
             }))
             .on_action(cx.listener(|this, _: &SplitterGrowFast, _, cx| {
-                this.adjust_preview_width(80, cx);
+                this.adjust_preview_width(-80, cx);
             }))
             .on_action(cx.listener(|this, _: &SplitterMin, _, cx| {
                 this.set_preview_width(MIN_CARD_PREVIEW_WIDTH, cx);
@@ -4331,6 +4376,27 @@ impl Render for StudyWorkspace {
             .on_action(cx.listener(|this, _: &SplitterReset, _, cx| {
                 this.set_preview_width(DEFAULT_CARD_PREVIEW_WIDTH, cx);
             }))
+            .on_mouse_move(cx.listener(|this, ev: &gpui_kit::MouseMoveEvent, _, cx| {
+                if this.dragging_preview_splitter {
+                    let dx = f32::from(ev.position.x) - this.preview_drag_start_x;
+                    // Dragging left (dx < 0) widens the right preview pane; dragging right shrinks it.
+                    let target =
+                        (this.preview_drag_start_width as f32 - dx).round().max(0.0) as u32;
+                    this.flashcards.preview_width = clamp_preview_width(target);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, _: &gpui_kit::MouseUpEvent, _, cx| {
+                    if this.dragging_preview_splitter {
+                        this.dragging_preview_splitter = false;
+                        let width = this.flashcards.preview_width;
+                        update_local_ui_state(cx, |s| s.card_preview_width = Some(width));
+                        cx.notify();
+                    }
+                }),
+            )
             .v_flex()
             .flex_1()
             .size_full()

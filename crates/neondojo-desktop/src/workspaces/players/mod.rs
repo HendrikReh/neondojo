@@ -33,9 +33,9 @@ use dialogs::{
     open_rename_virtual_profile_dialog,
 };
 use gpui_kit::{
-    AppContext, Context, Entity, EventEmitter, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, TestSupportExt, Window,
+    AppContext, Context, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     div,
@@ -80,6 +80,7 @@ pub struct PlayersWorkspace {
     players_total: i64,
     players: Vec<PlayerSearchHit>,
     players_loading: bool,
+    list_focus: FocusHandle,
     // Selected detail state
     selection: Option<PlayerSelection>,
     details: Option<SelectedDetails>,
@@ -139,6 +140,7 @@ impl PlayersWorkspace {
             players_total: 0,
             players: Vec::new(),
             players_loading: false,
+            list_focus: cx.focus_handle(),
             selection: None,
             details: None,
             details_loading: false,
@@ -180,6 +182,57 @@ impl PlayersWorkspace {
 
     pub fn current_selection(&self) -> Option<PlayerSelection> {
         self.selection
+    }
+
+    fn handle_list_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.players.is_empty() {
+            return;
+        }
+        let current = match self.selection {
+            Some(PlayerSelection::Real(pid)) => self
+                .players
+                .iter()
+                .position(|hit| hit.profile.id == pid)
+                .unwrap_or(0),
+            _ => 0,
+        };
+        match event.keystroke.key.as_str() {
+            "up" => {
+                let next = current.saturating_sub(1);
+                let pid = self.players[next].profile.id;
+                self.select_entry(PlayerSelection::Real(pid), cx);
+                cx.stop_propagation();
+            }
+            "down" => {
+                let next = (current + 1).min(self.players.len() - 1);
+                let pid = self.players[next].profile.id;
+                self.select_entry(PlayerSelection::Real(pid), cx);
+                cx.stop_propagation();
+            }
+            "home" => {
+                let pid = self.players[0].profile.id;
+                self.select_entry(PlayerSelection::Real(pid), cx);
+                cx.stop_propagation();
+            }
+            "end" => {
+                let pid = self.players[self.players.len() - 1].profile.id;
+                self.select_entry(PlayerSelection::Real(pid), cx);
+                cx.stop_propagation();
+            }
+            "enter" => {
+                if let Some(hit) = self.players.get(current) {
+                    let pid = hit.profile.id;
+                    self.select_entry(PlayerSelection::Real(pid), cx);
+                    cx.stop_propagation();
+                }
+            }
+            _ => {}
+        }
     }
 
     fn reload_directory(&mut self, cx: &mut Context<Self>) {
@@ -775,6 +828,8 @@ impl PlayersWorkspace {
 
         let mut rows = div()
             .id("players-results-list")
+            .track_focus(&self.list_focus)
+            .on_key_down(cx.listener(Self::handle_list_key_down))
             .v_flex()
             .flex_1()
             .min_h(px(0.0))
@@ -829,8 +884,9 @@ impl PlayersWorkspace {
                         .border_color(if selected { p.accent } else { p.border })
                         .bg(if selected { p.selected } else { p.surface })
                         .cursor_pointer()
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, cx| {
                             ent.update(cx, |ws, cx| {
+                                ws.list_focus.focus(window, cx);
                                 ws.select_entry(PlayerSelection::Real(pid), cx);
                             });
                         })

@@ -15,7 +15,7 @@ use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
-use crate::workspaces::play::animation::PlayAnimationEntity;
+use crate::workspaces::play::animation::{AnimationStageKey, PlayAnimationEntity};
 use crate::workspaces::play::history::PlayHistoryReviewState;
 use crate::workspaces::play::interruption::{
     PlayActionKind, board_array, double_unavailable_reason_key, is_money_game_finished,
@@ -132,6 +132,7 @@ pub struct PlayBoardStage {
     turn: Entity<PlayTurnEntity>,
     snapshot: PlayStageSnapshot,
     last_forwarded_batch_seq: u64,
+    last_anim_stage_key: AnimationStageKey,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -153,8 +154,13 @@ impl PlayBoardStage {
         });
 
         let sub_anim = cx.observe(&animation, |this, anim, cx| {
-            let seq = anim.read(cx).batch_seq();
-            if seq != this.last_forwarded_batch_seq {
+            let (seq, key) = {
+                let anim_ref = anim.read(cx);
+                (anim_ref.batch_seq(), anim_ref.stage_key())
+            };
+            let batch_changed = seq != this.last_forwarded_batch_seq;
+            let key_changed = key != this.last_anim_stage_key;
+            if batch_changed {
                 this.last_forwarded_batch_seq = seq;
                 let batch = anim.read(cx).last_enqueued_batch().to_vec();
                 this.board_view.update(cx, |bv, cx| {
@@ -165,10 +171,20 @@ impl PlayBoardStage {
                     }
                 });
             }
+            if batch_changed || key_changed {
+                this.last_anim_stage_key = key;
+                this.sync_board_view(cx);
+                cx.notify();
+            }
+        });
+
+        let sub_turn = cx.observe(&turn, |this, _turn, cx| {
+            this.sync_board_view(cx);
             cx.notify();
         });
 
-        let sub_turn = cx.observe(&turn, |_this, _turn, cx| {
+        let sub_theme = cx.observe_global::<NeonTheme>(|this, cx| {
+            this.sync_board_view(cx);
             cx.notify();
         });
 
@@ -180,14 +196,19 @@ impl PlayBoardStage {
             },
         );
 
-        Self {
+        let initial_seq = animation.read(cx).batch_seq();
+        let initial_key = animation.read(cx).stage_key();
+        let stage = Self {
             board_view,
             animation,
             turn,
             snapshot: PlayStageSnapshot::default(),
-            last_forwarded_batch_seq: 0,
-            _subscriptions: vec![sub_anim, sub_turn, sub_board],
-        }
+            last_forwarded_batch_seq: initial_seq,
+            last_anim_stage_key: initial_key,
+            _subscriptions: vec![sub_anim, sub_turn, sub_theme, sub_board],
+        };
+        stage.sync_board_view(cx);
+        stage
     }
 
     pub fn board_view(&self) -> &Entity<BoardView> {
@@ -197,6 +218,7 @@ impl PlayBoardStage {
     /// Updates stage props from `PlayWorkspace` on session/mode/review changes.
     pub fn update_snapshot(&mut self, snapshot: PlayStageSnapshot, cx: &mut Context<Self>) {
         self.snapshot = snapshot;
+        self.sync_board_view(cx);
         cx.notify();
     }
 
@@ -278,7 +300,7 @@ impl PlayBoardStage {
         }
     }
 
-    fn sync_board_view(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_board_view(&self, cx: &mut Context<Self>) {
         let Some(session) = self.snapshot.session.as_ref() else {
             // Idle board shown behind empty-state PlaySetupDialog.
             let idle_pos = BoardPosition {
@@ -476,7 +498,6 @@ impl PlayBoardStage {
             bv.set_interaction(interaction, cx);
             bv.set_review_outline(review_outline, cx);
         });
-        let _ = window;
     }
 
     fn render_turn_toolbar(
@@ -582,7 +603,7 @@ impl PlayBoardStage {
                 .id("play-board-toolbar")
                 .test_support()
                 .v_flex()
-                .w(px(180.0))
+                .w(px(220.0))
                 .flex_shrink_0()
                 .self_start()
                 .gap(px(6.0))
@@ -709,8 +730,7 @@ impl PlayBoardStage {
 }
 
 impl Render for PlayBoardStage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_board_view(window, cx);
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let toolbar = self.render_turn_toolbar(p, cx);
 

@@ -7,6 +7,7 @@
 
 use super::state::{MonotonicRemainingTimer, TimerPhase, format_eta_ms};
 use crate::app_context::DesktopAppContext;
+use crate::i18n::current_locale;
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_id, engine_radios};
 use futures_util::StreamExt;
@@ -15,7 +16,7 @@ use neondojo::{
     api::{JobRequest, MatchAnalysisEngine, MatchAnalysisRequest, PositionJobKind},
     benchmarks::estimate::{AnalysisTimeEstimate, EstimateQuery},
     domain_error::DomainError,
-    model::Job,
+    model::{Job, JobEvent},
     settings::EngineInfo,
 };
 use neondojo_i18n::{I18n, Locale};
@@ -129,17 +130,23 @@ impl MatchAnalysisJobEntity {
             watch_tasks: HashMap::new(),
             countdown_task: None,
         };
-        entity.start_countdown_ticker(cx);
         entity.refresh_engines(cx);
         entity
     }
 
-    fn start_countdown_ticker(&mut self, cx: &mut Context<Self>) {
+    fn ensure_countdown_ticker(&mut self, cx: &mut Context<Self>) {
+        if self.countdown_task.is_some() || self.remaining.is_empty() {
+            return;
+        }
         let task = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep_going = this
                     .update(cx, |state, cx| {
+                        if state.remaining.is_empty() {
+                            state.countdown_task = None;
+                            return false;
+                        }
                         let mut changed = false;
                         for timer in state.remaining.values_mut() {
                             if matches!(timer.state, Some(TimerPhase::Estimated)) {
@@ -150,8 +157,9 @@ impl MatchAnalysisJobEntity {
                         if changed {
                             cx.notify();
                         }
+                        true
                     })
-                    .is_ok();
+                    .unwrap_or(false);
                 if !keep_going {
                     break;
                 }
@@ -355,7 +363,7 @@ impl MatchAnalysisJobEntity {
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
         else {
-            self.last_error = Some("Backend not connected".to_string());
+            self.last_error = Some(I18n::t(current_locale(cx), "app", "error.network").to_string());
             cx.notify();
             return;
         };
@@ -388,7 +396,10 @@ impl MatchAnalysisJobEntity {
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }
                     Err(err) => {
-                        let msg = format!("Job submission interrupted: {err}");
+                        let msg = format!(
+                            "{} ({err})",
+                            I18n::t(current_locale(cx), "app", "error.generic")
+                        );
                         state.last_error = Some(msg.clone());
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }
@@ -420,7 +431,7 @@ impl MatchAnalysisJobEntity {
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
         else {
-            let msg = "Backend not connected".to_string();
+            let msg = I18n::t(current_locale(cx), "app", "error.network").to_string();
             self.last_error = Some(msg.clone());
             cx.emit(submission_error(msg));
             cx.notify();
@@ -465,7 +476,10 @@ impl MatchAnalysisJobEntity {
                         cx.emit(submission_error(msg));
                     }
                     Err(err) => {
-                        let msg = format!("Position job interrupted: {err}");
+                        let msg = format!(
+                            "{} ({err})",
+                            I18n::t(current_locale(cx), "app", "error.generic")
+                        );
                         state.last_error = Some(msg.clone());
                         cx.emit(submission_error(msg));
                     }
@@ -503,7 +517,10 @@ impl MatchAnalysisJobEntity {
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }
                     Err(err) => {
-                        let msg = format!("Cancel interrupted: {err}");
+                        let msg = format!(
+                            "{} ({err})",
+                            I18n::t(current_locale(cx), "app", "error.generic")
+                        );
                         state.last_error = Some(msg.clone());
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }
@@ -512,6 +529,24 @@ impl MatchAnalysisJobEntity {
             });
         })
         .detach();
+    }
+
+    pub fn active_job_count(&self) -> usize {
+        let is_active = |j: &Job| matches!(j.status.as_str(), "queued" | "running");
+        self.active_match_jobs
+            .values()
+            .filter(|j| is_active(j))
+            .count()
+            + self
+                .active_position_jobs
+                .values()
+                .filter(|j| is_active(j))
+                .count()
+            + self
+                .active_dice_jobs
+                .values()
+                .filter(|(_, j)| is_active(j))
+                .count()
     }
 
     pub fn active_jobs_for_match(&self, match_id: Uuid) -> Vec<&Job> {
@@ -594,6 +629,9 @@ impl MatchAnalysisJobEntity {
         if terminal {
             self.watch_tasks.remove(&job_id);
             self.remaining.remove(&job_id);
+            if self.remaining.is_empty() {
+                self.countdown_task = None;
+            }
         }
         if let Some(entry) = self.active_match_jobs.get_mut(&job_id) {
             *entry = job.clone();
@@ -626,6 +664,37 @@ impl MatchAnalysisJobEntity {
         }
     }
 
+    fn apply_job_event_update(&mut self, job_id: Uuid, event: &JobEvent, cx: &mut Context<Self>) {
+        if let Some(entry) = self.active_match_jobs.get_mut(&job_id)
+            && apply_job_event_progress(entry, event)
+            && let Some(mid) = entry.match_uuid
+        {
+            cx.emit(AnalysisJobEvent::MatchJobUpdated {
+                match_id: mid,
+                job: entry.clone(),
+            });
+        }
+        if let Some(entry) = self.active_position_jobs.get_mut(&job_id)
+            && apply_job_event_progress(entry, event)
+            && let Some(pid) = entry.position_uuid
+        {
+            cx.emit(AnalysisJobEvent::PositionAnalysisJobUpdated {
+                position_id: pid,
+                job: entry.clone(),
+            });
+        }
+        if let Some((engine, entry)) = self.active_dice_jobs.get_mut(&job_id)
+            && apply_job_event_progress(entry, event)
+            && let Some(pid) = entry.position_uuid
+        {
+            cx.emit(AnalysisJobEvent::DiceJobUpdated {
+                position_id: pid,
+                engine: *engine,
+                job: entry.clone(),
+            });
+        }
+    }
+
     fn poll_remaining_time(&self, job_id: Uuid, cx: &mut Context<Self>) {
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
@@ -646,6 +715,7 @@ impl MatchAnalysisJobEntity {
                     .entry(job_id)
                     .or_default()
                     .sync_from_server(&sample);
+                state.ensure_countdown_ticker(cx);
                 cx.notify();
             });
         })
@@ -663,39 +733,97 @@ impl MatchAnalysisJobEntity {
             return;
         };
 
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Job>();
+        enum WatchMessage {
+            Snapshot { job: Box<Job>, poll_eta: bool },
+            Progress(JobEvent),
+        }
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WatchMessage>();
         let reader = TokioBridge::read(cx, move || async move {
+            let mut last_status = String::new();
+            let mut last_completed_games: Option<i32> = None;
+            if let Ok(initial) = facade.get_job(job_id).await {
+                last_status = initial.status.clone();
+                last_completed_games = Some(initial.completed_games);
+                let terminal = matches!(initial.status.as_str(), "completed" | "failed");
+                let _ = tx.send(WatchMessage::Snapshot {
+                    job: Box::new(initial),
+                    poll_eta: !terminal,
+                });
+                if terminal {
+                    return;
+                }
+            }
+
             let stream_res = facade.watch_job_events(job_id, 0).await;
             let Ok(stream) = stream_res else {
                 return;
             };
             futures_util::pin_mut!(stream);
-            while let Some(_event) = stream.next().await {
-                if let Ok(job) = facade.get_job(job_id).await {
-                    let terminal = matches!(job.status.as_str(), "completed" | "failed");
-                    let _ = tx.send(job);
-                    if terminal {
-                        break;
+            while let Some(event) = stream.next().await {
+                let ev_status = event.data.get("status").and_then(|v| v.as_str());
+                let ev_completed = event
+                    .data
+                    .get("completed_games")
+                    .and_then(|v| v.as_i64())
+                    .and_then(|v| i32::try_from(v).ok());
+                let terminal = matches!(event.event.as_str(), "completed" | "failed")
+                    || matches!(ev_status, Some("completed" | "failed"));
+                let status_changed = ev_status.is_some_and(|s| s != last_status);
+                let checkpoint_changed =
+                    ev_completed.is_some() && ev_completed != last_completed_games;
+
+                if terminal || status_changed || checkpoint_changed {
+                    if let Ok(job) = facade.get_job(job_id).await {
+                        last_status = job.status.clone();
+                        last_completed_games = Some(job.completed_games);
+                        let is_term = matches!(job.status.as_str(), "completed" | "failed");
+                        let _ = tx.send(WatchMessage::Snapshot {
+                            job: Box::new(job),
+                            poll_eta: !is_term,
+                        });
+                        if is_term {
+                            break;
+                        }
                     }
+                } else {
+                    let _ = tx.send(WatchMessage::Progress(event));
                 }
             }
         });
 
         let gpui_task = cx.spawn(async move |this, cx| {
             let _reader = reader;
-            while let Some(job) = rx.recv().await {
-                let terminal = matches!(job.status.as_str(), "completed" | "failed");
-                let ok = this
-                    .update(cx, |state, cx| {
-                        state.apply_job_snapshot(job.clone(), cx);
-                        if !terminal && matches!(target, JobWatchTarget::Match) {
-                            state.poll_remaining_time(job_id, cx);
+            while let Some(msg) = rx.recv().await {
+                match msg {
+                    WatchMessage::Snapshot { job, poll_eta } => {
+                        let job = *job;
+                        let terminal = matches!(job.status.as_str(), "completed" | "failed");
+                        let ok = this
+                            .update(cx, |state, cx| {
+                                state.apply_job_snapshot(job.clone(), cx);
+                                if poll_eta && !terminal && matches!(target, JobWatchTarget::Match)
+                                {
+                                    state.poll_remaining_time(job_id, cx);
+                                }
+                                cx.notify();
+                            })
+                            .is_ok();
+                        if !ok || terminal {
+                            break;
                         }
-                        cx.notify();
-                    })
-                    .is_ok();
-                if !ok || terminal {
-                    break;
+                    }
+                    WatchMessage::Progress(event) => {
+                        let ok = this
+                            .update(cx, |state, cx| {
+                                state.apply_job_event_update(job_id, &event, cx);
+                                cx.notify();
+                            })
+                            .is_ok();
+                        if !ok {
+                            break;
+                        }
+                    }
                 }
             }
         });
@@ -870,6 +998,61 @@ impl RecalcDialogState {
         }
         supported_depth_or_highest(self.preferred_plies, &jobs.allowed_plies(self.engine))
     }
+}
+
+/// Patches a tracked [`Job`] in place from a live `JobEvent` without hitting
+/// PostgreSQL (`get_job`). Returns `true` if any visible field changed.
+pub(super) fn apply_job_event_progress(job: &mut Job, event: &JobEvent) -> bool {
+    if event.created_at < job.updated_at {
+        return false;
+    }
+    let mut changed = false;
+    if let Some(status) = event.data.get("status").and_then(|v| v.as_str())
+        && job.status != status
+    {
+        job.status = status.to_string();
+        changed = true;
+    }
+    if let Some(progress) = event
+        .data
+        .get("progress")
+        .and_then(|v| v.as_i64())
+        .and_then(|v| i32::try_from(v).ok())
+        && job.progress != progress
+    {
+        job.progress = progress;
+        changed = true;
+    }
+    if let Some(total) = event
+        .data
+        .get("total_games")
+        .and_then(|v| v.as_i64())
+        .and_then(|v| i32::try_from(v).ok())
+        && job.total_games != total
+    {
+        job.total_games = total;
+        changed = true;
+    }
+    if let Some(completed) = event
+        .data
+        .get("completed_games")
+        .and_then(|v| v.as_i64())
+        .and_then(|v| i32::try_from(v).ok())
+        && job.completed_games != completed
+    {
+        job.completed_games = completed;
+        changed = true;
+    }
+    if let Some(err) = event.data.get("error").and_then(|v| v.as_str())
+        && job.error.as_deref() != Some(err)
+    {
+        job.error = Some(err.to_string());
+        changed = true;
+    }
+    if changed {
+        job.updated_at = event.created_at;
+    }
+    changed
 }
 
 #[derive(Debug, Clone, Copy)]

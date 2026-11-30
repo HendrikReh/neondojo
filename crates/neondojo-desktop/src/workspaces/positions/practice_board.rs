@@ -22,28 +22,7 @@ pub struct CheckerTurnOption {
 
 /// Converts a backend [`Position`] (`Vec<i32>` board/dice) into a [`BoardPosition`].
 pub fn position_to_board_position(pos: &Position, hide_notation: bool) -> BoardPosition {
-    let mut board = [0i32; 26];
-    for (dst, &src) in board.iter_mut().zip(pos.board.iter()) {
-        *dst = src;
-    }
-    let dice: Vec<u8> = pos
-        .dice
-        .iter()
-        .copied()
-        .filter(|&d| (1..=6).contains(&d))
-        .map(|d| d as u8)
-        .collect();
-    BoardPosition {
-        board,
-        player: u8::try_from(pos.player).unwrap_or(0).min(1),
-        dice,
-        gnubg_match_id: pos.gnubg_match_id.clone(),
-        notation: if hide_notation {
-            String::new()
-        } else {
-            pos.notation.clone()
-        },
-    }
+    crate::review::position_to_board_position_with_options(pos, hide_notation)
 }
 
 /// Computes all legal complete checker turns synchronously using `neondojo_rules`.

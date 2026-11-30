@@ -186,17 +186,19 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
     let on_sev = props.callbacks.on_cycle_severity.clone();
     let on_reset = props.callbacks.on_reset_filters.clone();
 
+    let player_prefix = I18n::t(locale, "library", "player");
     let player_lbl = match props.filter.player {
-        Some(0) => format!("Player: {}", props.players[0]),
-        Some(1) => format!("Player: {}", props.players[1]),
-        _ => "Player: All".to_string(),
+        Some(0) => format!("{player_prefix}: {}", props.players[0]),
+        Some(1) => format!("{player_prefix}: {}", props.players[1]),
+        _ => format!("{player_prefix}: {}", I18n::t(locale, "workspace", "all")),
     };
+    let sev_prefix = I18n::t(locale, "review-statistics", "filterSeverity");
     let sev_lbl = match props.filter.severity {
-        Some(MoveSeverity::Doubtful) => "Severity: ?!",
-        Some(MoveSeverity::Bad) => "Severity: ?",
-        Some(MoveSeverity::Blunder) => "Severity: ??",
-        Some(MoveSeverity::VeryBad) => "Severity: ???",
-        _ => "Severity: All",
+        Some(MoveSeverity::Doubtful) => format!("{sev_prefix}: ?!"),
+        Some(MoveSeverity::Bad) => format!("{sev_prefix}: ?"),
+        Some(MoveSeverity::Blunder) => format!("{sev_prefix}: ??"),
+        Some(MoveSeverity::VeryBad) => format!("{sev_prefix}: ???"),
+        _ => I18n::t(locale, "review-statistics", "allSeverities").to_string(),
     };
 
     let filter_bar = div()
@@ -309,7 +311,7 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
         div()
             .text_meta()
             .text_color(p.muted)
-            .child("Loading cube decisions…")
+            .child(I18n::t(locale, "library", "loading"))
             .into_any_element()
     } else if props.decisions.is_empty() {
         div()
@@ -322,7 +324,7 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
             .border_color(p.border)
             .text_meta()
             .text_color(p.muted)
-            .child("No cube decisions match the current filter.")
+            .child(I18n::t(locale, "review-statistics", "missing"))
             .into_any_element()
     } else {
         div()
@@ -355,11 +357,12 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
                     .cursor_pointer()
                     .on_click(move |_, w, cx| on_pick(rid.clone(), dno, w, cx))
                     .child(div().text_table().text_color(p.text).child(format!(
-                        "G{} #{} · {} · {} (best: {})",
+                        "G{} #{} · {} · {} ({}: {})",
                         dec.game_no,
                         dec.decision.decision_no,
                         props.players[pidx],
                         localize_decision(locale, &dec.decision.played),
+                        I18n::t(locale, "cube-context", "best"),
                         localize_decision(locale, &dec.decision.best),
                     )))
                     .child(
@@ -564,7 +567,10 @@ pub fn render_statistics_inspector(props: StatsViewProps<'_>, cx: &App) -> impl 
                         .text_label()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
-                        .child(format!("{pname} · {:?} breakdown", dd.severity)),
+                        .child(format!(
+                            "{pname} · {}",
+                            SeverityStyle::resolve(dd.severity, &p).label(locale)
+                        )),
                 )
                 .child(
                     div()
@@ -572,7 +578,11 @@ pub fn render_statistics_inspector(props: StatsViewProps<'_>, cx: &App) -> impl 
                         .gap(px(6.0))
                         .child(
                             ActionButton::new("drill-checker-btn")
-                                .label(format!("Checker ({})", dd.checker_count))
+                                .label(format!(
+                                    "{} ({})",
+                                    I18n::t(locale, "review-statistics", "checker"),
+                                    dd.checker_count
+                                ))
                                 .disabled(dd.checker_count == 0)
                                 .palette(p)
                                 .on_click(move |_, w, cx| {
@@ -581,7 +591,11 @@ pub fn render_statistics_inspector(props: StatsViewProps<'_>, cx: &App) -> impl 
                         )
                         .child(
                             ActionButton::new("drill-cube-btn")
-                                .label(format!("Cube ({})", dd.cube_count))
+                                .label(format!(
+                                    "{} ({})",
+                                    I18n::t(locale, "review-statistics", "cube"),
+                                    dd.cube_count
+                                ))
                                 .disabled(dd.cube_count == 0)
                                 .palette(p)
                                 .on_click(move |_, w, cx| on_cube(dd.player, dd.severity, w, cx)),
@@ -716,17 +730,20 @@ fn render_player_stats_card(
                 .tabular_nums()
                 .text_color(p.muted)
                 .child(format!(
-                    "Checker: {} (-{})",
+                    "{}: {} (-{})",
+                    I18n::t(locale, "review-statistics", "checker"),
                     summary.checker_decisions,
                     format_decimal(locale, summary.checker_equity_loss, 3, 3)
                 ))
                 .child(format!(
-                    "Cube: {} (-{})",
+                    "{}: {} (-{})",
+                    I18n::t(locale, "review-statistics", "cube"),
                     summary.cube_decisions,
                     format_decimal(locale, summary.cube_equity_loss, 3, 3)
                 ))
                 .child(format!(
-                    "Total: -{}",
+                    "{}: -{}",
+                    I18n::t(locale, "review-statistics", "total"),
                     format_decimal(locale, total_loss, 3, 3)
                 )),
         )
@@ -737,15 +754,26 @@ fn render_player_stats_card(
                 table::root(("stats-grades", player_idx as usize), p)
                     .child(
                         table::header("headings", p)
-                            .child(widths[0].apply(table::head(1)).child("Grade"))
-                            .child(widths[1].apply(table::head(2)).text_right().child("Total"))
-                            .child(
-                                widths[2]
-                                    .apply(table::head(3))
-                                    .text_right()
-                                    .child("Checker"),
-                            )
-                            .child(widths[3].apply(table::head(4)).text_right().child("Cube")),
+                            .child(widths[0].apply(table::head(1)).child(I18n::t(
+                                locale,
+                                "review-statistics",
+                                "errors",
+                            )))
+                            .child(widths[1].apply(table::head(2)).text_right().child(I18n::t(
+                                locale,
+                                "review-statistics",
+                                "total",
+                            )))
+                            .child(widths[2].apply(table::head(3)).text_right().child(I18n::t(
+                                locale,
+                                "review-statistics",
+                                "checker",
+                            )))
+                            .child(widths[3].apply(table::head(4)).text_right().child(I18n::t(
+                                locale,
+                                "review-statistics",
+                                "cube",
+                            ))),
                     )
                     .children(sev_rows.into_iter().enumerate().map(
                         |(i, (sev, glyph, tot, chk, cub))| {
@@ -835,9 +863,21 @@ fn render_per_game_table(
                 "review-statistics",
                 "games",
             )))
-            .child(widths[1].apply(table::head(2)).child("Score"))
-            .child(widths[2].apply(table::head(3)).text_right().child("W PR"))
-            .child(widths[3].apply(table::head(4)).text_right().child("B PR")),
+            .child(
+                widths[1]
+                    .apply(table::head(2))
+                    .child(I18n::t(locale, "library", "score")),
+            )
+            .child(widths[2].apply(table::head(3)).text_right().child(I18n::t(
+                locale,
+                "analysis-match-header",
+                "whitePr",
+            )))
+            .child(widths[3].apply(table::head(4)).text_right().child(I18n::t(
+                locale,
+                "analysis-match-header",
+                "blackPr",
+            ))),
     );
 
     for (index, g) in games.iter().enumerate() {
@@ -890,7 +930,12 @@ fn render_per_game_table(
                         .text_right()
                         .text_color(p.text)
                         .child(wpr.map(|v| format_pr(locale, v)).unwrap_or_else(|| {
-                            if g.analyzed { "—" } else { "Pending" }.to_string()
+                            if g.analyzed {
+                                "—"
+                            } else {
+                                I18n::t(locale, "review-statistics", "notAnalyzed")
+                            }
+                            .to_string()
                         })),
                 )
                 .child(
@@ -940,7 +985,7 @@ fn render_match_analysis_comparison(
         current
             .and_then(|id| comparable.iter().find(|e| e.id == id))
             .map(|e| format!("{} ({})", e.engine, e.depth.as_deref().unwrap_or("—")))
-            .unwrap_or_else(|| "Select run".to_string())
+            .unwrap_or_else(|| I18n::t(locale, "analysis-catalog", "analysis").to_string())
     };
 
     let next_a = next_for(compare_a_id);
@@ -970,7 +1015,7 @@ fn render_match_analysis_comparison(
                         .text_label()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
-                        .child("Match analysis comparison"),
+                        .child(I18n::t(locale, "analysis-catalog", "compare")),
                 )
                 .child(
                     div()
@@ -995,8 +1040,10 @@ fn render_match_analysis_comparison(
         stats_a.and_then(|s| s.summary.as_ref()),
         stats_b.and_then(|s| s.summary.as_ref()),
     ) {
+        let chk_label = I18n::t(locale, "review-statistics", "checker");
+        let cube_label = I18n::t(locale, "review-statistics", "cube");
         let table = table::summary(
-            "Match analysis comparison",
+            I18n::t(locale, "analysis-catalog", "compare"),
             p,
             [(Fill(0.), ""), (Fill(0.), "A"), (Fill(0.), "B")],
             (0..2).map(|idx| {
@@ -1017,12 +1064,12 @@ fn render_match_analysis_comparison(
                 [
                     div().child(players[idx].clone()),
                     div().tabular_nums().child(format!(
-                        "A: PR {pra} (chk -{}, cube -{})",
+                        "A: PR {pra} ({chk_label} -{}, {cube_label} -{})",
                         format_decimal(locale, pa.checker_equity_loss, 3, 3),
                         format_decimal(locale, pa.cube_equity_loss, 3, 3)
                     )),
                     div().tabular_nums().child(format!(
-                        "B: PR {prb} (chk -{}, cube -{})",
+                        "B: PR {prb} ({chk_label} -{}, {cube_label} -{})",
                         format_decimal(locale, pb.checker_equity_loss, 3, 3),
                         format_decimal(locale, pb.cube_equity_loss, 3, 3)
                     )),

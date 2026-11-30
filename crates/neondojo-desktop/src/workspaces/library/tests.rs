@@ -1853,11 +1853,20 @@ async fn headless_sidebar_switching_sort_toggle_and_visibility_lifecycle(
         assert_eq!(workspace.read(cx).direction, SortDirection::Asc);
 
         // Hide and re-show workspace cleanly via set_visible + refresh_on_library_mutated.
+        // While hidden, external mutations defer behind `dirty_while_hidden` without reloading.
         workspace.update(cx, |ws, cx| {
             ws.set_visible(false, cx);
             assert!(!ws.visible);
+            assert!(!ws.dirty_while_hidden);
+            let epoch_before = ws.matches_epoch;
+            for _ in 0..10 {
+                ws.refresh_on_library_mutated(cx);
+            }
+            assert!(ws.dirty_while_hidden);
+            assert_eq!(ws.matches_epoch, epoch_before);
             ws.set_visible(true, cx);
             assert!(ws.visible);
+            assert!(!ws.dirty_while_hidden);
             ws.refresh_on_library_mutated(cx);
         });
         window.render_frame(cx);

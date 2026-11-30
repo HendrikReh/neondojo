@@ -75,11 +75,7 @@ impl ExtrasTool {
 
 /// Short human-readable engine label (`"bgsage"` → `"NeonGammon"`, `"gnubg"` → `"GNUbg"`).
 pub(crate) fn engine_display_name(id: &str) -> &str {
-    match id {
-        "gnubg" => "GNUbg",
-        "bgsage" => "NeonGammon",
-        other => other,
-    }
+    crate::review::engine_display_name(id)
 }
 
 /// Top-level GPUI Extras workspace hosting all 4 sub-tools.
