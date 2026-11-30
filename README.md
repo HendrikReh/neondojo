@@ -81,7 +81,7 @@ open -R target/local-desktop/NeonDojo.app
 
 With PostgreSQL running, double-click **NeonDojo.app**. For a custom database, set `database_url` in `~/Library/Application Support/NeonDojo/bootstrap.json` before launching. The native app runs its Rust backend in-process. Press **⌘O** to import a match. The included `backend/tests/fixtures/WC2014.xg` opens in Analysis and contains 10 games and 460 positions. For development, use `cargo run -p neondojo-desktop`.
 
-For AI assessments, the local app bundle reads `OPENAI_API_KEY` and the optional `NEONDOJO_ASSESSMENT_MODEL` from the packaging checkout’s `.env` at startup, including when opened from Finder or copied to Applications. Exported values take precedence. Quit and reopen the app after editing `.env`. If you move the checkout, rebuild the bundle to record the new path.
+For AI assessments in the Finder app, set `OPENAI_API_KEY` and optionally `NEONDOJO_ASSESSMENT_MODEL` in `~/Library/Application Support/NeonDojo/.env`. If you configured an earlier bundle in the packaging checkout’s `.env`, copy those entries into the Application Support file, preserving any existing settings there. Quit and reopen NeonDojo. The same file works after moving the app to Applications or rebuilding it. Values set in the app process’s environment take precedence. During development, `cargo run` from the repository root also reads the checkout’s `.env` for missing values.
 
 ### Environment variables
 
