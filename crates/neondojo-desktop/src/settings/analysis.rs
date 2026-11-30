@@ -301,14 +301,14 @@ impl OpeningBookDialogView {
         let Some(facade) = self.facade.clone() else {
             return;
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error_message = None;
         self.conflict = false;
         let task = TokioBridge::spawn_read(cx, async move { facade.get_opening_book().await });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match result {
                     Ok(Ok(settings)) => {
                         view.version = settings.config.version;
@@ -339,13 +339,13 @@ impl OpeningBookDialogView {
             return;
         };
         let path = self.path_input.read(cx).value().to_string();
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         let task =
             TokioBridge::spawn_read(cx, async move { facade.check_opening_book(path).await });
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |view, _, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(status)) => view.bgdb_status = Some(status),
                     Ok(Err(err)) => {
@@ -365,13 +365,13 @@ impl OpeningBookDialogView {
             return;
         };
         let path = self.xg_path_input.read(cx).value().to_string();
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         let task =
             TokioBridge::spawn_read(cx, async move { facade.check_xg_opening_book(path).await });
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |view, _, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(status)) => view.xg_status = Some(status),
                     Ok(Err(err)) => {
@@ -397,7 +397,7 @@ impl OpeningBookDialogView {
             path: self.path_input.read(cx).value().to_string(),
             xg_path: Some(self.xg_path_input.read(cx).value().to_string()),
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error_message = None;
         self.conflict = false;
         let task =
@@ -405,7 +405,7 @@ impl OpeningBookDialogView {
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(saved)) => {
                         view.version = saved.config.version;
@@ -602,7 +602,7 @@ pub fn open_opening_book_dialog(
     initial_xg_path: String,
 ) {
     let locale = current_locale(cx);
-    let busy = ModalBusyLock::new(false);
+    let busy = ModalBusyLock::new_entity(false, cx);
     let view = cx.new(|cx| {
         OpeningBookDialogView::new(
             facade,
@@ -629,7 +629,7 @@ pub fn open_opening_book_dialog(
         Some(move |_: &mut Window, cx: &mut App| {
             let locale = current_locale(cx);
             let p = NeonTheme::current_palette(cx);
-            let is_busy = busy.is_busy();
+            let is_busy = busy.is_busy_cx(cx);
             let save_ent = view_for_footer.clone();
             div()
                 .h_flex()

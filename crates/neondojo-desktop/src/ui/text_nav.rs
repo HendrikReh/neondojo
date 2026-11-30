@@ -5,12 +5,15 @@
 //! Active items show a crisp `2px` accent bar with transparent background —
 //! never pill fills or segmented-control chrome.
 
+use crate::keybindings::{CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use gpui_kit::{
-    App, CursorStyle, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    base::StyledExt, component::tooltip::Tooltip, div, hsla, prelude::FluentBuilder, px,
+    App, CursorStyle, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    Window, accesskit, base::StyledExt, component::tooltip::Tooltip, div, hsla,
+    prelude::FluentBuilder, px,
 };
+use std::collections::HashMap;
 use std::rc::Rc;
 
 type SelectHandler = Rc<dyn Fn(&str, &mut Window, &mut App) + 'static>;
@@ -187,7 +190,7 @@ impl TextNavBar {
 }
 
 impl RenderOnce for TextNavBar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
@@ -200,17 +203,88 @@ impl RenderOnce for TextNavBar {
 
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
 
-        let mut container = div().id(self.id).test_support().gap(px(gap_px));
+        let disabled_flags: Vec<bool> = self.items.iter().map(|item| item.disabled).collect();
+        let item_ids: Vec<SharedString> = self.items.iter().map(|item| item.id.clone()).collect();
+        let active_index = self
+            .active_id
+            .as_ref()
+            .and_then(|active| item_ids.iter().position(|id| id == active));
+        let roving_target_index = active_index
+            .filter(|&ix| !disabled_flags[ix])
+            .or_else(|| disabled_flags.iter().position(|&d| !d));
+
+        let focus_handles_state =
+            window.use_keyed_state((self.id.clone(), "text-nav-focus-handles"), cx, |_, _| {
+                HashMap::<SharedString, FocusHandle>::new()
+            });
+        let item_focus_handles: Vec<FocusHandle> = focus_handles_state.update(cx, |handles, cx| {
+            item_ids
+                .iter()
+                .map(|id| {
+                    handles
+                        .entry(id.clone())
+                        .or_insert_with(|| cx.focus_handle())
+                        .clone()
+                })
+                .collect()
+        });
+
+        let orientation_aria = match self.orientation {
+            TextNavOrientation::Horizontal => accesskit::Orientation::Horizontal,
+            TextNavOrientation::Vertical => accesskit::Orientation::Vertical,
+        };
+
+        let mut container = div()
+            .id(self.id)
+            .test_support()
+            .key_context(CTX_TEXT_NAV)
+            .role(accesskit::Role::TabList)
+            .aria_orientation(orientation_aria)
+            .gap(px(gap_px));
         container = match self.orientation {
             TextNavOrientation::Horizontal => container.h_flex().items_center(),
             TextNavOrientation::Vertical => container.v_flex().items_stretch(),
         };
 
-        for item in self.items {
+        if let Some(on_select) = self.on_select.clone() {
+            let current = roving_target_index.unwrap_or(0);
+            let dispatch_step = {
+                let disabled_flags = Rc::new(disabled_flags);
+                let item_ids = Rc::new(item_ids);
+                let item_focus_handles = Rc::new(item_focus_handles.clone());
+                let guard = self.dirty_guard.clone();
+                let on_select = on_select.clone();
+                move |step: RovingStep, window: &mut Window, cx: &mut App| {
+                    if let Some(next_idx) = next_roving_index(&disabled_flags, current, step) {
+                        let target_id = &item_ids[next_idx];
+                        if let Some(guard_fn) = &guard
+                            && !guard_fn(target_id.as_ref())
+                        {
+                            return;
+                        }
+                        window.focus(&item_focus_handles[next_idx], cx);
+                        on_select(target_id.as_ref(), window, cx);
+                    }
+                }
+            };
+            let prev_fn = dispatch_step.clone();
+            let next_fn = dispatch_step.clone();
+            let first_fn = dispatch_step.clone();
+            let last_fn = dispatch_step;
+            container = container
+                .on_action(move |_: &NavPrev, window, cx| prev_fn(RovingStep::Prev, window, cx))
+                .on_action(move |_: &NavNext, window, cx| next_fn(RovingStep::Next, window, cx))
+                .on_action(move |_: &NavFirst, window, cx| first_fn(RovingStep::First, window, cx))
+                .on_action(move |_: &NavLast, window, cx| last_fn(RovingStep::Last, window, cx));
+        }
+
+        for (index, item) in self.items.into_iter().enumerate() {
             let is_active = self
                 .active_id
                 .as_ref()
                 .is_some_and(|active| active == &item.id);
+            let is_roving_stop = roving_target_index == Some(index);
+            let item_focus = item_focus_handles[index].clone();
             let item_element_id = item
                 .element_id
                 .clone()
@@ -228,7 +302,9 @@ impl RenderOnce for TextNavBar {
             let mut tab = div()
                 .id(item_element_id)
                 .test_support()
+                .role(accesskit::Role::Tab)
                 .aria_label(item.label.clone())
+                .aria_selected(is_active)
                 .h_flex()
                 .items_center()
                 .gap(px(6.0))
@@ -263,7 +339,11 @@ impl RenderOnce for TextNavBar {
             } else {
                 let hover_text = p.text;
                 let hover_border = if is_active { p.accent } else { p.border_strong };
+                let focus_accent = p.accent;
                 tab = tab
+                    .track_focus(&item_focus.tab_stop(is_roving_stop))
+                    .when(is_roving_stop, |el| el.tab_index(0))
+                    .focus_visible(move |style| style.border_color(focus_accent))
                     .cursor_pointer()
                     .hover(move |style| style.text_color(hover_text).border_color(hover_border));
 
@@ -329,5 +409,75 @@ mod tests {
         assert_eq!(next_roving_index(&[], 0, RovingStep::Next), None);
         assert_eq!(next_roving_index(&[true, true], 0, RovingStep::Next), None);
         assert_eq!(next_roving_index(&[true, true], 0, RovingStep::First), None);
+    }
+
+    #[gpui_kit::test]
+    async fn roving_arrow_home_end_keys_navigate_tabs_and_skip_disabled(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext, Render, WindowOptions, test::TestWindowExt};
+
+        struct NavHost {
+            active: SharedString,
+        }
+        impl Render for NavHost {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                cx: &mut gpui_kit::Context<Self>,
+            ) -> impl IntoElement {
+                let entity = cx.entity();
+                TextNavBar::new(
+                    "roving-test-nav",
+                    vec![
+                        TextNavItem::new("a", "Alpha"),
+                        TextNavItem::new("b", "Beta").disabled(true),
+                        TextNavItem::new("c", "Gamma"),
+                        TextNavItem::new("d", "Delta"),
+                    ],
+                )
+                .active(Some(self.active.clone()))
+                .on_select(move |id, _, cx| {
+                    let next = SharedString::from(id.to_string());
+                    entity.update(cx, |host, cx| {
+                        host.active = next;
+                        cx.notify();
+                    });
+                })
+            }
+        }
+
+        let (window, host) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| NavHost { active: "a".into() })
+                })
+            })
+            .expect("open TextNavBar test window");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.focus_next(cx);
+            window.render_frame(cx);
+
+            window.press("right", cx);
+            window.render_frame(cx);
+            assert_eq!(host.read(cx).active.as_ref(), "c");
+
+            window.press("end", cx);
+            window.render_frame(cx);
+            assert_eq!(host.read(cx).active.as_ref(), "d");
+
+            window.press("home", cx);
+            window.render_frame(cx);
+            assert_eq!(host.read(cx).active.as_ref(), "a");
+
+            window.press("left", cx);
+            window.render_frame(cx);
+            assert_eq!(host.read(cx).active.as_ref(), "d");
+        })
+        .expect("roving keyboard navigation");
     }
 }

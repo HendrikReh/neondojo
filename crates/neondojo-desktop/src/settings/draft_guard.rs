@@ -547,7 +547,7 @@ pub fn open_settings_draft_guard_dialog(
 ) {
     let locale = current_locale(cx);
     let config = ModalConfig::new(I18n::t(locale, "profile", "draftGuardTitle"))
-        .size(ModalSize::Compact)
+        .size(ModalSize::Custom(580.0))
         .busy_lock(busy.clone());
 
     let busy_for_footer = busy;
@@ -576,12 +576,14 @@ pub fn open_settings_draft_guard_dialog(
         Some(move |_window: &mut Window, cx: &mut App| {
             let locale = current_locale(cx);
             let p = NeonTheme::current_palette(cx);
-            let is_busy = busy_for_footer.is_busy();
+            let is_busy = busy_for_footer.is_busy_cx(cx);
             let discard_cb = on_discard.clone();
             let apply_cb = on_apply_and_continue.clone();
 
             div()
                 .h_flex()
+                .w_full()
+                .flex_wrap()
                 .items_center()
                 .justify_end()
                 .gap(px(8.0))

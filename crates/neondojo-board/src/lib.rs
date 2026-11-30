@@ -28,6 +28,6 @@ pub use themes::{
     rgba_to_bgra,
 };
 pub use view::{
-    BoardDiceInteraction, BoardEvent, BoardGalleryTile, BoardInteractionState, BoardPosition,
-    BoardView,
+    BoardDiceInteraction, BoardEvent, BoardGalleryTile, BoardInteractionState, BoardLabels,
+    BoardPosition, BoardView,
 };

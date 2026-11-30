@@ -17,10 +17,15 @@ pub mod workspaces;
 
 use app_context::{DesktopAppContext, resolve_bootstrap_config};
 use assets::NeonAssets;
-use gpui_kit::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{
+    App, AppContext, BorrowAppContext, Bounds, WindowBounds, WindowOptions, point, px, size,
+};
 use i18n::init_locale;
-use keybindings::{MenuState, Quit, install_app_menus, register_keybindings};
-use local_state::LocalUiState;
+use keybindings::{
+    CloseWindow, MenuState, MinimizeWindow, Quit, ZoomWindow, install_app_menus,
+    register_keybindings,
+};
+use local_state::{LocalUiState, WindowBoundsPref};
 use neondojo_i18n::Locale;
 use shell::AppShell;
 use theme::{NeonTheme, ResolvedMode};
@@ -42,7 +47,23 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
     NeonTheme::init(palette_id, mode, system_dark, cx);
     register_keybindings(cx);
     cx.on_action(|_: &Quit, cx| {
+        LocalUiState::flush_pending_saves();
         cx.quit();
+    });
+    cx.on_action(|_: &CloseWindow, cx| {
+        if let Some(win) = cx.active_window() {
+            let _ = win.update(cx, |_, window, _| window.remove_window());
+        }
+    });
+    cx.on_action(|_: &MinimizeWindow, cx| {
+        if let Some(win) = cx.active_window() {
+            let _ = win.update(cx, |_, window, _| window.minimize_window());
+        }
+    });
+    cx.on_action(|_: &ZoomWindow, cx| {
+        if let Some(win) = cx.active_window() {
+            let _ = win.update(cx, |_, window, _| window.zoom_window());
+        }
     });
     install_app_menus(
         cx,
@@ -53,6 +74,24 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
             ..MenuState::default()
         },
     );
+}
+
+/// Resolves the initial [`WindowBounds`] from persisted [`LocalUiState::window_bounds`],
+/// falling back to a centered `1440×900` window.
+pub fn resolve_initial_window_bounds(state: &LocalUiState, cx: &App) -> WindowBounds {
+    if let Some(saved) = state.window_bounds.and_then(WindowBoundsPref::sanitized) {
+        let rect = Bounds::new(
+            point(px(saved.x), px(saved.y)),
+            size(px(saved.width), px(saved.height)),
+        );
+        if saved.maximized {
+            WindowBounds::Maximized(rect)
+        } else {
+            WindowBounds::Windowed(rect)
+        }
+    } else {
+        WindowBounds::Windowed(Bounds::centered(None, size(px(1440.0), px(900.0)), cx))
+    }
 }
 
 /// Launches the NeonDojo native GPUI desktop application.
@@ -67,9 +106,9 @@ pub fn run() {
             TokioBridge::init(cx).expect("initialize Tokio runtime for NeonDojo");
             configure_app(initial_state.clone(), false, cx);
 
-            let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+            let window_bounds = resolve_initial_window_bounds(&initial_state, cx);
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
                 ..WindowOptions::default()
             };
 
@@ -84,6 +123,36 @@ pub fn run() {
                     cx,
                 );
                 cx.new(|cx| {
+                    let bounds_path = persist_path.clone();
+                    cx.observe_window_bounds(window, move |_, window, cx| {
+                        let (bounds, maximized) = match window.window_bounds() {
+                            WindowBounds::Windowed(b) => (b, false),
+                            WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
+                        };
+                        let pref = WindowBoundsPref {
+                            x: f32::from(bounds.origin.x),
+                            y: f32::from(bounds.origin.y),
+                            width: f32::from(bounds.size.width),
+                            height: f32::from(bounds.size.height),
+                            maximized,
+                        };
+                        if let Some(sanitized) = pref.sanitized()
+                            && cx.has_global::<LocalUiState>()
+                        {
+                            let mut updated = None;
+                            cx.update_global::<LocalUiState, _>(|state, _| {
+                                if state.window_bounds != Some(sanitized) {
+                                    state.window_bounds = Some(sanitized);
+                                    updated = Some(state.clone());
+                                }
+                            });
+                            if let Some(state) = updated {
+                                state.save_debounced(&bounds_path);
+                            }
+                        }
+                    })
+                    .detach();
+
                     let mut shell = AppShell::new(Some(persist_path), window, cx);
                     shell.boot_backend_async(window, cx);
                     shell
@@ -382,7 +451,7 @@ mod tests {
             assert!(window.find("settings-modal-body").visible());
 
             let busy_lock = shell.read(cx).settings_modal_busy_lock();
-            busy_lock.set_busy(true);
+            busy_lock.set_busy_cx(true, cx);
             window.render_frame(cx);
 
             window.press("escape", cx);
@@ -392,7 +461,7 @@ mod tests {
                 "Escape must be blocked while ModalBusyLock is active"
             );
 
-            busy_lock.set_busy(false);
+            busy_lock.set_busy_cx(false, cx);
             window.render_frame(cx);
 
             window.press("escape", cx);
@@ -1067,5 +1136,214 @@ mod tests {
             })
             .expect("verify Tier-1 desktop layout bounds");
         }
+    }
+
+    #[gpui_kit::test]
+    async fn german_draft_guard_buttons_stay_within_dialog_bounds(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                configure_app(
+                    LocalUiState {
+                        locale: "de".into(),
+                        ..LocalUiState::default()
+                    },
+                    false,
+                    cx,
+                );
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            point(px(0.0), px(0.0)),
+                            size(px(1280.0), px(800.0)),
+                        ))),
+                        ..WindowOptions::default()
+                    },
+                    cx,
+                    |window, cx| cx.new(|cx| AppShell::new(None, window, cx)),
+                )
+            })
+            .expect("open German draft guard window");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("cmd-,", cx);
+            window.render_frame(cx);
+            // Switch language to dirty the draft, then press Escape to open the guard.
+            window.within("settings-locale-group").click(1usize, cx);
+            window.render_frame(cx);
+            window.press("escape", cx);
+            window.render_frame(cx);
+
+            let guard_body = window.find("settings-draft-guard-body");
+            assert!(guard_body.visible());
+            let max_right = guard_body.bounds().right() + px(2.0);
+            for btn_id in [
+                "draft-guard-keep",
+                "draft-guard-discard",
+                "draft-guard-apply",
+            ] {
+                let btn = window.find(btn_id);
+                assert!(btn.visible(), "{btn_id} must be visible in German");
+                assert!(
+                    btn.bounds().right() <= max_right,
+                    "DE {btn_id} ({:?}) overflows draft guard body right ({:?})",
+                    btn.bounds(),
+                    guard_body.bounds()
+                );
+            }
+        })
+        .expect("verify German draft guard layout");
+    }
+
+    #[test]
+    fn all_literal_i18n_keys_in_desktop_exist_in_catalog() {
+        use neondojo_i18n::I18n;
+
+        let src_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut missing = Vec::new();
+        let mut checked = 0usize;
+
+        for entry in walkdir::WalkDir::new(&src_dir)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("rs"))
+        {
+            let content = std::fs::read_to_string(entry.path()).expect("read source file");
+            // Strip test modules so intentional negative-lookup tests don't trigger false positives.
+            let scan = content.split("#[cfg(test)]").next().unwrap_or(&content);
+            let rel = entry
+                .path()
+                .strip_prefix(&src_dir)
+                .unwrap_or(entry.path())
+                .display()
+                .to_string();
+
+            for marker in [
+                "I18n::t(",
+                "I18n::format(",
+                "UiText::localized(",
+                "crate::i18n::t(",
+            ] {
+                let mut offset = 0usize;
+                while let Some(pos) = scan[offset..].find(marker) {
+                    let start = offset + pos + marker.len();
+                    offset = start;
+                    let Some(args) = extract_balanced_paren_args(&scan[start..]) else {
+                        continue;
+                    };
+                    let parts = split_top_level_args(args);
+                    let (group_idx, key_idx) = if marker == "UiText::localized(" {
+                        (0, 1)
+                    } else {
+                        (1, 2)
+                    };
+                    let Some(group) = parts.get(group_idx).and_then(|s| parse_string_literal(s))
+                    else {
+                        continue;
+                    };
+                    let Some(key) = parts.get(key_idx).and_then(|s| parse_string_literal(s)) else {
+                        continue;
+                    };
+                    checked += 1;
+                    if I18n::try_t(Locale::En, &group, &key).is_none() {
+                        missing.push(format!("{rel}: ({group:?}, {key:?})"));
+                    }
+                }
+            }
+        }
+
+        assert!(
+            checked > 200,
+            "expected >200 i18n calls checked, got {checked}"
+        );
+        assert!(
+            missing.is_empty(),
+            "missing i18n catalog keys in crates/neondojo-desktop/src:\n{}",
+            missing.join("\n")
+        );
+    }
+
+    fn extract_balanced_paren_args(input: &str) -> Option<&str> {
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut escaped = false;
+        for (idx, ch) in input.char_indices() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_str = true,
+                '(' => depth += 1,
+                ')' => {
+                    if depth == 0 {
+                        return Some(&input[..idx]);
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn split_top_level_args(args: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut depth = 0usize;
+        let mut in_str = false;
+        let mut escaped = false;
+        let mut start = 0usize;
+        for (idx, ch) in args.char_indices() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_str = true,
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    out.push(args[start..idx].trim());
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+        if start <= args.len() {
+            out.push(args[start..].trim());
+        }
+        out
+    }
+
+    fn parse_string_literal(token: &str) -> Option<String> {
+        let trimmed = token.trim();
+        let inner = trimmed.strip_prefix('"')?.strip_suffix('"')?;
+        let mut out = String::new();
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                out.push(chars.next()?);
+            } else if ch == '"' {
+                return None;
+            } else {
+                out.push(ch);
+            }
+        }
+        Some(out)
     }
 }

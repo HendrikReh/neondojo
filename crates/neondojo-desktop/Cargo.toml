@@ -7,6 +7,7 @@ edition = "2024"
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
+dotenvy = "0.15"
 futures-util = "0.3"
 gpui-kit = "0.11"
 neondojo = { path = "../../backend" }
@@ -25,11 +26,26 @@ uuid = { version = "1", features = ["v4", "serde"] }
 walkdir = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 gpui_macos = { package = "gpui-pre-macos", version = "=0.3.14", default-features = false }
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
-objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKWebViewConfiguration", "WKURLSchemeHandler", "WKURLSchemeTask", "objc2-app-kit"] }
+objc2-web-kit = { version = "0.3", features = [
+    "WKFrameInfo",
+    "WKNavigationAction",
+    "WKNavigationDelegate",
+    "WKOpenPanelParameters",
+    "WKUIDelegate",
+    "WKURLSchemeHandler",
+    "WKURLSchemeTask",
+    "WKWebView",
+    "WKWebViewConfiguration",
+    "WKWebsiteDataStore",
+    "WKWindowFeatures",
+    "block2",
+    "objc2-app-kit",
+] }
 
 [dev-dependencies]
 gpui-kit = { version = "0.11", features = ["test-support"] }

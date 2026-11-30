@@ -154,16 +154,21 @@ enum AudioCommand {
     Shutdown,
 }
 
-struct AudioShared {
+struct AudioFlags {
     enabled: AtomicBool,
     window_active: AtomicBool,
     generation: AtomicU64,
+    worker_alive: AtomicBool,
+}
+
+struct AudioController {
+    flags: Arc<AudioFlags>,
     tx: Option<Sender<AudioCommand>>,
 }
 
-impl Drop for AudioShared {
+impl Drop for AudioController {
     fn drop(&mut self) {
-        if let Some(tx) = &self.tx {
+        if let Some(tx) = self.tx.take() {
             let _ = tx.send(AudioCommand::Shutdown);
         }
     }
@@ -171,11 +176,11 @@ impl Drop for AudioShared {
 
 /// Thread-safe handle to NeonDojo's native play-sound engine.
 ///
-/// Cloning is cheap (`Arc`). Dropping the last handle shuts down the background
-/// audio worker cleanly.
+/// Cloning is cheap (`Arc`). Dropping the last handle closes the command channel
+/// and shuts down the background audio worker cleanly.
 #[derive(Clone)]
 pub struct PlayAudioEngine {
-    shared: Arc<AudioShared>,
+    controller: Arc<AudioController>,
 }
 
 impl PlayAudioEngine {
@@ -192,18 +197,19 @@ impl PlayAudioEngine {
         };
 
         let (tx, rx) = mpsc::channel::<AudioCommand>();
-        let shared = Arc::new(AudioShared {
+        let flags = Arc::new(AudioFlags {
             enabled: AtomicBool::new(enabled),
             window_active: AtomicBool::new(true),
             generation: AtomicU64::new(0),
-            tx: Some(tx),
+            worker_alive: AtomicBool::new(true),
         });
-        let worker_shared = Arc::clone(&shared);
+        let worker_flags = Arc::clone(&flags);
 
         let spawn_result = std::thread::Builder::new()
             .name("neondojo-audio".to_string())
             .spawn(move || {
-                audio_worker_loop(rx, bank, worker_shared);
+                audio_worker_loop(rx, bank, &worker_flags);
+                worker_flags.worker_alive.store(false, Ordering::Release);
             });
 
         if let Err(err) = spawn_result {
@@ -211,17 +217,25 @@ impl PlayAudioEngine {
             return Self::silent(enabled);
         }
 
-        Self { shared }
+        Self {
+            controller: Arc::new(AudioController {
+                flags,
+                tx: Some(tx),
+            }),
+        }
     }
 
     /// Creates a silent no-op engine useful for headless tests and environments
     /// where opening CoreAudio output is unwanted.
     pub fn silent(enabled: bool) -> Self {
         Self {
-            shared: Arc::new(AudioShared {
-                enabled: AtomicBool::new(enabled),
-                window_active: AtomicBool::new(true),
-                generation: AtomicU64::new(0),
+            controller: Arc::new(AudioController {
+                flags: Arc::new(AudioFlags {
+                    enabled: AtomicBool::new(enabled),
+                    window_active: AtomicBool::new(true),
+                    generation: AtomicU64::new(0),
+                    worker_alive: AtomicBool::new(false),
+                }),
                 tx: None,
             }),
         }
@@ -229,13 +243,16 @@ impl PlayAudioEngine {
 
     /// Returns whether game sounds are currently enabled.
     pub fn is_enabled(&self) -> bool {
-        self.shared.enabled.load(Ordering::Acquire)
+        self.controller.flags.enabled.load(Ordering::Acquire)
     }
 
     /// Enables or disables game sounds immediately. Disabling increments the
     /// generation counter and clears any queued audio immediately.
     pub fn set_enabled(&self, enabled: bool) {
-        self.shared.enabled.store(enabled, Ordering::Release);
+        self.controller
+            .flags
+            .enabled
+            .store(enabled, Ordering::Release);
         if !enabled {
             self.stop();
         }
@@ -244,7 +261,10 @@ impl PlayAudioEngine {
     /// Tracks whether the Play workspace / window is currently visible/active.
     /// Deactivation immediately stops and clears queued cues.
     pub fn set_window_active(&self, active: bool) {
-        self.shared.window_active.store(active, Ordering::Release);
+        self.controller
+            .flags
+            .window_active
+            .store(active, Ordering::Release);
         if !active {
             self.stop();
         }
@@ -252,19 +272,19 @@ impl PlayAudioEngine {
 
     /// Returns the current cancellation generation counter.
     pub fn generation(&self) -> u64 {
-        self.shared.generation.load(Ordering::Acquire)
+        self.controller.flags.generation.load(Ordering::Acquire)
     }
 
     /// Queues one or more sounds sequentially at `DEFAULT_PLAY_SOUND_VOLUME`.
     pub fn play(&self, sounds: &[PlaySoundKind]) {
         if sounds.is_empty()
-            || !self.shared.enabled.load(Ordering::Acquire)
-            || !self.shared.window_active.load(Ordering::Acquire)
+            || !self.controller.flags.enabled.load(Ordering::Acquire)
+            || !self.controller.flags.window_active.load(Ordering::Acquire)
         {
             return;
         }
-        if let Some(tx) = &self.shared.tx {
-            let generation = self.shared.generation.load(Ordering::Acquire);
+        if let Some(tx) = &self.controller.tx {
+            let generation = self.controller.flags.generation.load(Ordering::Acquire);
             let _ = tx.send(AudioCommand::Play {
                 generation,
                 sounds: sounds.to_vec(),
@@ -279,25 +299,24 @@ impl PlayAudioEngine {
 
     /// Immediately stops playback and discards any queued sounds.
     pub fn stop(&self) {
-        self.shared.generation.fetch_add(1, Ordering::AcqRel);
-        if let Some(tx) = &self.shared.tx {
+        self.controller
+            .flags
+            .generation
+            .fetch_add(1, Ordering::AcqRel);
+        if let Some(tx) = &self.controller.tx {
             let _ = tx.send(AudioCommand::Clear);
         }
     }
 
     /// Updates playback volume (clamped to `0.0..=1.0`).
     pub fn set_volume(&self, volume: f32) {
-        if let Some(tx) = &self.shared.tx {
+        if let Some(tx) = &self.controller.tx {
             let _ = tx.send(AudioCommand::SetVolume(volume.clamp(0.0, 1.0)));
         }
     }
 }
 
-fn audio_worker_loop(
-    rx: mpsc::Receiver<AudioCommand>,
-    bank: DecodedBank,
-    shared: Arc<AudioShared>,
-) {
+fn audio_worker_loop(rx: mpsc::Receiver<AudioCommand>, bank: DecodedBank, flags: &AudioFlags) {
     // Open the default output lazily on first Play so idle launches and
     // muted sessions never touch CoreAudio unnecessarily.
     let mut output: Option<(rodio::OutputStream, Sink)> = None;
@@ -324,9 +343,9 @@ fn audio_worker_loop(
                 }
             }
             AudioCommand::Play { generation, sounds } => {
-                if generation != shared.generation.load(Ordering::Acquire)
-                    || !shared.enabled.load(Ordering::Acquire)
-                    || !shared.window_active.load(Ordering::Acquire)
+                if generation != flags.generation.load(Ordering::Acquire)
+                    || !flags.enabled.load(Ordering::Acquire)
+                    || !flags.window_active.load(Ordering::Acquire)
                 {
                     continue;
                 }
@@ -346,7 +365,7 @@ fn audio_worker_loop(
                 }
                 if let Some((_, sink)) = &output {
                     for kind in sounds {
-                        if generation != shared.generation.load(Ordering::Acquire) {
+                        if generation != flags.generation.load(Ordering::Acquire) {
                             sink.clear();
                             break;
                         }
@@ -419,5 +438,29 @@ mod tests {
         assert_eq!(engine.generation(), gen0 + 1);
         engine.set_window_active(false);
         assert_eq!(engine.generation(), gen0 + 2);
+    }
+
+    #[test]
+    fn dropping_last_engine_handle_exits_audio_worker_within_100ms() {
+        let engine = PlayAudioEngine::new(false);
+        let flags = Arc::clone(&engine.controller.flags);
+        assert!(flags.worker_alive.load(Ordering::Acquire));
+
+        let clone = engine.clone();
+        drop(engine);
+        assert!(
+            flags.worker_alive.load(Ordering::Acquire),
+            "worker must stay alive while another handle exists"
+        );
+
+        drop(clone);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+        while flags.worker_alive.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(
+            !flags.worker_alive.load(Ordering::Acquire),
+            "audio worker thread must exit within 100 ms after dropping the last PlayAudioEngine"
+        );
     }
 }

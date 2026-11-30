@@ -11,9 +11,14 @@ use crate::theme::{
 };
 use crate::ui::icons::{ActionIconName, DEFAULT_ACTION_ICON_SIZE, action_icon};
 use gpui_kit::{
-    App, ClickEvent, CursorStyle, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window, base::StyledExt, component::tooltip::Tooltip, div, prelude::FluentBuilder, px,
+    App, ClickEvent, CursorStyle, ElementId, Focusable, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
+    Window, accesskit,
+    base::{Button as BaseButton, StyledExt},
+    component::{WindowExt, tooltip::Tooltip},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use std::rc::Rc;
 
@@ -122,7 +127,7 @@ impl ActionButton {
             shortcut: None,
             variant: ActionButtonVariant::Default,
             size: ActionButtonSize::Regular,
-            tab_stop: false,
+            tab_stop: true,
             active: false,
             disabled: false,
             palette: None,
@@ -132,6 +137,11 @@ impl ActionButton {
 
     pub fn tab_stop(mut self) -> Self {
         self.tab_stop = true;
+        self
+    }
+
+    pub fn no_tab_stop(mut self) -> Self {
+        self.tab_stop = false;
         self
     }
 
@@ -220,7 +230,7 @@ impl ActionButton {
 }
 
 impl RenderOnce for ActionButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
@@ -323,15 +333,32 @@ impl RenderOnce for ActionButton {
             None
         };
 
-        let mut el = div()
-            .id(self.id)
-            .test_support()
-            .role(gpui_kit::accesskit::Role::Button)
-            .when_some(
-                self.label.clone().or_else(|| self.tooltip.clone()),
-                |el, label| el.aria_label(label),
-            )
-            .when_some(self.tooltip, |el, tooltip| el.aria_description(tooltip))
+        let aria_label = self.label.clone().or_else(|| self.tooltip.clone());
+        // Avoid repeating the accessible label as a description (prevents double VoiceOver speech).
+        let aria_description = match (&self.label, &self.tooltip) {
+            (Some(label), Some(tip)) if label != tip => Some(tip.clone()),
+            _ => None,
+        };
+        let aria_shortcuts = self
+            .shortcut
+            .as_deref()
+            .map(format_shortcut_keycap)
+            .filter(|k| !k.is_empty());
+
+        let button_focus = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+
+        let mut el = BaseButton::new(self.id)
+            .disabled(self.disabled)
+            .selected(self.active)
+            .tab_stop(self.tab_stop)
+            .track_focus(&button_focus)
+            .when_some(aria_label, |el, label| el.accessibility_label(label))
+            .when_some(aria_description, |el, desc| el.aria_description(desc))
+            .when_some(aria_shortcuts, |el, keys| el.aria_keyshortcuts(keys))
+            .when(self.active, |el| el.aria_toggled(accesskit::Toggled::True))
             .h_flex()
             .items_center()
             .justify_center()
@@ -362,14 +389,30 @@ impl RenderOnce for ActionButton {
             }
         } else {
             el = el
-                .when(self.tab_stop, |el| {
-                    el.tab_index(0)
-                        .focus_visible(move |style| style.border_2().border_color(p.accent))
-                })
+                .focus_visible(move |style| style.border_2().border_color(p.accent))
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover_bg).border_color(hover_border));
             if let Some(handler) = self.on_click {
-                el = el.on_click(move |event, window, cx| handler(event, window, cx));
+                let focus_after_click = button_focus.clone();
+                el = el.on_click(move |event, window, cx| {
+                    handler(event, window, cx);
+                    // On mouse clicks, if the handler did not intentionally move focus
+                    // (e.g. into a dialog or text input) and no modal is open, hand focus
+                    // back to AppShell so unmounting this button (such as a workspace
+                    // switch) never strands keyboard focus and breaks global shortcuts.
+                    if !event.is_keyboard()
+                        && !window.has_active_dialog(cx)
+                        && focus_after_click.is_focused(window)
+                        && let Some(root) = window.root::<gpui_kit::base::Root>().flatten()
+                        && let Ok(shell) = root
+                            .read(cx)
+                            .view()
+                            .clone()
+                            .downcast::<crate::shell::AppShell>()
+                    {
+                        shell.read(cx).focus_handle(cx).focus(window, cx);
+                    }
+                });
             }
         }
 
@@ -443,5 +486,79 @@ mod tests {
             compose_action_tooltip(Some("Close"), None, None).as_deref(),
             Some("Close")
         );
+    }
+
+    #[gpui_kit::test]
+    async fn keyboard_tab_enter_and_space_activate_action_button(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext, Render, WindowOptions, test::TestWindowExt};
+        use std::cell::Cell;
+
+        let clicks = Rc::new(Cell::new(0usize));
+        let disabled_clicks = Rc::new(Cell::new(0usize));
+
+        struct ButtonHost {
+            clicks: Rc<Cell<usize>>,
+            disabled_clicks: Rc<Cell<usize>>,
+        }
+        impl Render for ButtonHost {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui_kit::Context<Self>,
+            ) -> impl IntoElement {
+                let clicks = Rc::clone(&self.clicks);
+                let disabled_clicks = Rc::clone(&self.disabled_clicks);
+                div()
+                    .h_flex()
+                    .gap(px(8.0))
+                    .child(
+                        ActionButton::new("kb-enabled-btn")
+                            .label("Run")
+                            .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                    )
+                    .child(
+                        ActionButton::new("kb-disabled-btn")
+                            .label("Blocked")
+                            .disabled(true)
+                            .on_click(move |_, _, _| {
+                                disabled_clicks.set(disabled_clicks.get() + 1);
+                            }),
+                    )
+            }
+        }
+
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                let clicks_for_host = Rc::clone(&clicks);
+                let disabled_for_host = Rc::clone(&disabled_clicks);
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| ButtonHost {
+                        clicks: clicks_for_host,
+                        disabled_clicks: disabled_for_host,
+                    })
+                })
+            })
+            .expect("open button test window");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.focus_next(cx);
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.press("space", cx);
+            window.render_frame(cx);
+        })
+        .expect("keyboard activate ActionButton");
+
+        assert_eq!(
+            clicks.get(),
+            2,
+            "Enter and Space must activate focused ActionButton"
+        );
+        assert_eq!(disabled_clicks.get(), 0);
     }
 }

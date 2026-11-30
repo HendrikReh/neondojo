@@ -268,9 +268,9 @@ pub fn render_profiles_section(
                     ),
             );
         let columns = [
-            (Fill(0.), I18n::t(locale, "profile", "field")),
-            (Fixed(110.), I18n::t(locale, "profile", "saved")),
-            (Fixed(110.), I18n::t(locale, "profile", "current")),
+            (Fill(180.), I18n::t(locale, "profile", "field")),
+            (Fixed(170.), I18n::t(locale, "profile", "saved")),
+            (Fixed(170.), I18n::t(locale, "profile", "current")),
         ];
         panel
             .child(table::summary(
@@ -279,18 +279,13 @@ pub fn render_profiles_section(
                 columns,
                 differences.iter().map(|diff| {
                     [
+                        div().min_w_0().child(format_diff_path(locale, &diff.path)),
                         div()
                             .min_w_0()
-                            .truncate()
-                            .child(format_diff_path(locale, &diff.path)),
-                        div()
-                            .min_w_0()
-                            .truncate()
                             .text_color(palette.muted)
                             .child(format_diff_value(locale, &diff.saved)),
                         div()
                             .min_w_0()
-                            .truncate()
                             .text_color(palette.accent)
                             .font_weight(FontWeight::MEDIUM)
                             .child(format_diff_value(locale, &diff.current)),

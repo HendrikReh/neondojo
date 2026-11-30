@@ -7,9 +7,10 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use gpui_kit::{
     App, CursorStyle, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    base::StyledExt, div, hsla, px,
+    accesskit, base::StyledExt, div, hsla, px,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 
 type PageSelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 
@@ -74,7 +75,7 @@ impl NumberedSearchPagination {
     }
 
     fn render_button(
-        element_id: SharedString,
+        element_id: ElementId,
         label: SharedString,
         target_page: usize,
         active: bool,
@@ -95,6 +96,9 @@ impl NumberedSearchPagination {
         let mut btn = div()
             .id(element_id)
             .test_support()
+            .role(accesskit::Role::Button)
+            .aria_label(label.clone())
+            .aria_selected(active)
             .h_flex()
             .items_center()
             .justify_center()
@@ -118,7 +122,10 @@ impl NumberedSearchPagination {
         } else {
             let hover_text = p.text;
             let hover_border = p.border_strong;
+            let focus_accent = p.accent;
             btn = btn
+                .tab_index(0)
+                .focus_visible(move |s| s.border_color(focus_accent))
                 .cursor_pointer()
                 .hover(move |s| s.text_color(hover_text).border_color(hover_border));
             if let Some(cb) = on_select {
@@ -140,6 +147,7 @@ impl RenderOnce for NumberedSearchPagination {
 
         let at_start = self.disabled || current <= 1;
         let at_end = self.disabled || current >= last_page;
+        let scope = Arc::new(self.id.clone());
 
         let mut bar = div()
             .id(self.id)
@@ -148,7 +156,7 @@ impl RenderOnce for NumberedSearchPagination {
             .items_center()
             .gap(px(6.0))
             .child(Self::render_button(
-                "pagination-first".into(),
+                ElementId::NamedChild(Arc::clone(&scope), "pagination-first".into()),
                 "«".into(),
                 1,
                 false,
@@ -157,7 +165,7 @@ impl RenderOnce for NumberedSearchPagination {
                 self.on_select.clone(),
             ))
             .child(Self::render_button(
-                "pagination-prev".into(),
+                ElementId::NamedChild(Arc::clone(&scope), "pagination-prev".into()),
                 "‹".into(),
                 current.saturating_sub(1).max(1),
                 false,
@@ -168,7 +176,10 @@ impl RenderOnce for NumberedSearchPagination {
 
         for page_num in pages {
             bar = bar.child(Self::render_button(
-                SharedString::from(format!("pagination-page-{page_num}")),
+                ElementId::NamedChild(
+                    Arc::clone(&scope),
+                    SharedString::from(format!("pagination-page-{page_num}")),
+                ),
                 SharedString::from(page_num.to_string()),
                 page_num,
                 page_num == current,
@@ -179,7 +190,7 @@ impl RenderOnce for NumberedSearchPagination {
         }
 
         bar.child(Self::render_button(
-            "pagination-next".into(),
+            ElementId::NamedChild(Arc::clone(&scope), "pagination-next".into()),
             "›".into(),
             (current + 1).min(last_page),
             false,
@@ -188,7 +199,7 @@ impl RenderOnce for NumberedSearchPagination {
             self.on_select.clone(),
         ))
         .child(Self::render_button(
-            "pagination-last".into(),
+            ElementId::NamedChild(scope, "pagination-last".into()),
             "»".into(),
             last_page,
             false,

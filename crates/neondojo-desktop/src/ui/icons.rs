@@ -278,6 +278,12 @@ impl ActionIconName {
     }
 }
 
+impl gpui_kit::component::IconNamed for ActionIconName {
+    fn path(self) -> gpui_kit::SharedString {
+        self.asset_path().into()
+    }
+}
+
 /// Renders an embedded Lucide outline icon with explicit square size and tint.
 pub fn action_icon(name: ActionIconName, size_px: f32, color: Hsla) -> Svg {
     svg()

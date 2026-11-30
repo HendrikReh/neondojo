@@ -14,10 +14,10 @@
 
 use crate::app_context::DesktopAppContext;
 use crate::i18n::current_locale;
-use crate::theme::{NeonTheme, NeonTypographyExt};
+use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, RgbHex};
 use gpui_kit::{
-    App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    Styled, TestSupportExt, Window, base::StyledExt, canvas, div, px,
+    App, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled,
+    TestSupportExt, Window, base::StyledExt, div, px,
 };
 use neondojo_i18n::I18n;
 use uuid::Uuid;
@@ -26,7 +26,7 @@ use uuid::Uuid;
 pub const ANKI_SCHEME: &str = "neondojo-anki";
 
 /// Strict Content Security Policy enforced on every rendered Anki card face.
-pub const ANKI_CARD_CSP: &str = "default-src 'none'; img-src 'self' data:; media-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
+pub const ANKI_CARD_CSP: &str = "sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; img-src neondojo-anki: data:; media-src neondojo-anki: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
 
 /// Content Security Policy applied to binary Anki media responses.
 pub const ANKI_MEDIA_CSP: &str = "default-src 'none'; sandbox";
@@ -195,11 +195,29 @@ pub fn parse_anki_scheme_url(url: &str) -> Option<AnkiSchemeRoute> {
     }
 }
 
+/// Returns `true` strictly for top-level card-face navigations under
+/// `neondojo-anki://card/{uuid}/{front|back}`.
+///
+/// Rejects all external, file, JavaScript, mailto, data, and media top-level
+/// navigations so third-party Anki card scripts or links can never navigate away
+/// from the scoped card face.
+pub fn is_allowed_navigation_url(url: &str) -> bool {
+    matches!(
+        parse_anki_scheme_url(url),
+        Some(AnkiSchemeRoute::Card { .. })
+    )
+}
+
+fn format_css_hex(hex: RgbHex) -> String {
+    format!("#{:06x}", hex.0 & 0x00ff_ffff)
+}
+
 /// Rewrites `<base href="/api/anki-media/{package}/" ...>` to the custom
 /// `neondojo-anki://media/{package}/` scheme, enforces the strict CSP `<meta>`
-/// tag, and synchronizes light/dark color-scheme and Anki `nightMode` styling.
-pub fn build_anki_face_document(raw_html: &str, dark_mode: bool) -> String {
-    prepare_anki_face(raw_html, dark_mode).html
+/// tag, and synchronizes the active [`NeonPalette`] surface/text colors and Anki
+/// `nightMode` styling.
+pub fn build_anki_face_document(raw_html: &str, palette: NeonPalette) -> String {
+    prepare_anki_face(raw_html, palette).html
 }
 
 struct CardFaceDocument {
@@ -207,27 +225,24 @@ struct CardFaceDocument {
     policy: String,
 }
 
-fn prepare_anki_face(raw_html: &str, dark_mode: bool) -> CardFaceDocument {
-    let (mut html, media_base) = rewrite_media_urls(raw_html);
-    // WebKit treats the card and media hosts as separate origins. The base comes
-    // from the backend's validated package hash and includes its trailing slash.
-    let policy = media_base.map_or_else(
-        || ANKI_CARD_CSP.to_owned(),
-        |base| ANKI_CARD_CSP.replace("'self' data:", &format!("'self' data: {base}")),
-    );
+fn prepare_anki_face(raw_html: &str, palette: NeonPalette) -> CardFaceDocument {
+    let (mut html, _media_base) = rewrite_media_urls(raw_html);
+    let policy = ANKI_CARD_CSP.to_owned();
     let csp_meta = format!(r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#);
-    let theme_style = if dark_mode {
-        r#"<style data-neondojo-theme="dark">:root{color-scheme:dark;}html,body{background:#1e242d;color:#e5eaf2;margin:0;padding:12px;}</style>"#
-    } else {
-        r#"<style data-neondojo-theme="light">:root{color-scheme:light;}html,body{background:#ffffff;color:#202833;margin:0;padding:12px;}</style>"#
-    };
+    let dark_mode = palette.mode.is_dark();
+    let scheme = if dark_mode { "dark" } else { "light" };
+    let bg_hex = format_css_hex(palette.surface_hex);
+    let text_hex = format_css_hex(palette.text_hex);
+    let theme_style = format!(
+        r#"<style data-neondojo-theme="{scheme}">:root{{color-scheme:{scheme};}}html,body{{background:{bg_hex};color:{text_hex};margin:0;padding:12px;}}</style>"#
+    );
 
     if let Some(head_close) = find_ascii_case_insensitive(&html, "</head>") {
         let injection = format!("{csp_meta}{theme_style}");
         if let Some(head_open) = find_ascii_case_insensitive(&html, "<head>") {
             let insert_at = head_open + "<head>".len();
             // Place CSP first inside <head> (immediately after <head>), and theme defaults before </head>.
-            html.insert_str(head_close, theme_style);
+            html.insert_str(head_close, &theme_style);
             html.insert_str(insert_at, &csp_meta);
         } else {
             html.insert_str(head_close, &injection);
@@ -332,25 +347,40 @@ fn inject_dark_body_classes(html: &str) -> String {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::{
-        ANKI_MEDIA_CSP, ANKI_SCHEME, AnkiSchemeRoute, parse_anki_scheme_url, prepare_anki_face,
+        ANKI_MEDIA_CSP, ANKI_SCHEME, AnkiSchemeRoute, is_allowed_navigation_url,
+        parse_anki_scheme_url, prepare_anki_face,
     };
+    use crate::keybindings::{
+        CheckOrContinue, CloseModal, FocusSearch, GoHome, OpenCommandPalette, OpenSettings, Quit,
+        RateAgain, RateEasy, RateGood, RateHard, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
+        SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers,
+        SelectWorkspacePositions, SelectWorkspaceStudy, ShowAnswer,
+    };
+    use crate::theme::NeonPalette;
+    use block2::DynBlock;
+    use gpui_kit::{App, NativeView, Window};
     use neondojo::facade::BackendFacade;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
+    use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{
         AnyThread, DeclaredClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     };
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-        NSApplication, NSView,
+        NSView,
     };
     use objc2_foundation::{
-        NSData, NSDictionary, NSError, NSHTTPURLResponse, NSInteger, NSPoint, NSRect, NSSize,
-        NSString, NSURL, NSURLRequest, NSURLResponse,
+        NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSInteger, NSPoint, NSRect,
+        NSSize, NSString, NSURL, NSURLRequest, NSURLResponse,
     };
-    use objc2_web_kit::{WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewConfiguration};
-    use std::collections::HashSet;
+    use objc2_web_kit::{
+        WKFrameInfo, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+        WKOpenPanelParameters, WKUIDelegate, WKURLSchemeHandler, WKURLSchemeTask, WKWebView,
+        WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
+    };
+    use std::collections::HashMap;
     use std::ffi::{c_uchar, c_void};
+    use std::ptr::NonNull;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use tokio::runtime::Handle;
@@ -368,8 +398,8 @@ mod macos {
     struct SchemeHandlerIvars {
         facade: BackendFacade,
         tokio: Handle,
-        dark_mode: Arc<AtomicBool>,
-        stopped: Arc<Mutex<HashSet<usize>>>,
+        palette: Arc<Mutex<NeonPalette>>,
+        active_tasks: Arc<Mutex<HashMap<usize, Arc<AtomicBool>>>>,
     }
 
     /// Raw task pointer wrapper kept alive until the main-thread callback consumes it.
@@ -377,7 +407,8 @@ mod macos {
         task: Retained<ProtocolObject<dyn WKURLSchemeTask>>,
         url: Retained<NSURL>,
         task_key: usize,
-        stopped: Arc<Mutex<HashSet<usize>>>,
+        cancelled: Arc<AtomicBool>,
+        active_tasks: Arc<Mutex<HashMap<usize, Arc<AtomicBool>>>>,
     }
 
     // SAFETY: `task` and `url` are ONLY dereferenced back on the macOS main thread inside
@@ -410,12 +441,14 @@ mod macos {
         let delivery = unsafe { Box::from_raw(ctx.cast::<MainThreadDelivery>()) };
         let MainThreadDelivery { handle, outcome } = *delivery;
 
-        let was_stopped = handle
-            .stopped
-            .lock()
-            .map(|mut set| set.remove(&handle.task_key))
-            .unwrap_or(false);
-        if was_stopped {
+        if let Ok(mut map) = handle.active_tasks.lock()
+            && map
+                .get(&handle.task_key)
+                .is_some_and(|entry| Arc::ptr_eq(entry, &handle.cancelled))
+        {
+            map.remove(&handle.task_key);
+        }
+        if handle.cancelled.load(Ordering::Acquire) {
             return;
         }
 
@@ -505,9 +538,12 @@ mod macos {
                 };
 
                 let task_key = std::ptr::from_ref(url_scheme_task) as usize;
+                let cancelled = Arc::new(AtomicBool::new(false));
                 let ivars = self.ivars();
-                if let Ok(mut set) = ivars.stopped.lock() {
-                    set.remove(&task_key);
+                if let Ok(mut map) = ivars.active_tasks.lock()
+                    && let Some(prev) = map.insert(task_key, Arc::clone(&cancelled))
+                {
+                    prev.store(true, Ordering::Release);
                 }
 
                 let retained_task: Retained<ProtocolObject<dyn WKURLSchemeTask>> =
@@ -517,11 +553,12 @@ mod macos {
                     task: retained_task,
                     url,
                     task_key,
-                    stopped: Arc::clone(&ivars.stopped),
+                    cancelled: Arc::clone(&cancelled),
+                    active_tasks: Arc::clone(&ivars.active_tasks),
                 };
 
                 let facade = ivars.facade.clone();
-                let dark_mode = Arc::clone(&ivars.dark_mode);
+                let palette = Arc::clone(&ivars.palette);
                 let tokio_handle = ivars.tokio.clone();
 
                 tokio_handle.clone().spawn(async move {
@@ -535,8 +572,11 @@ mod macos {
                                         .await
                                     {
                                         Ok(raw_html) => {
-                                            let dark = dark_mode.load(Ordering::Relaxed);
-                                            let doc = prepare_anki_face(&raw_html, dark);
+                                            let active_palette = palette
+                                                .lock()
+                                                .map(|guard| *guard)
+                                                .unwrap_or_else(|err| *err.into_inner());
+                                            let doc = prepare_anki_face(&raw_html, active_palette);
                                             SchemeFetchOutcome::Ok {
                                                 status: 200,
                                                 content_type: "text/html; charset=utf-8".into(),
@@ -596,8 +636,10 @@ mod macos {
                 url_scheme_task: &ProtocolObject<dyn WKURLSchemeTask>,
             ) {
                 let task_key = std::ptr::from_ref(url_scheme_task) as usize;
-                if let Ok(mut set) = self.ivars().stopped.lock() {
-                    set.insert(task_key);
+                if let Ok(mut map) = self.ivars().active_tasks.lock()
+                    && let Some(flag) = map.remove(&task_key)
+                {
+                    flag.store(true, Ordering::Release);
                 }
             }
         }
@@ -608,55 +650,173 @@ mod macos {
             mtm: MainThreadMarker,
             facade: BackendFacade,
             tokio: Handle,
-            dark_mode: Arc<AtomicBool>,
+            palette: Arc<Mutex<NeonPalette>>,
         ) -> Retained<Self> {
             let this = mtm.alloc::<Self>().set_ivars(SchemeHandlerIvars {
                 facade,
                 tokio,
-                dark_mode,
-                stopped: Arc::new(Mutex::new(HashSet::new())),
+                palette,
+                active_tasks: Arc::new(Mutex::new(HashMap::new())),
             });
             unsafe { msg_send![super(this), init] }
         }
     }
 
-    /// Owns a live macOS `WKWebView` attached as a child `NSView` inside the active GPUI window.
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = ()]
+        struct NeondojoAnkiNavigationDelegate;
+
+        unsafe impl NSObjectProtocol for NeondojoAnkiNavigationDelegate {}
+
+        unsafe impl WKNavigationDelegate for NeondojoAnkiNavigationDelegate {
+            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+            unsafe fn web_view_decide_policy_for_navigation_action(
+                &self,
+                _web_view: &WKWebView,
+                navigation_action: &WKNavigationAction,
+                decision_handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+            ) {
+                let url_str = unsafe { navigation_action.request() }
+                    .URL()
+                    .and_then(|u| u.absoluteString())
+                    .map(|s| s.to_string())
+                    .unwrap_or_default();
+                let policy = if is_allowed_navigation_url(&url_str) {
+                    WKNavigationActionPolicy::Allow
+                } else {
+                    WKNavigationActionPolicy::Cancel
+                };
+                decision_handler.call((policy,));
+            }
+        }
+    );
+
+    impl NeondojoAnkiNavigationDelegate {
+        fn new(mtm: MainThreadMarker) -> Retained<Self> {
+            let this = mtm.alloc::<Self>().set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = ()]
+        struct NeondojoAnkiUiDelegate;
+
+        unsafe impl NSObjectProtocol for NeondojoAnkiUiDelegate {}
+
+        unsafe impl WKUIDelegate for NeondojoAnkiUiDelegate {
+            #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+            unsafe fn web_view_create_web_view(
+                &self,
+                _web_view: &WKWebView,
+                _configuration: &WKWebViewConfiguration,
+                _navigation_action: &WKNavigationAction,
+                _window_features: &WKWindowFeatures,
+            ) -> Option<Retained<WKWebView>> {
+                None
+            }
+
+            #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
+            unsafe fn web_view_run_js_alert(
+                &self,
+                _web_view: &WKWebView,
+                _message: &NSString,
+                _frame: &WKFrameInfo,
+                completion_handler: &DynBlock<dyn Fn()>,
+            ) {
+                completion_handler.call(());
+            }
+
+            #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
+            unsafe fn web_view_run_js_confirm(
+                &self,
+                _web_view: &WKWebView,
+                _message: &NSString,
+                _frame: &WKFrameInfo,
+                completion_handler: &DynBlock<dyn Fn(Bool)>,
+            ) {
+                completion_handler.call((Bool::NO,));
+            }
+
+            #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
+            unsafe fn web_view_run_js_prompt(
+                &self,
+                _web_view: &WKWebView,
+                _prompt: &NSString,
+                _default_text: Option<&NSString>,
+                _frame: &WKFrameInfo,
+                completion_handler: &DynBlock<dyn Fn(*mut NSString)>,
+            ) {
+                completion_handler.call((std::ptr::null_mut(),));
+            }
+
+            #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+            unsafe fn web_view_run_open_panel(
+                &self,
+                _web_view: &WKWebView,
+                _parameters: &WKOpenPanelParameters,
+                _frame: &WKFrameInfo,
+                completion_handler: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
+            ) {
+                completion_handler.call((std::ptr::null_mut(),));
+            }
+        }
+    );
+
+    impl NeondojoAnkiUiDelegate {
+        fn new(mtm: MainThreadMarker) -> Retained<Self> {
+            let this = mtm.alloc::<Self>().set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    /// Owns a live macOS `WKWebView` composited inside GPUI via [`NativeView`].
     pub(super) struct NativeAnkiWebViewHost {
         web_view: Retained<WKWebView>,
+        native_view: NativeView,
         _handler: Retained<NeondojoAnkiSchemeHandler>,
-        dark_mode: Arc<AtomicBool>,
-        attached: bool,
+        _nav_delegate: Retained<NeondojoAnkiNavigationDelegate>,
+        _ui_delegate: Retained<NeondojoAnkiUiDelegate>,
+        palette: Arc<Mutex<NeonPalette>>,
         loaded_url: Option<String>,
-        last_frame: Option<(f64, f64, f64, f64)>,
+        torn_down: bool,
     }
 
     impl NativeAnkiWebViewHost {
-        /// Attempts to create and attach a `WKWebView` backed by `facade` on the macOS main thread.
+        /// Attempts to create and attach a `WKWebView` backed by `facade` to `window`
+        /// via `gpui_kit::NativeView` on the macOS main thread.
         ///
-        /// Returns `None` in headless tests (when `NSApp` is uninitialized, not on main thread,
-        /// or no `NSWindow` content view exists).
+        /// Returns `None` in headless tests (when `NSApp` is uninitialized, not on main
+        /// thread, or the platform window cannot composite native views).
         pub(super) fn try_new(
             facade: BackendFacade,
             tokio: Handle,
-            dark_mode: bool,
+            palette: NeonPalette,
+            window: &mut Window,
+            cx: &mut App,
         ) -> Option<Self> {
             // Never initialize AppKit in headless test processes where NSApplication was never launched.
             if unsafe { NSApp.is_null() } {
                 return None;
             }
             let mtm = MainThreadMarker::new()?;
-            let app = NSApplication::sharedApplication(mtm);
-            let window = app.keyWindow().or_else(|| app.mainWindow())?;
-            let content_view = window.contentView()?;
 
-            let dark_flag = Arc::new(AtomicBool::new(dark_mode));
+            let shared_palette = Arc::new(Mutex::new(palette));
             let handler =
-                NeondojoAnkiSchemeHandler::new(mtm, facade, tokio, Arc::clone(&dark_flag));
+                NeondojoAnkiSchemeHandler::new(mtm, facade, tokio, Arc::clone(&shared_palette));
+            let nav_delegate = NeondojoAnkiNavigationDelegate::new(mtm);
+            let ui_delegate = NeondojoAnkiUiDelegate::new(mtm);
 
             let config = unsafe { WKWebViewConfiguration::new(mtm) };
+            let data_store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
             let scheme = NSString::from_str(ANKI_SCHEME);
             let handler_proto = ProtocolObject::from_ref(&*handler);
             unsafe {
+                config.setWebsiteDataStore(&data_store);
                 config.setURLSchemeHandler_forURLScheme(Some(handler_proto), &scheme);
             }
 
@@ -664,17 +824,32 @@ mod macos {
             let web_view = unsafe {
                 WKWebView::initWithFrame_configuration(mtm.alloc::<WKWebView>(), zero_rect, &config)
             };
-            apply_appearance(&web_view, dark_mode);
-            content_view.addSubview(&web_view);
+            unsafe {
+                web_view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*nav_delegate)));
+                web_view.setUIDelegate(Some(ProtocolObject::from_ref(&*ui_delegate)));
+            }
+            apply_appearance(&web_view, palette.mode.is_dark());
+
+            let view_ptr = NonNull::from(&*web_view).cast::<c_void>();
+            // SAFETY: `web_view` is a live `NSView` subclass not attached to any superview.
+            let native_view = unsafe { NativeView::new(view_ptr, window, cx) }.ok()?;
+            native_view.set_background(palette.surface, cx);
+            reserve_desktop_shortcuts(&native_view);
 
             Some(Self {
                 web_view,
+                native_view,
                 _handler: handler,
-                dark_mode: dark_flag,
-                attached: true,
+                _nav_delegate: nav_delegate,
+                _ui_delegate: ui_delegate,
+                palette: shared_palette,
                 loaded_url: None,
-                last_frame: None,
+                torn_down: false,
             })
+        }
+
+        pub(super) fn native_view(&self) -> NativeView {
+            self.native_view.clone()
         }
 
         pub(super) fn load_url(&mut self, url_str: &str) {
@@ -689,10 +864,16 @@ mod macos {
             }
         }
 
-        pub(super) fn set_dark_mode(&mut self, dark_mode: bool) {
-            let prev = self.dark_mode.swap(dark_mode, Ordering::Relaxed);
-            if prev != dark_mode {
-                apply_appearance(&self.web_view, dark_mode);
+        pub(super) fn set_palette(&mut self, palette: NeonPalette, cx: &mut App) {
+            let changed = {
+                let mut guard = self.palette.lock().unwrap_or_else(|err| err.into_inner());
+                let prev = *guard;
+                *guard = palette;
+                prev != palette
+            };
+            self.native_view.set_background(palette.surface, cx);
+            if changed {
+                apply_appearance(&self.web_view, palette.mode.is_dark());
                 if let Some(url) = self.loaded_url.clone() {
                     self.loaded_url = None;
                     self.load_url(&url);
@@ -700,40 +881,15 @@ mod macos {
             }
         }
 
-        pub(super) fn set_hidden(&self, hidden: bool) {
-            self.web_view.setHidden(hidden);
-        }
-
-        pub(super) fn sync_frame(&mut self, x: f64, y: f64, width: f64, height: f64) {
-            if !self.attached || width <= 1.0 || height <= 1.0 {
-                self.web_view.setHidden(true);
-                return;
-            }
-            let Some(superview) = (unsafe { self.web_view.superview() }) else {
-                return;
-            };
-            let ns_y = if superview.isFlipped() {
-                y
-            } else {
-                let parent_h = superview.bounds().size.height;
-                (parent_h - y - height).max(0.0)
-            };
-            let next_frame = (x, ns_y, width, height);
-            if self.last_frame != Some(next_frame) {
-                let rect = NSRect::new(NSPoint::new(x, ns_y), NSSize::new(width, height));
-                self.web_view.setFrame(rect);
-                self.last_frame = Some(next_frame);
-            }
-            self.web_view.setHidden(false);
-        }
-
         pub(super) fn teardown(&mut self) {
-            if self.attached {
-                self.web_view.setHidden(true);
-                self.web_view.removeFromSuperview();
-                self.attached = false;
+            if !self.torn_down {
+                self.torn_down = true;
+                unsafe {
+                    self.web_view.stopLoading();
+                    self.web_view.setNavigationDelegate(None);
+                    self.web_view.setUIDelegate(None);
+                }
                 self.loaded_url = None;
-                self.last_frame = None;
             }
         }
     }
@@ -744,6 +900,28 @@ mod macos {
                 self.teardown();
             }
         }
+    }
+
+    fn reserve_desktop_shortcuts(native_view: &NativeView) {
+        native_view.reserve_action::<Quit>();
+        native_view.reserve_action::<OpenSettings>();
+        native_view.reserve_action::<GoHome>();
+        native_view.reserve_action::<SelectWorkspacePlay>();
+        native_view.reserve_action::<SelectWorkspaceAnalysis>();
+        native_view.reserve_action::<SelectWorkspaceStudy>();
+        native_view.reserve_action::<SelectWorkspacePositions>();
+        native_view.reserve_action::<SelectWorkspaceLibrary>();
+        native_view.reserve_action::<SelectWorkspacePlayers>();
+        native_view.reserve_action::<SelectWorkspaceExtras>();
+        native_view.reserve_action::<CloseModal>();
+        native_view.reserve_action::<FocusSearch>();
+        native_view.reserve_action::<OpenCommandPalette>();
+        native_view.reserve_action::<ShowAnswer>();
+        native_view.reserve_action::<CheckOrContinue>();
+        native_view.reserve_action::<RateAgain>();
+        native_view.reserve_action::<RateHard>();
+        native_view.reserve_action::<RateGood>();
+        native_view.reserve_action::<RateEasy>();
     }
 
     fn apply_appearance(view: &NSView, dark_mode: bool) {
@@ -762,25 +940,25 @@ mod macos {
 /// GPUI view hosting the scoped `WKWebView` strictly for third-party HTML/JS
 /// Anki cards (`card.kind == "anki"`).
 ///
-/// Manages `WKWebView` lifecycle, bounds synchronization, dark/light theme sync,
-/// and clean teardown on unmount or card change. Falls back to a clean,
-/// testable GPUI card-face container in headless tests (`#[gpui_kit::test]`) or
-/// when disconnected from PostgreSQL.
+/// Uses `gpui_kit::NativeView` for proper Metal paint-order compositing,
+/// modal/popover occlusion, scroll-container clipping, and reserved global/FSRS
+/// keyboard shortcuts. Falls back to a clean, testable GPUI card-face container
+/// in headless tests (`#[gpui_kit::test]`) or when disconnected from PostgreSQL.
 pub struct AnkiCardFaceView {
     request: Option<AnkiCardFaceRequest>,
     visible: bool,
-    dark_mode: bool,
+    palette: NeonPalette,
     #[cfg(target_os = "macos")]
     native_host: Option<macos::NativeAnkiWebViewHost>,
 }
 
 impl AnkiCardFaceView {
     pub fn new(request: Option<AnkiCardFaceRequest>, cx: &mut Context<Self>) -> Self {
-        let dark_mode = NeonTheme::current_palette(cx).mode.is_dark();
+        let palette = NeonTheme::current_palette(cx);
         Self {
             request,
             visible: true,
-            dark_mode,
+            palette,
             #[cfg(target_os = "macos")]
             native_host: None,
         }
@@ -830,14 +1008,10 @@ impl AnkiCardFaceView {
             return;
         }
         self.visible = visible;
-        #[cfg(target_os = "macos")]
-        if let Some(host) = &self.native_host {
-            host.set_hidden(!visible);
-        }
         cx.notify();
     }
 
-    /// Explicitly removes any attached native `WKWebView` from the window hierarchy.
+    /// Explicitly stops loading and releases any attached native `WKWebView`.
     pub fn teardown(&mut self) {
         #[cfg(target_os = "macos")]
         if let Some(mut host) = self.native_host.take() {
@@ -846,7 +1020,7 @@ impl AnkiCardFaceView {
     }
 
     #[cfg(target_os = "macos")]
-    fn ensure_native_host(&mut self, cx: &App) {
+    fn ensure_native_host(&mut self, palette: NeonPalette, window: &mut Window, cx: &mut App) {
         if !self.visible {
             return;
         }
@@ -856,8 +1030,7 @@ impl AnkiCardFaceView {
         let Some(url) = req.scheme_url() else {
             return;
         };
-        let dark_mode = NeonTheme::current_palette(cx).mode.is_dark();
-        self.dark_mode = dark_mode;
+        self.palette = palette;
 
         if self.native_host.is_none() {
             let facade = cx
@@ -867,12 +1040,13 @@ impl AnkiCardFaceView {
                 .try_global::<crate::tokio_bridge::TokioBridge>()
                 .map(|_| crate::tokio_bridge::TokioBridge::handle(cx));
             if let (Some(facade), Some(tokio)) = (facade, tokio) {
-                self.native_host = macos::NativeAnkiWebViewHost::try_new(facade, tokio, dark_mode);
+                self.native_host =
+                    macos::NativeAnkiWebViewHost::try_new(facade, tokio, palette, window, cx);
             }
         }
 
         if let Some(host) = &mut self.native_host {
-            host.set_dark_mode(dark_mode);
+            host.set_palette(palette, cx);
             host.load_url(&url);
         }
     }
@@ -885,26 +1059,33 @@ impl Drop for AnkiCardFaceView {
 }
 
 impl Render for AnkiCardFaceView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        self.dark_mode = p.mode.is_dark();
+        self.palette = p;
 
         #[cfg(target_os = "macos")]
-        self.ensure_native_host(cx);
+        self.ensure_native_host(p, window, cx);
+        #[cfg(not(target_os = "macos"))]
+        let _ = window;
 
-        let entity = cx.entity();
-        let visible = self.visible;
-        let has_native_host = {
+        let native_element = {
             #[cfg(target_os = "macos")]
             {
-                self.native_host.is_some()
+                if self.visible {
+                    self.native_host
+                        .as_ref()
+                        .map(macos::NativeAnkiWebViewHost::native_view)
+                } else {
+                    None
+                }
             }
             #[cfg(not(target_os = "macos"))]
             {
-                false
+                None::<gpui_kit::Empty>
             }
         };
+        let has_native_host = native_element.is_some();
 
         let side_label = self
             .request
@@ -921,32 +1102,7 @@ impl Render for AnkiCardFaceView {
             .and_then(AnkiCardFaceRequest::scheme_url)
             .unwrap_or_else(|| format!("{ANKI_SCHEME}://card/none"));
 
-        let bounds_sync = canvas(
-            move |bounds, _window, cx| {
-                #[cfg(target_os = "macos")]
-                {
-                    let x = f64::from(f32::from(bounds.origin.x));
-                    let y = f64::from(f32::from(bounds.origin.y));
-                    let w = f64::from(f32::from(bounds.size.width));
-                    let h = f64::from(f32::from(bounds.size.height));
-                    cx.update_entity(&entity, |view, _| {
-                        if let Some(host) = &mut view.native_host {
-                            if visible {
-                                host.sync_frame(x, y, w, h);
-                            } else {
-                                host.set_hidden(true);
-                            }
-                        }
-                    });
-                }
-                #[cfg(not(target_os = "macos"))]
-                let _ = (bounds, &entity, visible, cx);
-            },
-            |_bounds, (), _window, _cx| {},
-        )
-        .size_full();
-
-        div()
+        let mut container = div()
             .id("anki-card-face-view")
             .test_support()
             .relative()
@@ -956,54 +1112,58 @@ impl Render for AnkiCardFaceView {
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
-            .overflow_hidden()
-            .child(
-                div()
-                    .v_flex()
-                    .size_full()
-                    .p(px(14.0))
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_label()
-                                    .text_color(p.text)
-                                    .child(SharedString::from(format!(
+            .overflow_hidden();
+
+        if let Some(native_view) = native_element {
+            container = container.child(native_view);
+        } else {
+            container =
+                container.child(
+                    div()
+                        .v_flex()
+                        .size_full()
+                        .p(px(14.0))
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(div().text_label().text_color(p.text).child(
+                                    SharedString::from(format!(
                                         "{} · {side_label}",
                                         I18n::t(locale, "card-search", "anki")
-                                    ))),
-                            )
-                            .child(
-                                div()
-                                    .text_micro()
-                                    .mono_font()
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .bg(p.surface_alt)
-                                    .text_color(p.muted)
-                                    .child(if has_native_host {
-                                        "WKWebView · CSP"
-                                    } else {
-                                        "Anki HTML · CSP"
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_meta()
-                            .mono_font()
-                            .text_color(p.muted)
-                            .truncate()
-                            .child(scheme_url),
-                    ),
-            )
-            .child(div().absolute().inset_0().child(bounds_sync))
+                                    )),
+                                ))
+                                .child(
+                                    div()
+                                        .text_micro()
+                                        .mono_font()
+                                        .px(px(6.0))
+                                        .py(px(2.0))
+                                        .rounded(px(4.0))
+                                        .bg(p.surface_alt)
+                                        .text_color(p.muted)
+                                        .child(if has_native_host {
+                                            "WKWebView · CSP"
+                                        } else {
+                                            "Anki HTML · CSP"
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_meta()
+                                .mono_font()
+                                .text_color(p.muted)
+                                .truncate()
+                                .child(scheme_url),
+                        ),
+                );
+        }
+
+        container
     }
 }
 
@@ -1099,22 +1259,60 @@ mod tests {
     }
 
     #[test]
-    fn card_policy_allows_bundled_images_and_audio_from_its_package() {
-        let html = format!(r#"<head><base href="/api/anki-media/{VALID_PKG}/"></head>"#);
-        let document = build_anki_face_document(&html, false);
-        let package = format!("neondojo-anki://media/{VALID_PKG}/");
-        for directive in ["img-src", "media-src"] {
-            assert!(document.contains(&format!("{directive} 'self' data: {package};")));
+    fn card_csp_enforces_sandbox_and_blocks_base_and_form_hijacking() {
+        for directive in [
+            "sandbox allow-scripts;",
+            "default-src 'none';",
+            "base-uri 'none';",
+            "form-action 'none';",
+            "img-src neondojo-anki: data:;",
+            "media-src neondojo-anki: data:;",
+            "style-src 'unsafe-inline';",
+            "script-src 'unsafe-inline'",
+        ] {
+            assert!(
+                ANKI_CARD_CSP.contains(directive),
+                "ANKI_CARD_CSP missing {directive}: {ANKI_CARD_CSP}"
+            );
         }
     }
 
     #[test]
-    fn builds_strict_csp_and_rewrites_base_href_for_light_and_dark_modes() {
+    fn navigation_policy_only_allows_neondojo_anki_card_urls() {
+        let id = Uuid::new_v4();
+        assert!(is_allowed_navigation_url(&format!(
+            "neondojo-anki://card/{id}/front"
+        )));
+        assert!(is_allowed_navigation_url(&format!(
+            "neondojo-anki://card/{id}/back"
+        )));
+        for blocked in [
+            "https://example.com",
+            "http://localhost:8787/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "mailto:user@example.com",
+            "about:blank",
+            "data:text/html,<script>alert(1)</script>",
+            &format!("neondojo-anki://media/{VALID_PKG}/pos.png"),
+        ] {
+            assert!(
+                !is_allowed_navigation_url(blocked),
+                "navigation policy must reject {blocked}"
+            );
+        }
+    }
+
+    #[test]
+    fn builds_strict_csp_rewrites_base_href_and_uses_active_palette_hexes() {
+        use crate::theme::{NeonPaletteId, ResolvedMode};
+
         let raw = format!(
             r#"<!doctype html><html><head><meta charset="utf-8"><base href="/api/anki-media/{VALID_PKG}/" target="_blank"><style>.card{{color:black;}}</style></head><body class="card card1 mac"><img src="pos.png"><img src="/api/anki-media/{VALID_PKG}/extra.png"></body></html>"#
         );
 
-        let light = prepare_anki_face(&raw, false);
+        let club_light = NeonPalette::resolve(NeonPaletteId::Club, ResolvedMode::Light);
+        let light = prepare_anki_face(&raw, club_light);
         let policy = light.policy;
         let light = light.html;
         assert!(light.contains(&format!(
@@ -1125,9 +1323,11 @@ mod tests {
         )));
         assert!(!light.contains("/api/anki-media/"));
         assert!(light.contains("color-scheme:light"));
+        assert!(light.contains("background:#fbfdf9;color:#24352e"));
         assert!(!light.contains("nightMode"));
 
-        let dark = build_anki_face_document(&raw, true);
+        let paper_dark = NeonPalette::resolve(NeonPaletteId::Paper, ResolvedMode::Dark);
+        let dark = build_anki_face_document(&raw, paper_dark);
         assert!(dark.contains(&format!(
             r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#
         )));
@@ -1135,12 +1335,15 @@ mod tests {
             r#"<base href="neondojo-anki://media/{VALID_PKG}/">"#
         )));
         assert!(dark.contains("color-scheme:dark"));
+        assert!(dark.contains("background:#2b2525;color:#eee5da"));
         assert!(dark.contains("nightMode night_mode"));
 
         // Fragment without <head> is wrapped with strict CSP too
-        let fragment = build_anki_face_document("<p>Hello</p>", true);
+        let graphite_dark = NeonPalette::resolve(NeonPaletteId::Graphite, ResolvedMode::Dark);
+        let fragment = build_anki_face_document("<p>Hello</p>", graphite_dark);
         assert!(fragment.contains(ANKI_CARD_CSP));
         assert!(fragment.contains("nightMode"));
+        assert!(fragment.contains("background:#1e242d;color:#e5eaf2"));
         assert!(fragment.contains("<p>Hello</p>"));
     }
 
