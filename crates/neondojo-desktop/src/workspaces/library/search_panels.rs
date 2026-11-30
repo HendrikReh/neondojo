@@ -117,58 +117,44 @@ impl LibraryWorkspace {
                         ent.update(cx, |this, cx| this.apply_current_filters(cx));
                     })
             })
-            .child({
-                let ent = entity.clone();
-                ActionButton::new("library-panel-toggle-filters")
-                    .icon(ActionIconName::Filter)
-                    .label(I18n::t(locale, "library", "filters"))
-                    .active(self.active_search_panel == Some(SearchPanelKind::Filters))
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |this, cx| {
-                            this.toggle_panel(SearchPanelKind::Filters, cx);
-                        });
-                    })
-            })
-            .child({
-                let ent = entity.clone();
-                ActionButton::new("library-panel-toggle-notes")
-                    .icon(ActionIconName::Notes)
-                    .label(I18n::t(locale, "workspace", "notes"))
-                    .active(self.active_search_panel == Some(SearchPanelKind::Notes))
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |this, cx| {
-                            this.toggle_panel(SearchPanelKind::Notes, cx);
-                        });
-                    })
-            })
-            .child({
-                let ent = entity.clone();
-                ActionButton::new("library-panel-toggle-position")
-                    .icon(ActionIconName::Search)
-                    .label(I18n::t(locale, "library", "position"))
-                    .active(self.active_search_panel == Some(SearchPanelKind::Position))
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |this, cx| {
-                            this.toggle_panel(SearchPanelKind::Position, cx);
-                        });
-                    })
-            })
-            .child({
-                let ent = entity.clone();
-                ActionButton::new("library-panel-toggle-duplicates")
-                    .icon(ActionIconName::Duplicates)
-                    .label(I18n::t(locale, "library", "duplicates"))
-                    .active(self.active_search_panel == Some(SearchPanelKind::Duplicates))
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |this, cx| {
-                            this.toggle_panel(SearchPanelKind::Duplicates, cx);
-                        });
-                    })
-            });
+            .children(
+                [
+                    (
+                        SearchPanelKind::Filters,
+                        "library-panel-toggle-filters",
+                        I18n::t(locale, "library", "filters"),
+                        ActionIconName::Filter,
+                    ),
+                    (
+                        SearchPanelKind::Notes,
+                        "library-panel-toggle-notes",
+                        I18n::t(locale, "workspace", "notes"),
+                        ActionIconName::Notes,
+                    ),
+                    (
+                        SearchPanelKind::Position,
+                        "library-panel-toggle-position",
+                        I18n::t(locale, "library", "position"),
+                        ActionIconName::Search,
+                    ),
+                    (
+                        SearchPanelKind::Duplicates,
+                        "library-panel-toggle-duplicates",
+                        I18n::t(locale, "library", "duplicates"),
+                        ActionIconName::Duplicates,
+                    ),
+                ]
+                .into_iter()
+                .map(|(panel, id, label, icon)| {
+                    crate::ui::panel_toggle(
+                        id,
+                        label,
+                        Some(icon),
+                        self.active_search_panel == Some(panel),
+                    )
+                    .on_click(cx.listener(move |ws, _, _, cx| ws.toggle_panel(panel, cx)))
+                }),
+            );
 
         let mut section = div()
             .id("library-search-section")

@@ -330,9 +330,9 @@ pub fn render_recurring_mistakes(
             )
             .when(data.unanalyzed_matches > 0, |this| {
                 this.child(
-                    ActionButton::new("mistakes-unanalyzed-toggle")
-                        .icon(ActionIconName::Warning)
-                        .label(I18n::format(
+                    crate::ui::panel_toggle(
+                        "mistakes-unanalyzed-toggle",
+                        I18n::format(
                             locale,
                             "study-overview",
                             "unanalyzed",
@@ -340,10 +340,11 @@ pub fn render_recurring_mistakes(
                                 ("missing", Param::from(data.unanalyzed_matches as i64)),
                                 ("total", Param::from(data.player_matches as i64)),
                             ],
-                        ))
-                        .active(state.unanalyzed_open)
-                        .palette(palette)
-                        .on_click(move |_, window, cx| on_un(window, cx)),
+                        ),
+                        Some(ActionIconName::Warning),
+                        state.unanalyzed_open,
+                    )
+                    .on_click(move |_, window, cx| on_un(window, cx)),
                 )
             }),
     );

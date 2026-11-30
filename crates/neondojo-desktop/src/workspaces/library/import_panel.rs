@@ -143,21 +143,22 @@ impl LibraryWorkspace {
                             })
                             .child({
                                 let ent = entity.clone();
-                                ActionButton::new("library-toggle-dropzone-btn")
-                                    .icon(if self.show_drop_zone {
+                                crate::ui::panel_toggle(
+                                    "library-toggle-dropzone-btn",
+                                    I18n::t(locale, "app", "app.dropZoneTitle"),
+                                    Some(if self.show_drop_zone {
                                         ActionIconName::Collapse
                                     } else {
                                         ActionIconName::Expand
-                                    })
-                                    .label(I18n::t(locale, "app", "app.dropZoneTitle"))
-                                    .active(self.show_drop_zone)
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
-                                        ent.update(cx, |this, cx| {
-                                            this.show_drop_zone = !this.show_drop_zone;
-                                            cx.notify();
-                                        });
-                                    })
+                                    }),
+                                    self.show_drop_zone,
+                                )
+                                .on_click(move |_, _, cx| {
+                                    ent.update(cx, |this, cx| {
+                                        this.show_drop_zone = !this.show_drop_zone;
+                                        cx.notify();
+                                    });
+                                })
                             }),
                     )
                     .child(dest_strip),

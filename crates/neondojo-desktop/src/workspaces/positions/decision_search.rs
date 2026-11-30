@@ -1056,17 +1056,18 @@ impl DecisionSearchView {
             })
             .child({
                 let ent_m = ent.clone();
-                ActionButton::new("ds-more-filters-btn")
-                    .icon(ActionIconName::Filter)
-                    .label(pb("filters"))
-                    .active(self.more_filters_open)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_m.update(cx, |v, cx| {
-                            v.more_filters_open = !v.more_filters_open;
-                            cx.notify();
-                        });
-                    })
+                crate::ui::panel_toggle(
+                    "ds-more-filters-btn",
+                    pb("filters"),
+                    Some(ActionIconName::Filter),
+                    self.more_filters_open,
+                )
+                .on_click(move |_, _, cx| {
+                    ent_m.update(cx, |v, cx| {
+                        v.more_filters_open = !v.more_filters_open;
+                        cx.notify();
+                    });
+                })
             })
             .child({
                 let ent_c = ent.clone();
@@ -1305,17 +1306,18 @@ impl DecisionSearchView {
                     .gap(px(6.0))
                     .child({
                         let ent_cp = ent.clone();
-                        ActionButton::new("ds-column-picker-btn")
-                            .icon(ActionIconName::Settings)
-                            .label(lib("columns"))
-                            .active(self.column_picker_open)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_cp.update(cx, |v, cx| {
-                                    v.column_picker_open = !v.column_picker_open;
-                                    cx.notify();
-                                });
-                            })
+                        crate::ui::panel_toggle(
+                            "ds-column-picker-btn",
+                            lib("columns"),
+                            Some(ActionIconName::Settings),
+                            self.column_picker_open,
+                        )
+                        .on_click(move |_, _, cx| {
+                            ent_cp.update(cx, |v, cx| {
+                                v.column_picker_open = !v.column_picker_open;
+                                cx.notify();
+                            });
+                        })
                     })
                     .child({
                         let ent_rw = ent.clone();
