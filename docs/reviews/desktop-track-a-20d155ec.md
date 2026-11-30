@@ -2,7 +2,7 @@
 
 Measured on 29 November 2026 against **20d155ec87f87984a2dd525b43ce39526a6d5cb8**, the same source baseline for React and GPUI. This is an executed, qualified Track A run, not evidence for changing the [current client decision](gpui-client-retirement.md). [Evaluation checklist](desktop-client-evaluation.md).
 
-Later runs verified [A2 history navigation](#a2-follow-up-on-29-november-2026), [A4 Library column resizing](#a4-library-column-resizing), [A5 practice history](#a5-practice-history-hover-comparison) and the [A6 Analysis board splitter](#a6-analysis-board-splitter). The [wide A6 timing](#a6-wide-window-splitter-timing) repeated the full 320–1200 px drag after the splitter fix. The original measurements below describe the baseline.
+Later runs verified [A2 history navigation](#a2-follow-up-on-29-november-2026), [A3 scrolling through 318 checker rows](#a3-long-game-move-history), [A4 Library column resizing](#a4-library-column-resizing), [A5 practice history](#a5-practice-history-hover-comparison) and the [A6 Analysis board splitter](#a6-analysis-board-splitter). The [wide A6 timing](#a6-wide-window-splitter-timing) repeated the full 320–1200 px drag after the splitter fix. The original measurements below describe the baseline.
 
 ## Result and limits
 
@@ -41,7 +41,7 @@ Each warm scenario has one excluded warm-up and three retained runs. Values belo
 | A5 practice chart resize + pointer sweep | p95 **16.84 ms**, main CPU **22.2%** | p95 **17.4 ms**, main CPU **2.7%** | Native 20 points/no hover details; browser 25 points/hover; not feature-equivalent |
 | A6 BG Earth board splitter drag | p95 **16.70 ms**, main CPU **26.0%** | p95 **17.2 ms**, main CPU **10.8%** | Requested 320 → 1200 → 320 width, ~4 s; viewport clamps apply, so this is not a verified 1200 px board case |
 
-For A3, `1000 / p95(frame interval)` is about **59.9 GPUI / 59.5 React FPS**. Worst recorded interval across the three accepted runs gives a callback FPS floor about **59.4 / 56.5**. These are callback-derived rates, not measured compositor presentation FPS. Browser scroll offsets prove 0 → 3506 → 0. Native offset changes and boundary reversal prove scrolling, but the timed sample ends 384 px below the top after repeated traversals. A separate endpoint check verifies **0 → −4130 → 0** and captures the bottom of the native list. Native A3 retains checker ply 23 after dismissing the A2 interruption; React begins at the starting checker. Selection does not change during either scroll. A separate ≥250-row single-game stress case was **not run**; this 460-position match spans ten games.
+For A3, `1000 / p95(frame interval)` is about **59.9 GPUI / 59.5 React FPS**. Worst recorded interval across the three accepted runs gives a callback FPS floor about **59.4 / 56.5**. These are callback-derived rates, not measured compositor presentation FPS. Browser scroll offsets prove 0 → 3506 → 0. Native offset changes and boundary reversal prove scrolling, but the timed sample ends 384 px below the top after repeated traversals. A separate endpoint check verifies **0 → −4130 → 0** and captures the bottom of the native list. Native A3 retains checker ply 23 after dismissing the A2 interruption; React begins at the starting checker. Selection does not change during either scroll. This baseline used a 460-position match spanning ten games. The [long-game follow-up](#a3-long-game-move-history) used one game with 318 rows.
 
 A6 geometry was checked separately at 1440 and **2560 × 900**. React's reported board width clamps to **750 px** at 1440 and reaches **1200 px** at 2560. Native board-canvas widths were **300 → 1143 px** and **300 → 1180 px**, respectively; the native pane adds 20 px of padding, so the wide case reaches the requested **320 → 1200** pane widths. At 1440, native enlargement pushes the inspector/candidates outside the visible window, confirmed in the screenshot, whereas React reserves inspector space.
 
@@ -106,7 +106,7 @@ Build verification: native release bundle, optimized release probe, release back
 2. **P2 (resolved in the [A4 follow-up](#a4-library-column-resizing)):** Implement continuous Library column dragging using the existing column-width state, and retain keyboard/click access.
 3. **P2 (resolved in the [A6 splitter follow-up](#a6-analysis-board-splitter)):** Preserve inspector and candidate access when enlarging the native Analysis board at the default window size.
 4. **P2 (resolved in the [A5 hover comparison](#a5-practice-history-hover-comparison)):** Align the loaded practice rounds and their hover values with React.
-5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. The [paired wide-window timing](#a6-wide-window-splitter-timing) is complete. Run a ≥250-row single-game history case. Do not use this run alone to reopen the client choice.
+5. **Measurement follow-up:** rerun clients interleaved on a quiet host with matching appearance/preview mode and identical input cadence; measure actual presented frames/per-app GPU and allocation peaks. The [paired wide-window timing](#a6-wide-window-splitter-timing) is complete. The [318-row history run](#a3-long-game-move-history) completed the single-game stress case. Do not use this run alone to reopen the client choice.
 
 
 ## A2 follow-up on 29 November 2026
@@ -226,3 +226,27 @@ Each trial started a fresh client, completed one untimed setup and one excluded 
 Reported percentiles and CPU are medians of three per-run values. The gap count totals the three retained runs per client. GPUI CPU uses the macOS main-thread clock and React uses the Chrome renderer main-thread clock. One-minute host load ranged from 9.5–18.2 for GPUI and 8.8–15.7 for React. At peak width the GPUI canvas frame measured 1180 × 556 px and the React board SVG element measured 1178 × 327 px. The inspectors retained 1082 px and 960 px respectively. The different board framing, shell appearance and host load limit CPU comparisons. Callback timing includes the observers and leaves compositor presentation and per-app GPU usage unmeasured.
 
 Local evidence is in `local-data/reviews/desktop-a6-wide-48a725a1/`, including per-frame widths and intervals for the warm-ups and retained runs, CPU samples, peak screenshots and the replay drivers.
+
+## A3 long-game move history
+
+On `7c7109b9e01cc606191701e1543a9808423cfe34`, GPUI and React each loaded **318 checker rows in one game**. Both displayed ply 318 halfway through the scroll and returned to ply 1 at the end of every sweep. Neither recorded a callback interval of 25 ms or longer.
+
+| At 1440 × 900, three retained runs per client | GPUI | React |
+| --- | ---: | ---: |
+| Median callback p50 | 16.67 ms | 16.70 ms |
+| Callback p95 per run | 16.71 / 16.71 / 16.70 ms | 18.60 / 18.50 / 18.50 ms |
+| Median callback p95 | 16.71 ms | 18.50 ms |
+| Longest callback interval (equivalent callback rate) | 16.77 ms (59.6 Hz) | 18.80 ms (53.2 Hz) |
+| Gaps ≥25 ms across retained runs | 0 / 720 | 0 / 720 |
+| Median main-thread CPU | 26.6% | 11.3% |
+| Full scroll range, logical px | 0 → 16,604 → 0 | 0 → 13,874 → 0 |
+
+**Fixture and selection.** Import the [long-game SGF](fixtures/track-a3-long-game.sgf) through the normal match importer. This synthetic game uses seed 1 and the shared `checker_paths` rule. Small dice and a preference for hits prolong contact during the early game. The opening turn carries the analysis from [analysis-game1.sgf](../../backend/tests/fixtures/analysis-game1.sgf). The other 317 checker turns have no evaluations. There are no cube actions. Both clients read the same imported match (`fc33d019-f504-42b3-8c0c-d1487edfc11c`) in the disposable Track A clone `neondojo_e2e_a3long_881faf2d6f`.
+
+In the English Standard profile (`20e7108c-7ec9-4847-8eb8-3d73d3e3122f`, BG Earth), search all databases for `A3 Long White` with player and date unrestricted. Open game 1 with all history rows visible. At 0–0 in an 11-point match, the selected opener is White’s 6–2, `24/18 13/11` (`5d931e86-5489-4497-bf22-014423099522`). Scrolling leaves that decision selected. After timing, each client opened Black’s final 2–4, `1/off 1/off` (`ae2bbc74-10ea-4e9c-aff4-95ba8a34ae86`), by clicking the bottom row, then reopened the original decision by clicking the first row.
+
+**Protocol.** The M4 Pro ran the release GPUI AppShell and production React in headed Chrome 158.0.8127.37, one foreground client at a time on the 60 Hz display at scale 1. Pair order was GPUI/React, React/GPUI, GPUI/React. Each fresh runtime performed one excluded warm-up and one retained four-second sweep. A temporary native observer read the existing history scroll handle. Both drivers set the list offset to the same fraction of its range on each display callback, with 120 steps down and 120 back. Every retained trial recorded 241 active callbacks and 240 positive intervals. Every observed offset was within one logical pixel of its target. At the three endpoints, the native observer checked the row center inside the list bounds and Chrome hit-tested the row. No analysis jobs were queued or running before any trial or after the last trial.
+
+**Interpretation.** GPUI’s `uniform_list` builds the visible range. React mounts the game’s checker rows in the DOM and includes the game result inside the scrolling list. Row sizes, board preview defaults, and the amount of work per scroll update differ. One-minute host load ranged from 12.9–23.1 during native trials and 11.6–19.8 during browser trials. CPU uses the respective application or renderer main-thread clock. These measurements cover frame-callback cadence during programmatic list scrolling. Physical trackpad input, compositor presentation and per-app GPU time remain unmeasured.
+
+Raw intervals, endpoint screenshots, fixture metadata and observer sources are in `local-data/reviews/desktop-a3-long-7c7109b9/`.
