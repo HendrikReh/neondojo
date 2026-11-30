@@ -20,19 +20,39 @@ pub(crate) struct OpenAi {
 
 impl OpenAi {
     pub(crate) fn from_env(dotenv: &[u8]) -> Self {
-        Self::from_env_values(
+        Self::from_env_layers(&[dotenv])
+    }
+
+    pub(crate) fn from_env_layers<B: AsRef<[u8]>>(dotenvs: &[B]) -> Self {
+        Self::from_env_values_layers(
             std::env::var("OPENAI_API_KEY").ok(),
             std::env::var("NEONDOJO_ASSESSMENT_MODEL").ok(),
-            dotenv,
+            dotenvs,
         )
     }
 
-    fn from_env_values(mut key: Option<String>, mut model: Option<String>, dotenv: &[u8]) -> Self {
-        for (name, value) in dotenvy::from_read_iter(dotenv).flatten() {
-            match name.as_str() {
-                "OPENAI_API_KEY" if key.is_none() => key = Some(value),
-                "NEONDOJO_ASSESSMENT_MODEL" if model.is_none() => model = Some(value),
-                _ => {}
+    #[cfg(test)]
+    fn from_env_values(key: Option<String>, model: Option<String>, dotenv: &[u8]) -> Self {
+        Self::from_env_values_layers(key, model, &[dotenv])
+    }
+
+    fn from_env_values_layers<B: AsRef<[u8]>>(
+        key: Option<String>,
+        model: Option<String>,
+        dotenvs: &[B],
+    ) -> Self {
+        let mut key = key.filter(|value| !value.trim().is_empty());
+        let mut model = model.filter(|value| !value.trim().is_empty());
+        for dotenv in dotenvs {
+            for (name, value) in dotenvy::from_read_iter(dotenv.as_ref()).flatten() {
+                if value.trim().is_empty() {
+                    continue;
+                }
+                match name.as_str() {
+                    "OPENAI_API_KEY" if key.is_none() => key = Some(value),
+                    "NEONDOJO_ASSESSMENT_MODEL" if model.is_none() => model = Some(value),
+                    _ => {}
+                }
             }
         }
         Self::new(key, model)
@@ -285,6 +305,19 @@ mod tests {
         assert!(overrides.key.as_deref() == Some("sk-test-process"));
         assert_eq!(overrides.model(), "process-model");
         assert!(!OpenAi::from_env_values(None, None, b"OPENAI_API_KEY='two words'").configured());
+
+        // Empty or whitespace-only process env vars must fall back to dotenv layers.
+        let fallback = OpenAi::from_env_values_layers(
+            Some("   ".into()),
+            Some(String::new()),
+            &[
+                b"NEONDOJO_ASSESSMENT_MODEL=first-layer-model\nOPENAI_API_KEY=\n".as_slice(),
+                b"OPENAI_API_KEY=sk-second-layer\nNEONDOJO_ASSESSMENT_MODEL=second-layer-model\n"
+                    .as_slice(),
+            ],
+        );
+        assert_eq!(fallback.key.as_deref(), Some("sk-second-layer"));
+        assert_eq!(fallback.model(), "first-layer-model");
     }
 
     #[test]

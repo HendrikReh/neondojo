@@ -196,7 +196,7 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
                 }
             }
             _ = state.wake.notified() => {},
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+            _ = tokio::time::sleep(Duration::from_secs(5)) => {},
         }
     }
     running.shutdown().await;
@@ -513,7 +513,27 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     })?)
 }
 
+pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<sqlx::Error>().is_some_and(transient)
+}
+
 pub(crate) async fn progress(pool: &PgPool, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
+    match progress_once(pool, id, token, progress).await {
+        Ok(()) => Ok(()),
+        Err(error) if is_transient_error(&error) => {
+            tracing::warn!(
+                job = %id,
+                progress,
+                %error,
+                "Ignoring transient database error in job progress update"
+            );
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn progress_once(pool: &PgPool, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
     let mut tx = pool.begin().await?;
     let result = sqlx::query("UPDATE jobs SET progress=$3,updated_at=now(),lease_until=now()+make_interval(secs=>$4) WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
         .bind(id)

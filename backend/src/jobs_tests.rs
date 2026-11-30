@@ -20,6 +20,20 @@ async fn heartbeat_interval_defaults_and_must_fit_into_half_the_lease() {
     }
 }
 
+#[test]
+fn transient_error_matches_pool_timeout_and_io_only() {
+    assert!(is_transient_error(&anyhow::Error::from(
+        sqlx::Error::PoolTimedOut
+    )));
+    assert!(is_transient_error(&anyhow::Error::from(sqlx::Error::Io(
+        std::io::Error::new(std::io::ErrorKind::ConnectionReset, "reset"),
+    ))));
+    assert!(!is_transient_error(&anyhow::anyhow!("Job lease was lost")));
+    assert!(!is_transient_error(&anyhow::Error::from(
+        sqlx::Error::RowNotFound
+    )));
+}
+
 async fn queued_position_job(pool: &PgPool) -> Uuid {
     let sgf = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
     let imported = store::import_match(

@@ -88,12 +88,13 @@ async fn import_package_file_inner(
     permit: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<Vec<ImportedAnkiDeck>, crate::domain_error::DomainError> {
     let inspected = package.clone();
+    let configured_python = state
+        .anki_python
+        .clone()
+        .or_else(|| std::env::var_os("NEONDOJO_ANKI_PYTHON"));
     let (directory, inspection, python, _permit) = tokio::task::spawn_blocking(move || {
         let result = inspect_archive(&inspected);
-        let python = renderer_python(
-            std::env::var_os("NEONDOJO_ANKI_PYTHON"),
-            std::env::home_dir().as_deref(),
-        );
+        let python = renderer_python(configured_python, std::env::home_dir().as_deref());
         (directory, result, python, permit)
     })
     .await
@@ -324,10 +325,46 @@ pub(crate) async fn render_card_face_html(
     .await
     .map_err(anyhow::Error::from)?
     .ok_or_else(crate::domain_error::DomainError::missing)?;
-    Ok(format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><base href="/api/anki-media/{}/" target="_blank"><style>{}</style></head><body class="card card{} mac">{}</body></html>"#,
-        row.package, row.css, row.template_number, row.content,
+    Ok(format_card_face_html(
+        &row.package,
+        &row.css,
+        row.template_number,
+        &row.content,
     ))
+}
+
+fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
+    const NEEDLE: &[u8] = b"</style";
+    let bytes = css.as_bytes();
+    let mut out: Option<String> = None;
+    let mut last = 0;
+    let mut i = 0;
+    while i + NEEDLE.len() <= bytes.len() {
+        if bytes[i..i + NEEDLE.len()].eq_ignore_ascii_case(NEEDLE) {
+            let buf = out.get_or_insert_with(|| String::with_capacity(css.len() + 8));
+            buf.push_str(&css[last..i]);
+            buf.push_str("<\\/");
+            buf.push_str(&css[i + 2..i + NEEDLE.len()]);
+            i += NEEDLE.len();
+            last = i;
+        } else {
+            i += 1;
+        }
+    }
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&css[last..]);
+            std::borrow::Cow::Owned(buf)
+        }
+        None => std::borrow::Cow::Borrowed(css),
+    }
+}
+
+fn format_card_face_html(package: &str, css: &str, template_number: i32, content: &str) -> String {
+    let safe_css = escape_css_for_style_tag(css);
+    format!(
+        r#"<!doctype html><html><head><meta charset="utf-8"><base href="/api/anki-media/{package}/" target="_blank"><style>{safe_css}</style></head><body class="card card{template_number} mac">{content}</body></html>"#,
+    )
 }
 
 #[utoipa::path(get, path="/api/cards/{id}/anki/{side}", params(("id"=Uuid,Path),("side"=String,Path)),
@@ -815,5 +852,24 @@ mod tests {
         file.write_all(&zip.finish().unwrap().into_inner()).unwrap();
         let error = inspect_archive(file.path()).unwrap_err();
         assert_eq!(error.to_string(), "No Anki collection in the package");
+    }
+
+    #[test]
+    fn css_style_tag_breakout_is_escaped_case_insensitively() {
+        let plain = ".card { color: #fff; }";
+        assert!(matches!(
+            escape_css_for_style_tag(plain),
+            std::borrow::Cow::Borrowed(s) if s == plain
+        ));
+
+        let hostile = "body{} </style><script>alert(1)</script></STYLE></StYlE >";
+        let html = format_card_face_html("pkg-1", hostile, 2, "<p>Q</p>");
+        // Only the legitimate closing </style> tag before </head> may exist.
+        assert_eq!(
+            html.to_ascii_lowercase().matches("</style").count(),
+            1,
+            "unexpected </style breakout in {html}"
+        );
+        assert!(html.contains(r"<\/style><script>alert(1)</script><\/STYLE><\/StYlE >"));
     }
 }

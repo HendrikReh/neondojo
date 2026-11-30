@@ -599,12 +599,39 @@ pub(crate) async fn export_deck_apkg_to_path_service(
     destination: &std::path::Path,
 ) -> Result<std::path::PathBuf, crate::domain_error::DomainError> {
     let bytes = anki::build_deck_package(state, id, ExportQuery { locale }).await?;
-    tokio::fs::write(destination, bytes)
-        .await
-        .map_err(|error| {
-            crate::domain_error::DomainError::invalid(format!("Cannot write Anki package: {error}"))
-        })?;
+    write_apkg_atomically(destination, &bytes).await?;
     Ok(destination.to_path_buf())
+}
+
+async fn write_apkg_atomically(
+    destination: &std::path::Path,
+    bytes: &[u8],
+) -> Result<(), crate::domain_error::DomainError> {
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let temp = parent.join(format!(".neondojo-anki-export-{}.tmp", Uuid::new_v4()));
+    let write_res: std::io::Result<()> = async {
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .await?;
+        tokio::io::AsyncWriteExt::write_all(&mut file, bytes).await?;
+        file.sync_all().await?;
+        drop(file);
+        tokio::fs::rename(&temp, destination).await?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = write_res {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(crate::domain_error::DomainError::invalid(format!(
+            "Cannot write Anki package: {error}"
+        )));
+    }
+    Ok(())
 }
 
 #[utoipa::path(get,path="/api/decks/{id}/export.apkg",params(("id"=Uuid,Path),ExportQuery),responses((status=200,description="Native Anki package without review history",content_type="application/zip",body=Vec<u8>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=429,body=ErrorBody)),tag="Learning")]
@@ -624,4 +651,34 @@ pub(super) async fn export_deck(
         ],
         bytes,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn atomic_apkg_write_replaces_target_and_maps_unwritable_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("deck.apkg");
+        tokio::fs::write(&dest, b"old").await.unwrap();
+
+        write_apkg_atomically(&dest, b"PK\x03\x04new")
+            .await
+            .unwrap();
+        assert_eq!(tokio::fs::read(&dest).await.unwrap(), b"PK\x03\x04new");
+
+        let mut entries = tokio::fs::read_dir(dir.path()).await.unwrap();
+        while let Some(entry) = entries.next_entry().await.unwrap() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            assert!(!name.ends_with(".tmp"), "leftover temp file {name}");
+        }
+
+        let bad_dest = dir.path().join("missing-dir").join("deck.apkg");
+        let err = write_apkg_atomically(&bad_dest, b"data").await.unwrap_err();
+        assert_eq!(
+            err.kind,
+            crate::domain_error::ErrorKind::UnprocessableEntity
+        );
+    }
 }
