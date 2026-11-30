@@ -22,10 +22,15 @@ pub mod text_nav;
 
 use crate::theme::TABLE_CHECKBOX_TARGET_SIZE;
 use gpui_kit::{
-    App, ElementId, SharedString, Styled, Window,
-    component::{Sizable, checkbox::Checkbox, radio::RadioGroup},
+    App, Context, ElementId, SharedString, Styled, Window,
+    component::{
+        Sizable,
+        checkbox::Checkbox,
+        radio::{Radio, RadioGroup},
+    },
     px,
 };
+use uuid::Uuid;
 
 pub(crate) fn table_checkbox(id: impl Into<ElementId>) -> Checkbox {
     Checkbox::new(id)
@@ -56,4 +61,23 @@ pub(crate) fn filter_radios<T: Copy + PartialEq + 'static>(
                 .map(|choice| choice.map_or_else(|| any_label.into(), &label)),
         )
         .on_change(move |&index, window, cx| on_change(&choices[index], window, cx))
+}
+
+pub(crate) fn radios_by_id<V: 'static, R: Into<Radio>>(
+    id: &'static str,
+    choices: impl IntoIterator<Item = (Uuid, R)>,
+    selected: Option<Uuid>,
+    on_select: fn(&mut V, Uuid, &mut Window, &mut Context<V>),
+    cx: &Context<V>,
+) -> RadioGroup {
+    let (ids, radios): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
+    RadioGroup::horizontal(id)
+        .flex_none()
+        .max_w_full()
+        .selected_index(ids.iter().position(|&id| Some(id) == selected))
+        .children(radios)
+        .on_change(cx.listener(move |view, &index: &usize, window, cx| {
+            on_select(view, ids[index], window, cx);
+            cx.notify();
+        }))
 }
