@@ -117,7 +117,7 @@ impl LibraryWorkspace {
                     })
                     .collect(),
                 active_target_id,
-                |ws, id| ws.import_database_id = Some(id),
+                |ws, id, _, _| ws.import_database_id = Some(id),
                 window,
                 cx,
             );

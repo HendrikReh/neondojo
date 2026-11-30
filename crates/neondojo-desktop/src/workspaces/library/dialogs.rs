@@ -845,7 +845,7 @@ impl Render for BatchActionModalView {
                             })
                             .collect(),
                         self.selected_target_db,
-                        |view, id| view.selected_target_db = Some(id),
+                        |view, id, _, _| view.selected_target_db = Some(id),
                         window,
                         cx,
                     )

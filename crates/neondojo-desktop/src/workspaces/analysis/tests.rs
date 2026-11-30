@@ -896,6 +896,60 @@ fn init_headless_test_env(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let deck = |name: &str| super::Deck {
+        id: Uuid::new_v4(),
+        name: name.into(),
+        version: 1,
+        card_count: 1,
+        due_count: 0,
+        created_at: Utc::now(),
+    };
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(Uuid::new_v4());
+            ws.active_tab = AnalysisDetailTab::Cards;
+            ws.decks = ["Openings", "Blitz", "Holding", "Race"].map(deck).into();
+            ws.selected_deck_id = Some(ws.decks[2].id);
+            ws.selected_suggestions.insert(super::SuggestionReference {
+                job_id: Uuid::new_v4(),
+                game_no: 1,
+                decision_no: 1,
+            });
+            cx.notify();
+        });
+        let picker = "analysis-cards-deck-picker";
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within(picker)
+                .find_by_label("Holding (1 card in deck)")
+                .checked(),
+            Some(true)
+        );
+        window.within(picker).click(1usize, cx);
+        let ws = workspace.read(cx);
+        assert_eq!(ws.selected_deck_id, Some(ws.decks[1].id));
+        assert!(ws.selected_suggestions.is_empty());
+        workspace.update(cx, |ws, cx| {
+            ws.decks.push(deck("Bearoff"));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).value(), Some("Blitz (1 card in deck)"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn supported_desktop_viewports_fit_the_painted_board_and_review_controls(
     cx: &mut TestAppContext,
 ) {

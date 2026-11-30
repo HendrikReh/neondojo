@@ -1122,7 +1122,6 @@ fn checker_card_button(
 
 #[derive(Clone)]
 pub struct CardsCallbacks {
-    pub on_select_deck: ActionCb<Uuid>,
     pub on_create_deck: ClickCb,
     pub on_add_current_position: ClickCb,
     pub on_add_match_errors: ClickCb,
@@ -1132,7 +1131,7 @@ pub struct CardsCallbacks {
 }
 
 pub struct CardsViewProps<'a> {
-    pub decks: &'a [Deck],
+    pub deck_picker: gpui_kit::AnyElement,
     pub selected_deck_id: Option<Uuid>,
     pub new_deck_input: &'a Entity<InputState>,
     pub position: Option<&'a Position>,
@@ -1181,22 +1180,7 @@ pub fn render_cards_inspector(props: CardsViewProps<'_>, cx: &App) -> impl IntoE
                     .child(position_caption(pos, cx)),
             )
         })
-        .child(
-            div()
-                .h_flex()
-                .flex_wrap()
-                .gap(px(4.0))
-                .children(props.decks.iter().map(|deck| {
-                    let did = deck.id;
-                    let is_sel = props.selected_deck_id == Some(did);
-                    let on_pick = props.callbacks.on_select_deck.clone();
-                    ActionButton::new(SharedString::from(format!("cards-deck-{did}")))
-                        .label(format!("{} ({})", deck.name, deck.card_count))
-                        .active(is_sel)
-                        .palette(p)
-                        .on_click(move |_, w, cx| on_pick(did, w, cx))
-                })),
-        )
+        .child(props.deck_picker)
         .child(
             div()
                 .h_flex()
