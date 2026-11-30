@@ -3432,12 +3432,11 @@ impl Render for StudyWorkspace {
                                             })
                                         }
                                     }),
-                                    on_toggle_follow_up: Rc::new({
+                                    on_set_follow_up: Rc::new({
                                         let ws = ws_entity.clone();
-                                        move |_, cx| {
+                                        move |follow_up, _, cx| {
                                             ws.update(cx, |w, cx| {
-                                                w.practice_round.transfer_follow_up =
-                                                    !w.practice_round.transfer_follow_up;
+                                                w.practice_round.transfer_follow_up = follow_up;
                                                 cx.notify();
                                             })
                                         }
@@ -4619,6 +4618,61 @@ mod tests {
             }
             _ => panic!("expected grouped money session first"),
         }
+    }
+
+    #[gpui_kit::test]
+    fn transfer_radios_set_up_a_round_without_starting_it(cx: &mut gpui_kit::TestAppContext) {
+        use neondojo::learning::CardKind;
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-flashcards", cx);
+            window.click("flashcards-study-tools", cx);
+            window.render_frame(cx);
+            let groups = [
+                ("transfer-stage-group", "Baseline", 1usize, "Follow-up"),
+                ("transfer-plan-group", "Opening", 5, "Anchoring"),
+                ("transfer-kind-group", "Checker play", 2, "Take / pass"),
+            ];
+            for (group, initial, index, _) in groups {
+                assert_eq!(
+                    window.within(group).find_by_label(initial).checked(),
+                    Some(true)
+                );
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+            }
+            window.within("transfer-stage-group").click(1usize, cx);
+            window.click("flashcards-study-tools", cx);
+            window.click("flashcards-study-tools", cx);
+            window.render_frame(cx);
+            for (group, initial, _, selected) in groups {
+                assert_eq!(
+                    window.within(group).find_by_label(initial).checked(),
+                    Some(false)
+                );
+                assert_eq!(
+                    window.within(group).find_by_label(selected).checked(),
+                    Some(true)
+                );
+            }
+            let practice = &study.read(cx).practice_round;
+            assert!(practice.transfer_follow_up);
+            assert_eq!(practice.transfer_game_plan, GamePlan::Anchoring);
+            assert_eq!(practice.transfer_kind, CardKind::CubeResponse);
+            assert!(!practice.loading);
+            assert!(practice.round.is_none());
+            window.within("transfer-stage-group").click(0usize, cx);
+            assert!(!study.read(cx).practice_round.transfer_follow_up);
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

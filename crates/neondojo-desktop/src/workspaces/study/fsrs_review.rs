@@ -13,8 +13,8 @@
 
 use super::common::{
     ALL_GAME_PLANS, CheckerExerciseController, UiAction, UiCallback, UiCallback2, UiCallback3,
-    cube_eval_to_view_data, format_interval, game_plan_label, position_to_board_position,
-    preview_for_notation, rating_label, verdict_label,
+    card_kind_label, cube_eval_to_view_data, format_interval, game_plan_label,
+    position_to_board_position, preview_for_notation, rating_label, verdict_label,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::current_locale;
@@ -33,6 +33,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
+    component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
     px,
@@ -1681,7 +1682,7 @@ pub fn render_practice_round(
 pub struct TransferPracticeCallbacks {
     pub on_set_plan: UiCallback<GamePlan>,
     pub on_set_kind: UiCallback<CardKind>,
-    pub on_toggle_follow_up: UiAction,
+    pub on_set_follow_up: UiCallback<bool>,
     pub on_start: UiAction,
 }
 
@@ -1696,44 +1697,39 @@ pub fn render_transfer_practice_section(
     let TransferPracticeCallbacks {
         on_set_plan,
         on_set_kind,
-        on_toggle_follow_up,
+        on_set_follow_up,
         on_start,
     } = cb;
     let locale = current_locale(cx);
-    let mut plan_row = div().h_flex().flex_wrap().gap(px(4.0));
-    for &plan in ALL_GAME_PLANS {
-        let on_p = on_set_plan.clone();
-        plan_row = plan_row.child(
-            ActionButton::new(SharedString::from(format!("transfer-plan-{plan:?}")))
-                .label(game_plan_label(locale, plan))
-                .active(state.transfer_game_plan == plan)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_p(plan, window, cx)),
-        );
-    }
-
-    let kind_choices = [
-        (CardKind::Checker, "checker"),
-        (CardKind::CubeOffer, "cube_offer"),
-        (CardKind::CubeResponse, "cube_response"),
+    let stage_row = RadioGroup::horizontal("transfer-stage-group")
+        .flex_none()
+        .selected_index(Some(usize::from(state.transfer_follow_up)))
+        .child(I18n::t(locale, "card-practice", "baseline"))
+        .child(I18n::t(locale, "card-practice", "followUp"))
+        .on_change(move |&index, window, cx| on_set_follow_up(index == 1, window, cx));
+    let plan_row = RadioGroup::horizontal("transfer-plan-group")
+        .flex_none()
+        .selected_index(
+            ALL_GAME_PLANS
+                .iter()
+                .position(|&plan| plan == state.transfer_game_plan),
+        )
+        .children(
+            ALL_GAME_PLANS
+                .iter()
+                .map(|&plan| game_plan_label(locale, plan)),
+        )
+        .on_change(move |&index, window, cx| on_set_plan(ALL_GAME_PLANS[index], window, cx));
+    let kinds = [
+        CardKind::Checker,
+        CardKind::CubeOffer,
+        CardKind::CubeResponse,
     ];
-    let mut kind_row = div().h_flex().flex_wrap().gap(px(4.0));
-    for (kind, key) in kind_choices {
-        let on_k = on_set_kind.clone();
-        let active = matches!(
-            (state.transfer_kind, kind),
-            (CardKind::Checker, CardKind::Checker)
-                | (CardKind::CubeOffer, CardKind::CubeOffer)
-                | (CardKind::CubeResponse, CardKind::CubeResponse)
-        );
-        kind_row = kind_row.child(
-            ActionButton::new(SharedString::from(format!("transfer-kind-{key}")))
-                .label(I18n::t(locale, "card-search", key))
-                .active(active)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_k(kind, window, cx)),
-        );
-    }
+    let kind_row = RadioGroup::horizontal("transfer-kind-group")
+        .flex_none()
+        .selected_index(kinds.iter().position(|&kind| kind == state.transfer_kind))
+        .children(kinds.iter().map(|&kind| card_kind_label(locale, kind)))
+        .on_change(move |&index, window, cx| on_set_kind(kinds[index], window, cx));
 
     let mut panel = div()
         .id("study-transfer-practice")
@@ -1756,31 +1752,16 @@ pub fn render_transfer_practice_section(
                     "transfer",
                 )))
                 .child(
-                    div()
-                        .h_flex()
-                        .gap(px(6.0))
-                        .child(
-                            ActionButton::new("transfer-baseline-toggle")
-                                .label(if state.transfer_follow_up {
-                                    I18n::t(locale, "card-practice", "followUp")
-                                } else {
-                                    I18n::t(locale, "card-practice", "baseline")
-                                })
-                                .active(state.transfer_follow_up)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| on_toggle_follow_up(window, cx)),
-                        )
-                        .child(
-                            ActionButton::new("transfer-start-btn")
-                                .icon(ActionIconName::Play)
-                                .label(I18n::t(locale, "card-practice", "transfer"))
-                                .primary()
-                                .disabled(selected_player.trim().is_empty() || state.loading)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| on_start(window, cx)),
-                        ),
+                    ActionButton::new("transfer-start-btn")
+                        .icon(ActionIconName::Play)
+                        .label(I18n::t(locale, "card-practice", "transfer"))
+                        .primary()
+                        .disabled(selected_player.trim().is_empty() || state.loading)
+                        .palette(palette)
+                        .on_click(move |_, window, cx| on_start(window, cx)),
                 ),
         )
+        .child(stage_row)
         .child(plan_row)
         .child(kind_row);
 
