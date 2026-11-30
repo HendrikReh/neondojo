@@ -404,6 +404,7 @@
     "board.crawford": "Crawford",
     "filter.clearAll": "Alle entfernen",
     "games.choose": "Spiel auswählen",
+    "games.search": "Spiele suchen",
     "games.previous": "Vorheriges Spiel",
     "games.next": "Nächstes Spiel",
     "games.option": "Spiel {game} · {white}:{black} · {moves, plural, one {# Zug} other {# Züge}}",

@@ -1074,6 +1074,77 @@ async fn history_steps_through_unreviewed_double_and_take_in_both_directions(
 }
 
 #[gpui_kit::test]
+async fn header_game_picker_searches_and_steps_through_match_order(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let picker = "game-dropdown-trigger";
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(Uuid::new_v4());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find(picker).disabled(), Some(true));
+        workspace.update(cx, |ws, cx| {
+            ws.games = [2, 7, 12]
+                .map(|game_no| MatchGame {
+                    game_no,
+                    cube_enabled: Some(true),
+                    result: None,
+                    position_count: if game_no == 12 { 0 } else { 6 },
+                    white_score: 1,
+                    black_score: 0,
+                    crawford: game_no == 12,
+                })
+                .into();
+            ws.current_game_no = Some(2);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("game-prev-btn").disabled(), Some(true));
+        window.click("catalog-dropdown-trigger", cx);
+        assert!(workspace.read(cx).catalog_menu_open);
+        window.click(picker, cx);
+        assert_eq!(window.find(picker).expanded(), Some(true));
+        assert!(!workspace.read(cx).catalog_menu_open);
+        window.input("crawford", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    cx.update_window(window, |_, window, cx| {
+        assert_eq!(workspace.read(cx).current_game_no, Some(2));
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(workspace.read(cx).current_game_no, Some(12));
+        let caption = window.find(picker).value().unwrap().to_owned();
+        assert!(caption.contains("Crawford"));
+        assert!(caption.contains(neondojo_i18n::I18n::t(
+            neondojo_i18n::Locale::En,
+            "analysis-catalog",
+            "cubeOnly"
+        )));
+        assert_eq!(window.find("game-next-btn").disabled(), Some(true));
+        window.click("game-prev-btn", cx);
+        assert_eq!(workspace.read(cx).current_game_no, Some(7));
+        window.click("game-next-btn", cx);
+        assert_eq!(workspace.read(cx).current_game_no, Some(12));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn cube_filters_select_directly_and_reset_together(cx: &mut TestAppContext) {
     use neondojo_i18n::Locale;
     init_headless_test_env(cx);
