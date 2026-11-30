@@ -50,7 +50,14 @@ fn show_dialog<T: Render>(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_dialog_with_busy(view, title, subtitle, ModalBusyLock::new(false), window, cx);
+    show_dialog_with_busy(
+        view,
+        title,
+        subtitle,
+        ModalBusyLock::new_entity(false, cx),
+        window,
+        cx,
+    );
 }
 
 fn show_dialog_with_busy<T: Render>(

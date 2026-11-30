@@ -15,7 +15,7 @@ fn open_settings(
                     category,
                     None,
                     None,
-                    ModalBusyLock::new(false),
+                    ModalBusyLock::new_entity(false, cx),
                     None,
                     window,
                     cx,

@@ -310,6 +310,7 @@ impl AnalysisWorkspace {
         let board_view = cx.new(|cx| {
             let mut bv = BoardView::new("analysis-main-board", atlas);
             bv.set_theme_config(initial_board_cfg, cx);
+            crate::app_context::bind_localized_board_labels(&mut bv, cx);
             bv
         });
         let tag_input = localized_input("annotation", "tagPlaceholder", window, cx);
@@ -899,7 +900,7 @@ impl AnalysisWorkspace {
                 state.analysis_board_widths = widths;
                 #[cfg(not(test))]
                 {
-                    let _ = state.save_atomic(&LocalUiState::default_path());
+                    state.save_debounced(LocalUiState::default_path());
                 }
             });
         }
@@ -932,7 +933,7 @@ impl AnalysisWorkspace {
                 });
                 #[cfg(not(test))]
                 {
-                    let _ = state.save_atomic(&LocalUiState::default_path());
+                    state.save_debounced(LocalUiState::default_path());
                 }
             });
         }
@@ -2287,6 +2288,7 @@ impl AnalysisWorkspace {
                             SharedString::from(format!("suggestion-mini-board-{ix}")),
                             atlas.clone(),
                         );
+                        crate::app_context::bind_localized_board_labels(&mut view, cx);
                         view.set_players(players[0].as_ref(), players[1].as_ref(), cx);
                         view.set_show_player_bars(false, cx);
                         view.set_show_pip_counts(false, cx);
@@ -2870,19 +2872,39 @@ impl AnalysisWorkspace {
 
     // ── Keyboard Action Handlers ─────────────────────────────────────────────
 
-    fn on_prev_position(&mut self, _: &PrevPosition, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_prev_position(
+        &mut self,
+        _: &PrevPosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.step_move(-1, window, cx);
     }
 
-    fn on_next_position(&mut self, _: &NextPosition, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_next_position(
+        &mut self,
+        _: &NextPosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.step_move(1, window, cx);
     }
 
-    fn on_next_error(&mut self, _: &NextError, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_next_error(
+        &mut self,
+        _: &NextError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.step_error(true, window, cx);
     }
 
-    fn on_prev_error(&mut self, _: &PrevError, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_prev_error(
+        &mut self,
+        _: &PrevError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.step_error(false, window, cx);
     }
 
@@ -2908,7 +2930,7 @@ impl AnalysisWorkspace {
         cx.notify();
     }
 
-    fn on_copy_position_id(
+    pub(crate) fn on_copy_position_id(
         &mut self,
         _: &CopyPositionId,
         _window: &mut Window,
@@ -2926,7 +2948,7 @@ impl AnalysisWorkspace {
         }
     }
 
-    fn on_toggle_dice_equity(
+    pub(crate) fn on_toggle_dice_equity(
         &mut self,
         _: &ToggleDiceEquity,
         window: &mut Window,
@@ -2944,7 +2966,12 @@ impl AnalysisWorkspace {
         cx.notify();
     }
 
-    fn on_analyze_game(&mut self, _: &AnalyzeGame, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_analyze_game(
+        &mut self,
+        _: &AnalyzeGame,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let (Some(mid), Some(gno)) = (self.match_id, self.current_game_no) {
             self.job_controller.update(cx, |jc, cx| {
                 jc.start_match_analysis(mid, Some(gno), None, None, cx);
@@ -2952,7 +2979,12 @@ impl AnalysisWorkspace {
         }
     }
 
-    fn on_analyze_match(&mut self, _: &AnalyzeMatch, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_analyze_match(
+        &mut self,
+        _: &AnalyzeMatch,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(mid) = self.match_id {
             self.job_controller.update(cx, |jc, cx| {
                 jc.start_match_analysis(mid, None, None, None, cx);
@@ -2960,7 +2992,7 @@ impl AnalysisWorkspace {
         }
     }
 
-    fn on_reset_pane_widths(
+    pub(crate) fn on_reset_pane_widths(
         &mut self,
         _: &ResetPaneWidths,
         _window: &mut Window,

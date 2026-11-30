@@ -146,8 +146,9 @@ impl PlayBoardStage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let board_view = cx.new(|_cx| {
+        let board_view = cx.new(|cx| {
             let mut bv = BoardView::new("play-live-board", atlas);
+            crate::app_context::bind_localized_board_labels(&mut bv, cx);
             // Audio is owned exclusively by PlayAnimationEntity (no duplicate cues).
             bv.set_audio(None);
             bv

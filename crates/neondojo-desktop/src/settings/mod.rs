@@ -333,6 +333,7 @@ impl SettingsDialogView {
 
         let preview_board = cx.new(|cx| {
             let mut board = BoardView::new("settings-board-preview", Arc::clone(&atlas));
+            crate::app_context::bind_localized_board_labels(&mut board, cx);
             board.set_theme_config(
                 appearance_to_board_config(&draft.draft_config.appearance),
                 cx,
@@ -796,7 +797,7 @@ impl SettingsDialogView {
         self.tutor_threshold_input
             .update(cx, |i, cx| i.set_separator(sep, window, cx));
 
-        // Persist LocalUiState atomically if configured
+        // Persist LocalUiState via the debounced background writer if configured
         if let Some(mut state) = cx.try_global::<LocalUiState>().cloned() {
             state.locale = locale.code().to_string();
             state.appearance.theme = palette_id;
@@ -804,7 +805,7 @@ impl SettingsDialogView {
             state.board_theme = board_theme.clone();
             state.play_sounds = self.draft.draft_config.general.play_sounds;
             if let Some(path) = &self.persist_path {
-                let _ = state.save_atomic(path);
+                state.save_debounced(path);
             }
             cx.set_global(state);
         }

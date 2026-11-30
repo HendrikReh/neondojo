@@ -3,6 +3,7 @@
 pub mod anki_webview;
 pub mod app_context;
 pub mod assets;
+pub mod command_palette;
 pub mod events;
 pub mod i18n;
 pub mod keybindings;
@@ -475,6 +476,147 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn command_palette_opens_filters_and_jumps_workspaces_and_palettes(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::{AppView, WorkspaceId};
+        use crate::theme::NeonPaletteId;
+        use gpui_kit::{Focusable, component::WindowExt};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+        });
+
+        let (window, shell) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| AppShell::new(None, window, cx))
+                })
+            })
+            .expect("open test window");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).active_view(), AppView::Home);
+
+            // Press Cmd+K to open the Command Palette
+            window.press("cmd-k", cx);
+            window.render_frame(cx);
+            assert!(
+                window.has_active_dialog(cx),
+                "Cmd+K must open the Command Palette modal"
+            );
+            assert!(window.find("command-palette-modal").visible());
+
+            // Filter to "players" and confirm with Enter
+            let palette = shell
+                .read(cx)
+                .active_command_palette()
+                .expect("active command palette entity")
+                .clone();
+            let cmd_state = palette.read(cx).command_state().clone();
+            cmd_state.update(cx, |state, cx| {
+                state.set_query("players", window, cx);
+                state.focus(window, cx);
+            });
+            window.render_frame(cx);
+            assert!(cmd_state.read(cx).matched_count() >= 1);
+
+            window.press("enter", cx);
+        })
+        .expect("update window for command palette confirm");
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                !window.has_active_dialog(cx),
+                "Confirming a Command Palette item must close the dialog"
+            );
+            assert_eq!(
+                shell.read(cx).active_view(),
+                AppView::Workspace(WorkspaceId::Players),
+                "Command Palette jump must activate Players workspace"
+            );
+
+            // Re-open with Cmd+K, filter to "club", and confirm to switch appearance palette
+            shell.read(cx).focus_handle(cx).focus(window, cx);
+            window.press("cmd-k", cx);
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            let palette2 = shell
+                .read(cx)
+                .active_command_palette()
+                .expect("second command palette")
+                .clone();
+            let cmd_state2 = palette2.read(cx).command_state().clone();
+            cmd_state2.update(cx, |state, cx| {
+                state.set_query("club", window, cx);
+                state.focus(window, cx);
+            });
+            window.render_frame(cx);
+            window.press("enter", cx);
+        })
+        .expect("update window for command palette appearance");
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                cx.global::<NeonTheme>().palette_id,
+                NeonPaletteId::Club,
+                "Command Palette must apply the selected appearance palette"
+            );
+        })
+        .expect("verify command palette appearance applied");
+    }
+
+    #[gpui_kit::test]
+    async fn focus_search_shortcut_focuses_active_workspace_search_input(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::WorkspaceId;
+        use gpui_kit::Focusable;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+        });
+
+        let (window, shell) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| AppShell::new(None, window, cx))
+                })
+            })
+            .expect("open test window");
+
+        cx.update_window(window, |_, window, cx| {
+            for ws in [
+                WorkspaceId::Library,
+                WorkspaceId::Positions,
+                WorkspaceId::Players,
+                WorkspaceId::Study,
+            ] {
+                shell.update(cx, |s, cx| s.select_workspace(ws, window, cx));
+                shell.read(cx).focus_handle(cx).focus(window, cx);
+                window.render_frame(cx);
+                let shell_focus = shell.read(cx).focus_handle(cx);
+                assert!(shell_focus.is_focused(window));
+
+                window.press("cmd-f", cx);
+                window.render_frame(cx);
+                assert!(
+                    !shell_focus.is_focused(window),
+                    "Cmd+F must move focus off AppShell into the {ws:?} search input"
+                );
+            }
+        })
+        .expect("update window for focus search");
+    }
+
+    #[gpui_kit::test]
     async fn settings_dialog_supports_all_categories_scoped_preview_draft_guard_and_live_i18n(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -645,6 +787,7 @@ mod tests {
                 window.find("settings-my-profile").label(),
                 Some("Mein Spielerprofil")
             );
+            LocalUiState::flush_pending_saves();
             assert_eq!(LocalUiState::load_or_default(&state_path).locale, "de");
             window.within("settings-locale-group").click(1usize, cx);
             window.render_frame(cx);
@@ -682,6 +825,7 @@ mod tests {
         })
         .expect("update window for full settings lifecycle");
 
+        LocalUiState::flush_pending_saves();
         let reloaded = LocalUiState::load_or_default(&state_path);
         assert_eq!(reloaded.locale, "en");
         assert_eq!(reloaded.appearance.theme, NeonPaletteId::Club);

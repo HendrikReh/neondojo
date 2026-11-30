@@ -17,6 +17,7 @@ use super::columns::{
     effective_sort_direction, toggle_position_selection, toggled_sort_direction,
 };
 use super::practice_board::position_to_board_position;
+use super::saved_dialogs::{PositionDeckTransferDialog, SaveSearchDialogView};
 use super::{ALL_GAME_PLANS, game_plan_label, spawn_facade_read, spawn_facade_write};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::i18n::{current_locale, format_domain_error};
@@ -40,7 +41,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
-    component::{Disableable, WindowExt, checkbox::Checkbox, radio::RadioGroup, switch::Switch},
+    component::{Disableable, checkbox::Checkbox, radio::RadioGroup, switch::Switch},
     div,
     prelude::FluentBuilder,
     px,
@@ -49,12 +50,11 @@ use neondojo::databases::Database;
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::facade::BackendFacade;
 use neondojo::game_plan::GamePlan;
-use neondojo::learning::{AddPositionsResult, Deck, PositionAddStatus};
+use neondojo::learning::{AddPositionsResult, PositionAddStatus};
 use neondojo::model::Position;
 use neondojo::position_browser::{
-    CreatePositionFilter, PositionAnalysisReadiness, PositionAnalysisState,
-    PositionBrowserDirection, PositionBrowserHit, PositionBrowserSort, PositionFilterDefinition,
-    SavedPositionFilter, UpdatePositionFilter,
+    CreatePositionFilter, PositionAnalysisState, PositionBrowserDirection, PositionBrowserHit,
+    PositionBrowserSort, PositionFilterDefinition, SavedPositionFilter,
 };
 use neondojo_board::BoardView;
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int, localize_decision};
@@ -521,10 +521,10 @@ pub struct SavedPositionsView {
     filters_expanded: bool,
     invalid_filter: bool,
     databases: Vec<Database>,
-    saved_searches: SavedSearchesState,
+    pub(super) saved_searches: SavedSearchesState,
 
     // Results & pagination
-    page: i64,
+    pub(super) page: i64,
     total: i64,
     items: Vec<PositionBrowserHit>,
     loading: bool,
@@ -547,7 +547,7 @@ pub struct SavedPositionsView {
     last_removed_ids: Vec<Uuid>,
 
     // Last deck transfer outcome displayed inline
-    transfer_outcome: Option<(AddPositionsResult, HashMap<Uuid, String>)>,
+    pub(super) transfer_outcome: Option<(AddPositionsResult, HashMap<Uuid, String>)>,
 
     // In-flight abortable read tasks (replacing drops prior ReadTask -> AbortHandle::abort)
     search_task: Option<gpui_kit::Task<()>>,
@@ -720,6 +720,13 @@ impl SavedPositionsView {
             meta_task: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Focuses the primary saved-positions search input (`⌘F`).
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inputs
+            .q
+            .update(cx, |input, cx| input.focus(window, cx));
     }
 
     fn handle_table_key_down(
@@ -1302,7 +1309,7 @@ impl SavedPositionsView {
         let locale = current_locale(cx);
         let active = self.saved_searches.active().map(clone_saved_filter);
         let facade = self.facade.clone();
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let parent = cx.entity();
 
         let dialog_view = cx.new(|cx| {
@@ -1373,7 +1380,7 @@ impl SavedPositionsView {
                 )
             });
         }
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let parent = cx.entity();
         let facade = self.facade.clone();
         let dialog_view = cx.new(|cx| {
@@ -1412,7 +1419,7 @@ impl SavedPositionsView {
         });
     }
 
-    fn open_position_by_id(&self, id: Uuid, cx: &mut Context<Self>) {
+    pub(super) fn open_position_by_id(&self, id: Uuid, cx: &mut Context<Self>) {
         if let Some(hit) = self.items.iter().find(|h| h.position.id == id) {
             self.emit_open_position(
                 hit.position.match_uuid,
@@ -3103,584 +3110,6 @@ impl Render for SavedPositionsView {
                     .child(self.render_table_section(p, locale, cx))
                     .child(self.render_preview_pane(p, locale, cx)),
             )
-    }
-}
-
-// ── Save / Update Named Search Modal ─────────────────────────────────────────
-
-struct SaveSearchDialogView {
-    facade: Option<BackendFacade>,
-    definition: PositionFilterDefinition,
-    active: Option<SavedPositionFilter>,
-    name_input: Entity<InputState>,
-    busy: ModalBusyLock,
-    saving: bool,
-    error: Option<SharedString>,
-    parent: Entity<SavedPositionsView>,
-}
-
-impl SaveSearchDialogView {
-    fn new(
-        facade: Option<BackendFacade>,
-        definition: PositionFilterDefinition,
-        active: Option<SavedPositionFilter>,
-        busy: ModalBusyLock,
-        parent: Entity<SavedPositionsView>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let initial_name = active.as_ref().map(|a| a.name.clone()).unwrap_or_default();
-        let locale = current_locale(cx);
-        let name_input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder(I18n::t(
-                locale,
-                "position-browser",
-                "searchName",
-            ));
-            if !initial_name.is_empty() {
-                s = s.default_value(initial_name);
-            }
-            s
-        });
-        Self {
-            facade,
-            definition,
-            active,
-            name_input,
-            busy,
-            saving: false,
-            error: None,
-            parent,
-        }
-    }
-
-    fn submit(&mut self, update_existing: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
-            return;
-        }
-        let name = self.name_input.read(cx).value().trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        let Some(facade) = self.facade.clone() else {
-            window.close_dialog(cx);
-            return;
-        };
-        self.saving = true;
-        self.busy.set_busy(true);
-        self.error = None;
-        let def = self.definition.clone();
-        let active = self.active.as_ref().map(clone_saved_filter);
-
-        let Some(task) = spawn_facade_write(cx, move || async move {
-            if update_existing && let Some(existing) = active {
-                facade
-                    .update_saved_search(
-                        existing.id,
-                        UpdatePositionFilter {
-                            name,
-                            definition: def,
-                            expected_version: existing.version,
-                        },
-                    )
-                    .await
-            } else {
-                facade
-                    .save_position_search(CreatePositionFilter {
-                        name,
-                        definition: def,
-                    })
-                    .await
-            }
-        }) else {
-            self.saving = false;
-            self.busy.set_busy(false);
-            return;
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.saving = false;
-                view.busy.set_busy(false);
-                let locale = current_locale(cx);
-                match res {
-                    Ok(saved) => {
-                        view.parent.update(cx, |parent, cx| {
-                            parent.saved_searches.upsert_saved(saved);
-                            cx.notify();
-                        });
-                        window.close_dialog(cx);
-                    }
-                    Err(err) => {
-                        if err.kind == ErrorKind::Conflict {
-                            view.parent.update(cx, |parent, cx| {
-                                parent.saved_searches.record_error(locale, &err);
-                                cx.notify();
-                            });
-                        }
-                        view.error = Some(format_domain_error(locale, &err).into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-}
-
-impl Render for SaveSearchDialogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let locale = current_locale(cx);
-        let p = NeonTheme::current_palette(cx);
-        let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
-        let name_empty = self.name_input.read(cx).value().trim().is_empty();
-        let ent = cx.entity();
-
-        div()
-            .v_flex()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_label()
-                            .text_color(p.text)
-                            .child(pb("searchName")),
-                    )
-                    .child(Input::new(&self.name_input).id("save-search-name-input")),
-            )
-            .when_some(self.error.clone(), |this, err| {
-                this.child(
-                    StatusBanner::new("save-search-error", BannerKind::Error, err).palette(p),
-                )
-            })
-            .child(
-                div()
-                    .h_flex()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .child({
-                        let ent_new = ent.clone();
-                        let mut btn = ActionButton::new("save-search-new")
-                            .icon(ActionIconName::Save)
-                            .label(pb("saveNew"))
-                            .disabled(name_empty || self.saving)
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                ent_new.update(cx, |v, cx| v.submit(false, window, cx));
-                            });
-                        if self.active.is_none() {
-                            btn = btn.primary();
-                        }
-                        btn
-                    })
-                    .when(self.active.is_some(), |this| {
-                        let ent_upd = ent.clone();
-                        this.child(
-                            ActionButton::new("save-search-update")
-                                .icon(ActionIconName::Save)
-                                .label(pb("updateSearch"))
-                                .primary()
-                                .disabled(name_empty || self.saving)
-                                .palette(p)
-                                .on_click(move |_, window, cx| {
-                                    ent_upd.update(cx, |v, cx| v.submit(true, window, cx));
-                                }),
-                        )
-                    }),
-            )
-    }
-}
-
-// ── Readiness Pre-check + Deck Transfer Dialog ───────────────────────────────
-
-struct PositionDeckTransferDialog {
-    facade: Option<BackendFacade>,
-    position_ids: Vec<Uuid>,
-    names: HashMap<Uuid, String>,
-    busy: ModalBusyLock,
-    parent: Entity<SavedPositionsView>,
-
-    readiness: Option<PositionAnalysisReadiness>,
-    readiness_error: Option<SharedString>,
-    checking: bool,
-
-    decks: Vec<Deck>,
-    selected_deck_id: Option<Uuid>,
-    new_deck_input: Entity<InputState>,
-    transferring: bool,
-    creating_deck: bool,
-    error: Option<SharedString>,
-}
-
-impl PositionDeckTransferDialog {
-    fn new(
-        facade: Option<BackendFacade>,
-        position_ids: Vec<Uuid>,
-        names: HashMap<Uuid, String>,
-        busy: ModalBusyLock,
-        parent: Entity<SavedPositionsView>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let locale = current_locale(cx);
-        let new_deck_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "position-browser", "deckName"))
-        });
-        let mut view = Self {
-            facade,
-            position_ids,
-            names,
-            busy,
-            parent,
-            readiness: None,
-            readiness_error: None,
-            checking: false,
-            decks: Vec::new(),
-            selected_deck_id: None,
-            new_deck_input,
-            transferring: false,
-            creating_deck: false,
-            error: None,
-        };
-        view.load_initial(cx);
-        view
-    }
-
-    fn load_initial(&mut self, cx: &mut Context<Self>) {
-        let Some(facade) = self.facade.clone() else {
-            return;
-        };
-        self.checking = true;
-        self.readiness_error = None;
-        let ids = self.position_ids.clone();
-        let Some(task) = spawn_facade_read(cx, move || async move {
-            let ready = facade.position_analysis_readiness(ids).await;
-            let decks = facade.list_decks().await;
-            (ready, decks)
-        }) else {
-            self.checking = false;
-            return;
-        };
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_this, cx| {
-            let Ok((ready_res, decks_res)) = task.await else {
-                return;
-            };
-            let _ = weak.update(cx, |view, cx| {
-                view.checking = false;
-                let locale = current_locale(cx);
-                match ready_res {
-                    Ok(summary) => view.readiness = Some(summary),
-                    Err(err) => {
-                        view.readiness_error = Some(format_domain_error(locale, &err).into());
-                    }
-                }
-                if let Ok(decks) = decks_res {
-                    if view.selected_deck_id.is_none() {
-                        view.selected_deck_id = decks.first().map(|d| d.id);
-                    }
-                    view.decks = decks;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn create_deck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.creating_deck || self.transferring {
-            return;
-        }
-        let name = self.new_deck_input.read(cx).value().trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        let Some(facade) = self.facade.clone() else {
-            return;
-        };
-        self.creating_deck = true;
-        self.busy.set_busy(true);
-        self.error = None;
-        let Some(task) =
-            spawn_facade_write(cx, move || async move { facade.create_deck(name).await })
-        else {
-            self.creating_deck = false;
-            self.busy.set_busy(false);
-            return;
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.creating_deck = false;
-                view.busy.set_busy(false);
-                match res {
-                    Ok(deck) => {
-                        view.selected_deck_id = Some(deck.id);
-                        view.decks.push(deck);
-                        view.new_deck_input
-                            .update(cx, |s, cx| s.set_value(String::new(), window, cx));
-                    }
-                    Err(err) => {
-                        let locale = current_locale(cx);
-                        view.error = Some(format_domain_error(locale, &err).into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(deck_id) = self.selected_deck_id else {
-            return;
-        };
-        if self.transferring || self.creating_deck {
-            return;
-        }
-        let Some(facade) = self.facade.clone() else {
-            window.close_dialog(cx);
-            return;
-        };
-        self.transferring = true;
-        self.busy.set_busy(true);
-        self.error = None;
-        let ids = self.position_ids.clone();
-        let Some(task) = spawn_facade_write(cx, move || async move {
-            facade.add_positions_to_deck(deck_id, ids).await
-        }) else {
-            self.transferring = false;
-            self.busy.set_busy(false);
-            return;
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |view, window, cx| {
-                view.transferring = false;
-                view.busy.set_busy(false);
-                match res {
-                    Ok(outcome) => {
-                        let names = view.names.clone();
-                        view.parent.update(cx, |parent, cx| {
-                            parent.transfer_outcome = Some((outcome, names));
-                            parent.load_page(parent.page, cx);
-                            cx.notify();
-                        });
-                        window.close_dialog(cx);
-                    }
-                    Err(err) => {
-                        let locale = current_locale(cx);
-                        view.error = Some(format_domain_error(locale, &err).into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-}
-
-impl Render for PositionDeckTransferDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let locale = current_locale(cx);
-        let p = NeonTheme::current_palette(cx);
-        let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
-        let ent = cx.entity();
-
-        let total = self.position_ids.len() as i64;
-        let ready = self
-            .readiness
-            .as_ref()
-            .map_or(0, |r| (total - r.analysis_required - r.unavailable).max(0));
-        let first_needed = self
-            .readiness
-            .as_ref()
-            .and_then(|r| r.first_analysis_required);
-        let disabled = self.transferring || self.creating_deck;
-
-        let mut body = div().v_flex().gap(px(12.0));
-
-        if let Some(err) = self.readiness_error.clone() {
-            let ent_r = ent.clone();
-            body = body.child(
-                StatusBanner::new("transfer-readiness-err", BannerKind::Error, err)
-                    .palette(p)
-                    .on_retry(pb("retrySimilar"), move |_, _, cx| {
-                        ent_r.update(cx, |v, cx| v.load_initial(cx));
-                    }),
-            );
-        } else if self.checking {
-            body = body.child(
-                div()
-                    .text_body()
-                    .text_color(p.muted)
-                    .child(pb("checkingAnalysis")),
-            );
-        } else if let Some(summary) = &self.readiness {
-            if ready == 0 {
-                body = body.child(
-                    StatusBanner::new("transfer-none-ready", BannerKind::Warning, pb("noneReady"))
-                        .palette(p),
-                );
-            }
-            if summary.analysis_required > 0 {
-                body = body.child(div().text_body().text_color(p.warning_text).child(
-                    I18n::format(
-                        locale,
-                        "position-browser",
-                        "needsLocalAnalysis",
-                        &[
-                            ("count", Param::from(summary.analysis_required)),
-                            ("total", Param::from(total)),
-                        ],
-                    ),
-                ));
-            }
-            if summary.unavailable > 0 {
-                body = body.child(div().text_meta().text_color(p.muted).child(I18n::format(
-                    locale,
-                    "position-browser",
-                    "unavailablePositions",
-                    &[("count", Param::from(summary.unavailable))],
-                )));
-            }
-        }
-
-        if ready > 0 {
-            let mut deck_list = div().h_flex().flex_wrap().gap(px(6.0));
-            for deck in &self.decks {
-                let id = deck.id;
-                let ent_d = ent.clone();
-                let count_txt = I18n::format(
-                    locale,
-                    "position-browser",
-                    "deckCount",
-                    &[("count", Param::from(deck.card_count))],
-                );
-                deck_list = deck_list.child(
-                    ActionButton::new(SharedString::from(format!("transfer-deck-{id}")))
-                        .label(format!("{} ({count_txt})", deck.name))
-                        .active(self.selected_deck_id == Some(id))
-                        .disabled(disabled)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_d.update(cx, |v, cx| {
-                                v.selected_deck_id = Some(id);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-
-            body = body
-                .child(
-                    div()
-                        .v_flex()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .text_label()
-                                .text_color(p.text)
-                                .child(pb("chooseDeck")),
-                        )
-                        .child(deck_list),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(&self.new_deck_input).id("transfer-new-deck-in")),
-                        )
-                        .child({
-                            let ent_cr = ent.clone();
-                            ActionButton::new("transfer-create-deck-btn")
-                                .icon(ActionIconName::Add)
-                                .label(pb("createDeck"))
-                                .disabled(
-                                    disabled
-                                        || self.new_deck_input.read(cx).value().trim().is_empty(),
-                                )
-                                .palette(p)
-                                .on_click(move |_, window, cx| {
-                                    ent_cr.update(cx, |v, cx| v.create_deck(window, cx));
-                                })
-                        }),
-                );
-        }
-
-        if let Some(err) = self.error.clone() {
-            body = body.child(
-                StatusBanner::new("transfer-submit-error", BannerKind::Error, err).palette(p),
-            );
-        }
-
-        // Action footer
-        body = body.child(
-            div()
-                .h_flex()
-                .justify_end()
-                .gap(px(8.0))
-                .when(ready > 0, |this| {
-                    let ent_go = ent.clone();
-                    let lbl = if self.transferring {
-                        pb("transfer").to_string()
-                    } else if ready == 1 {
-                        pb("addOne").to_string()
-                    } else {
-                        I18n::format(
-                            locale,
-                            "position-browser",
-                            "addCount",
-                            &[("count", Param::from(ready))],
-                        )
-                    };
-                    this.child(
-                        ActionButton::new("transfer-confirm-btn")
-                            .icon(ActionIconName::Add)
-                            .label(lbl)
-                            .primary()
-                            .disabled(disabled || self.selected_deck_id.is_none())
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                ent_go.update(cx, |v, cx| v.transfer(window, cx));
-                            }),
-                    )
-                })
-                .when(ready == 0 && first_needed.is_some(), |this| {
-                    let pid = first_needed.unwrap();
-                    let parent = self.parent.clone();
-                    this.child(
-                        ActionButton::new("transfer-open-analysis-btn")
-                            .icon(ActionIconName::Analysis)
-                            .label(pb("openAnalysis"))
-                            .primary()
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                parent.update(cx, |p_view, cx| p_view.open_position_by_id(pid, cx));
-                            }),
-                    )
-                }),
-        );
-
-        body
     }
 }
 

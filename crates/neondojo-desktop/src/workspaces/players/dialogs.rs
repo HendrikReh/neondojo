@@ -133,7 +133,7 @@ impl PlayerEditDialogView {
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         if self.is_dirty(cx) && !self.confirm_discard {
@@ -145,7 +145,7 @@ impl PlayerEditDialogView {
     }
 
     fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let id = self.details.profile.id;
@@ -169,7 +169,7 @@ impl PlayerEditDialogView {
             return;
         };
 
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
         self.confirm_discard = false;
@@ -179,7 +179,7 @@ impl PlayerEditDialogView {
         self._task = Some(cx.spawn_in(window, async move |this, cx| {
             let res = write_task.await;
             let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(updated)) => {
                         let first_v = updated.profile.first_name.clone();
@@ -210,7 +210,7 @@ impl PlayerEditDialogView {
     }
 
     fn add_alias(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let name = self.alias_name_input.read(cx).value().trim().to_string();
@@ -237,7 +237,7 @@ impl PlayerEditDialogView {
             return;
         };
 
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
         cx.notify();
@@ -246,7 +246,7 @@ impl PlayerEditDialogView {
         self._task = Some(cx.spawn_in(window, async move |this, cx| {
             let res = write_task.await;
             let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(updated)) => {
                         dlg.details = updated.clone();
@@ -281,7 +281,7 @@ impl PlayerEditDialogView {
             return;
         };
 
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         cx.notify();
 
         let parent = self.parent.clone();
@@ -290,7 +290,7 @@ impl PlayerEditDialogView {
                 return;
             };
             let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(fresh) => {
                         let first_v = fresh.profile.first_name.clone();
@@ -320,7 +320,7 @@ impl Render for PlayerEditDialogView {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let entity = cx.entity().clone();
-        let is_busy = self.busy.is_busy();
+        let is_busy = self.busy.is_busy_cx(cx);
         let alias_can_add = !is_busy && !self.alias_name_input.read(cx).value().trim().is_empty();
 
         let mut platform_bar = div().h_flex().gap(px(4.0)).flex_wrap();
@@ -524,7 +524,7 @@ pub fn open_edit_player_dialog(
     cx: &mut App,
 ) {
     let locale = current_locale(cx);
-    let busy = ModalBusyLock::new(false);
+    let busy = ModalBusyLock::new_entity(false, cx);
     let title = format!(
         "{}: {}",
         I18n::t(locale, "player-directory", "edit"),
@@ -547,7 +547,7 @@ pub fn open_edit_player_dialog(
         Some(move |_: &mut Window, cx: &mut App| {
             let p = NeonTheme::current_palette(cx);
             let loc = current_locale(cx);
-            let is_busy = footer_dlg.read(cx).busy.is_busy();
+            let is_busy = footer_dlg.read(cx).busy.is_busy_cx(cx);
             let close_dlg = footer_dlg.clone();
             let save_dlg = footer_dlg.clone();
             div()
@@ -686,15 +686,15 @@ impl PlayerMergeDialogView {
         }));
     }
 
-    fn can_merge(&self) -> bool {
-        !self.busy.is_busy() && self.selected_source.is_some()
+    fn can_merge(&self, cx: &App) -> bool {
+        !self.busy.is_busy_cx(cx) && self.selected_source.is_some()
     }
 
     fn execute_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = self.selected_source.clone() else {
             return;
         };
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let target_id = self.target.profile.id;
@@ -709,7 +709,7 @@ impl PlayerMergeDialogView {
         }) else {
             return;
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.conflict = None;
         self.error = None;
         cx.notify();
@@ -718,7 +718,7 @@ impl PlayerMergeDialogView {
         self._action_task = Some(cx.spawn_in(window, async move |this, cx| {
             let res = write_task.await;
             let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(merged)) => {
                         parent.update(cx, |ws, cx| ws.on_player_merged(merged, cx));
@@ -750,7 +750,7 @@ impl PlayerMergeDialogView {
         }) else {
             return;
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         cx.notify();
 
         self._action_task = Some(cx.spawn(async move |this, cx| {
@@ -758,7 +758,7 @@ impl PlayerMergeDialogView {
                 return;
             };
             let _ = this.update(cx, |dlg, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(fresh) => {
                         dlg.target = fresh;
@@ -971,7 +971,7 @@ pub fn open_merge_player_dialog(
     cx: &mut App,
 ) {
     let locale = current_locale(cx);
-    let busy = ModalBusyLock::new(false);
+    let busy = ModalBusyLock::new_entity(false, cx);
     let title = format!(
         "{}: {}",
         I18n::t(locale, "player-directory", "mergeWith"),
@@ -992,8 +992,8 @@ pub fn open_merge_player_dialog(
             let p = NeonTheme::current_palette(cx);
             let loc = current_locale(cx);
             let state = footer_dlg.read(cx);
-            let can_merge = state.can_merge();
-            let is_busy = state.busy.is_busy();
+            let can_merge = state.can_merge(cx);
+            let is_busy = state.busy.is_busy_cx(cx);
             let exec_dlg = footer_dlg.clone();
             div()
                 .h_flex()
@@ -1094,11 +1094,11 @@ impl VirtualProfileNameDialogView {
     }
 
     fn can_submit(&self, cx: &App) -> bool {
-        !self.busy.is_busy() && !self.name_input.read(cx).value().trim().is_empty()
+        !self.busy.is_busy_cx(cx) && !self.name_input.read(cx).value().trim().is_empty()
     }
 
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         if self.is_dirty(cx) && !self.confirm_discard {
@@ -1129,7 +1129,7 @@ impl VirtualProfileNameDialogView {
             return;
         };
 
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
         self.confirm_discard = false;
@@ -1139,7 +1139,7 @@ impl VirtualProfileNameDialogView {
         self._task = Some(cx.spawn_in(window, async move |this, cx| {
             let res = write_task.await;
             let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(details)) => {
                         parent.update(cx, |ws, cx| ws.on_virtual_profile_saved(details, cx));
@@ -1175,7 +1175,7 @@ impl VirtualProfileNameDialogView {
         }) else {
             return;
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         cx.notify();
 
         let parent = self.parent.clone();
@@ -1184,7 +1184,7 @@ impl VirtualProfileNameDialogView {
                 return;
             };
             let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(fresh) => {
                         let fresh_name = fresh.profile.name.clone();
@@ -1334,7 +1334,7 @@ fn open_virtual_name_dialog(
             "renameTitle"
         },
     );
-    let busy = ModalBusyLock::new(false);
+    let busy = ModalBusyLock::new_entity(false, cx);
     let dlg =
         cx.new(|cx| VirtualProfileNameDialogView::new(mode, busy.clone(), parent, window, cx));
     let body_dlg = dlg.clone();
@@ -1354,7 +1354,7 @@ fn open_virtual_name_dialog(
             let p = NeonTheme::current_palette(cx);
             let loc = current_locale(cx);
             let can_submit = footer_dlg.read(cx).can_submit(cx);
-            let is_busy = footer_dlg.read(cx).busy.is_busy();
+            let is_busy = footer_dlg.read(cx).busy.is_busy_cx(cx);
             let close_dlg = footer_dlg.clone();
             let save_dlg = footer_dlg.clone();
             div()
@@ -1489,7 +1489,7 @@ impl VirtualProfileMemberDialogView {
     }
 
     fn add_member(&mut self, profile_id: Uuid, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let vp_id = self.details.profile.id;
@@ -1500,7 +1500,7 @@ impl VirtualProfileMemberDialogView {
         }) else {
             return;
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
         cx.notify();
@@ -1509,7 +1509,7 @@ impl VirtualProfileMemberDialogView {
         self._action_task = Some(cx.spawn(async move |this, cx| {
             let res = write_task.await;
             let _ = this.update(cx, |dlg, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(updated)) => {
                         dlg.details = updated.clone();
@@ -1541,7 +1541,7 @@ impl VirtualProfileMemberDialogView {
         }) else {
             return;
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         cx.notify();
 
         let parent = self.parent.clone();
@@ -1550,7 +1550,7 @@ impl VirtualProfileMemberDialogView {
                 return;
             };
             let _ = this.update(cx, |dlg, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(fresh) => {
                         dlg.details = fresh.clone();
@@ -1576,7 +1576,7 @@ impl Render for VirtualProfileMemberDialogView {
         let entity = cx.entity().clone();
         let reload_ent = entity.clone();
         let vp_id = self.details.profile.id;
-        let is_busy = self.busy.is_busy();
+        let is_busy = self.busy.is_busy_cx(cx);
 
         let mut list = div()
             .id("vp-add-member-list")
@@ -1723,7 +1723,7 @@ pub fn open_add_virtual_member_dialog(
     cx: &mut App,
 ) {
     let locale = current_locale(cx);
-    let busy = ModalBusyLock::new(false);
+    let busy = ModalBusyLock::new_entity(false, cx);
     let title = format!(
         "{}: {}",
         I18n::t(locale, "virtual-player", "addMemberTitle"),
@@ -1744,7 +1744,7 @@ pub fn open_add_virtual_member_dialog(
         Some(move |_: &mut Window, cx: &mut App| {
             let p = NeonTheme::current_palette(cx);
             let loc = current_locale(cx);
-            let is_busy = footer_dlg.read(cx).busy.is_busy();
+            let is_busy = footer_dlg.read(cx).busy.is_busy_cx(cx);
             ActionButton::new("vp-member-done")
                 .label(I18n::t(loc, "settings", "done"))
                 .disabled(is_busy)
@@ -1790,7 +1790,7 @@ impl VirtualProfileDeleteDialogView {
     }
 
     fn execute_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let id = self.id;
@@ -1801,7 +1801,7 @@ impl VirtualProfileDeleteDialogView {
         }) else {
             return;
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.conflict = None;
         cx.notify();
@@ -1810,7 +1810,7 @@ impl VirtualProfileDeleteDialogView {
         self._task = Some(cx.spawn_in(window, async move |this, cx| {
             let res = write_task.await;
             let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(())) => {
                         parent.update(cx, |ws, cx| ws.on_virtual_profile_deleted(id, cx));
@@ -1842,7 +1842,7 @@ impl VirtualProfileDeleteDialogView {
         }) else {
             return;
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         cx.notify();
 
         let parent = self.parent.clone();
@@ -1851,7 +1851,7 @@ impl VirtualProfileDeleteDialogView {
                 return;
             };
             let _ = this.update(cx, |dlg, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(fresh) => {
                         dlg.version = fresh.profile.version;
@@ -1916,7 +1916,7 @@ pub fn open_delete_virtual_profile_dialog(
     cx: &mut App,
 ) {
     let locale = current_locale(cx);
-    let busy = ModalBusyLock::new(false);
+    let busy = ModalBusyLock::new_entity(false, cx);
     let dlg = cx.new(|_| VirtualProfileDeleteDialogView::new(details, busy.clone(), parent));
     let body_dlg = dlg.clone();
     let footer_dlg = dlg;
@@ -1931,7 +1931,7 @@ pub fn open_delete_virtual_profile_dialog(
         Some(move |_: &mut Window, cx: &mut App| {
             let p = NeonTheme::current_palette(cx);
             let loc = current_locale(cx);
-            let is_busy = footer_dlg.read(cx).busy.is_busy();
+            let is_busy = footer_dlg.read(cx).busy.is_busy_cx(cx);
             let exec_dlg = footer_dlg.clone();
             div()
                 .h_flex()

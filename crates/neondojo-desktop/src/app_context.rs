@@ -546,6 +546,16 @@ pub fn localized_board_labels(locale: Locale) -> BoardLabels {
     }
 }
 
+/// Attaches localized board labels (pip counts, borne-off, Crawford) to a
+/// [`BoardView`] and keeps them synchronized when the desktop locale changes.
+pub(crate) fn bind_localized_board_labels(board: &mut BoardView, cx: &mut Context<BoardView>) {
+    board.set_labels(localized_board_labels(current_locale(cx)), cx);
+    cx.observe_global::<LocaleGlobal>(|board, cx| {
+        board.set_labels(localized_board_labels(current_locale(cx)), cx);
+    })
+    .detach();
+}
+
 /// Creates a board that follows the applied desktop artwork and active language,
 /// including in dialogs.
 pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> BoardView {
@@ -564,7 +574,7 @@ pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> Boa
         });
     let mut board = BoardView::new(id, atlas);
     board.set_theme_config(config.clone(), cx);
-    board.set_labels(localized_board_labels(current_locale(cx)), cx);
+    bind_localized_board_labels(&mut board, cx);
     cx.observe_global::<DesktopAppContext>(move |board, cx| {
         if let Some(desktop) = cx.try_global::<DesktopAppContext>()
             && desktop.board_config != config
@@ -572,10 +582,6 @@ pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> Boa
             config = desktop.board_config.clone();
             board.set_theme_config(config.clone(), cx);
         }
-    })
-    .detach();
-    cx.observe_global::<LocaleGlobal>(|board, cx| {
-        board.set_labels(localized_board_labels(current_locale(cx)), cx);
     })
     .detach();
     board

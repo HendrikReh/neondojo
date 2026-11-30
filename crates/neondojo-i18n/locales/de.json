@@ -386,6 +386,8 @@
     "menu.zoom": "Zoomen",
     "menu.find": "Suchen …",
     "menu.commandPalette": "Befehlspalette …",
+    "commandPalette.placeholder": "Befehl oder Bereich eingeben …",
+    "commandPalette.empty": "Keine passenden Befehle.",
     "menu.diagnostics": "Versionen und Diagnose",
     "board.pips": "Pips",
     "board.off": "aus",

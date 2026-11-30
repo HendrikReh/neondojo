@@ -9,7 +9,7 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 dotenvy = "0.15"
 futures-util = "0.3"
-gpui-kit = "0.11"
+gpui-kit = { version = "0.11", features = ["gpui-fast"] }
 neondojo = { path = "../../backend" }
 neondojo-board = { path = "../neondojo-board" }
 neondojo-i18n = { path = "../neondojo-i18n" }
@@ -27,7 +27,6 @@ walkdir = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
-gpui_macos = { package = "gpui-pre-macos", version = "=0.3.14", default-features = false }
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"

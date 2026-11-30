@@ -561,57 +561,44 @@ mod macos {
                 let palette = Arc::clone(&ivars.palette);
                 let tokio_handle = ivars.tokio.clone();
 
-                tokio_handle.clone().spawn(async move {
-                    let handle_inner = tokio_handle.clone();
-                    let outcome = tokio::task::spawn_blocking(move || {
-                        handle_inner.block_on(async move {
-                            match route {
-                                AnkiSchemeRoute::Card { card_id, side } => {
-                                    match facade
-                                        .get_anki_card_face_html(card_id, side.as_str())
-                                        .await
-                                    {
-                                        Ok(raw_html) => {
-                                            let active_palette = palette
-                                                .lock()
-                                                .map(|guard| *guard)
-                                                .unwrap_or_else(|err| *err.into_inner());
-                                            let doc = prepare_anki_face(&raw_html, active_palette);
-                                            SchemeFetchOutcome::Ok {
-                                                status: 200,
-                                                content_type: "text/html; charset=utf-8".into(),
-                                                csp: doc.policy,
-                                                body: doc.html.into_bytes(),
-                                            }
-                                        }
-                                        Err(err) => SchemeFetchOutcome::Err {
-                                            code: 404,
-                                            message: err.body.error,
-                                        },
+                tokio_handle.spawn(async move {
+                    let outcome = match route {
+                        AnkiSchemeRoute::Card { card_id, side } => {
+                            match facade.get_anki_card_face_html(card_id, side.as_str()).await {
+                                Ok(raw_html) => {
+                                    let active_palette = palette
+                                        .lock()
+                                        .map(|guard| *guard)
+                                        .unwrap_or_else(|err| *err.into_inner());
+                                    let doc = prepare_anki_face(&raw_html, active_palette);
+                                    SchemeFetchOutcome::Ok {
+                                        status: 200,
+                                        content_type: "text/html; charset=utf-8".into(),
+                                        csp: doc.policy,
+                                        body: doc.html.into_bytes(),
                                     }
                                 }
-                                AnkiSchemeRoute::Media { package, name } => {
-                                    match facade.get_anki_media_blob(&package, &name).await {
-                                        Ok(blob) => SchemeFetchOutcome::Ok {
-                                            status: 200,
-                                            content_type: blob.content_type,
-                                            csp: ANKI_MEDIA_CSP.to_owned(),
-                                            body: blob.bytes,
-                                        },
-                                        Err(err) => SchemeFetchOutcome::Err {
-                                            code: 404,
-                                            message: err.body.error,
-                                        },
-                                    }
-                                }
+                                Err(err) => SchemeFetchOutcome::Err {
+                                    code: 404,
+                                    message: err.body.error,
+                                },
                             }
-                        })
-                    })
-                    .await
-                    .unwrap_or_else(|err| SchemeFetchOutcome::Err {
-                        code: 500,
-                        message: err.to_string(),
-                    });
+                        }
+                        AnkiSchemeRoute::Media { package, name } => {
+                            match facade.get_anki_media_blob(&package, &name).await {
+                                Ok(blob) => SchemeFetchOutcome::Ok {
+                                    status: 200,
+                                    content_type: blob.content_type,
+                                    csp: ANKI_MEDIA_CSP.to_owned(),
+                                    body: blob.bytes,
+                                },
+                                Err(err) => SchemeFetchOutcome::Err {
+                                    code: 404,
+                                    message: err.body.error,
+                                },
+                            }
+                        }
+                    };
 
                     let boxed = Box::new(MainThreadDelivery {
                         handle: sendable,

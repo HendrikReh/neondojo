@@ -443,6 +443,13 @@ impl LibraryWorkspace {
         cx.notify();
     }
 
+    /// Focuses the primary match search input (`⌘F`).
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inputs
+            .q
+            .update(cx, |input, cx| input.focus(window, cx));
+    }
+
     /// Applies an exact 14-character GNUbg Position ID search (for example triggered
     /// from Analysis via `WorkspaceEvent::SearchPositionInLibrary`).
     pub fn apply_position_search(&mut self, position_id: String, cx: &mut Context<Self>) {
@@ -564,10 +571,7 @@ impl LibraryWorkspace {
 
         #[cfg(not(test))]
         {
-            let path = LocalUiState::default_path();
-            if let Err(err) = state.save_atomic(&path) {
-                tracing::warn!("failed to save local library UI preferences: {err:#}");
-            }
+            state.save_debounced(LocalUiState::default_path());
         }
     }
 

@@ -23,9 +23,11 @@
 //!   and keyboard (`Left`/`Right`/`Home`/`End`) point selection.
 
 pub mod columns;
+mod decision_dialogs;
 pub mod decision_search;
 pub mod practice_board;
 pub mod practice_chart;
+mod saved_dialogs;
 pub mod saved_positions;
 pub mod similar_positions;
 
@@ -281,6 +283,25 @@ impl PositionsWorkspace {
 
     pub fn similar_view(&self) -> &Entity<SimilarPositionsView> {
         &self.similar_view
+    }
+
+    /// Focuses the primary search/filter input of the active Positions sub-view (`⌘F`).
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_sub_view {
+            PositionsSubView::SavedPositions => {
+                self.saved_view
+                    .update(cx, |view, cx| view.focus_search(window, cx));
+            }
+            PositionsSubView::DecisionSearch => {
+                self.decisions_view
+                    .update(cx, |view, cx| view.focus_search(window, cx));
+            }
+            PositionsSubView::SimilarPositions => {
+                self.select_sub_view(PositionsSubView::SavedPositions, cx);
+                self.saved_view
+                    .update(cx, |view, cx| view.focus_search(window, cx));
+            }
+        }
     }
 
     fn sync_sub_view_visibility(&mut self, cx: &mut Context<Self>) {
@@ -615,7 +636,8 @@ mod tests {
         let mut local = LocalUiState::default();
         layout
             .save_to_local_state(&mut local, Some(&path))
-            .expect("atomic save");
+            .expect("debounced save");
+        LocalUiState::flush_pending_saves();
         let reloaded_local = LocalUiState::load_or_default(&path);
         let restored = SavedTableLayout::from_prefs(&reloaded_local.positions);
         assert_eq!(restored, layout);
@@ -930,6 +952,7 @@ mod tests {
         );
 
         // Reload from disk and verify intact recovery
+        LocalUiState::flush_pending_saves();
         let reloaded_local = LocalUiState::load_or_default(&path);
         let mut recovered = PendingSimilarPracticeQueue::load_from_local_state(&reloaded_local);
         assert_eq!(recovered.entries.len(), 2);
@@ -941,6 +964,7 @@ mod tests {
         recovered
             .remove(id1, &mut local2, Some(&path))
             .expect("remove id1");
+        LocalUiState::flush_pending_saves();
         let final_local = LocalUiState::load_or_default(&path);
         let final_queue = PendingSimilarPracticeQueue::load_from_local_state(&final_local);
         assert_eq!(final_queue.entries.len(), 1);
@@ -1596,6 +1620,7 @@ mod tests {
         .expect("update window after emit flush");
 
         // Confirm column preferences persisted atomically to tempdir ui-state.json
+        LocalUiState::flush_pending_saves();
         let reloaded = LocalUiState::load_or_default(&persist_path);
         assert!(reloaded.positions.show_played);
         assert!(
@@ -1627,6 +1652,7 @@ mod tests {
         let mut q = PendingSimilarPracticeQueue::default();
         q.enqueue(pending_payload, &mut initial_state, Some(&persist_path))
             .expect("seed pending retry queue");
+        LocalUiState::flush_pending_saves();
 
         cx.update(|cx| {
             gpui_kit::init(cx);

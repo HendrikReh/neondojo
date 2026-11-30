@@ -170,21 +170,25 @@ impl StudyWorkspace {
         let preview_board = cx.new(|cx| {
             let mut bv = BoardView::new("study-card-preview-board", Arc::clone(&atlas));
             bv.set_theme_config(initial_board_cfg.clone(), cx);
+            crate::app_context::bind_localized_board_labels(&mut bv, cx);
             bv
         });
         let fsrs_board = cx.new(|cx| {
             let mut bv = BoardView::new("study-fsrs-board", Arc::clone(&atlas));
             bv.set_theme_config(initial_board_cfg.clone(), cx);
+            crate::app_context::bind_localized_board_labels(&mut bv, cx);
             bv
         });
         let round_board = cx.new(|cx| {
             let mut bv = BoardView::new("study-round-board", Arc::clone(&atlas));
             bv.set_theme_config(initial_board_cfg.clone(), cx);
+            crate::app_context::bind_localized_board_labels(&mut bv, cx);
             bv
         });
         let report_board = cx.new(|cx| {
             let mut bv = BoardView::new("study-report-board", Arc::clone(&atlas));
             bv.set_theme_config(initial_board_cfg, cx);
+            crate::app_context::bind_localized_board_labels(&mut bv, cx);
             bv
         });
 
@@ -306,6 +310,17 @@ impl StudyWorkspace {
 
     pub fn is_visible(&self) -> bool {
         self.visible
+    }
+
+    /// Focuses the flashcard search input (`⌘F`), switching to the Flashcards tab
+    /// when not in the middle of an active FSRS or practice session.
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_tab != StudyTab::Flashcards && !self.fsrs.active {
+            self.select_tab(StudyTab::Flashcards, window, cx);
+        }
+        self.flashcards
+            .q_input
+            .update(cx, |input, cx| input.focus(window, cx));
     }
 
     fn facade(cx: &App) -> Option<BackendFacade> {

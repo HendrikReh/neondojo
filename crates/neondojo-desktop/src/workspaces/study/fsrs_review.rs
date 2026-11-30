@@ -1853,7 +1853,7 @@ pub fn open_pip_practice_modal(
     let state_footer = state;
     let config = ModalConfig::new(I18n::t(locale, "card-practice", "pips"))
         .size(ModalSize::Wide)
-        .busy_lock(ModalBusyLock::new(false));
+        .busy_lock(ModalBusyLock::new_entity(false, cx));
 
     open_modal_dialog(
         window,

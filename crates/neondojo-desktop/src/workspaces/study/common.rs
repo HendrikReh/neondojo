@@ -265,10 +265,7 @@ pub fn update_local_ui_state(cx: &mut App, mutate: impl FnOnce(&mut LocalUiState
         #[cfg(not(test))]
         {
             let snapshot = cx.global::<LocalUiState>().clone();
-            let path = LocalUiState::default_path();
-            if let Err(err) = snapshot.save_atomic(&path) {
-                tracing::warn!(%err, "Failed to persist LocalUiState");
-            }
+            snapshot.save_debounced(LocalUiState::default_path());
         }
     }
 }
@@ -608,16 +605,20 @@ pub fn format_interval(locale: Locale, seconds: i64) -> String {
         )
     } else if secs < 86_400 * 30 {
         let days = (secs + 43_200) / 86_400;
-        match locale {
-            Locale::De => format!("{days} T."),
-            Locale::En => format!("{days}d"),
-        }
+        I18n::format(
+            locale,
+            "analysis-duration-units",
+            "days",
+            &[("n", Param::from(days))],
+        )
     } else {
         let months = (secs + 86_400 * 15) / (86_400 * 30);
-        match locale {
-            Locale::De => format!("{months} Mon."),
-            Locale::En => format!("{months}mo"),
-        }
+        I18n::format(
+            locale,
+            "analysis-duration-units",
+            "months",
+            &[("n", Param::from(months))],
+        )
     }
 }
 

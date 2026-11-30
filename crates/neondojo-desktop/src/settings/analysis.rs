@@ -435,7 +435,7 @@ impl Render for OpeningBookDialogView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
-        let is_busy = self.busy.is_busy();
+        let is_busy = self.busy.is_busy_cx(cx);
         let entity = cx.entity();
 
         let providers = [

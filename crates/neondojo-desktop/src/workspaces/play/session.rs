@@ -640,7 +640,7 @@ impl PlaySessionEntity {
             .persist_path
             .clone()
             .unwrap_or_else(LocalUiState::default_path);
-        let _ = state.save_atomic(&path);
+        state.save_debounced(path);
         cx.set_global(state);
     }
 

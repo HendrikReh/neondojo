@@ -380,8 +380,8 @@ impl SavedTableLayout {
         }
     }
 
-    /// Persists these column preferences into `state.positions` and writes atomically
-    /// when `path` is provided.
+    /// Persists these column preferences into `state.positions` and schedules a
+    /// debounced atomic write when `path` is provided.
     pub fn save_to_local_state(
         &self,
         state: &mut LocalUiState,
@@ -389,7 +389,7 @@ impl SavedTableLayout {
     ) -> anyhow::Result<()> {
         state.positions = self.to_prefs();
         if let Some(path) = path {
-            state.save_atomic(path)?;
+            state.save_debounced(path);
         }
         Ok(())
     }

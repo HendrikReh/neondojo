@@ -67,7 +67,7 @@ struct DatabaseFormView {
 
 impl DatabaseFormView {
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let name = if let Some(db) = &self.editing
@@ -87,7 +87,7 @@ impl DatabaseFormView {
         let editing = self.editing.as_ref().map(clone_database);
         let workspace = self.workspace.clone();
         let busy = self.busy.clone();
-        busy.set_busy(true);
+        busy.set_busy_cx(true, cx);
         self.error = None;
         cx.notify();
 
@@ -122,7 +122,7 @@ impl DatabaseFormView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match result {
                     Ok(Ok(db)) => {
                         let new_id = db.id;
@@ -154,7 +154,7 @@ impl Render for DatabaseFormView {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
         let is_system = self.editing.as_ref().is_some_and(|d| d.is_system);
-        let busy = self.busy.is_busy();
+        let busy = self.busy.is_busy_cx(cx);
         let ent = cx.entity();
 
         div()
@@ -251,14 +251,14 @@ struct ConfirmDatabaseView {
 
 impl ConfirmDatabaseView {
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let facade = self.facade.clone();
         let db = clone_database(&self.database);
         let workspace = self.workspace.clone();
         let locale = current_locale(cx);
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         cx.notify();
 
@@ -275,7 +275,7 @@ impl ConfirmDatabaseView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match result {
                     Ok(Ok(())) => {
                         workspace.update(cx, |ws, cx| {
@@ -308,7 +308,7 @@ impl Render for ConfirmDatabaseView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let busy = self.busy.is_busy();
+        let busy = self.busy.is_busy_cx(cx);
         let warning_key = if self.database.is_system {
             "clearDatabaseWarning"
         } else {
@@ -393,7 +393,7 @@ struct EditMatchMetadataView {
 
 impl EditMatchMetadataView {
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let played_raw = self.played_on.read(cx).value().trim().to_string();
@@ -457,7 +457,7 @@ impl EditMatchMetadataView {
         let match_id = self.target.id;
         let workspace = self.workspace.clone();
         let locale = current_locale(cx);
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         cx.notify();
 
@@ -469,7 +469,7 @@ impl EditMatchMetadataView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match result {
                     Ok(Ok(_updated)) => {
                         workspace.update(cx, |ws, cx| ws.on_library_mutation_completed(cx));
@@ -496,7 +496,7 @@ impl Render for EditMatchMetadataView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let busy = self.busy.is_busy();
+        let busy = self.busy.is_busy_cx(cx);
         let ent = cx.entity();
 
         let field = |label: &str, id: &'static str, input: &Entity<InputState>| {
@@ -657,7 +657,7 @@ pub(super) fn suggested_export_name(matches: &[BatchMatch], format: ExportFormat
 
 impl BatchActionModalView {
     fn execute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let locale = current_locale(cx);
@@ -709,7 +709,7 @@ impl BatchActionModalView {
         };
         let facade = self.facade.clone();
         let workspace = self.workspace.clone();
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         cx.notify();
 
@@ -721,7 +721,7 @@ impl BatchActionModalView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match result {
                     Ok(Ok(response)) => {
                         workspace.update(cx, |ws, cx| {
@@ -759,7 +759,7 @@ impl BatchActionModalView {
         let workspace = self.workspace.clone();
         let window_handle = window.window_handle();
 
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         cx.notify();
 
@@ -769,14 +769,14 @@ impl BatchActionModalView {
                 Ok(Ok(Some(path))) => path,
                 Ok(Ok(None)) => {
                     let _ = this.update(cx, |view, cx| {
-                        view.busy.set_busy(false);
+                        view.busy.set_busy_cx(false, cx);
                         cx.notify();
                     });
                     return;
                 }
                 Ok(Err(err)) => {
                     let _ = this.update(cx, |view, cx| {
-                        view.busy.set_busy(false);
+                        view.busy.set_busy_cx(false, cx);
                         view.error = Some(SharedString::from(err.to_string()));
                         cx.notify();
                     });
@@ -784,7 +784,7 @@ impl BatchActionModalView {
                 }
                 Err(_) => {
                     let _ = this.update(cx, |view, cx| {
-                        view.busy.set_busy(false);
+                        view.busy.set_busy_cx(false, cx);
                         cx.notify();
                     });
                     return;
@@ -800,7 +800,7 @@ impl BatchActionModalView {
             });
             let export_result = write_task.await;
             let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match export_result {
                     Ok(Ok(written_path)) => {
                         workspace.update(cx, |ws, cx| {
@@ -830,7 +830,7 @@ impl Render for BatchActionModalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let busy = self.busy.is_busy();
+        let busy = self.busy.is_busy_cx(cx);
         let ent = cx.entity();
         let count = self.matches.len();
 
@@ -1148,7 +1148,7 @@ impl BulkAnalysisModalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_busy() || targets.is_empty() || self.loading_engines {
+        if self.busy.is_busy_cx(cx) || targets.is_empty() || self.loading_engines {
             return;
         }
         if !EnginePurpose::Analysis.engine_available(&self.engines, self.selected_engine) {
@@ -1168,7 +1168,7 @@ impl BulkAnalysisModalView {
         let workspace = self.workspace.clone();
         let locale = current_locale(cx);
 
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         self.failures.clear();
         cx.notify();
@@ -1194,7 +1194,7 @@ impl BulkAnalysisModalView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match result {
                     Ok((jobs, failed)) => {
                         if !jobs.is_empty() {
@@ -1227,7 +1227,7 @@ impl Render for BulkAnalysisModalView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
         let locale = current_locale(cx);
-        let busy = self.busy.is_busy();
+        let busy = self.busy.is_busy_cx(cx);
         let ent = cx.entity();
         let depths = EnginePurpose::Analysis.supported_depths(&self.engines, self.selected_engine);
         let can_submit = !busy
@@ -1442,7 +1442,7 @@ impl LibraryWorkspace {
         } else {
             I18n::t(locale, "library", "newDatabase")
         };
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let initial_name = editing.as_ref().map(|d| d.name.clone()).unwrap_or_default();
         let initial_desc = editing
             .as_ref()
@@ -1489,7 +1489,7 @@ impl LibraryWorkspace {
         } else {
             I18n::t(locale, "library", "deleteDatabase")
         };
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let workspace = cx.entity();
 
         let view = cx.new(|_| ConfirmDatabaseView {
@@ -1520,7 +1520,7 @@ impl LibraryWorkspace {
             return;
         };
         let locale = current_locale(cx);
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let workspace = cx.entity();
 
         let view = cx.new(|cx| {
@@ -1626,7 +1626,7 @@ impl LibraryWorkspace {
             .or_else(|| target_databases.first())
             .map(|d| d.id);
 
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let workspace = cx.entity();
         let matches = self.selection.batch_matches(&self.databases, locale);
         let source_database_id = self.selected_database_id;
@@ -1671,7 +1671,7 @@ impl LibraryWorkspace {
             return;
         };
         let locale = current_locale(cx);
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let workspace = cx.entity();
 
         let view = cx.new(|cx| {
@@ -1731,7 +1731,7 @@ mod tests {
                 .iter()
                 .map(clone_database_match)
                 .collect();
-            let modal = cx.new(|_| BulkAnalysisModalView {
+            let modal = cx.new(|cx| BulkAnalysisModalView {
                 workspace,
                 facade,
                 matches,
@@ -1744,7 +1744,7 @@ mod tests {
                 selected_plies: 3,
                 accepted_count: 0,
                 failures: vec![],
-                busy: ModalBusyLock::new(false),
+                busy: ModalBusyLock::new_entity(false, cx),
                 loading_engines: false,
                 error: None,
             });
@@ -1788,7 +1788,7 @@ mod tests {
             window.within(engines).click(1usize, cx);
             assert_eq!(modal.read(cx).selected_engine, MatchAnalysisEngine::Gnubg);
             modal.update(cx, |view, cx| {
-                view.busy.set_busy(true);
+                view.busy.set_busy_cx(true, cx);
                 cx.notify();
             });
             window.render_frame(cx);
@@ -1796,14 +1796,14 @@ mod tests {
                 assert_eq!(radio.disabled(), Some(true));
             }
             modal.update(cx, |view, cx| {
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 view.engines[0].plies.clear();
                 cx.notify();
             });
             window.render_frame(cx);
             assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 2);
             window.click("library-bulk-start", cx);
-            assert!(!modal.read(cx).busy.is_busy());
+            assert!(!modal.read(cx).busy.is_busy_cx(cx));
         })
         .unwrap();
     }

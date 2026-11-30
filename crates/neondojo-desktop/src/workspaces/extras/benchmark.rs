@@ -1220,13 +1220,13 @@ impl BenchmarkWorkspace {
                                 )))
                             })
                             .child(
-                                div()
-                                    .w_full()
-                                    .h(px(6.0))
-                                    .rounded(px(3.0))
-                                    .bg(p.border)
-                                    .overflow_hidden()
-                                    .child(div().h_full().w(gpui_kit::relative(frac)).bg(p.accent)),
+                                gpui_kit::component::progress::Progress::new(SharedString::from(
+                                    format!("bench-progress-{run_id}"),
+                                ))
+                                .value(frac * 100.0)
+                                .color(p.accent)
+                                .w_full()
+                                .h(px(6.0)),
                             ),
                     )
                     .child(
@@ -1264,10 +1264,9 @@ impl BenchmarkWorkspace {
         if groups.is_empty() {
             return None;
         }
-        let (heading, col_median, col_range) = match locale {
-            Locale::De => ("Vergleich · Median aus 3 Läufen", "Median", "Spanne"),
-            Locale::En => ("Comparison · median of 3 runs", "Median", "Range"),
-        };
+        let heading = I18n::t(locale, "benchmark", "comparisonHeading");
+        let col_median = I18n::t(locale, "benchmark", "median");
+        let col_range = I18n::t(locale, "benchmark", "range");
         let entity = cx.entity().clone();
 
         let panel = div()
@@ -1761,10 +1760,7 @@ impl BenchmarkWorkspace {
                                     run.engine_version
                                 ))
                                 .when_some(run.startup_elapsed_ms, |d, ms| {
-                                    let init_label = match locale {
-                                        Locale::De => "Initialisierung",
-                                        Locale::En => "Initialization",
-                                    };
+                                    let init_label = I18n::t(locale, "benchmark", "initialization");
                                     d.child(format!(
                                         "{init_label}: {}",
                                         format_benchmark_ms(locale, ms)

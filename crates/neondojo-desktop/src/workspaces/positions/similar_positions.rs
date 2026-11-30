@@ -164,7 +164,7 @@ impl PendingSimilarPracticeQueue {
             })
             .collect();
         if let Some(path) = path {
-            state.save_atomic(path)?;
+            state.save_debounced(path);
         }
         Ok(())
     }
@@ -575,7 +575,7 @@ impl SimilarPositionsView {
             return;
         }
         let locale = current_locale(cx);
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let parent = cx.entity();
         let facade = self.facade.clone();
         let hits: Vec<SimilarHit> = self.hits.iter().map(clone_similar_hit).collect();
@@ -1516,14 +1516,14 @@ impl SimilarPracticeSessionView {
         };
         self.saving_summary = true;
         self.summary_save_error = None;
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         let backend_input = payload.to_backend();
         let round_id = payload.id;
         let Some(task) = spawn_facade_write(cx, move || async move {
             facade.save_similar_practice_summary(backend_input).await
         }) else {
             self.saving_summary = false;
-            self.busy.set_busy(false);
+            self.busy.set_busy_cx(false, cx);
             return;
         };
         let weak = cx.weak_entity();
@@ -1533,7 +1533,7 @@ impl SimilarPracticeSessionView {
             };
             let _ = weak.update(cx, |v, cx| {
                 v.saving_summary = false;
-                v.busy.set_busy(false);
+                v.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(_) => {
                         v.summary_saved = true;

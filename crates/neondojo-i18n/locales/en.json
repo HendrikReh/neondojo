@@ -386,6 +386,8 @@
     "menu.zoom": "Zoom",
     "menu.find": "Find…",
     "menu.commandPalette": "Command Palette…",
+    "commandPalette.placeholder": "Type a command or workspace…",
+    "commandPalette.empty": "No matching commands.",
     "menu.diagnostics": "Versions & Diagnostics",
     "board.pips": "pips",
     "board.off": "off",
