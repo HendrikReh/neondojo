@@ -15,15 +15,17 @@
 //!   routing, plus an `AppResetEvent` hook for backup restores.
 
 use crate::app_context::{BackendConnectionState, DesktopAppContext};
+use crate::command_palette::{CommandPaletteView, PaletteCommand, open_command_palette_dialog};
 use crate::events::WorkspaceEvent;
-use crate::i18n::current_locale;
+use crate::i18n::{LocaleGlobal, current_locale};
 use crate::keybindings::{
-    CTX_APP, GoHome, ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState, NewPlayMatch,
-    OpenAbout, OpenDatabaseBackup, OpenNeonGammonManual, OpenSettings, OpenUserGuide,
-    SelectWorkspaceAnalysis, SelectWorkspaceExtras, SelectWorkspaceLibrary, SelectWorkspacePlay,
-    SelectWorkspacePlayers, SelectWorkspacePositions, SelectWorkspaceStudy, SetModeDark,
-    SetModeLight, SetModeSystem, SetPaletteClub, SetPaletteGraphite, SetPalettePaper,
-    ShowProfileChanges, install_app_menus,
+    AnalyzeGame, AnalyzeMatch, CTX_APP, CopyPositionId, FocusSearch, GoHome, ImportMatchFiles,
+    ImportMatchFolder, ManageProfiles, MenuState, NewPlayMatch, NextError, NextPosition, OpenAbout,
+    OpenCommandPalette, OpenDatabaseBackup, OpenNeonGammonManual, OpenSettings, OpenUserGuide,
+    PrevError, PrevPosition, ResetPaneWidths, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
+    SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions,
+    SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub,
+    SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -50,8 +52,8 @@ use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
     FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window,
+    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -80,16 +82,10 @@ async fn boot_core_and_snapshot(
     core_config: neondojo::runtime::CoreConfig,
     desktop_defaults: neondojo::configuration::ProfileConfiguration,
 ) -> anyhow::Result<BootSnapshot> {
-    let handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        handle.block_on(async move {
-            let runtime = CoreRuntime::start(core_config).await?;
-            let facade = runtime.facade();
-            let config_state = facade.configuration_for_startup(desktop_defaults).await?;
-            Ok((Arc::new(runtime), facade, config_state))
-        })
-    })
-    .await?
+    let runtime = CoreRuntime::start(core_config).await?;
+    let facade = runtime.facade();
+    let config_state = facade.configuration_for_startup(desktop_defaults).await?;
+    Ok((Arc::new(runtime), facade, config_state))
 }
 
 /// Canonical top-level workspaces matching `App.tsx` header tab order.
@@ -242,7 +238,7 @@ pub struct AppNotice {
 }
 
 /// Profile summary displayed by `ProfileSelector` in the app header.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileHeaderSummary {
     pub name: SharedString,
     pub modified: bool,
@@ -260,7 +256,7 @@ impl Default for ProfileHeaderSummary {
 }
 
 /// Engine health summary displayed in [`AppShell`]'s footer bar.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FooterEngineStatus {
     pub gnubg_health: EngineHealth,
     pub neongammon_health: EngineHealth,
@@ -415,6 +411,8 @@ enum HeaderPopover {
 /// Top-level NeonDojo desktop application shell.
 pub struct AppShell {
     focus_handle: FocusHandle,
+    header_view: Entity<ShellHeaderView>,
+    footer_view: Entity<ShellFooterView>,
     version: VersionInfo,
     view: AppView,
     workspaces: WorkspaceEntities,
@@ -427,6 +425,7 @@ pub struct AppShell {
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
     active_settings_view: Option<Entity<SettingsDialogView>>,
+    active_command_palette: Option<Entity<CommandPaletteView>>,
     pending_settings_category: Option<SettingsCategory>,
     has_open_match: bool,
     last_dropped_files: Vec<PathBuf>,
@@ -452,9 +451,35 @@ impl AppShell {
         })
         .detach();
 
+        let version = version_info();
+        let initial_locale = current_locale(cx);
+        let initial_palette = NeonTheme::current_palette(cx);
+        let shell_weak = cx.weak_entity();
+        let initial_header_state = ShellHeaderState {
+            view: AppView::Home,
+            profile: ProfileHeaderSummary::default(),
+            open_popover: None,
+            locale: initial_locale,
+            palette_id: initial_palette.id,
+            mode: initial_palette.mode,
+        };
+        let header_view =
+            cx.new(|cx| ShellHeaderView::new(shell_weak.clone(), initial_header_state, cx));
+        let initial_footer_state = ShellFooterState {
+            engine_status: FooterEngineStatus::default(),
+            active_jobs: 0,
+            release: SharedString::from(version.release),
+            locale: initial_locale,
+            palette_id: initial_palette.id,
+            mode: initial_palette.mode,
+        };
+        let footer_view = cx.new(|cx| ShellFooterView::new(shell_weak, initial_footer_state, cx));
+
         let shell = Self {
             focus_handle,
-            version: version_info(),
+            header_view,
+            footer_view,
+            version,
             view: AppView::Home,
             workspaces: WorkspaceEntities::default(),
             reset_generation: 0,
@@ -464,8 +489,9 @@ impl AppShell {
             play_defaults: None,
             engine_status: FooterEngineStatus::default(),
             open_popover: None,
-            settings_modal_busy: ModalBusyLock::new(false),
+            settings_modal_busy: ModalBusyLock::new_entity(false, cx),
             active_settings_view: None,
+            active_command_palette: None,
             pending_settings_category: None,
             has_open_match: false,
             last_dropped_files: Vec::new(),
@@ -1150,7 +1176,7 @@ impl AppShell {
             updated.appearance.theme = palette_id;
             updated.appearance.mode = mode;
             if let Some(path) = &self.state_persist_path {
-                let _ = updated.save_atomic(path);
+                updated.save_debounced(path);
             }
             cx.set_global(updated);
         }
@@ -1355,176 +1381,170 @@ impl AppShell {
         );
     }
 
-    fn render_header(&mut self, p: NeonPalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let locale = current_locale(cx);
-        let active_ws_id = match self.view {
+    /// Returns the most recently opened `⌘K` Command Palette entity (for headless tests).
+    pub fn active_command_palette(&self) -> Option<&Entity<CommandPaletteView>> {
+        self.active_command_palette.as_ref()
+    }
+
+    /// Opens the `⌘K` Command Palette modal dialog.
+    pub fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_popover = None;
+        let active_workspace = match self.view {
             AppView::Home => None,
-            AppView::Workspace(id) => Some(SharedString::from(id.id())),
+            AppView::Workspace(id) => Some(id),
         };
+        let palette = open_command_palette_dialog(
+            cx.entity(),
+            active_workspace,
+            self.has_open_match,
+            window,
+            cx,
+        );
+        self.active_command_palette = Some(palette);
+        cx.notify();
+    }
 
-        let nav_items: Vec<TextNavItem> = WorkspaceId::ALL
-            .iter()
-            .map(|&ws| {
-                let label = ws.localized_label(locale);
-                TextNavItem::new(ws.id(), label)
-                    .element_id(ws.tab_element_id())
-                    .tooltip(format!("{label} ({})", ws.shortcut_label()))
-            })
-            .collect();
-
-        let shell_for_nav = cx.entity();
-        let workspace_nav = TextNavBar::new("header-workspace-nav", nav_items)
-            .active(active_ws_id)
-            .density(TextNavDensity::Header)
-            .palette(p)
-            .on_select(move |id, window, cx| {
-                if let Some(ws) = WorkspaceId::from_id(id) {
-                    shell_for_nav.update(cx, |shell, cx| shell.select_workspace(ws, window, cx));
+    /// Focuses the primary search input of the currently active workspace (`⌘F`).
+    pub fn focus_active_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.view {
+            AppView::Workspace(WorkspaceId::Library) => {
+                if let Some(lib) = self.workspaces.library.clone() {
+                    lib.update(cx, |ws, cx| ws.focus_search(window, cx));
                 }
-            });
+            }
+            AppView::Workspace(WorkspaceId::Positions) => {
+                if let Some(pos) = self.workspaces.positions.clone() {
+                    pos.update(cx, |ws, cx| ws.focus_search(window, cx));
+                }
+            }
+            AppView::Workspace(WorkspaceId::Players) => {
+                if let Some(players) = self.workspaces.players.clone() {
+                    players.update(cx, |ws, cx| ws.focus_search(window, cx));
+                }
+            }
+            AppView::Workspace(WorkspaceId::Study) => {
+                if let Some(study) = self.workspaces.study.clone() {
+                    study.update(cx, |ws, cx| ws.focus_search(window, cx));
+                }
+            }
+            _ => {}
+        }
+    }
 
-        let help_open = self.open_popover == Some(HeaderPopover::Help);
-        let profile_open = self.open_popover == Some(HeaderPopover::Profile);
-        let profile_label = if self.profile.modified {
-            format!(
-                "{} · {}",
-                self.profile.name,
-                I18n::t(locale, "profile", "modified")
-            )
-        } else {
-            self.profile.name.to_string()
+    /// Executes a command selected from the `⌘K` Command Palette.
+    pub(crate) fn execute_palette_command(
+        &mut self,
+        command: PaletteCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.active_command_palette = None;
+        match command {
+            PaletteCommand::GoHome => self.go_home(cx),
+            PaletteCommand::Workspace(id) => self.select_workspace(id, window, cx),
+            PaletteCommand::OpenSettings => self.open_settings_modal(window, cx),
+            PaletteCommand::ImportMatchFiles => self.prompt_import_paths(false, window, cx),
+            PaletteCommand::ImportMatchFolder => self.prompt_import_paths(true, window, cx),
+            PaletteCommand::NewPlayMatch => {
+                self.select_workspace(WorkspaceId::Play, window, cx);
+                if let Some(play) = self.workspaces.play.clone() {
+                    play.update(cx, |ws, cx| ws.open_new_match_setup(window, cx));
+                }
+            }
+            PaletteCommand::OpenDatabaseBackup => {
+                self.handle_workspace_event(
+                    WorkspaceEvent::OpenExtrasTool {
+                        tool: "backup".into(),
+                    },
+                    window,
+                    cx,
+                );
+            }
+            PaletteCommand::FocusSearch => self.focus_active_search(window, cx),
+            PaletteCommand::SetPalette(palette_id) => {
+                let mode = cx
+                    .try_global::<NeonTheme>()
+                    .map(|t| t.mode)
+                    .unwrap_or_default();
+                self.apply_appearance(palette_id, mode, window, cx);
+            }
+            PaletteCommand::SetMode(mode) => {
+                let palette = cx
+                    .try_global::<NeonTheme>()
+                    .map(|t| t.palette_id)
+                    .unwrap_or_default();
+                self.apply_appearance(palette, mode, window, cx);
+            }
+            PaletteCommand::AnalyzeGame
+            | PaletteCommand::AnalyzeMatch
+            | PaletteCommand::PrevPosition
+            | PaletteCommand::NextPosition
+            | PaletteCommand::PrevError
+            | PaletteCommand::NextError
+            | PaletteCommand::ToggleDiceEquity
+            | PaletteCommand::CopyPositionId
+            | PaletteCommand::ResetPaneWidths => {
+                if self.view != AppView::Workspace(WorkspaceId::Analysis) {
+                    self.select_workspace(WorkspaceId::Analysis, window, cx);
+                }
+                if let Some(analysis) = self.workspaces.analysis.clone() {
+                    analysis.update(cx, |ws, cx| match command {
+                        PaletteCommand::AnalyzeGame => ws.on_analyze_game(&AnalyzeGame, window, cx),
+                        PaletteCommand::AnalyzeMatch => {
+                            ws.on_analyze_match(&AnalyzeMatch, window, cx)
+                        }
+                        PaletteCommand::PrevPosition => {
+                            ws.on_prev_position(&PrevPosition, window, cx)
+                        }
+                        PaletteCommand::NextPosition => {
+                            ws.on_next_position(&NextPosition, window, cx)
+                        }
+                        PaletteCommand::PrevError => ws.on_prev_error(&PrevError, window, cx),
+                        PaletteCommand::NextError => ws.on_next_error(&NextError, window, cx),
+                        PaletteCommand::ToggleDiceEquity => {
+                            ws.on_toggle_dice_equity(&ToggleDiceEquity, window, cx)
+                        }
+                        PaletteCommand::CopyPositionId => {
+                            ws.on_copy_position_id(&CopyPositionId, window, cx)
+                        }
+                        PaletteCommand::ResetPaneWidths => {
+                            ws.on_reset_pane_widths(&ResetPaneWidths, window, cx)
+                        }
+                        _ => {}
+                    });
+                }
+            }
+        }
+    }
+
+    fn sync_cached_chrome(&self, p: NeonPalette, locale: Locale, cx: &mut Context<Self>) {
+        let header_state = ShellHeaderState {
+            view: self.view,
+            profile: self.profile.clone(),
+            open_popover: self.open_popover,
+            locale,
+            palette_id: p.id,
+            mode: p.mode,
         };
+        self.header_view
+            .update(cx, |header, cx| header.sync(header_state, cx));
 
-        let shell_for_settings = cx.entity();
-        let shell_for_help = cx.entity();
-        let shell_for_profile = cx.entity();
-
-        div()
-            .id("app-header")
-            .test_support()
-            .relative()
-            .h_flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.0))
-            .px(px(16.0))
-            .py(px(6.0))
-            .bg(p.surface)
-            .border_b_1()
-            .border_color(p.border)
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(20.0))
-                    .child(
-                        div()
-                            .id("header-brand-home")
-                            .test_support()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .py(px(4.0))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| this.go_home(cx)))
-                            .child(brand_logo(22.0))
-                            .child(
-                                div()
-                                    .text_panel()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child("NeonDojo"),
-                            ),
-                    )
-                    .child(workspace_nav),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        ActionButton::new("header-help-button")
-                            .icon(ActionIconName::Help)
-                            .label(I18n::t(locale, "app", "app.help"))
-                            .variant(ActionButtonVariant::Ghost)
-                            .active(help_open)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                shell_for_help.update(cx, |shell, cx| {
-                                    shell.open_popover =
-                                        if shell.open_popover == Some(HeaderPopover::Help) {
-                                            None
-                                        } else {
-                                            Some(HeaderPopover::Help)
-                                        };
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("header-profile-selector")
-                            .test_support()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .min_h(px(32.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(if profile_open {
-                                p.accent
-                            } else {
-                                p.control_border
-                            })
-                            .bg(if profile_open { p.selected } else { p.surface })
-                            .text_label()
-                            .text_color(p.text)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.selected))
-                            .on_click(move |_, _, cx| {
-                                shell_for_profile.update(cx, |shell, cx| {
-                                    shell.open_popover =
-                                        if shell.open_popover == Some(HeaderPopover::Profile) {
-                                            None
-                                        } else {
-                                            Some(HeaderPopover::Profile)
-                                        };
-                                    cx.notify();
-                                });
-                            })
-                            .child(profile_label)
-                            .when(self.profile.warning_count > 0, |this| {
-                                this.child(
-                                    div()
-                                        .text_meta()
-                                        .tabular_nums()
-                                        .px(px(5.0))
-                                        .py(px(1.0))
-                                        .rounded(px(4.0))
-                                        .bg(p.warning_bg)
-                                        .text_color(p.warning_text)
-                                        .child(self.profile.warning_count.to_string()),
-                                )
-                            }),
-                    )
-                    .child(
-                        ActionButton::new("header-settings-button")
-                            .icon(ActionIconName::Settings)
-                            .tooltip(I18n::t(locale, "settings", "title"))
-                            .shortcut("Cmd+,")
-                            .variant(ActionButtonVariant::Ghost)
-                            .compact()
-                            .palette(p)
-                            .on_click(move |_, window, cx| {
-                                shell_for_settings.update(cx, |shell, cx| {
-                                    shell.open_settings_modal(window, cx);
-                                });
-                            }),
-                    ),
-            )
+        let active_jobs = self
+            .workspaces
+            .analysis
+            .as_ref()
+            .map(|a| a.read(cx).active_job_count(cx))
+            .unwrap_or(0);
+        let footer_state = ShellFooterState {
+            engine_status: self.engine_status.clone(),
+            active_jobs,
+            release: SharedString::from(self.version.release),
+            locale,
+            palette_id: p.id,
+            mode: p.mode,
+        };
+        self.footer_view
+            .update(cx, |footer, cx| footer.sync(footer_state, cx));
     }
 
     fn render_header_popover(
@@ -1866,15 +1886,293 @@ impl AppShell {
                     ),
             )
     }
+}
 
-    fn render_footer(&self, p: NeonPalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let locale = current_locale(cx);
-        let gnubg_label =
-            FooterEngineStatus::engine_label(locale, "GNUbg", self.engine_status.gnubg_health);
+/// Fixed-height header chrome cached via `Entity::cached` under `gpui-fast`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShellHeaderState {
+    view: AppView,
+    profile: ProfileHeaderSummary,
+    open_popover: Option<HeaderPopover>,
+    locale: Locale,
+    palette_id: NeonPaletteId,
+    mode: ResolvedMode,
+}
+
+struct ShellHeaderView {
+    shell: WeakEntity<AppShell>,
+    state: ShellHeaderState,
+}
+
+impl ShellHeaderView {
+    fn new(shell: WeakEntity<AppShell>, state: ShellHeaderState, cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<LocaleGlobal>(|this, cx| {
+            let locale = current_locale(cx);
+            if this.state.locale != locale {
+                this.state.locale = locale;
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.observe_global::<NeonTheme>(|this, cx| {
+            let p = NeonTheme::current_palette(cx);
+            if this.state.palette_id != p.id || this.state.mode != p.mode {
+                this.state.palette_id = p.id;
+                this.state.mode = p.mode;
+                cx.notify();
+            }
+        })
+        .detach();
+        Self { shell, state }
+    }
+
+    fn sync(&mut self, next: ShellHeaderState, cx: &mut Context<Self>) {
+        if self.state != next {
+            self.state = next;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for ShellHeaderView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = self.state.locale;
+        let p = NeonTheme::current_palette(cx);
+        let active_ws_id = match self.state.view {
+            AppView::Home => None,
+            AppView::Workspace(id) => Some(SharedString::from(id.id())),
+        };
+
+        let nav_items: Vec<TextNavItem> = WorkspaceId::ALL
+            .iter()
+            .map(|&ws| {
+                let label = ws.localized_label(locale);
+                TextNavItem::new(ws.id(), label)
+                    .element_id(ws.tab_element_id())
+                    .tooltip(format!("{label} ({})", ws.shortcut_label()))
+            })
+            .collect();
+
+        let shell_for_nav = self.shell.clone();
+        let workspace_nav = TextNavBar::new("header-workspace-nav", nav_items)
+            .active(active_ws_id)
+            .density(TextNavDensity::Header)
+            .palette(p)
+            .on_select(move |id, window, cx| {
+                if let Some(ws) = WorkspaceId::from_id(id) {
+                    let _ = shell_for_nav
+                        .update(cx, |shell, cx| shell.select_workspace(ws, window, cx));
+                }
+            });
+
+        let help_open = self.state.open_popover == Some(HeaderPopover::Help);
+        let profile_open = self.state.open_popover == Some(HeaderPopover::Profile);
+        let profile_label = if self.state.profile.modified {
+            format!(
+                "{} · {}",
+                self.state.profile.name,
+                I18n::t(locale, "profile", "modified")
+            )
+        } else {
+            self.state.profile.name.to_string()
+        };
+
+        let shell_for_home = self.shell.clone();
+        let shell_for_settings = self.shell.clone();
+        let shell_for_help = self.shell.clone();
+        let shell_for_profile = self.shell.clone();
+
+        div()
+            .id("app-header")
+            .test_support()
+            .relative()
+            .size_full()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16.0))
+            .px(px(16.0))
+            .py(px(6.0))
+            .bg(p.surface)
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(20.0))
+                    .child(
+                        div()
+                            .id("header-brand-home")
+                            .test_support()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .py(px(4.0))
+                            .cursor_pointer()
+                            .on_click(move |_, _, cx| {
+                                let _ = shell_for_home.update(cx, |shell, cx| shell.go_home(cx));
+                            })
+                            .child(brand_logo(22.0))
+                            .child(
+                                div()
+                                    .text_panel()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child("NeonDojo"),
+                            ),
+                    )
+                    .child(workspace_nav),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        ActionButton::new("header-help-button")
+                            .icon(ActionIconName::Help)
+                            .label(I18n::t(locale, "app", "app.help"))
+                            .variant(ActionButtonVariant::Ghost)
+                            .active(help_open)
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                let _ = shell_for_help.update(cx, |shell, cx| {
+                                    shell.open_popover =
+                                        if shell.open_popover == Some(HeaderPopover::Help) {
+                                            None
+                                        } else {
+                                            Some(HeaderPopover::Help)
+                                        };
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("header-profile-selector")
+                            .test_support()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .min_h(px(32.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(if profile_open {
+                                p.accent
+                            } else {
+                                p.control_border
+                            })
+                            .bg(if profile_open { p.selected } else { p.surface })
+                            .text_label()
+                            .text_color(p.text)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.selected))
+                            .on_click(move |_, _, cx| {
+                                let _ = shell_for_profile.update(cx, |shell, cx| {
+                                    shell.open_popover =
+                                        if shell.open_popover == Some(HeaderPopover::Profile) {
+                                            None
+                                        } else {
+                                            Some(HeaderPopover::Profile)
+                                        };
+                                    cx.notify();
+                                });
+                            })
+                            .child(profile_label)
+                            .when(self.state.profile.warning_count > 0, |this| {
+                                this.child(
+                                    div()
+                                        .text_meta()
+                                        .tabular_nums()
+                                        .px(px(5.0))
+                                        .py(px(1.0))
+                                        .rounded(px(4.0))
+                                        .bg(p.warning_bg)
+                                        .text_color(p.warning_text)
+                                        .child(self.state.profile.warning_count.to_string()),
+                                )
+                            }),
+                    )
+                    .child(
+                        ActionButton::new("header-settings-button")
+                            .icon(ActionIconName::Settings)
+                            .tooltip(I18n::t(locale, "settings", "title"))
+                            .shortcut("Cmd+,")
+                            .variant(ActionButtonVariant::Ghost)
+                            .compact()
+                            .palette(p)
+                            .on_click(move |_, window, cx| {
+                                let _ = shell_for_settings.update(cx, |shell, cx| {
+                                    shell.open_settings_modal(window, cx);
+                                });
+                            }),
+                    ),
+            )
+    }
+}
+
+/// Fixed-height footer status bar cached via `Entity::cached` under `gpui-fast`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShellFooterState {
+    engine_status: FooterEngineStatus,
+    active_jobs: usize,
+    release: SharedString,
+    locale: Locale,
+    palette_id: NeonPaletteId,
+    mode: ResolvedMode,
+}
+
+struct ShellFooterView {
+    shell: WeakEntity<AppShell>,
+    state: ShellFooterState,
+}
+
+impl ShellFooterView {
+    fn new(shell: WeakEntity<AppShell>, state: ShellFooterState, cx: &mut Context<Self>) -> Self {
+        cx.observe_global::<LocaleGlobal>(|this, cx| {
+            let locale = current_locale(cx);
+            if this.state.locale != locale {
+                this.state.locale = locale;
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.observe_global::<NeonTheme>(|this, cx| {
+            let p = NeonTheme::current_palette(cx);
+            if this.state.palette_id != p.id || this.state.mode != p.mode {
+                this.state.palette_id = p.id;
+                this.state.mode = p.mode;
+                cx.notify();
+            }
+        })
+        .detach();
+        Self { shell, state }
+    }
+
+    fn sync(&mut self, next: ShellFooterState, cx: &mut Context<Self>) {
+        if self.state != next {
+            self.state = next;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for ShellFooterView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = self.state.locale;
+        let p = NeonTheme::current_palette(cx);
+        let gnubg_label = FooterEngineStatus::engine_label(
+            locale,
+            "GNUbg",
+            self.state.engine_status.gnubg_health,
+        );
         let sage_label = FooterEngineStatus::engine_label(
             locale,
             "NeonGammon",
-            self.engine_status.neongammon_health,
+            self.state.engine_status.neongammon_health,
         );
         let palette_label = I18n::t(locale, "ui-appearance", p.id.as_str());
         let mode_label = I18n::t(
@@ -1882,20 +2180,16 @@ impl AppShell {
             "ui-appearance",
             if p.mode.is_dark() { "dark" } else { "light" },
         );
-        let active_jobs = self
-            .workspaces
-            .analysis
-            .as_ref()
-            .map(|a| a.read(cx).active_job_count(cx))
-            .unwrap_or(0);
-        let shell_engines_a = cx.entity();
-        let shell_engines_b = cx.entity();
-        let shell_appearance = cx.entity();
-        let shell_jobs = cx.entity();
+        let active_jobs = self.state.active_jobs;
+        let shell_engines_a = self.shell.clone();
+        let shell_engines_b = self.shell.clone();
+        let shell_appearance = self.shell.clone();
+        let shell_jobs = self.shell.clone();
 
         div()
             .id("app-footer")
             .test_support()
+            .size_full()
             .h_flex()
             .items_center()
             .justify_between()
@@ -1919,14 +2213,14 @@ impl AppShell {
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_alt))
                             .on_click(move |_, window, cx| {
-                                shell_engines_a.update(cx, |s, cx| {
+                                let _ = shell_engines_a.update(cx, |s, cx| {
                                     s.open_settings_modal_at(SettingsCategory::Engines, window, cx);
                                 });
                             })
                             .child(
                                 EngineStatusDot::new(
                                     "footer-gnubg-status",
-                                    self.engine_status.gnubg_health,
+                                    self.state.engine_status.gnubg_health,
                                     gnubg_label,
                                 )
                                 .palette(p),
@@ -1941,14 +2235,14 @@ impl AppShell {
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_alt))
                             .on_click(move |_, window, cx| {
-                                shell_engines_b.update(cx, |s, cx| {
+                                let _ = shell_engines_b.update(cx, |s, cx| {
                                     s.open_settings_modal_at(SettingsCategory::Engines, window, cx);
                                 });
                             })
                             .child(
                                 EngineStatusDot::new(
                                     "footer-neongammon-status",
-                                    self.engine_status.neongammon_health,
+                                    self.state.engine_status.neongammon_health,
                                     sage_label,
                                 )
                                 .palette(p),
@@ -1969,7 +2263,7 @@ impl AppShell {
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.surface_alt))
                                 .on_click(move |_, window, cx| {
-                                    shell_jobs.update(cx, |s, cx| {
+                                    let _ = shell_jobs.update(cx, |s, cx| {
                                         s.select_workspace(WorkspaceId::Analysis, window, cx);
                                     });
                                 })
@@ -1998,7 +2292,7 @@ impl AppShell {
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_alt).text_color(p.text))
                             .on_click(move |_, window, cx| {
-                                shell_appearance.update(cx, |s, cx| {
+                                let _ = shell_appearance.update(cx, |s, cx| {
                                     s.open_settings_modal_at(
                                         SettingsCategory::Appearance,
                                         window,
@@ -2008,7 +2302,7 @@ impl AppShell {
                             })
                             .child(format!("{palette_label} · {mode_label}")),
                     )
-                    .child(format!("NeonDojo {}", self.version.release)),
+                    .child(format!("NeonDojo {}", self.state.release)),
             )
     }
 }
@@ -2023,6 +2317,7 @@ impl Render for AppShell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
+        self.sync_cached_chrome(p, locale, cx);
         let shell_for_dismiss = cx.entity();
         let shell_for_db_retry = cx.entity();
 
@@ -2114,6 +2409,12 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_settings_modal(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                this.open_command_palette(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.focus_active_search(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenAbout, window, cx| {
                 this.open_about_modal(window, cx);
             }))
@@ -2199,7 +2500,14 @@ impl Render for AppShell {
                 }
             }))
             .relative()
-            .child(self.render_header(p, cx))
+            .child(
+                self.header_view.clone().cached(
+                    StyleRefinement::default()
+                        .w_full()
+                        .h(px(48.0))
+                        .flex_shrink_0(),
+                ),
+            )
             .when_some(db_failure, |this, (url, msg)| {
                 let retry_shell = shell_for_db_retry.clone();
                 this.child(
@@ -2236,7 +2544,14 @@ impl Render for AppShell {
             })
             .when_some(notices_strip, |this, strip| this.child(strip))
             .child(div().v_flex().flex_1().min_h(px(0.0)).child(content))
-            .child(self.render_footer(p, cx))
+            .child(
+                self.footer_view.clone().cached(
+                    StyleRefinement::default()
+                        .w_full()
+                        .h(px(32.0))
+                        .flex_shrink_0(),
+                ),
+            )
             .when_some(self.open_popover, |this, popover| {
                 this.child(self.render_header_popover(popover, p, cx))
             })

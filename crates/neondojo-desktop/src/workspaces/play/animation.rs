@@ -41,8 +41,6 @@ pub(crate) struct AnimationStageKey {
 
 /// Isolated GPUI entity owning `BoardAnimationState` and `PlayAudioEngine`.
 pub struct PlayAnimationEntity {
-    #[cfg(target_os = "macos")]
-    checker_pacing: Option<gpui_macos::AnimationPacing>,
     state: BoardAnimationState,
     audio: PlayAudioEngine,
     visible: bool,
@@ -73,8 +71,6 @@ impl PlayAnimationEntity {
 
     fn with_audio(audio: PlayAudioEngine) -> Self {
         Self {
-            #[cfg(target_os = "macos")]
-            checker_pacing: None,
             state: BoardAnimationState::default(),
             audio,
             visible: true,
@@ -211,15 +207,6 @@ impl PlayAnimationEntity {
         if frames.is_empty() || !self.visible {
             return;
         }
-        #[cfg(target_os = "macos")]
-        if self.checker_pacing.is_none()
-            && frames
-                .iter()
-                .any(|frame| matches!(frame, PlayFrame::Checker(_)))
-            && let Some(win) = window.as_deref()
-        {
-            self.checker_pacing = gpui_macos::AnimationPacing::start(win);
-        }
         let now = Instant::now();
         self.batch_seq = self.batch_seq.wrapping_add(1);
         self.last_enqueued_batch = frames.clone();
@@ -291,8 +278,6 @@ impl PlayAnimationEntity {
     }
 
     fn settle(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
-        self.checker_pacing.take();
         if self.notified_active {
             self.notified_active = false;
             cx.emit(PlayAnimationEvent::Settled);

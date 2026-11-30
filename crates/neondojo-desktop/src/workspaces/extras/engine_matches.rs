@@ -449,8 +449,8 @@ impl EngineSeriesSetupDialog {
             && duel_depths_for_engine(&side.engine_id, &self.engines).contains(&side.plies)
     }
 
-    fn can_submit(&self) -> bool {
-        !self.busy.is_busy()
+    fn can_submit(&self, cx: &App) -> bool {
+        !self.busy.is_busy_cx(cx)
             && self.engine_available("gnubg")
             && self.side_selectable(&self.draft.a)
             && self.side_selectable(&self.draft.b)
@@ -458,7 +458,7 @@ impl EngineSeriesSetupDialog {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_busy() {
+        if self.busy.is_busy_cx(cx) {
             return;
         }
         let req = match self.draft.to_create_request() {
@@ -475,7 +475,7 @@ impl EngineSeriesSetupDialog {
         }) else {
             return;
         };
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.error = None;
         cx.notify();
 
@@ -484,7 +484,7 @@ impl EngineSeriesSetupDialog {
         cx.spawn_in(window, async move |this, cx| {
             let res = write_task.await;
             let _ = this.update_in(cx, |dlg, window, cx| {
-                dlg.busy.set_busy(false);
+                dlg.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(Ok(series)) => {
                         parent.update(cx, |ws, cx| {
@@ -529,7 +529,7 @@ impl EngineSeriesSetupDialog {
                     .iter()
                     .map(|eng| Radio::from(eng.name.clone()).disabled(!eng.available)),
             )
-            .disabled(self.busy.is_busy())
+            .disabled(self.busy.is_busy_cx(cx))
             .on_change(cx.listener(move |dlg, &index: &usize, _, cx| {
                 let side = if is_a {
                     &mut dlg.draft.a
@@ -561,7 +561,7 @@ impl EngineSeriesSetupDialog {
                 });
             },
         )
-        .disabled(self.busy.is_busy());
+        .disabled(self.busy.is_busy_cx(cx));
 
         div()
             .v_flex()
@@ -609,7 +609,7 @@ impl Render for EngineSeriesSetupDialog {
                     .position(|(format, _)| *format == self.draft.format),
             )
             .children(formats.map(|(_, key)| I18n::t(locale, "engine-match", key)))
-            .disabled(self.busy.is_busy())
+            .disabled(self.busy.is_busy_cx(cx))
             .on_change(cx.listener(move |dlg, &index: &usize, _, cx| {
                 dlg.draft.format = formats[index].0;
                 cx.notify();
@@ -624,7 +624,7 @@ impl Render for EngineSeriesSetupDialog {
                     .position(|(mode, _)| *mode == self.draft.mode),
             )
             .children(dice_modes.map(|(_, key)| I18n::t(locale, "engine-match", key)))
-            .disabled(self.busy.is_busy())
+            .disabled(self.busy.is_busy_cx(cx))
             .on_change(cx.listener(move |dlg, &index: &usize, _, cx| {
                 dlg.draft.mode = dice_modes[index].0;
                 cx.notify();
@@ -1038,7 +1038,7 @@ impl EngineMatchWorkspace {
             Some(cfg) => (SeriesDraft::from_config(cfg), true),
             None => (self.draft.clone(), false),
         };
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let parent = cx.entity().clone();
         let engines: Vec<DuelEngineOption> =
             self.engines.iter().map(DuelEngineOption::from).collect();
@@ -1067,8 +1067,8 @@ impl EngineMatchWorkspace {
                 let p = NeonTheme::current_palette(cx);
                 let loc = current_locale(cx);
                 let dlg = footer_view.read(cx);
-                let can_start = dlg.can_submit();
-                let is_busy = dlg.busy.is_busy();
+                let can_start = dlg.can_submit(cx);
+                let is_busy = dlg.busy.is_busy_cx(cx);
                 let submit_view = footer_view.clone();
                 div()
                     .h_flex()
@@ -1137,11 +1137,12 @@ impl EngineMatchWorkspace {
     fn confirm_delete(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let locale = current_locale(cx);
         let workspace = cx.entity();
+        let busy = ModalBusyLock::new_entity(false, cx);
         open_library_dialog(
             window,
             cx,
             I18n::t(locale, "engine-match", "deleteSeries"),
-            ModalBusyLock::new(false),
+            busy,
             move |_: &mut Window, cx: &mut App| {
                 div()
                     .text_body()
@@ -1503,18 +1504,11 @@ impl EngineMatchWorkspace {
                     )
                     .when(playing, |this| {
                         this.child(
-                            div()
+                            gpui_kit::component::progress::Progress::new("duel-series-progress")
+                                .value(progress_frac * 100.0)
+                                .color(p.accent)
                                 .w_full()
-                                .h(px(6.0))
-                                .rounded(px(3.0))
-                                .bg(p.border)
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(gpui_kit::relative(progress_frac))
-                                        .bg(p.accent),
-                                ),
+                                .h(px(6.0)),
                         )
                     })
                     .when_some(live_progress_labels(locale, det), |this, labels| {
@@ -2247,7 +2241,7 @@ mod tests {
                         draft,
                         engines,
                         false,
-                        ModalBusyLock::new(false),
+                        ModalBusyLock::new_entity(false, cx),
                         parent,
                         window,
                         cx,

@@ -180,6 +180,12 @@ impl PlayersWorkspace {
         cx.notify();
     }
 
+    /// Focuses the primary player directory search input (`⌘F`).
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_input
+            .update(cx, |input, cx| input.focus(window, cx));
+    }
+
     pub fn current_selection(&self) -> Option<PlayerSelection> {
         self.selection
     }

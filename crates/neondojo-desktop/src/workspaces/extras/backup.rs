@@ -251,7 +251,7 @@ impl RestoreReviewDialog {
         };
         self.restoring = true;
         self.restore_error = None;
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         cx.notify();
 
         let parent = self.parent.clone();
@@ -262,17 +262,17 @@ impl RestoreReviewDialog {
                 match res {
                     Ok(Ok(())) => {
                         dlg.restored = true;
-                        dlg.busy.set_busy(false);
+                        dlg.busy.set_busy_cx(false, cx);
                         parent.update(cx, |ws, cx| ws.notify_restored(cx));
                         window.close_dialog(cx);
                     }
                     Ok(Err(err)) => {
-                        dlg.busy.set_busy(false);
+                        dlg.busy.set_busy_cx(false, cx);
                         dlg.restore_error = Some(classify_restore_error(locale, &err));
                         cx.notify();
                     }
                     Err(err) => {
-                        dlg.busy.set_busy(false);
+                        dlg.busy.set_busy_cx(false, cx);
                         dlg.restore_error = Some(RestoreFailureKind::Other(err.to_string()));
                         cx.notify();
                     }
@@ -602,7 +602,7 @@ impl DatabaseBackupWorkspace {
             return;
         };
         let locale = current_locale(cx);
-        let busy = ModalBusyLock::new(false);
+        let busy = ModalBusyLock::new_entity(false, cx);
         let parent = cx.entity().clone();
         let dlg = cx.new(|cx| RestoreReviewDialog::new(path, contents, busy.clone(), parent, cx));
         let body_dlg = dlg.clone();

@@ -45,7 +45,7 @@ pub(super) fn open(
     } else {
         ("checker", RolloutSubject::Checker.settings())
     };
-    let busy_lock = ModalBusyLock::new(false);
+    let busy_lock = ModalBusyLock::new_entity(false, cx);
     let dialog_lock = busy_lock.clone();
     let view = cx.new(|cx| {
         let mut input = |v: &str, cx: &mut Context<LocalDialog>| {
@@ -301,6 +301,7 @@ impl LocalDialog {
                 };
                 Some(cx.new(|cx| {
                     let mut board = BoardView::new(("rollout-board", i), atlas.clone());
+                    crate::app_context::bind_localized_board_labels(&mut board, cx);
                     board.set_theme_config(cfg.clone(), cx);
                     board.set_show_player_bars(false, cx);
                     board.set_position(bp, cx);
@@ -384,7 +385,7 @@ impl LocalDialog {
         self.load_task = None;
         self.watchers.clear();
         self.busy = true;
-        self.busy_lock.set_busy(true);
+        self.busy_lock.set_busy_cx(true, cx);
         self.error = None;
         let task = TokioBridge::write(cx, move || async move {
             match cancel {
@@ -400,7 +401,7 @@ impl LocalDialog {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
-                s.busy_lock.set_busy(false);
+                s.busy_lock.set_busy_cx(false, cx);
                 match read_result(result, current_locale(cx)) {
                     Ok(job) => s.selected_job = Some(job.id),
                     Err(e) => s.error = Some(e),

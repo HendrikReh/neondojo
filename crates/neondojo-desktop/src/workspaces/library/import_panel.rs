@@ -493,19 +493,15 @@ impl LibraryWorkspace {
             )
             .when(run.total > 0, |el| {
                 el.child(
-                    div()
+                    gpui_kit::component::progress::Progress::new("library-import-progress")
+                        .value(pct)
+                        .color(if run.failed > 0 {
+                            p.warning_text
+                        } else {
+                            p.accent
+                        })
                         .w_full()
-                        .h(px(6.0))
-                        .rounded(px(3.0))
-                        .bg(p.border)
-                        .overflow_hidden()
-                        .child(div().h_full().w(gpui_kit::relative(pct / 100.0)).bg(
-                            if run.failed > 0 {
-                                p.warning_text
-                            } else {
-                                p.accent
-                            },
-                        )),
+                        .h(px(6.0)),
                 )
             })
             .when_some(run.error.clone(), |el, err| {

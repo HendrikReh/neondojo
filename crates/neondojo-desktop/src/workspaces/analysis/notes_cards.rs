@@ -543,6 +543,7 @@ pub fn open_move_notes_dialog(
 
     let board_view = cx.new(|cx| {
         let mut bv = BoardView::new("move-notes-mini-board", atlas);
+        crate::app_context::bind_localized_board_labels(&mut bv, cx);
         bv.set_players(players[0].clone(), players[1].clone(), cx);
         bv.set_show_player_bars(false, cx);
         bv
