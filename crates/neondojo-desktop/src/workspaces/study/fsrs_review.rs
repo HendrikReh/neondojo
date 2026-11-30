@@ -33,9 +33,9 @@ use gpui_kit::{
     App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::WindowExt,
     component::input::{Input, InputState},
     component::radio::RadioGroup,
+    component::{Disableable, WindowExt, checkbox::Checkbox},
     div,
     prelude::FluentBuilder,
     px,
@@ -1426,13 +1426,11 @@ pub fn render_practice_round(
                     .justify_between()
                     .gap(px(8.0))
                     .child(
-                        ActionButton::new("round-mark-btn")
-                            .icon(ActionIconName::Bookmark)
+                        Checkbox::new("round-mark-btn")
                             .label(I18n::t(locale, "card-practice", "mark"))
-                            .active(round.marked)
+                            .checked(round.marked)
                             .disabled(state.busy)
-                            .palette(palette)
-                            .on_click(move |_, window, cx| on_mark(window, cx)),
+                            .on_change(move |_, window, cx| on_mark(window, cx)),
                     )
                     .child(
                         ActionButton::new("round-next-btn")

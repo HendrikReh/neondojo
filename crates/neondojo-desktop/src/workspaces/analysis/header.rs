@@ -48,11 +48,11 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct HeaderCallbacks {
     pub on_select_tab: ActionCb<AnalysisDetailTab>,
-    pub on_toggle_catalog_menu: ClickCb,
+    pub on_toggle_catalog_menu: ActionCb<bool>,
     pub on_select_analysis: ActionCb<Option<String>>,
     pub on_load_more_catalog: ClickCb,
     pub on_delete_analysis: Action2Cb<String, i64>,
-    pub on_toggle_options_popover: ClickCb,
+    pub on_toggle_options_popover: ActionCb<bool>,
     pub on_start_analysis: ActionCb<bool>,
     pub on_cancel_job: ActionCb<Uuid>,
     pub on_open_study_report: ActionCb<Uuid>,
@@ -293,13 +293,11 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                     .on_click(move |_, w, cx| start_cb(launch_opts.scope_current_game, w, cx)),
             )
             .child(
-                ActionButton::new("analysis-options-btn")
+                gpui_kit::component::button::Toggle::new("analysis-options-btn")
                     .icon(ActionIconName::Settings)
-                    .dense_nav()
-                    .active(props.options_popover_open)
+                    .checked(props.options_popover_open)
                     .tooltip(I18n::t(locale, "app", "analysis.matchOptions"))
-                    .palette(p)
-                    .on_click(move |ev, w, cx| opts_cb(ev, w, cx)),
+                    .on_click(move |&open, w, cx| opts_cb(open, w, cx)),
             )
         },
     );
@@ -598,12 +596,13 @@ fn render_catalog_selector(
         .v_flex()
         .gap(px(4.0))
         .child(
-            ActionButton::new("catalog-dropdown-trigger")
-                .label(current_label)
-                .icon(ActionIconName::Filter)
-                .active(menu_open)
-                .palette(p)
-                .on_click(move |ev, w, cx| on_toggle(ev, w, cx)),
+            crate::ui::panel_toggle(
+                "catalog-dropdown-trigger",
+                current_label,
+                Some(ActionIconName::Filter),
+                menu_open,
+            )
+            .on_click(move |&open, w, cx| on_toggle(open, w, cx)),
         )
         .when(menu_open, |el| {
             el.child(

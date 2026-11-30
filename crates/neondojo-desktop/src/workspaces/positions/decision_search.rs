@@ -1600,42 +1600,48 @@ impl DecisionSearchView {
                         .flex_wrap()
                         .gap(px(6.0))
                         .when(hit.has_position(), |row| {
-                            let saved = self.preview_bookmarked.unwrap_or(false);
-                            row.child(
-                                ActionButton::new("ds-preview-bookmark")
-                                    .icon(if saved {
-                                        ActionIconName::Unbookmark
-                                    } else {
-                                        ActionIconName::Bookmark
-                                    })
-                                    .label(I18n::t(
-                                        locale,
-                                        "position-bookmark",
-                                        match self.preview_bookmarked {
-                                            Some(true) => "remove",
-                                            Some(false) => "save",
-                                            None if self.bookmark_read.is_some() => "loading",
-                                            None => "retry",
-                                        },
-                                    ))
-                                    .active(saved)
-                                    .when(
-                                        self.preview_bookmarked.is_none()
-                                            && self.bookmark_read.is_none(),
-                                        |button| {
-                                            button.tooltip(I18n::t(
+                            let owner = ent_bm.clone();
+                            let activate = move |cx: &mut App| {
+                                owner.update(cx, |v, cx| v.toggle_preview_bookmark(cx))
+                            };
+                            if let Some(saved) = self.preview_bookmarked {
+                                let key = if saved { "remove" } else { "save" };
+                                row.child(
+                                    crate::ui::panel_toggle(
+                                        "ds-preview-bookmark",
+                                        I18n::t(locale, "position-bookmark", key),
+                                        Some(if saved {
+                                            ActionIconName::Unbookmark
+                                        } else {
+                                            ActionIconName::Bookmark
+                                        }),
+                                        saved,
+                                    )
+                                    .disabled(self.bookmark_busy || self.bookmark_read.is_some())
+                                    .on_click(move |_, _, cx| activate(cx)),
+                                )
+                            } else {
+                                let loading = self.bookmark_read.is_some();
+                                row.child(
+                                    ActionButton::new("ds-preview-bookmark")
+                                        .icon(ActionIconName::Bookmark)
+                                        .label(I18n::t(
+                                            locale,
+                                            "position-bookmark",
+                                            if loading { "loading" } else { "retry" },
+                                        ))
+                                        .when(!loading, |b| {
+                                            b.tooltip(I18n::t(
                                                 locale,
                                                 "position-bookmark",
                                                 "loadError",
                                             ))
-                                        },
-                                    )
-                                    .disabled(self.bookmark_busy || self.bookmark_read.is_some())
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
-                                        ent_bm.update(cx, |v, cx| v.toggle_preview_bookmark(cx));
-                                    }),
-                            )
+                                        })
+                                        .disabled(loading || self.bookmark_busy)
+                                        .palette(p)
+                                        .on_click(move |_, _, cx| activate(cx)),
+                                )
+                            }
                         })
                         .child(
                             ActionButton::new("ds-preview-add-deck")

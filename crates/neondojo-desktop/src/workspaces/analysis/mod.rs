@@ -2729,7 +2729,7 @@ impl AnalysisWorkspace {
         cx.notify();
     }
 
-    fn toggle_bookmark(&mut self, cx: &mut Context<Self>) {
+    fn set_bookmark(&mut self, saved: bool, cx: &mut Context<Self>) {
         let Some(pid) = self.active_checker_position_id() else {
             return;
         };
@@ -2739,11 +2739,13 @@ impl AnalysisWorkspace {
         else {
             return;
         };
-        let currently = self.bookmarked;
+        if self.bookmark_busy || self.bookmarked == saved {
+            return;
+        }
         self.bookmark_busy = true;
         cx.notify();
         let write = TokioBridge::write(cx, move || async move {
-            if currently {
+            if !saved {
                 facade.unbookmark_position(pid).await.map(|()| false)
             } else {
                 facade.bookmark_position(pid).await.map(|b| b.saved)
@@ -3245,9 +3247,9 @@ impl Render for AnalysisWorkspace {
             },
             on_toggle_catalog_menu: {
                 let e = ent.clone();
-                Rc::new(move |_, _, cx| {
+                Rc::new(move |open, _, cx| {
                     e.update(cx, |ws, cx| {
-                        ws.catalog_menu_open = !ws.catalog_menu_open;
+                        ws.catalog_menu_open = open;
                         cx.notify();
                     })
                 })
@@ -3278,9 +3280,9 @@ impl Render for AnalysisWorkspace {
             },
             on_toggle_options_popover: {
                 let e = ent.clone();
-                Rc::new(move |_, _, cx| {
+                Rc::new(move |open, _, cx| {
                     e.update(cx, |ws, cx| {
-                        ws.options_popover_open = !ws.options_popover_open;
+                        ws.options_popover_open = open;
                         if ws.options_popover_open
                             && let Some(mid) = ws.match_id
                         {
@@ -3491,7 +3493,7 @@ impl Render for AnalysisWorkspace {
             },
             on_toggle_bookmark: {
                 let e = ent.clone();
-                Rc::new(move |_, _, cx| e.update(cx, |ws, cx| ws.toggle_bookmark(cx)))
+                Rc::new(move |saved, _, cx| e.update(cx, |ws, cx| ws.set_bookmark(saved, cx)))
             },
             on_search_position: {
                 let e = ent.clone();

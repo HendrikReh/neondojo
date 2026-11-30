@@ -120,40 +120,28 @@ pub fn render_move_history_pane(
     let list_callbacks = callbacks.clone();
     let list_players = players.clone();
 
-    let filter_bar = div()
-        .id("analysis-move-filter-bar")
-        .test_support()
-        .h_flex()
-        .flex_wrap()
-        .gap(px(4.0))
+    let on_filter = callbacks.on_select_filter.clone();
+    let filter_bar = gpui_kit::component::radio::RadioGroup::horizontal("analysis-move-filter-bar")
         .px(px(8.0))
         .py(px(6.0))
         .border_b_1()
         .border_color(p.border)
-        .children(MoveHistoryFilter::ALL.into_iter().map(|f| {
-            let selected = f == filter;
-            let on_filter = callbacks.on_select_filter.clone();
-            let label = filter_label(locale, f);
-            div()
-                .id(SharedString::from(format!("move-filter-{}", f.id())))
-                .test_support()
-                .cursor_pointer()
-                .px(px(7.0))
-                .py(px(3.0))
-                .rounded(px(4.0))
-                .text_micro()
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .bg(if selected { p.selected } else { p.surface })
-                .border_1()
-                .border_color(if selected { p.accent } else { p.border })
-                .text_color(if selected { p.accent } else { p.muted })
-                .on_click(move |_, window, cx| on_filter(f, window, cx))
-                .child(label)
-        }));
+        .selected_index(
+            MoveHistoryFilter::ALL
+                .iter()
+                .position(|&value| value == filter),
+        )
+        .children(MoveHistoryFilter::ALL.map(|value| {
+            let label = filter_label(locale, value);
+            let name = match value {
+                MoveHistoryFilter::All | MoveHistoryFilter::Errors => label.clone(),
+                _ => I18n::t(locale, "app", &format!("severity.{}", value.id())).into(),
+            };
+            gpui_kit::component::radio::Radio::new(value.id())
+                .label(label)
+                .accessibility_label(name)
+        }))
+        .on_change(move |&index, window, cx| on_filter(MoveHistoryFilter::ALL[index], window, cx));
 
     let header_title = current_game
         .map(|g| {

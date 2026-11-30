@@ -1632,18 +1632,20 @@ fn render_play_learning_review(
         )
         .child(cell(4).when_some(matching_attempts, |this, pd| {
             this.child(
-                ActionButton::new(SharedString::from(format!("review-attempts-toggle-{idx}")))
-                    .label(format!(
+                crate::ui::panel_toggle(
+                    SharedString::from(format!("review-attempts-toggle-{idx}")),
+                    format!(
                         "{} ({})",
                         I18n::t(locale, "play-mode", "attempts"),
                         pd.attempts.len()
-                    ))
-                    .variant(ActionButtonVariant::Ghost)
-                    .palette(palette)
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        on_toggle_att(rk_att.clone(), window, cx);
-                    }),
+                    ),
+                    None,
+                    expanded,
+                )
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    on_toggle_att(rk_att.clone(), window, cx);
+                }),
             )
         }));
         decision_list = decision_list.child(row);
