@@ -444,23 +444,15 @@ impl Render for OpeningBookDialogView {
             ("xg", "XG"),
             ("off", I18n::t(locale, "analysis-source", "off")),
         ];
-        let mut provider_row = div().h_flex().gap(px(6.0));
-        for (id, label) in providers {
-            let ent = entity.clone();
-            provider_row = provider_row.child(
-                ActionButton::new(SharedString::from(format!("book-provider-{id}")))
-                    .label(label)
-                    .active(self.provider == id)
-                    .disabled(is_busy)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |view, cx| {
-                            view.provider = id.to_string();
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let provider_row = RadioGroup::horizontal("book-provider-group")
+            .flex_none()
+            .selected_index(providers.iter().position(|&(id, _)| id == self.provider))
+            .children(providers.map(|(_, label)| label))
+            .disabled(is_busy)
+            .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                view.provider = providers[index].0.to_owned();
+                cx.notify();
+            }));
 
         let bgdb_summary = self.bgdb_status.as_ref().map(|s| {
             if s.available {
