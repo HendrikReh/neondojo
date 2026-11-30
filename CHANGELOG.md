@@ -6,7 +6,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
-## 1.6.0 (release candidate)
+## [1.6.0] - 2026-12-01
 
 Build the native Apple Silicon app from source using the [macOS quick start](README.md#quick-start). Existing libraries are upgraded when the app connects. The [M4 Pro rehearsal](docs/reviews/packaged-upgrade-rehearsal-8a5e7f52.md) verified match history, notes, and study schedules across upgrade and backup restore.
 
@@ -369,7 +369,8 @@ First tagged release. It covers everything since the first commit on 2026-11-08.
 - An illustrated English user guide, reference pages for each workspace, and development guides for the API, architecture and verification. [#4](https://github.com/HendrikReh/neondojo/pull/4) · [#5](https://github.com/HendrikReh/neondojo/pull/5) · [#6](https://github.com/HendrikReh/neondojo/pull/6) · [#7](https://github.com/HendrikReh/neondojo/pull/7)
 - The local restart procedure on port 8787 and the local Open Sage setup.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/HendrikReh/neondojo/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/HendrikReh/neondojo/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/HendrikReh/neondojo/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/HendrikReh/neondojo/compare/v1.4.1...v1.4.2
