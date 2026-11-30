@@ -624,7 +624,8 @@ for line in sys.stdin:
         pool.clone(),
         Engine::new(rules.to_string_lossy().into()),
     ));
-    for (depth, threads, expected) in [(2, 2, "2 2\n"), (3, 2, "2 2\n3 2\n"), (2, 3, "2 2\n2 3\n")]
+    // A different configured width needs its own probe even though both probes use two threads.
+    for (depth, threads, expected) in [(2, 2, "2 2\n"), (3, 2, "2 2\n3 2\n"), (2, 3, "2 2\n2 2\n")]
     {
         std::fs::write(temp.path().join("probes"), "").unwrap();
         sqlx::query("UPDATE app_settings SET analysis_plies=$1,open_sage_threads=$2")
@@ -645,6 +646,9 @@ for line in sys.stdin:
             std::fs::read_to_string(temp.path().join("probes")).unwrap(),
             expected
         );
+        let bot = &session["engine_snapshots"]["bot"]["open_sage"];
+        assert_eq!(bot["plies"], 2);
+        assert_eq!(bot["threads"], 2);
         assert_eq!(
             session["engine_snapshots"]["analysis"]["open_sage"]["plies"],
             depth
