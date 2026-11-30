@@ -24,7 +24,8 @@ Run the following commands from the repository root on your Mac.
 
 - An Apple Silicon Mac running macOS 14 or later, Rust (CI uses 1.100.1), and Xcode with the Metal toolchain for the release app bundle.
 - Docker Compose for the bundled PostgreSQL 17 database, or an existing PostgreSQL database for your library.
-- GNUbg with its neural-network weights for analysis. Playing with GNUbg also requires its embedded Python module. Analysis and play have been tested with GNUbg 1.08.003. To add NeonGammon, follow the instructions for the locked ARM64 Python 3.12 environment. [Local NeonGammon setup](docs/open-sage-local.md)
+- GNUbg with its neural-network weights for analysis. Playing with GNUbg also requires its embedded Python module. Analysis and play have been tested with GNUbg 1.08.003.
+- Optional NeonGammon engine. Install the locked ARM64 Python 3.12 environment. After launching the native app, enter the full path to that environment’s Python interpreter in **Settings → Engines → NeonGammon** and choose **Verify and save**. [Local NeonGammon installation](docs/open-sage-local.md#reproducible-installation)
 
 ### Database and engine
 
@@ -50,7 +51,7 @@ In **Settings → Engines**, choose **Check installation**. It evaluates a real 
 ## Analyze your first match
 
 1. Press **⌘O** and choose the included [WC2014.xg](backend/tests/fixtures/WC2014.xg). It opens in **Analysis** with Akiko Yazawa and Douglas Mayfield, 10 games, and 460 positions. You can also import the smaller [tutorial.mat](backend/tests/fixtures/tutorial.mat).
-2. In the header, use **Select game** or the adjacent arrows to choose a game. Select a checker play in the move history to see the board before the play. Open **Checker → Candidate moves** to inspect the available analysis.
+2. In the header, open the numbered game between the arrows (for example, **Game 1/10 (0–0)**), or use the arrows to step through the games. Select a checker play in the move history to see the board before the play. Open **Checker → Candidate moves** to inspect the available analysis.
 3. To analyze just that game, open **Analysis options** (the gear beside **Analyze**). Choose GNUbg, a depth, and the numbered game under **Analysis scope**, then click **Start**. The header shows the job’s progress. Choose **Entire match** when you want every game.
 4. Once the job finishes, open the analysis selector in the header (initially **Automatic**). Under **Displayed analysis**, choose the saved GNUbg result. Select a move to compare the played line with the engine’s candidates, or open **Cube** to review cube decisions. [Analysis reference](docs/reference/analysis.md#analysis-workspace)
 
@@ -87,7 +88,7 @@ The command-line backend reads its process environment and the `.env` in its wor
 | `NEONDOJO_ANKI_PYTHON` | Anki Desktop’s Python on macOS when available, otherwise `python3` | Interpreter for third-party Anki deck imports |
 | `NEONDOJO_ANKI_CONNECT_KEY` | unset | Key for a local AnkiConnect add-on that requires one |
 | `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL` | unset, `gpt-6.1-terra` | Environment configuration for optional AI assessment |
-| `NEONDOJO_BIND` | `127.0.0.1:8787` | HTTP server listen address for the API and built frontend |
+| `NEONDOJO_BIND` | `127.0.0.1:8787` | HTTP listen address for the API and built frontend. Requests must address `localhost`, `127.0.0.1`, or `[::1]`. [Local access](docs/development/api.md#local-access) |
 | `NEONDOJO_WEB_DIR` | unset | Directory of the built frontend to serve, usually `web/dist` |
 | `RUST_LOG` | `neondojo=info,tower_http=info` | Command-line backend log filter |
 
