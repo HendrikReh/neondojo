@@ -544,7 +544,7 @@ impl BackendFacade {
     pub fn anki_connect_status(
         &self,
     ) -> Pin<Box<dyn Future<Output = AnkiConnectStatus> + Send + '_>> {
-        Box::pin(async move { learning::probe_connect_status().await })
+        Box::pin(async move { learning::probe_connect_status(&self.state).await })
     }
 
     pub fn send_deck_to_anki(

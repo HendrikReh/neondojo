@@ -25,7 +25,6 @@ use std::{
 };
 use tokio::{
     fs::File,
-    io::AsyncWriteExt,
     sync::{OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore, watch},
 };
 use utoipa::{
@@ -52,7 +51,7 @@ const DERIVED_TABLES: &[&str] = &[
 // with earlier archives. They only affect derived data, notifications,
 // indexes, views, triggers, how long job progress events are kept (0094) or
 // legacy catalog labels (0097).
-const ARCHIVE_COMPATIBLE_MIGRATIONS: &[i64] = &[89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102];
+const ARCHIVE_COMPATIBLE_MIGRATIONS: &[i64] = &[89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102, 105];
 
 // Parent tables precede their children so foreign keys remain enforced. Host
 // installations and the benchmark machine identity belong to the destination.
@@ -853,17 +852,39 @@ pub(crate) async fn export_to_path(
     } else {
         destination.to_path_buf()
     };
-    let mut output = File::create(&target)
-        .await
-        .context("Creating destination backup file")?;
-    tokio::io::copy(&mut file, &mut output)
-        .await
-        .context("Writing destination backup file")?;
-    output
-        .flush()
-        .await
-        .context("Flushing destination backup file")?;
+    write_backup_file_atomically(&mut file, &target).await?;
     Ok(target)
+}
+
+async fn write_backup_file_atomically(
+    source: &mut File,
+    target: &FsPath,
+) -> Result<(), DomainError> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| FsPath::new("."));
+    let temp = parent.join(format!(".neondojo-backup-{}.tmp", uuid::Uuid::new_v4()));
+    let write_res: std::io::Result<()> = async {
+        let mut output = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .await?;
+        tokio::io::copy(source, &mut output).await?;
+        output.sync_all().await?;
+        drop(output);
+        tokio::fs::rename(&temp, target).await?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = write_res {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(DomainError::invalid(format!(
+            "Cannot write backup file: {error}"
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) async fn check_path(
@@ -1192,5 +1213,43 @@ mod tests {
         // Subscribers created after a restore do not see prior notifications as pending.
         let later = access.subscribe_restore();
         assert!(!later.has_changed().unwrap());
+    }
+
+    #[tokio::test]
+    async fn atomic_backup_write_replaces_target_and_maps_unwritable_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let src_path = dir.path().join("source.bin");
+        tokio::fs::write(&src_path, b"backup-payload")
+            .await
+            .unwrap();
+        let mut src = tokio::fs::File::open(&src_path).await.unwrap();
+        let dest = dir.path().join("out.neondojo-backup");
+        tokio::fs::write(&dest, b"stale").await.unwrap();
+
+        super::write_backup_file_atomically(&mut src, &dest)
+            .await
+            .unwrap();
+        assert_eq!(tokio::fs::read(&dest).await.unwrap(), b"backup-payload");
+
+        // No leftover temp files in destination directory.
+        let mut entries = tokio::fs::read_dir(dir.path()).await.unwrap();
+        while let Some(entry) = entries.next_entry().await.unwrap() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            assert!(!name.ends_with(".tmp"), "leftover temp file {name}");
+        }
+
+        // Missing parent directory maps to DomainError::Invalid.
+        let mut src2 = tokio::fs::File::open(&src_path).await.unwrap();
+        let bad_dest = dir
+            .path()
+            .join("nonexistent-dir")
+            .join("out.neondojo-backup");
+        let err = super::write_backup_file_atomically(&mut src2, &bad_dest)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.kind,
+            crate::domain_error::ErrorKind::UnprocessableEntity
+        );
     }
 }

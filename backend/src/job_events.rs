@@ -15,9 +15,31 @@ const CHANNEL: &str = "neondojo_job_events";
 pub(crate) const RESTORE_CHANNEL: &str = "neondojo_database_restored";
 const RECHECK: Duration = Duration::from_secs(10);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JobEventKind {
+    Status,
+    Progress,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct JobNotification {
+    pub(crate) job_id: Uuid,
+    pub(crate) kind: JobEventKind,
+}
+
+pub(crate) fn parse_notification_payload(payload: &str) -> Option<JobNotification> {
+    let (id_part, kind) = match payload.split_once(':') {
+        Some((id, "progress")) => (id, JobEventKind::Progress),
+        Some((id, _)) => (id, JobEventKind::Status),
+        None => (payload, JobEventKind::Status),
+    };
+    let job_id = Uuid::parse_str(id_part).ok()?;
+    Some(JobNotification { job_id, kind })
+}
+
 pub(crate) struct JobNotifications {
     // None asks all streams to check their cursor after LISTEN connects.
-    signals: broadcast::Sender<Option<Uuid>>,
+    signals: broadcast::Sender<Option<JobNotification>>,
     restores: watch::Sender<()>,
     task: OnceLock<JoinHandle<()>>,
 }
@@ -38,7 +60,7 @@ impl JobNotifications {
         pool: &PgPool,
         shutdown: &CancellationToken,
         background_tasks: &TaskTracker,
-    ) -> broadcast::Receiver<Option<Uuid>> {
+    ) -> broadcast::Receiver<Option<JobNotification>> {
         let receiver = self.signals.subscribe();
         self.start(pool, shutdown, background_tasks);
         receiver
@@ -99,7 +121,7 @@ impl Drop for JobNotifications {
 
 async fn listen(
     pool: &PgPool,
-    signals: &broadcast::Sender<Option<Uuid>>,
+    signals: &broadcast::Sender<Option<JobNotification>>,
     restores: &watch::Sender<()>,
 ) -> sqlx::Result<()> {
     let mut listener = PgListener::connect_with(pool).await?;
@@ -112,17 +134,51 @@ async fn listen(
     while let Some(notification) = listener.try_recv().await? {
         if notification.channel() == RESTORE_CHANNEL {
             restores.send_replace(());
-        } else if let Ok(job) = Uuid::parse_str(notification.payload()) {
-            let _ = signals.send(Some(job));
+        } else if let Some(event) = parse_notification_payload(notification.payload()) {
+            let _ = signals.send(Some(event));
         }
     }
     Ok(())
 }
 
-pub(crate) async fn wait(receiver: &mut broadcast::Receiver<Option<Uuid>>, job: Uuid) {
+pub(crate) async fn wait(receiver: &mut broadcast::Receiver<Option<JobNotification>>, job: Uuid) {
     let relevant = async {
         // A lagged receiver also wakes and replays from its durable cursor.
-        while matches!(receiver.recv().await, Ok(Some(other)) if other != job) {}
+        while matches!(receiver.recv().await, Ok(Some(other)) if other.job_id != job) {}
     };
     let _ = tokio::time::timeout(RECHECK, relevant).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_kind_tagged_and_legacy_job_notification_payloads() {
+        let id = Uuid::new_v4();
+        assert_eq!(
+            parse_notification_payload(&format!("{id}:progress")),
+            Some(JobNotification {
+                job_id: id,
+                kind: JobEventKind::Progress,
+            })
+        );
+        for status in ["queued", "running", "completed", "failed"] {
+            assert_eq!(
+                parse_notification_payload(&format!("{id}:{status}")),
+                Some(JobNotification {
+                    job_id: id,
+                    kind: JobEventKind::Status,
+                })
+            );
+        }
+        assert_eq!(
+            parse_notification_payload(&id.to_string()),
+            Some(JobNotification {
+                job_id: id,
+                kind: JobEventKind::Status,
+            })
+        );
+        assert_eq!(parse_notification_payload("not-a-uuid:progress"), None);
+    }
 }
