@@ -104,6 +104,20 @@ pub(super) fn imported_button(
         })
 }
 
+pub(super) fn open_checker(
+    pos: Position,
+    ranked: Vec<String>,
+    preview: ActionCb<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    local::open(Some(pos), None, ranked, Some(preview), window, cx);
+}
+
+pub(super) fn open_cube(move_id: Uuid, pos: Option<Position>, window: &mut Window, cx: &mut App) {
+    local::open(pos, Some(move_id), vec![], None, window, cx);
+}
+
 pub(super) fn checker_button(
     pos: &Position,
     ranked: Vec<String>,

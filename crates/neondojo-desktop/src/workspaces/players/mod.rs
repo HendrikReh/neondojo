@@ -107,7 +107,8 @@ pub struct PlayersWorkspace {
     _players_task: Option<Task<()>>,
     _details_task: Option<Task<()>>,
     _matches_task: Option<Task<()>>,
-    _action_task: Option<Task<()>>,
+    _analyze_unrated_task: Option<Task<()>>,
+    _remove_member_task: Option<Task<()>>,
 }
 
 impl PlayersWorkspace {
@@ -163,7 +164,8 @@ impl PlayersWorkspace {
             _players_task: None,
             _details_task: None,
             _matches_task: None,
-            _action_task: None,
+            _analyze_unrated_task: None,
+            _remove_member_task: None,
         };
         ws.reload_directory(cx);
         ws
@@ -554,8 +556,12 @@ impl PlayersWorkspace {
         self.error_message = None;
         cx.notify();
 
-        self._action_task = Some(cx.spawn(async move |this, cx| {
+        self._analyze_unrated_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = read_task.await else {
+                let _ = this.update(cx, |ws, cx| {
+                    ws.analyzing_unrated = false;
+                    cx.notify();
+                });
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
@@ -600,7 +606,7 @@ impl PlayersWorkspace {
         self.error_message = None;
         cx.notify();
 
-        self._action_task = Some(cx.spawn(async move |this, cx| {
+        self._remove_member_task = Some(cx.spawn(async move |this, cx| {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.removing_member = None;

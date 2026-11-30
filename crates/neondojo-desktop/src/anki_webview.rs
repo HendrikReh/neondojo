@@ -25,8 +25,11 @@ use uuid::Uuid;
 /// Custom WebKit URL scheme registered exclusively for imported Anki cards.
 pub const ANKI_SCHEME: &str = "neondojo-anki";
 
-/// Strict Content Security Policy enforced on every rendered Anki card face.
-pub const ANKI_CARD_CSP: &str = "sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; img-src neondojo-anki: data:; media-src neondojo-anki: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
+/// Strict base Content Security Policy enforced on every rendered Anki card face.
+/// [`prepare_anki_face`] appends a scoped `base-uri` directive per card face
+/// (`base-uri neondojo-anki://media/{package}/;` when a validated media base is present,
+/// or `base-uri 'none';` otherwise).
+pub const ANKI_CARD_CSP: &str = "sandbox allow-scripts; default-src 'none'; form-action 'none'; img-src neondojo-anki: data:; media-src neondojo-anki: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
 
 /// Content Security Policy applied to binary Anki media responses.
 pub const ANKI_MEDIA_CSP: &str = "default-src 'none'; sandbox";
@@ -226,8 +229,12 @@ struct CardFaceDocument {
 }
 
 fn prepare_anki_face(raw_html: &str, palette: NeonPalette) -> CardFaceDocument {
-    let (mut html, _media_base) = rewrite_media_urls(raw_html);
-    let policy = ANKI_CARD_CSP.to_owned();
+    let (mut html, media_base) = rewrite_media_urls(raw_html);
+    let base_uri = match media_base.as_deref() {
+        Some(base) => format!("base-uri {base};"),
+        None => "base-uri 'none';".to_owned(),
+    };
+    let policy = format!("{ANKI_CARD_CSP}; {base_uri}");
     let csp_meta = format!(r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#);
     let dark_mode = palette.mode.is_dark();
     let scheme = if dark_mode { "dark" } else { "light" };
@@ -1250,7 +1257,6 @@ mod tests {
         for directive in [
             "sandbox allow-scripts;",
             "default-src 'none';",
-            "base-uri 'none';",
             "form-action 'none';",
             "img-src neondojo-anki: data:;",
             "media-src neondojo-anki: data:;",
@@ -1262,6 +1268,10 @@ mod tests {
                 "ANKI_CARD_CSP missing {directive}: {ANKI_CARD_CSP}"
             );
         }
+        assert!(
+            !ANKI_CARD_CSP.contains("base-uri"),
+            "ANKI_CARD_CSP must not hardcode base-uri; prepare_anki_face scopes it per card"
+        );
     }
 
     #[test]
@@ -1301,6 +1311,8 @@ mod tests {
         let club_light = NeonPalette::resolve(NeonPaletteId::Club, ResolvedMode::Light);
         let light = prepare_anki_face(&raw, club_light);
         let policy = light.policy;
+        assert!(policy.contains(&format!("base-uri neondojo-anki://media/{VALID_PKG}/;")));
+        assert!(!policy.contains("base-uri 'none'"));
         let light = light.html;
         assert!(light.contains(&format!(
             r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#
@@ -1325,10 +1337,13 @@ mod tests {
         assert!(dark.contains("background:#2b2525;color:#eee5da"));
         assert!(dark.contains("nightMode night_mode"));
 
-        // Fragment without <head> is wrapped with strict CSP too
+        // Fragment without <head> or media base is wrapped with strict CSP + base-uri 'none'
         let graphite_dark = NeonPalette::resolve(NeonPaletteId::Graphite, ResolvedMode::Dark);
-        let fragment = build_anki_face_document("<p>Hello</p>", graphite_dark);
-        assert!(fragment.contains(ANKI_CARD_CSP));
+        let fragment_doc = prepare_anki_face("<p>Hello</p>", graphite_dark);
+        assert!(fragment_doc.policy.contains(ANKI_CARD_CSP));
+        assert!(fragment_doc.policy.contains("base-uri 'none';"));
+        let fragment = fragment_doc.html;
+        assert!(fragment.contains(&fragment_doc.policy));
         assert!(fragment.contains("nightMode"));
         assert!(fragment.contains("background:#1e242d;color:#e5eaf2"));
         assert!(fragment.contains("<p>Hello</p>"));

@@ -23,6 +23,10 @@ actions!(
     [
         // Application & Shell
         Quit,
+        Hide,
+        HideOthers,
+        ShowAll,
+        NewWindow,
         OpenSettings,
         OpenAbout,
         GoHome,
@@ -71,6 +75,8 @@ actions!(
         AnalyzeGame,
         AnalyzeMatch,
         ToggleDiceEquity,
+        RolloutChecker,
+        RolloutCube,
         // Board review (higher priority than Analysis position arrows)
         ShowInitialBoard,
         ShowFinalBoard,
@@ -124,6 +130,8 @@ pub fn register_keybindings(cx: &mut App) {
     cx.bind_keys([
         // Global app & navigation shortcuts (macOS standard Cmd modifiers)
         KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("cmd-alt-h", HideOthers, None),
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-0", GoHome, None),
         KeyBinding::new("cmd-1", SelectWorkspacePlay, None),
@@ -249,6 +257,10 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::os_submenu(menu("menu.services"), SystemMenuType::Services),
                 MenuItem::separator(),
+                MenuItem::action(menu("menu.hide"), Hide),
+                MenuItem::action(menu("menu.hideOthers"), HideOthers),
+                MenuItem::action(menu("menu.showAll"), ShowAll),
+                MenuItem::separator(),
                 MenuItem::action(menu("menu.quit"), Quit),
             ],
             disabled: false,
@@ -256,6 +268,8 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
         Menu {
             name: menu("menu.file").into(),
             items: vec![
+                MenuItem::action(menu("menu.newWindow"), NewWindow),
+                MenuItem::separator(),
                 MenuItem::action(
                     format!("{}…", I18n::t(l, "app", "app.importPlain")),
                     ImportMatchFiles,
@@ -379,6 +393,11 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action(I18n::t(l, "app", "analysis.diceEquity"), ToggleDiceEquity)
                     .disabled(!analysis_active),
+                MenuItem::separator(),
+                MenuItem::action(I18n::t(l, "rollouts", "checker"), RolloutChecker)
+                    .disabled(!analysis_active),
+                MenuItem::action(I18n::t(l, "rollouts", "cube"), RolloutCube)
+                    .disabled(!analysis_active),
             ],
             disabled: false,
         },
@@ -388,8 +407,6 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                 MenuItem::action(menu("menu.closeWindow"), CloseWindow),
                 MenuItem::action(menu("menu.minimize"), MinimizeWindow),
                 MenuItem::action(menu("menu.zoom"), ZoomWindow),
-                MenuItem::separator(),
-                MenuItem::action(I18n::t(l, "settings", "done"), CloseModal),
             ],
             disabled: false,
         },

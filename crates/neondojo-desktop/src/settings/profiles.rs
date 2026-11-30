@@ -4,20 +4,24 @@
 //! restoring named configuration profiles, displaying live field diffs against
 //! the saved profile snapshot, and resolving 409 revision conflicts.
 
-use crate::i18n::current_locale;
-use crate::theme::{NeonPalette, NeonTypographyExt};
+use crate::i18n::{UiText, current_locale};
+use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::icons::ActionIconName;
+use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
 };
 use gpui_kit::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    Window,
+    App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, Window,
     base::StyledExt,
-    component::input::{Input, InputState},
+    component::{
+        WindowExt,
+        input::{Input, InputState},
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -30,6 +34,174 @@ use uuid::Uuid;
 
 pub type ProfileActionHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 pub type ProfileIdHandler = Rc<dyn Fn(Uuid, &mut Window, &mut App) + 'static>;
+pub type ProfileRenameSubmitHandler = Rc<dyn Fn(String, &mut Window, &mut App) + 'static>;
+
+/// Opens a destructive confirmation dialog (delete, overwrite, or restore)
+/// stacked above Settings, gated by [`ModalBusyLock`] and a `DangerSolid` confirm CTA.
+#[allow(clippy::too_many_arguments)]
+pub fn open_profile_confirm_dialog(
+    window: &mut Window,
+    cx: &mut App,
+    busy: ModalBusyLock,
+    title_key: &'static str,
+    message: String,
+    confirm_key: &'static str,
+    on_confirm: ProfileActionHandler,
+) {
+    let config = ModalConfig::new(UiText::localized("profile", title_key))
+        .size(ModalSize::Compact)
+        .busy_lock(busy.clone());
+    let msg: SharedString = message.into();
+    let busy_for_footer = busy;
+
+    open_modal_dialog(
+        window,
+        cx,
+        config,
+        move |_, cx| {
+            let palette = NeonTheme::current_palette(cx);
+            div()
+                .id("profile-confirm-dialog-body")
+                .text_body()
+                .text_color(palette.text)
+                .child(msg.clone())
+                .into_any_element()
+        },
+        Some(move |_: &mut Window, cx: &mut App| {
+            let locale = current_locale(cx);
+            let palette = NeonTheme::current_palette(cx);
+            let is_busy = busy_for_footer.is_busy_cx(cx);
+            let confirm_cb = on_confirm.clone();
+            div()
+                .h_flex()
+                .gap(px(8.0))
+                .child(
+                    ActionButton::new("profile-confirm-cancel")
+                        .label(I18n::t(locale, "profile", "cancel"))
+                        .disabled(is_busy)
+                        .palette(palette)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    ActionButton::new("profile-confirm-action")
+                        .label(I18n::t(locale, "profile", confirm_key))
+                        .danger_solid()
+                        .disabled(is_busy)
+                        .palette(palette)
+                        .on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            confirm_cb(window, cx);
+                        }),
+                )
+                .into_any_element()
+        }),
+        None,
+    );
+}
+
+/// Opens a dedicated rename modal prefilled with the selected profile's current name.
+pub fn open_profile_rename_dialog(
+    window: &mut Window,
+    cx: &mut App,
+    busy: ModalBusyLock,
+    current_name: String,
+    on_submit: ProfileRenameSubmitHandler,
+) {
+    let locale = current_locale(cx);
+    let name_input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(I18n::t(locale, "profile", "name"))
+            .default_value(current_name)
+    });
+    let error_state: Entity<Option<SharedString>> = cx.new(|_| None);
+
+    let try_submit = Rc::new({
+        let input = name_input.clone();
+        let err_entity = error_state.clone();
+        let on_submit = on_submit.clone();
+        move |window: &mut Window, cx: &mut App| -> bool {
+            let trimmed = input.read(cx).value().trim().to_string();
+            if trimmed.is_empty() || trimmed.chars().count() > 80 {
+                let locale = current_locale(cx);
+                err_entity.update(cx, |slot, cx| {
+                    *slot = Some(I18n::t(locale, "profile", "invalidName").into());
+                    cx.notify();
+                });
+                return false;
+            }
+            err_entity.update(cx, |slot, cx| {
+                *slot = None;
+                cx.notify();
+            });
+            on_submit(trimmed, window, cx);
+            true
+        }
+    });
+
+    let submit_for_enter = try_submit.clone();
+    let config = ModalConfig::new(UiText::localized("profile", "renameTitle"))
+        .size(ModalSize::Compact)
+        .busy_lock(busy.clone())
+        .on_confirm(Rc::new(move |_, window, cx| submit_for_enter(window, cx)));
+
+    let input_for_body = name_input;
+    let err_for_body = error_state;
+    let busy_for_footer = busy;
+
+    open_modal_dialog(
+        window,
+        cx,
+        config,
+        move |_, cx| {
+            let palette = NeonTheme::current_palette(cx);
+            let err = err_for_body.read(cx).clone();
+            div()
+                .id("profile-rename-dialog-body")
+                .v_flex()
+                .gap(px(8.0))
+                .child(Input::new(&input_for_body).id("profile-rename-input"))
+                .when_some(err, |this, message| {
+                    this.child(
+                        div()
+                            .text_meta()
+                            .text_color(palette.danger_text)
+                            .child(message),
+                    )
+                })
+                .into_any_element()
+        },
+        Some(move |_: &mut Window, cx: &mut App| {
+            let locale = current_locale(cx);
+            let palette = NeonTheme::current_palette(cx);
+            let is_busy = busy_for_footer.is_busy_cx(cx);
+            let submit_cb = try_submit.clone();
+            div()
+                .h_flex()
+                .gap(px(8.0))
+                .child(
+                    ActionButton::new("profile-rename-cancel")
+                        .label(I18n::t(locale, "profile", "cancel"))
+                        .disabled(is_busy)
+                        .palette(palette)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    ActionButton::new("profile-rename-confirm")
+                        .label(I18n::t(locale, "profile", "rename"))
+                        .primary()
+                        .disabled(is_busy)
+                        .palette(palette)
+                        .on_click(move |_, window, cx| {
+                            if submit_cb(window, cx) {
+                                window.close_dialog(cx);
+                            }
+                        }),
+                )
+                .into_any_element()
+        }),
+        None,
+    );
+}
 
 /// Callbacks driving profile CRUD & 409 conflict recovery.
 #[derive(Clone)]

@@ -86,7 +86,6 @@ pub enum GuardedDestination {
     Profiles,
     SwitchProfile(Uuid),
     OpeningBook,
-    Benchmark,
 }
 
 /// Tracks dirty flags independently across NeonDojo's **3 distinct save destinations**:
@@ -341,6 +340,9 @@ pub struct SettingsDraft {
     pub saved_host: AppSettings,
     pub draft_host: AppSettings,
 
+    pub saved_sage_path: String,
+    pub draft_sage_path: String,
+
     pub saved_my_player_profile: Option<Uuid>,
     pub draft_my_player_profile: Option<Uuid>,
 
@@ -365,6 +367,8 @@ impl SettingsDraft {
             config_revision,
             saved_host: host.clone(),
             draft_host: host,
+            saved_sage_path: String::new(),
+            draft_sage_path: String::new(),
             saved_my_player_profile: my_player_profile,
             draft_my_player_profile: my_player_profile,
             thresholds,
@@ -413,7 +417,8 @@ impl SettingsDraft {
             || self.draft_host.gnubg_play_threads != self.saved_host.gnubg_play_threads
             || self.draft_host.open_sage_threads != self.saved_host.open_sage_threads
             || self.draft_host.open_sage_play_threads != self.saved_host.open_sage_play_threads
-            || self.draft_host.parallel_analysis_jobs != self.saved_host.parallel_analysis_jobs;
+            || self.draft_host.parallel_analysis_jobs != self.saved_host.parallel_analysis_jobs
+            || self.draft_sage_path.trim() != self.saved_sage_path.trim();
 
         let my_profile_dirty = self.draft_my_player_profile != self.saved_my_player_profile;
 
@@ -436,6 +441,7 @@ impl SettingsDraft {
     pub fn discard(&mut self) {
         self.draft_config = self.saved_config.clone();
         self.draft_host = self.saved_host.clone();
+        self.draft_sage_path = self.saved_sage_path.clone();
         self.draft_my_player_profile = self.saved_my_player_profile;
         self.thresholds =
             ThresholdStrings::from_thresholds(self.saved_config.analysis.error_thresholds);

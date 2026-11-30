@@ -25,9 +25,9 @@ pub use themes::{
     BgBlitzGpuTheme, BgBlitzThemeEntry, BoardThemeConfig, BuiltInBoardPalette, BuiltInThemeId,
     DecodedBgBlitzTheme, MATCH_BOARD_DICE, ThemeAtlasCache, discover_bgblitz_themes,
     load_bgblitz_zip, mean_opaque_luminance, quantize_surface_dim, rasterize_surface_svg,
-    rgba_to_bgra,
+    rgba_to_bgra, warm_builtin_surface_trees,
 };
 pub use view::{
-    BoardDiceInteraction, BoardEvent, BoardGalleryTile, BoardInteractionState, BoardLabels,
-    BoardPosition, BoardView,
+    BoardAtlasGeneration, BoardDiceInteraction, BoardEvent, BoardGalleryTile,
+    BoardInteractionState, BoardLabels, BoardPosition, BoardView,
 };

@@ -14,18 +14,19 @@
 //!   across tab switches, full [`crate::events::WorkspaceEvent`] cross-workspace
 //!   routing, plus an `AppResetEvent` hook for backup restores.
 
-use crate::app_context::{BackendConnectionState, DesktopAppContext};
+use crate::app_context::{BackendConnectionState, DesktopAppContext, shutdown_core_runtime};
 use crate::command_palette::{CommandPaletteView, PaletteCommand, open_command_palette_dialog};
 use crate::events::WorkspaceEvent;
 use crate::i18n::{LocaleGlobal, current_locale};
 use crate::keybindings::{
-    AnalyzeGame, AnalyzeMatch, CTX_APP, CopyPositionId, FocusSearch, GoHome, ImportMatchFiles,
-    ImportMatchFolder, ManageProfiles, MenuState, NewPlayMatch, NextError, NextPosition, OpenAbout,
-    OpenCommandPalette, OpenDatabaseBackup, OpenNeonGammonManual, OpenSettings, OpenUserGuide,
-    PrevError, PrevPosition, ResetPaneWidths, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
-    SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions,
-    SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub,
-    SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
+    AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, FocusSearch, GoHome,
+    ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState, NewPlayMatch, NextError,
+    NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup, OpenNeonGammonManual,
+    OpenSettings, OpenUserGuide, PrevError, PrevPosition, Quit, ResetPaneWidths, RolloutChecker,
+    RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras, SelectWorkspaceLibrary,
+    SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions, SelectWorkspaceStudy,
+    SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub, SetPaletteGraphite, SetPalettePaper,
+    ShowProfileChanges, ToggleDiceEquity, install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -50,10 +51,10 @@ use crate::workspaces::players::PlayersWorkspace;
 use crate::workspaces::positions::PositionsWorkspace;
 use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
-    TestSupportExt, WeakEntity, Window,
+    AnyElement, App, AppContext, BorrowAppContext, Context, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -79,9 +80,13 @@ type BootSnapshot = (
 );
 
 async fn boot_core_and_snapshot(
+    prior_runtime: Option<Arc<CoreRuntime>>,
     core_config: neondojo::runtime::CoreConfig,
     desktop_defaults: neondojo::configuration::ProfileConfiguration,
 ) -> anyhow::Result<BootSnapshot> {
+    if let Some(prior) = prior_runtime {
+        shutdown_core_runtime(prior).await;
+    }
     let runtime = CoreRuntime::start(core_config).await?;
     let facade = runtime.facade();
     let config_state = facade.configuration_for_startup(desktop_defaults).await?;
@@ -417,6 +422,7 @@ pub struct AppShell {
     view: AppView,
     workspaces: WorkspaceEntities,
     reset_generation: u64,
+    boot_generation: u64,
     notices: Vec<AppNotice>,
     benchmark_busy: bool,
     profile: ProfileHeaderSummary,
@@ -473,7 +479,15 @@ impl AppShell {
             palette_id: initial_palette.id,
             mode: initial_palette.mode,
         };
-        let footer_view = cx.new(|cx| ShellFooterView::new(shell_weak, initial_footer_state, cx));
+        let footer_view =
+            cx.new(|cx| ShellFooterView::new(shell_weak.clone(), initial_footer_state, cx));
+
+        let shell_for_close = shell_weak;
+        window.on_window_should_close(cx, move |window, cx| {
+            shell_for_close
+                .update(cx, |shell, cx| shell.can_close_or_quit(window, cx))
+                .unwrap_or(true)
+        });
 
         let shell = Self {
             focus_handle,
@@ -483,6 +497,7 @@ impl AppShell {
             view: AppView::Home,
             workspaces: WorkspaceEntities::default(),
             reset_generation: 0,
+            boot_generation: 0,
             notices: Vec::new(),
             benchmark_busy: false,
             profile: ProfileHeaderSummary::default(),
@@ -497,8 +512,36 @@ impl AppShell {
             last_dropped_files: Vec::new(),
             state_persist_path,
         };
+        shell.sync_window_title(window, cx);
         shell.sync_menus(cx);
         shell
+    }
+
+    fn sync_window_title(&self, window: &mut Window, cx: &App) {
+        let title = match self.view {
+            AppView::Home => "NeonDojo".to_owned(),
+            AppView::Workspace(id) => {
+                format!("NeonDojo — {}", id.localized_label(current_locale(cx)))
+            }
+        };
+        window.set_window_title(&title);
+    }
+
+    /// Returns `true` if the window may close or the app may quit immediately.
+    /// Blocks while a modal operation is busy, and triggers the unsaved-changes
+    /// confirmation prompt if the Settings dialog has dirty drafts.
+    fn can_close_or_quit(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings_modal_busy.is_busy_cx(cx) {
+            return false;
+        }
+        if window.has_active_dialog(cx)
+            && let Some(settings) = self.active_settings_view.clone()
+            && settings.read(cx).has_unsaved_changes()
+        {
+            settings.update(cx, |view, cx| view.request_close(window, cx));
+            return false;
+        }
+        true
     }
 
     /// Asynchronously starts [`CoreRuntime`] via [`TokioBridge`] using the
@@ -507,14 +550,28 @@ impl AppShell {
     /// Never panics if PostgreSQL is unreachable; records the failure in
     /// `DesktopAppContext` so `AppShell` renders a native retry & URL-config banner.
     pub fn boot_backend_async(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut app_ctx) = cx.try_global::<DesktopAppContext>().cloned() else {
+        if !cx.has_global::<DesktopAppContext>() {
             return;
-        };
-        let core_config = match app_ctx.bootstrap.to_core_config() {
+        }
+        self.boot_generation = self.boot_generation.wrapping_add(1);
+        let generation = self.boot_generation;
+
+        let core_config = match cx.global::<DesktopAppContext>().bootstrap.to_core_config() {
             Ok(cfg) => cfg,
             Err(err) => {
-                app_ctx.set_failed(err.to_string());
-                cx.set_global(app_ctx);
+                let message = err.to_string();
+                let prior = cx.update_global::<DesktopAppContext, _>(|app_ctx, _| {
+                    let prior = app_ctx.take_runtime_for_shutdown();
+                    app_ctx.set_failed(message);
+                    prior
+                });
+                if let Some(prior) = prior {
+                    if cx.try_global::<TokioBridge>().is_some() {
+                        drop(TokioBridge::handle(cx).spawn(shutdown_core_runtime(prior)));
+                    } else {
+                        prior.shutdown_token().cancel();
+                    }
+                }
                 self.engine_status.gnubg_health = EngineHealth::Unavailable;
                 self.engine_status.neongammon_health = EngineHealth::Unavailable;
                 cx.notify();
@@ -522,10 +579,13 @@ impl AppShell {
             }
         };
 
-        app_ctx.set_connecting();
-        let themes_dir_for_scan = app_ctx.bootstrap.custom_themes_dir.clone();
-        let atlas_for_scan = Arc::clone(&app_ctx.board_atlas);
-        cx.set_global(app_ctx);
+        let (prior_runtime, themes_dir_for_scan, atlas_for_scan) = cx
+            .update_global::<DesktopAppContext, _>(|app_ctx, _| {
+                let prior = app_ctx.take_runtime_for_connecting();
+                let themes_dir = app_ctx.bootstrap.custom_themes_dir.clone();
+                let atlas = Arc::clone(&app_ctx.board_atlas);
+                (prior, themes_dir, atlas)
+            });
         self.engine_status.gnubg_health = EngineHealth::Busy;
         self.engine_status.neongammon_health = EngineHealth::Busy;
         cx.notify();
@@ -548,16 +608,8 @@ impl AppShell {
                 if let Ok(mut guard) = atlas_for_scan.lock() {
                     guard.set_bgblitz_entries(entries);
                 }
-                let _ = this.update_in(cx, |shell, _, cx| {
-                    if let Some(play) = shell.workspaces.play.clone() {
-                        play.update(cx, |_, cx| cx.notify());
-                    }
-                    if let Some(analysis) = shell.workspaces.analysis.clone() {
-                        analysis.update(cx, |_, cx| cx.notify());
-                    }
-                    if let Some(study) = shell.workspaces.study.clone() {
-                        study.update(cx, |_, cx| cx.notify());
-                    }
+                let _ = this.update_in(cx, |_, _, cx| {
+                    neondojo_board::BoardAtlasGeneration::bump(cx);
                     cx.notify();
                 });
             })
@@ -571,7 +623,10 @@ impl AppShell {
             local.appearance.mode,
             &local,
         );
-        let task = TokioBridge::spawn_write(cx, boot_core_and_snapshot(core_config, defaults));
+        let task = TokioBridge::spawn_write(
+            cx,
+            boot_core_and_snapshot(prior_runtime, core_config, defaults),
+        );
 
         cx.spawn_in(window, async move |this, cx| {
             let result = task
@@ -579,6 +634,18 @@ impl AppShell {
                 .map_err(anyhow::Error::from)
                 .and_then(|result| result);
             let _ = this.update_in(cx, |shell, window, cx| {
+                if shell.boot_generation != generation {
+                    if let Ok((stale_runtime, _, _)) = result {
+                        if cx.try_global::<TokioBridge>().is_some() {
+                            drop(
+                                TokioBridge::handle(cx).spawn(shutdown_core_runtime(stale_runtime)),
+                            );
+                        } else {
+                            stale_runtime.shutdown_token().cancel();
+                        }
+                    }
+                    return;
+                }
                 if let Some(mut app_ctx) = cx.try_global::<DesktopAppContext>().cloned() {
                     match result {
                         Ok((runtime, facade, cfg)) => {
@@ -752,6 +819,9 @@ impl AppShell {
             },
             Some(move |_: &mut Window, cx: &mut App| {
                 let p = NeonTheme::current_palette(cx);
+                let connecting = cx
+                    .try_global::<DesktopAppContext>()
+                    .is_some_and(|ctx| ctx.connection.is_connecting());
                 let shell_ref = shell_entity.clone();
                 let inp_ref = input_for_footer.clone();
                 div()
@@ -768,8 +838,15 @@ impl AppShell {
                             .icon(ActionIconName::Refresh)
                             .label(I18n::t(current_locale(cx), "workspace", "retry"))
                             .primary()
+                            .disabled(connecting)
                             .palette(p)
                             .on_click(move |_, window, cx| {
+                                if cx
+                                    .try_global::<DesktopAppContext>()
+                                    .is_some_and(|ctx| ctx.connection.is_connecting())
+                                {
+                                    return;
+                                }
                                 let new_url = inp_ref.read(cx).value().trim().to_string();
                                 if !new_url.is_empty()
                                     && let Some(mut ctx) =
@@ -1116,6 +1193,7 @@ impl AppShell {
             .active_workspace_focus_handle(cx)
             .is_some_and(|handle| handle.contains_focused(window, cx));
         self.go_home(cx);
+        self.sync_window_title(window, cx);
         if prev_workspace_had_focus && !window.has_active_dialog(cx) {
             window.focus(&self.focus_handle, cx);
         }
@@ -1191,6 +1269,7 @@ impl AppShell {
         } else if prev_workspace_had_focus && !window.has_active_dialog(cx) {
             window.focus(&self.focus_handle, cx);
         }
+        self.sync_window_title(window, cx);
         self.sync_menus(cx);
         cx.notify();
     }
@@ -1250,6 +1329,9 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.open_popover = None;
+        if self.settings_modal_busy.is_busy_cx(cx) || window.has_active_dialog(cx) {
+            return;
+        }
         if let Some(app) = cx.try_global::<DesktopAppContext>() {
             if app.connection.is_connecting() {
                 self.pending_settings_category = Some(category);
@@ -1265,6 +1347,7 @@ impl AppShell {
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade());
         let shell_entity = cx.entity();
+        let shell_on_close = shell_entity.clone();
 
         let view = open_settings_dialog(
             window,
@@ -1273,36 +1356,40 @@ impl AppShell {
             facade,
             self.state_persist_path.clone(),
             self.settings_modal_busy.clone(),
-            Some(Rc::new(
-                move |applied: AppliedSettingsEvent, _window, cx| {
-                    shell_entity.update(cx, |shell, cx| {
-                        shell.set_play_defaults(applied.play_defaults, cx);
-                        shell.profile.name = applied.active_profile_name;
-                        shell.profile.modified = applied.profile_modified;
-                        if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
-                            ctx.board_config = applied.board_config.clone();
-                            cx.set_global(ctx);
-                        }
-                        if let Some(play) = shell.workspaces.play.clone() {
-                            play.update(cx, |ws, cx| {
-                                ws.set_theme_config(applied.board_config.clone(), cx);
-                            });
-                        }
-                        if let Some(analysis) = shell.workspaces.analysis.clone() {
-                            analysis.update(cx, |ws, cx| {
-                                ws.set_theme_config(applied.board_config.clone(), cx);
-                            });
-                        }
-                        if let Some(study) = shell.workspaces.study.clone() {
-                            study.update(cx, |ws, cx| {
-                                ws.set_theme_config(applied.board_config.clone(), cx);
-                            });
-                        }
-                        shell.sync_menus(cx);
-                        cx.notify();
-                    });
-                },
-            )),
+            Some(Rc::new(move |applied: AppliedSettingsEvent, window, cx| {
+                shell_entity.update(cx, |shell, cx| {
+                    shell.set_play_defaults(applied.play_defaults, cx);
+                    shell.profile.name = applied.active_profile_name;
+                    shell.profile.modified = applied.profile_modified;
+                    if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
+                        ctx.board_config = applied.board_config.clone();
+                        cx.set_global(ctx);
+                    }
+                    if let Some(play) = shell.workspaces.play.clone() {
+                        play.update(cx, |ws, cx| {
+                            ws.set_theme_config(applied.board_config.clone(), cx);
+                        });
+                    }
+                    if let Some(analysis) = shell.workspaces.analysis.clone() {
+                        analysis.update(cx, |ws, cx| {
+                            ws.set_theme_config(applied.board_config.clone(), cx);
+                        });
+                    }
+                    if let Some(study) = shell.workspaces.study.clone() {
+                        study.update(cx, |ws, cx| {
+                            ws.set_theme_config(applied.board_config.clone(), cx);
+                        });
+                    }
+                    shell.sync_window_title(window, cx);
+                    shell.sync_menus(cx);
+                    cx.notify();
+                });
+            })),
+            Some(Rc::new(move |_, _, cx| {
+                shell_on_close.update(cx, |shell, _| {
+                    shell.active_settings_view = None;
+                });
+            })),
         );
         self.active_settings_view = Some(view);
         cx.notify();
@@ -1444,9 +1531,16 @@ impl AppShell {
         self.active_command_palette.as_ref()
     }
 
+    pub(crate) fn clear_active_command_palette(&mut self) {
+        self.active_command_palette = None;
+    }
+
     /// Opens the `⌘K` Command Palette modal dialog.
     pub fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_popover = None;
+        if self.settings_modal_busy.is_busy_cx(cx) || window.has_active_dialog(cx) {
+            return;
+        }
         let active_workspace = match self.view {
             AppView::Home => None,
             AppView::Workspace(id) => Some(id),
@@ -1540,6 +1634,8 @@ impl AppShell {
             | PaletteCommand::PrevError
             | PaletteCommand::NextError
             | PaletteCommand::ToggleDiceEquity
+            | PaletteCommand::RolloutChecker
+            | PaletteCommand::RolloutCube
             | PaletteCommand::CopyPositionId
             | PaletteCommand::ResetPaneWidths => {
                 if self.view != AppView::Workspace(WorkspaceId::Analysis) {
@@ -1562,6 +1658,10 @@ impl AppShell {
                         PaletteCommand::ToggleDiceEquity => {
                             ws.on_toggle_dice_equity(&ToggleDiceEquity, window, cx)
                         }
+                        PaletteCommand::RolloutChecker => {
+                            ws.on_rollout_checker(&RolloutChecker, window, cx)
+                        }
+                        PaletteCommand::RolloutCube => ws.on_rollout_cube(&RolloutCube, window, cx),
                         PaletteCommand::CopyPositionId => {
                             ws.on_copy_position_id(&CopyPositionId, window, cx)
                         }
@@ -1581,7 +1681,7 @@ impl AppShell {
         cx: &mut Context<Self>,
         action: impl FnOnce(&mut AnalysisWorkspace, &mut Window, &mut Context<AnalysisWorkspace>),
     ) {
-        if self.view != AppView::Workspace(WorkspaceId::Analysis) {
+        if self.view != AppView::Workspace(WorkspaceId::Analysis) || window.has_active_dialog(cx) {
             return;
         }
         if let Some(analysis) = self.workspaces.analysis.clone() {
@@ -2454,33 +2554,60 @@ impl Render for AppShell {
             .size_full()
             .bg(p.bg)
             .text_color(p.text)
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                if this.can_close_or_quit(window, cx) {
+                    LocalUiState::flush_pending_saves();
+                    cx.quit();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                if this.can_close_or_quit(window, cx) {
+                    window.remove_window();
+                }
+            }))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| {
-                this.go_home_and_restore_focus(window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.go_home_and_restore_focus(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SelectWorkspacePlay, window, cx| {
-                this.select_workspace(WorkspaceId::Play, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Play, window, cx);
+                }
             }))
             .on_action(
                 cx.listener(|this, _: &SelectWorkspaceAnalysis, window, cx| {
-                    this.select_workspace(WorkspaceId::Analysis, window, cx);
+                    if !window.has_active_dialog(cx) {
+                        this.select_workspace(WorkspaceId::Analysis, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|this, _: &SelectWorkspaceStudy, window, cx| {
-                this.select_workspace(WorkspaceId::Study, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Study, window, cx);
+                }
             }))
             .on_action(
                 cx.listener(|this, _: &SelectWorkspacePositions, window, cx| {
-                    this.select_workspace(WorkspaceId::Positions, window, cx);
+                    if !window.has_active_dialog(cx) {
+                        this.select_workspace(WorkspaceId::Positions, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|this, _: &SelectWorkspaceLibrary, window, cx| {
-                this.select_workspace(WorkspaceId::Library, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Library, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SelectWorkspacePlayers, window, cx| {
-                this.select_workspace(WorkspaceId::Players, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Players, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SelectWorkspaceExtras, window, cx| {
-                this.select_workspace(WorkspaceId::Extras, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Extras, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_settings_modal(window, cx);
@@ -2489,19 +2616,25 @@ impl Render for AppShell {
                 this.open_command_palette(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.focus_active_search(window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.focus_active_search(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenAbout, window, cx| {
-                this.open_about_modal(window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.open_about_modal(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenDatabaseBackup, window, cx| {
-                this.handle_workspace_event(
-                    WorkspaceEvent::OpenExtrasTool {
-                        tool: "backup".into(),
-                    },
-                    window,
-                    cx,
-                );
+                if !window.has_active_dialog(cx) {
+                    this.handle_workspace_event(
+                        WorkspaceEvent::OpenExtrasTool {
+                            tool: "backup".into(),
+                        },
+                        window,
+                        cx,
+                    );
+                }
             }))
             .on_action(cx.listener(|this, _: &ManageProfiles, window, cx| {
                 this.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
@@ -2510,15 +2643,21 @@ impl Render for AppShell {
                 this.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ImportMatchFiles, window, cx| {
-                this.prompt_import_paths(false, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.prompt_import_paths(false, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ImportMatchFolder, window, cx| {
-                this.prompt_import_paths(true, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.prompt_import_paths(true, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &NewPlayMatch, window, cx| {
-                this.select_workspace(WorkspaceId::Play, window, cx);
-                if let Some(play) = this.workspaces.play.clone() {
-                    play.update(cx, |ws, cx| ws.open_new_match_setup(window, cx));
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Play, window, cx);
+                    if let Some(play) = this.workspaces.play.clone() {
+                        play.update(cx, |ws, cx| ws.open_new_match_setup(window, cx));
+                    }
                 }
             }))
             .on_action(cx.listener(|this, _: &SetPaletteGraphite, window, cx| {
@@ -2602,6 +2741,16 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, action: &ToggleDiceEquity, window, cx| {
                 this.forward_analysis_action(window, cx, |ws, window, cx| {
                     ws.on_toggle_dice_equity(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &RolloutChecker, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_rollout_checker(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &RolloutCube, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_rollout_cube(action, window, cx);
                 });
             }))
             .on_action(cx.listener(|this, action: &CopyPositionId, window, cx| {
@@ -2703,7 +2852,8 @@ mod tests {
                 local.appearance.mode,
                 &local,
             );
-            let (runtime, facade, state) = boot_core_and_snapshot(core, defaults).await.unwrap();
+            let (runtime, facade, state) =
+                boot_core_and_snapshot(None, core, defaults).await.unwrap();
             assert_eq!(state.current_configuration.general.locale, expected);
             assert_eq!(state.active_profile.name, "Standard");
             assert_eq!(

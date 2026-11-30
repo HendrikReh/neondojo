@@ -555,6 +555,12 @@ static PARSED_SURFACE_TREES: LazyLock<HashMap<BuiltInThemeId, Arc<resvg::usvg::T
         map
     });
 
+/// Warms the pre-parsed `usvg::Tree` cache off the UI thread so first-frame
+/// surface rasterization never parses SVGs on the main thread.
+pub fn warm_builtin_surface_trees() {
+    let _ = LazyLock::force(&PARSED_SURFACE_TREES);
+}
+
 /// Returns the pre-parsed `usvg::Tree` for a textured built-in surface theme.
 pub fn parsed_builtin_surface_tree(theme: BuiltInThemeId) -> Option<Arc<resvg::usvg::Tree>> {
     PARSED_SURFACE_TREES.get(&theme).cloned()
@@ -1640,7 +1646,7 @@ impl ThemeAtlasCache {
         pixel_width: u32,
         pixel_height: u32,
     ) -> SurfaceLookup {
-        if parsed_builtin_surface_tree(theme).is_none() {
+        if theme.surface_svg().is_none() {
             return (None, None);
         }
         let key = (
