@@ -1289,6 +1289,8 @@
     "invalidPositionId": "Enter a valid 14-character GNUbg Position ID.",
     "games": "Games",
     "resizeColumn": "Resize {column} column",
+    "moveColumnLeft": "Move {column} column left",
+    "moveColumnRight": "Move {column} column right",
     "narrowColumn": "Narrow {column} column",
     "widenColumn": "Widen {column} column",
     "resetColumnWidths": "Reset column widths",

@@ -382,51 +382,47 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
                             let dno = dec.decision.decision_no;
 
                             out.push(
-                                div()
-                                    .id(SharedString::from(format!("cube-list-row-{ix}")))
-                                    .test_support()
-                                    .w_full()
-                                    .h_flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(8.0))
-                                    .px(px(8.0))
-                                    .py(px(6.0))
-                                    .mb(px(4.0))
-                                    .rounded(px(5.0))
-                                    .bg(if is_sel { p.selected } else { p.surface })
-                                    .border_1()
-                                    .border_color(if is_sel { p.accent } else { p.border })
-                                    .cursor_pointer()
-                                    .on_click(move |_, w, cx| on_pick(rid.clone(), dno, w, cx))
-                                    .child(div().text_table().text_color(p.text).child(format!(
-                                        "G{} #{} · {} · {} ({}: {})",
-                                        dec.game_no,
-                                        dec.decision.decision_no,
-                                        players[pidx],
-                                        localize_decision(locale, &dec.decision.played),
-                                        I18n::t(locale, "cube-context", "best"),
-                                        localize_decision(locale, &dec.decision.best),
-                                    )))
-                                    .child(
-                                        div()
-                                            .px(px(6.0))
-                                            .py(px(2.0))
-                                            .rounded(px(4.0))
-                                            .bg(st.bg)
-                                            .text_micro()
-                                            .tabular_nums()
-                                            .text_color(st.fg)
-                                            .child(format!(
-                                                "-{}",
-                                                format_decimal(
-                                                    locale,
-                                                    dec.decision.equity_loss,
-                                                    3,
-                                                    3
-                                                )
-                                            )),
-                                    ),
+                                gpui_kit::base::Button::new(SharedString::from(format!(
+                                    "cube-list-row-{ix}"
+                                )))
+                                .aria_selected(is_sel)
+                                .w_full()
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .px(px(8.0))
+                                .py(px(6.0))
+                                .mb(px(4.0))
+                                .rounded(px(5.0))
+                                .bg(if is_sel { p.selected } else { p.surface })
+                                .border_1()
+                                .border_color(if is_sel { p.accent } else { p.border })
+                                .cursor_pointer()
+                                .on_click(move |_, w, cx| on_pick(rid.clone(), dno, w, cx))
+                                .child(div().text_table().text_color(p.text).child(format!(
+                                    "G{} #{} · {} · {} ({}: {})",
+                                    dec.game_no,
+                                    dec.decision.decision_no,
+                                    players[pidx],
+                                    localize_decision(locale, &dec.decision.played),
+                                    I18n::t(locale, "cube-context", "best"),
+                                    localize_decision(locale, &dec.decision.best),
+                                )))
+                                .child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(2.0))
+                                        .rounded(px(4.0))
+                                        .bg(st.bg)
+                                        .text_micro()
+                                        .tabular_nums()
+                                        .text_color(st.fg)
+                                        .child(format!(
+                                            "-{}",
+                                            format_decimal(locale, dec.decision.equity_loss, 3, 3)
+                                        )),
+                                ),
                             );
                         }
                         out

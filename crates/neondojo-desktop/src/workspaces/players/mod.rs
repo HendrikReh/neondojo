@@ -706,46 +706,51 @@ impl PlayersWorkspace {
                 let selected = self.selection == Some(PlayerSelection::Virtual(id));
                 let ent = entity.clone();
                 cards = cards.child(
-                    div()
-                        .id(SharedString::from(format!("virtual-profile-pill-{id}")))
-                        .test_support()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(12.0))
-                        .py(px(6.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(if selected { p.accent } else { p.border })
-                        .bg(if selected { p.selected } else { p.surface_alt })
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            ent.update(cx, |ws, cx| {
-                                ws.select_entry(PlayerSelection::Virtual(id), cx);
-                            });
-                        })
-                        .child(
+                    gpui_kit::base::Button::new(SharedString::from(format!(
+                        "virtual-profile-pill-{id}"
+                    )))
+                    .aria_selected(selected)
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(if selected { p.accent } else { p.border })
+                    .bg(if selected { p.selected } else { p.surface_alt })
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        ent.update(cx, |ws, cx| {
+                            ws.select_entry(PlayerSelection::Virtual(id), cx);
+                        });
+                    })
+                    .child(
+                        div()
+                            .text_label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(vp.name.clone()),
+                    )
+                    .when(vp.is_me, |this| {
+                        this.child(
                             div()
-                                .text_label()
+                                .text_micro()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
-                                .child(vp.name.clone()),
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded(px(4.0))
+                                .bg(p.accent)
+                                .text_color(p.accent_text)
+                                .child(I18n::t(locale, "virtual-player", "me")),
                         )
-                        .when(vp.is_me, |this| {
-                            this.child(
-                                div()
-                                    .text_micro()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .px(px(6.0))
-                                    .py(px(1.0))
-                                    .rounded(px(4.0))
-                                    .bg(p.accent)
-                                    .text_color(p.accent_text)
-                                    .child(I18n::t(locale, "virtual-player", "me")),
-                            )
-                        })
-                        .child(div().text_meta().tabular_nums().text_color(p.muted).child(
-                            format!(
+                    })
+                    .child(
+                        div()
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .child(format!(
                                 "{} · {}",
                                 I18n::format(
                                     locale,
@@ -759,8 +764,8 @@ impl PlayersWorkspace {
                                     "matchCount",
                                     &[("count", Param::from(vp.match_count))],
                                 )
-                            ),
-                        )),
+                            )),
+                    ),
                 );
             }
         }
@@ -892,9 +897,10 @@ impl PlayersWorkspace {
                 };
 
                 rows = rows.child(
-                    div()
-                        .id(SharedString::from(format!("player-row-{pid}")))
-                        .test_support()
+                    gpui_kit::base::Button::new(SharedString::from(format!("player-row-{pid}")))
+                        .items_stretch()
+                        .tab_stop(false)
+                        .aria_selected(selected)
                         .v_flex()
                         .gap(px(2.0))
                         .px(px(10.0))
@@ -1206,8 +1212,7 @@ impl PlayersWorkspace {
                     let vp_id = vp.id;
                     let ent = entity.clone();
                     strip = strip.child(
-                        div()
-                            .id("player-part-of-vp")
+                        gpui_kit::base::Button::new("player-part-of-vp")
                             .h_flex()
                             .items_center()
                             .gap(px(4.0))
@@ -1277,22 +1282,23 @@ impl PlayersWorkspace {
                                 .border_color(p.border)
                                 .bg(p.surface_alt)
                                 .child(
-                                    div()
-                                        .id(SharedString::from(format!("vp-member-open-{mid}")))
-                                        .cursor_pointer()
-                                        .text_meta()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(p.accent)
-                                        .on_click(move |_, _, cx| {
-                                            ent_open.update(cx, |ws, cx| {
-                                                ws.select_entry(PlayerSelection::Real(mid), cx);
-                                            });
-                                        })
-                                        .child(format!(
-                                            "{} ({})",
-                                            member.display_name,
-                                            format_int(locale, member.match_count)
-                                        )),
+                                    gpui_kit::base::Button::new(SharedString::from(format!(
+                                        "vp-member-open-{mid}"
+                                    )))
+                                    .cursor_pointer()
+                                    .text_meta()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.accent)
+                                    .on_click(move |_, _, cx| {
+                                        ent_open.update(cx, |ws, cx| {
+                                            ws.select_entry(PlayerSelection::Real(mid), cx);
+                                        });
+                                    })
+                                    .child(format!(
+                                        "{} ({})",
+                                        member.display_name,
+                                        format_int(locale, member.match_count)
+                                    )),
                                 )
                                 .child(
                                     ActionButton::new(SharedString::from(format!(
@@ -1667,8 +1673,8 @@ impl PlayersWorkspace {
                     _ => p.text,
                 };
                 let opp_cell = if !view.both_sides {
-                    div()
-                        .id(SharedString::from(format!("match-opp-{mid}")))
+                    gpui_kit::base::Button::new(SharedString::from(format!("match-opp-{mid}")))
+                        .justify_start()
                         .w_full()
                         .cursor_pointer()
                         .text_color(p.accent)

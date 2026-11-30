@@ -16,8 +16,8 @@ use crate::ui::icons::ActionIconName;
 use crate::workspaces::extras::spawn_facade_read;
 use gpui_kit::{
     ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt, Window,
-    base::StyledExt, div, prelude::FluentBuilder, px,
+    SharedString, Styled, Task, TestSupportExt, Window, base::StyledExt, div,
+    prelude::FluentBuilder, px,
 };
 use neondojo::api::{VersionInfo as BackendVersionInfo, version_info};
 use neondojo::settings::{EngineInfo, OpenSageInstallation};
@@ -620,13 +620,12 @@ impl Render for VersionInfoView {
                                             .gap(px(8.0))
                                             .child(I18n::t(locale, "app", "versions.openSageFork"))
                                             .child(
-                                                div()
-                                                    .id("version-open-fork-url")
+                                                gpui_kit::base::Link::new("version-open-fork-url")
+                                                    .href(url)
+                                                    .open_with(|url, _, _, cx| cx.open_url(url))
+                                                    .accessibility_label(label.clone())
                                                     .cursor_pointer()
                                                     .text_color(p.accent)
-                                                    .on_click(move |_, _, cx| {
-                                                        cx.open_url(&url);
-                                                    })
                                                     .child(label),
                                             ),
                                     )

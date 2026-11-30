@@ -9,8 +9,8 @@ use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use gpui_kit::{
     App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    base::StyledExt, component::tooltip::Tooltip, div, prelude::FluentBuilder, px, rgb,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, base::StyledExt,
+    component::tooltip::Tooltip, div, prelude::FluentBuilder, px, rgb,
 };
 use neondojo::model::MoveSeverity;
 use neondojo_i18n::{
@@ -186,9 +186,8 @@ impl RenderOnce for MoveHistoryRow {
             p.surface_alt
         };
 
-        div()
-            .id(self.id)
-            .test_support()
+        gpui_kit::base::Button::new(self.id)
+            .aria_selected(self.selected)
             .h_flex()
             .items_center()
             .gap(px(10.0))

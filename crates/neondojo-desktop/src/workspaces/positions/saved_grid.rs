@@ -258,11 +258,8 @@ impl TableDelegate for SavedPositionsGrid {
             let owner_sort = owner.clone();
             let label = sort_field_label(locale, sort_key);
             sort_buttons = sort_buttons.child(
-                div()
-                    .id(SharedString::from(format!("saved-sort-{sort_key:?}")))
-                    .test_support()
-                    .role(gpui_kit::Role::Button)
-                    .aria_label(label)
+                gpui_kit::base::Button::new(SharedString::from(format!("saved-sort-{sort_key:?}")))
+                    .accessibility_label(label)
                     .tab_index(0)
                     .focus_visible(move |s| s.border_2().border_color(p.accent).rounded(px(4.0)))
                     .h_flex()

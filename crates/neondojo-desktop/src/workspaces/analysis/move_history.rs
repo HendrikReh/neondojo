@@ -286,102 +286,103 @@ pub fn render_move_history_pane(
                                 rgb(0x23272e)
                             };
 
-                            div()
-                                .id(SharedString::from(format!("cube-row-{ix}")))
-                                .test_support()
-                                .h_flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(6.0))
-                                .w_full()
-                                .px(px(8.0))
-                                .py(px(5.0))
-                                .rounded(px(5.0))
-                                .bg(if is_selected {
-                                    p.selected
-                                } else {
-                                    p.surface_alt
-                                })
-                                .border_1()
-                                .border_color(if is_selected { p.accent } else { p.border })
-                                .cursor_pointer()
-                                .on_click(move |_ev: &ClickEvent, window, cx| {
-                                    if let Some(target) = target.clone() {
-                                        select(target, window, cx);
-                                    }
-                                })
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .min_w(px(0.0))
-                                        .child(
+                            gpui_kit::base::Button::new(SharedString::from(format!(
+                                "cube-row-{ix}"
+                            )))
+                            .aria_selected(is_selected)
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .w_full()
+                            .px(px(8.0))
+                            .py(px(5.0))
+                            .rounded(px(5.0))
+                            .bg(if is_selected {
+                                p.selected
+                            } else {
+                                p.surface_alt
+                            })
+                            .border_1()
+                            .border_color(if is_selected { p.accent } else { p.border })
+                            .cursor_pointer()
+                            .on_click(move |_ev: &ClickEvent, window, cx| {
+                                if let Some(target) = target.clone() {
+                                    select(target, window, cx);
+                                }
+                            })
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .min_w(px(0.0))
+                                    .child(
+                                        div()
+                                            .text_micro()
+                                            .tabular_nums()
+                                            .text_color(p.muted)
+                                            .w(px(24.0))
+                                            .child(format!("C{move_no}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(8.0))
+                                            .h(px(8.0))
+                                            .rounded(px(99.0))
+                                            .bg(dot_fill)
+                                            .border_1()
+                                            .border_color(p.control_border),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_label()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(p.text)
+                                            .truncate()
+                                            .child(format!(
+                                                "{}: {}",
+                                                list_players[player_idx], action_label
+                                            )),
+                                    ),
+                            )
+                            .child(if *evaluated {
+                                let loss_text = equity_loss
+                                    .filter(|l| *l > 0.0005)
+                                    .map(|l| format!("-{}", format_decimal(locale, l, 3, 3)))
+                                    .unwrap_or_else(|| "0.000".to_string());
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .when_some(sev_style, |el, st| {
+                                        el.child(
                                             div()
+                                                .px(px(5.0))
+                                                .py(px(1.0))
+                                                .rounded(px(4.0))
+                                                .bg(st.bg)
                                                 .text_micro()
                                                 .tabular_nums()
-                                                .text_color(p.muted)
-                                                .w(px(24.0))
-                                                .child(format!("C{move_no}")),
+                                                .text_color(st.fg)
+                                                .child(loss_text.clone()),
                                         )
-                                        .child(
-                                            div()
-                                                .w(px(8.0))
-                                                .h(px(8.0))
-                                                .rounded(px(99.0))
-                                                .bg(dot_fill)
-                                                .border_1()
-                                                .border_color(p.control_border),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_label()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(p.text)
-                                                .truncate()
-                                                .child(format!(
-                                                    "{}: {}",
-                                                    list_players[player_idx], action_label
-                                                )),
-                                        ),
-                                )
-                                .child(if *evaluated {
-                                    let loss_text = equity_loss
-                                        .filter(|l| *l > 0.0005)
-                                        .map(|l| format!("-{}", format_decimal(locale, l, 3, 3)))
-                                        .unwrap_or_else(|| "0.000".to_string());
-                                    div()
-                                        .h_flex()
-                                        .items_center()
-                                        .gap(px(4.0))
-                                        .when_some(sev_style, |el, st| {
-                                            el.child(
-                                                div()
-                                                    .px(px(5.0))
-                                                    .py(px(1.0))
-                                                    .rounded(px(4.0))
-                                                    .bg(st.bg)
-                                                    .text_micro()
-                                                    .tabular_nums()
-                                                    .text_color(st.fg)
-                                                    .child(loss_text.clone()),
-                                            )
-                                        })
-                                        .into_any_element()
-                                } else {
-                                    div()
-                                        .text_micro()
-                                        .text_color(p.muted)
-                                        .when(unavailable, |el| {
-                                            el.child(I18n::t(
-                                                locale,
-                                                "app",
-                                                "matchAnalysis.unavailable",
-                                            ))
-                                        })
-                                        .into_any_element()
-                                })
-                                .into_any_element()
+                                    })
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .text_micro()
+                                    .text_color(p.muted)
+                                    .when(unavailable, |el| {
+                                        el.child(I18n::t(
+                                            locale,
+                                            "app",
+                                            "matchAnalysis.unavailable",
+                                        ))
+                                    })
+                                    .into_any_element()
+                            })
+                            .into_any_element()
                         }
                     })
                     .collect()

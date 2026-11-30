@@ -600,9 +600,9 @@ fn render_opening_book_section(
         .border_color(p.border)
         .bg(p.surface)
         .child(
-            div()
-                .id("analysis-opening-book-toggle")
-                .test_support()
+            gpui_kit::base::Button::new("analysis-opening-book-toggle")
+                .aria_expanded(expanded)
+                .accessibility_label(I18n::t(locale, "analysis-source", "book"))
                 .h_flex()
                 .items_center()
                 .justify_between()
@@ -1086,15 +1086,16 @@ fn render_compare_subtab(
                         .apply(table::cell(si + 2))
                         .v_flex()
                         .self_stretch();
-                    let cell = div()
-                        .v_flex()
-                        .w_full()
-                        .flex_1()
-                        .id(SharedString::from(format!("compare-cell-{ix}-{si}")))
-                        .test_support();
+                    let cell_id = SharedString::from(format!("compare-cell-{ix}-{si}"));
                     let Some(candidate) = slot else {
                         return column.child(
-                            cell.text_color(p.muted)
+                            div()
+                                .id(cell_id)
+                                .test_support()
+                                .v_flex()
+                                .w_full()
+                                .flex_1()
+                                .text_color(p.muted)
                                 .child("—")
                                 .on_click(|_, _, cx| cx.stop_propagation()),
                         );
@@ -1172,42 +1173,47 @@ fn render_compare_subtab(
                                 .text_color(p.muted),
                             )
                         });
-                    column.child(
-                        cell.tab_index(0)
-                            .role(gpui_kit::accesskit::Role::Button)
-                            .aria_label(preview.caption())
-                            .aria_selected(selected)
-                            .border_1()
-                            .border_color(if selected { p.accent } else { p.surface })
-                            .focus_visible(move |style| style.border_2().border_color(p.accent))
-                            .cursor_pointer()
-                            .tooltip(move |w, cx| Tooltip::new(raw_path.clone()).build(w, cx))
-                            .on_click(move |_, w, cx| {
-                                cx.stop_propagation();
-                                on_preview(preview.clone(), w, cx)
-                            })
-                            .child(metrics)
-                            .when(selected, |el| {
-                                el.bg(p.selected).child(
-                                    div().text_micro().text_color(p.accent).child(I18n::t(
-                                        locale,
-                                        "candidate",
-                                        "preview",
-                                    )),
-                                )
-                            })
-                            .when_some(candidate.rollout, |el, (id, slot)| {
-                                el.child(super::rollouts::imported_button(
-                                    id,
-                                    Some(slot),
-                                    candidate_notation(locale, pos, &candidate.notation),
-                                    locale,
-                                ))
-                            })
-                            .when(mixed_units[si], |el| {
-                                el.child(div().text_micro().child(candidate.unit_label(locale)))
-                            }),
-                    )
+                    column
+                        .child(
+                            gpui_kit::base::Button::new(cell_id)
+                                .v_flex()
+                                .w_full()
+                                .flex_1()
+                                .items_stretch()
+                                .justify_start()
+                                .accessibility_label(preview.caption())
+                                .aria_selected(selected)
+                                .border_1()
+                                .border_color(if selected { p.accent } else { p.surface })
+                                .focus_visible(move |style| style.border_2().border_color(p.accent))
+                                .cursor_pointer()
+                                .tooltip(move |w, cx| Tooltip::new(raw_path.clone()).build(w, cx))
+                                .on_click(move |_, w, cx| {
+                                    cx.stop_propagation();
+                                    on_preview(preview.clone(), w, cx)
+                                })
+                                .child(metrics)
+                                .when(selected, |el| {
+                                    el.bg(p.selected).child(
+                                        div().text_micro().text_color(p.accent).child(I18n::t(
+                                            locale,
+                                            "candidate",
+                                            "preview",
+                                        )),
+                                    )
+                                })
+                                .when(mixed_units[si], |el| {
+                                    el.child(div().text_micro().child(candidate.unit_label(locale)))
+                                }),
+                        )
+                        .when_some(candidate.rollout, |el, (id, slot)| {
+                            el.child(super::rollouts::imported_button(
+                                id,
+                                Some(slot),
+                                candidate_notation(locale, pos, &candidate.notation),
+                                locale,
+                            ))
+                        })
                 })),
         );
     }
@@ -1491,9 +1497,7 @@ fn render_dice_matrix(
             }
             let on_select = callbacks.on_dice_cell_click.clone();
             row = row.child(
-                div()
-                    .id(SharedString::from(format!("dice-cell-{a}-{b}")))
-                    .test_support()
+                gpui_kit::base::Button::new(SharedString::from(format!("dice-cell-{a}-{b}")))
                     .flex_1()
                     .min_w_0()
                     .p(px(1.0))
@@ -1513,6 +1517,7 @@ fn render_dice_matrix(
                     .on_click(move |_, w, cx| on_select([a as u8, b as u8], preview.clone(), w, cx))
                     .child(
                         div()
+                            .w_full()
                             .v_flex()
                             .items_center()
                             .py(px(4.0))

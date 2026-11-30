@@ -15,7 +15,7 @@ use crate::workspaces::library::state::{
 };
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt,
+    Styled, TestSupportExt,
     base::StyledExt,
     component::{Disableable, checkbox::Checkbox},
     div,
@@ -164,17 +164,19 @@ impl LibraryWorkspace {
                                 .child(badge)
                                 .when(finished, |inner| {
                                     inner.child(
-                                        div()
-                                            .id("library-bulk-progress-dismiss")
-                                            .cursor_pointer()
-                                            .on_click(move |_, _, cx| {
-                                                ent.update(cx, |this, cx| {
-                                                    this.bulk_tracker.dismiss_if_finished();
-                                                    this.persist_library_prefs(cx);
-                                                    cx.notify();
-                                                });
-                                            })
-                                            .child("×"),
+                                        gpui_kit::base::Button::new(
+                                            "library-bulk-progress-dismiss",
+                                        )
+                                        .accessibility_label(I18n::t(locale, "library", "close"))
+                                        .cursor_pointer()
+                                        .on_click(move |_, _, cx| {
+                                            ent.update(cx, |this, cx| {
+                                                this.bulk_tracker.dismiss_if_finished();
+                                                this.persist_library_prefs(cx);
+                                                cx.notify();
+                                            });
+                                        })
+                                        .child("×"),
                                     )
                                 }),
                         )
@@ -295,33 +297,30 @@ impl LibraryWorkspace {
             let ent_right = entity.clone();
             let width_button = |action: &str, label: &str, symbol: &'static str, delta: i32| {
                 let owner = entity.clone();
-                div()
-                    .id(SharedString::from(format!(
-                        "library-col-{action}-{}",
-                        col.id()
-                    )))
-                    .test_support()
-                    .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label(I18n::format(
-                        locale,
-                        "library",
-                        label,
-                        &[("column", col.picker_label(locale).into())],
-                    ))
-                    .tab_index(0)
-                    .focus_visible(move |style| style.bg(p.accent).text_color(p.surface))
-                    .px(px(3.0))
-                    .text_meta()
-                    .text_color(p.muted)
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| {
-                        owner.update(cx, |this, cx| {
-                            this.columns.adjust_width(col, delta);
-                            this.persist_library_prefs(cx);
-                            cx.notify();
-                        });
-                    })
-                    .child(symbol)
+                gpui_kit::base::Button::new(SharedString::from(format!(
+                    "library-col-{action}-{}",
+                    col.id()
+                )))
+                .accessibility_label(I18n::format(
+                    locale,
+                    "library",
+                    label,
+                    &[("column", col.picker_label(locale).into())],
+                ))
+                .tab_index(0)
+                .focus_visible(move |style| style.bg(p.accent).text_color(p.surface))
+                .px(px(3.0))
+                .text_meta()
+                .text_color(p.muted)
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    owner.update(cx, |this, cx| {
+                        this.columns.adjust_width(col, delta);
+                        this.persist_library_prefs(cx);
+                        cx.notify();
+                    });
+                })
+                .child(symbol)
             };
 
             list = list.child(
@@ -354,53 +353,66 @@ impl LibraryWorkspace {
                         )),
                     )
                     .child(
-                        div()
-                            .id(SharedString::from(format!("library-col-left-{}", col.id())))
-                            .test_support()
-                            .px(px(3.0))
-                            .rounded(px(3.0))
-                            .text_meta()
-                            .text_color(if idx > 0 { p.muted } else { p.compact_disabled })
-                            .when(idx > 0, |el| {
-                                el.cursor_pointer()
-                                    .hover(move |s| s.bg(p.surface))
-                                    .on_click(move |_, _, cx| {
-                                        ent_left.update(cx, |this, cx| {
-                                            this.columns.move_column(col, -1);
-                                            this.persist_library_prefs(cx);
-                                            cx.notify();
-                                        });
-                                    })
-                            })
-                            .child("←"),
+                        gpui_kit::base::Button::new(SharedString::from(format!(
+                            "library-col-left-{}",
+                            col.id()
+                        )))
+                        .disabled(idx == 0)
+                        .accessibility_label(I18n::format(
+                            locale,
+                            "library",
+                            "moveColumnLeft",
+                            &[("column", col.picker_label(locale).into())],
+                        ))
+                        .px(px(3.0))
+                        .rounded(px(3.0))
+                        .text_meta()
+                        .text_color(if idx > 0 { p.muted } else { p.compact_disabled })
+                        .when(idx > 0, |el| {
+                            el.cursor_pointer()
+                                .hover(move |s| s.bg(p.surface))
+                                .on_click(move |_, _, cx| {
+                                    ent_left.update(cx, |this, cx| {
+                                        this.columns.move_column(col, -1);
+                                        this.persist_library_prefs(cx);
+                                        cx.notify();
+                                    });
+                                })
+                        })
+                        .child("←"),
                     )
                     .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "library-col-right-{}",
-                                col.id()
-                            )))
-                            .test_support()
-                            .px(px(3.0))
-                            .rounded(px(3.0))
-                            .text_meta()
-                            .text_color(if idx < last_idx {
-                                p.muted
-                            } else {
-                                p.compact_disabled
-                            })
-                            .when(idx < last_idx, |el| {
-                                el.cursor_pointer()
-                                    .hover(move |s| s.bg(p.surface))
-                                    .on_click(move |_, _, cx| {
-                                        ent_right.update(cx, |this, cx| {
-                                            this.columns.move_column(col, 1);
-                                            this.persist_library_prefs(cx);
-                                            cx.notify();
-                                        });
-                                    })
-                            })
-                            .child("→"),
+                        gpui_kit::base::Button::new(SharedString::from(format!(
+                            "library-col-right-{}",
+                            col.id()
+                        )))
+                        .disabled(idx == last_idx)
+                        .accessibility_label(I18n::format(
+                            locale,
+                            "library",
+                            "moveColumnRight",
+                            &[("column", col.picker_label(locale).into())],
+                        ))
+                        .px(px(3.0))
+                        .rounded(px(3.0))
+                        .text_meta()
+                        .text_color(if idx < last_idx {
+                            p.muted
+                        } else {
+                            p.compact_disabled
+                        })
+                        .when(idx < last_idx, |el| {
+                            el.cursor_pointer()
+                                .hover(move |s| s.bg(p.surface))
+                                .on_click(move |_, _, cx| {
+                                    ent_right.update(cx, |this, cx| {
+                                        this.columns.move_column(col, 1);
+                                        this.persist_library_prefs(cx);
+                                        cx.notify();
+                                    });
+                                })
+                        })
+                        .child("→"),
                     )
                     .child(width_button("shrink", "narrowColumn", "−", -RESIZE_STEP_PX))
                     .child(
