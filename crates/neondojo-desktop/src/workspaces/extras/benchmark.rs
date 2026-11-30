@@ -22,15 +22,16 @@ use crate::ui::table::{
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
 use crate::workspaces::extras::{engine_display_name, spawn_facade_read, spawn_facade_write};
 use gpui_kit::{
-    Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt, Window,
+    Context, EventEmitter, FontWeight, InteractiveElement, IntoElement, ListAlignment, ListState,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt,
+    Window,
     base::StyledExt,
     component::{
         Disableable,
         checkbox::Checkbox,
         radio::{Radio, RadioGroup},
     },
-    div,
+    div, list,
     prelude::FluentBuilder,
     px,
 };
@@ -45,6 +46,7 @@ use neondojo_i18n::{
 use neondojo_rules::options::engine_depths;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Events emitted by [`BenchmarkWorkspace`] to [`super::ExtrasWorkspace`].
@@ -412,6 +414,7 @@ pub struct BenchmarkWorkspace {
     expanded_comparison: HashSet<Uuid>,
     methodology_open: bool,
     history_order: BenchmarkHistoryOrder,
+    history_list_state: ListState,
     error_message: Option<SharedString>,
     _load_task: Option<Task<()>>,
     _history_task: Option<Task<()>>,
@@ -452,6 +455,7 @@ impl BenchmarkWorkspace {
             expanded_comparison: HashSet::new(),
             methodology_open: false,
             history_order: DEFAULT_BENCHMARK_HISTORY_ORDER,
+            history_list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
             error_message: None,
             _load_task: None,
             _history_task: None,
@@ -1425,8 +1429,8 @@ impl BenchmarkWorkspace {
             (Status, "status", Fixed(130.)),
         ];
         // Total time only exists in Analysis. Columns after it move left in Play.
-        let index = |i: usize| i + 1 - usize::from(play && i > 3);
-        let cell = |i: usize| columns[i].2.apply(table::cell(index(i)));
+        let index = move |i: usize| i + 1 - usize::from(play && i > 3);
+        let cell = move |i: usize| columns[i].2.apply(table::cell(index(i)));
         let sort_header =
             |i: usize, (sort, key, width): (BenchmarkHistorySort, &str, table::ColumnWidth)| {
                 let label = I18n::t(locale, "benchmark", key);
@@ -1499,6 +1503,15 @@ impl BenchmarkWorkspace {
             )));
         }
 
+        let row_count = sorted.len();
+        if self.history_list_state.item_count() != row_count {
+            self.history_list_state.reset(row_count);
+        }
+        let sorted = Arc::new(sorted);
+        let expanded_details = self.expanded_details.clone();
+        let confirming_delete = self.confirming_delete;
+        let deleting = self.deleting;
+
         // Table header row
         let header_row = table::header("headings", p)
             .children(
@@ -1513,21 +1526,14 @@ impl BenchmarkWorkspace {
                 "benchmark",
                 "details",
             )));
-        let mut rows_box = table::sized(
-            "benchmark-history",
-            p,
-            columns
-                .into_iter()
-                .filter(|(sort, _, _)| !play || *sort != Total)
-                .map(|(_, _, width)| width)
-                .chain([Fill(100.)]),
-            6.,
-        )
-        .child(header_row);
-        for (row_index, run) in sorted.into_iter().enumerate() {
+        let list_height = px((row_count as f32 * 44.0).clamp(160.0, 520.0));
+        let virtual_rows = list(self.history_list_state.clone(), move |row_index, _, _| {
+            let Some(run) = sorted.get(row_index) else {
+                return div().into_any_element();
+            };
             let run_id = run.id;
-            let expanded = self.expanded_details.contains(&run_id);
-            let confirming = self.confirming_delete == Some(run_id);
+            let expanded = expanded_details.contains(&run_id);
+            let confirming = confirming_delete == Some(run_id);
             let is_active = run.status == "queued" || run.status == "running";
 
             let total_str = if run.status == "completed" {
@@ -1592,7 +1598,7 @@ impl BenchmarkWorkspace {
                                 div()
                                     .text_micro()
                                     .text_color(p.muted)
-                                    .child(benchmark_progress_label(locale, &run)),
+                                    .child(benchmark_progress_label(locale, run)),
                             )
                         })
                         .when_some(run.error.clone(), |this, err_text| {
@@ -1623,6 +1629,7 @@ impl BenchmarkWorkspace {
                                     if !ws.expanded_details.remove(&run_id) {
                                         ws.expanded_details.insert(run_id);
                                     }
+                                    ws.history_list_state.splice(row_index..row_index + 1, 1);
                                     cx.notify();
                                 });
                             }),
@@ -1647,14 +1654,14 @@ impl BenchmarkWorkspace {
                                             .label(I18n::t(
                                                 locale,
                                                 "benchmark",
-                                                if self.deleting == Some(run_id) {
+                                                if deleting == Some(run_id) {
                                                     "deleting"
                                                 } else {
                                                     "confirmDelete"
                                                 },
                                             ))
                                             .danger_solid()
-                                            .disabled(self.deleting.is_some())
+                                            .disabled(deleting.is_some())
                                             .palette(p)
                                             .on_click(move |_, _, cx| {
                                                 ent_confirm
@@ -1667,11 +1674,13 @@ impl BenchmarkWorkspace {
                                             )))
                                             .icon(ActionIconName::Cancel)
                                             .label(I18n::t(locale, "benchmark", "keepRun"))
-                                            .disabled(self.deleting.is_some())
+                                            .disabled(deleting.is_some())
                                             .palette(p)
                                             .on_click(move |_, _, cx| {
                                                 ent_keep.update(cx, |ws, cx| {
                                                     ws.confirming_delete = None;
+                                                    ws.history_list_state
+                                                        .splice(row_index..row_index + 1, 1);
                                                     cx.notify();
                                                 });
                                             }),
@@ -1686,12 +1695,14 @@ impl BenchmarkWorkspace {
                                     .tooltip(I18n::t(locale, "benchmark", "deleteRun"))
                                     .variant(ActionButtonVariant::Ghost)
                                     .dense_nav()
-                                    .disabled(self.deleting.is_some())
+                                    .disabled(deleting.is_some())
                                     .palette(p)
                                     .on_click(
                                         move |_, _, cx| {
                                             ent_del.update(cx, |ws, cx| {
                                                 ws.confirming_delete = Some(run_id);
+                                                ws.history_list_state
+                                                    .splice(row_index..row_index + 1, 1);
                                                 cx.notify();
                                             });
                                         },
@@ -1701,104 +1712,115 @@ impl BenchmarkWorkspace {
                         }),
                 );
 
-            let mut hardware_parts: Vec<String> = Vec::new();
-            if let Some(cpu) = &run.machine.cpu_model {
-                hardware_parts.push(cpu.clone());
-            }
-            if let Some(cpus) = run.machine.logical_cpus {
-                hardware_parts.push(I18n::format(
-                    locale,
-                    "benchmark",
-                    "cpus",
-                    &[("count", Param::from(i64::from(cpus)))],
-                ));
-            }
-            if let Some(mem) = run.machine.memory_bytes {
-                let gib = mem as f64 / (1024.0 * 1024.0 * 1024.0);
-                hardware_parts.push(format!("{} GiB", format_decimal(locale, gib, 0, 1)));
-            }
-            let reference = run
-                .play_reference
-                .as_ref()
-                .map(|r| (&r.id, &r.sha256))
-                .or_else(|| run.reference.as_ref().map(|r| (&r.id, &r.sha256)));
-            let protocol = run
-                .play_reference
-                .as_ref()
-                .map(|r| r.protocol_id.as_str())
-                .or_else(|| run.protocol.as_ref().map(|pr| pr.id.as_str()));
+            div()
+                .v_flex()
+                .w_full()
+                .border_b_1()
+                .border_color(p.border)
+                .child(row_line)
+                .when(expanded, |this| {
+                    let mut hardware_parts: Vec<String> = Vec::new();
+                    if let Some(cpu) = &run.machine.cpu_model {
+                        hardware_parts.push(cpu.clone());
+                    }
+                    if let Some(cpus) = run.machine.logical_cpus {
+                        hardware_parts.push(I18n::format(
+                            locale,
+                            "benchmark",
+                            "cpus",
+                            &[("count", Param::from(i64::from(cpus)))],
+                        ));
+                    }
+                    if let Some(mem) = run.machine.memory_bytes {
+                        let gib = mem as f64 / (1024.0 * 1024.0 * 1024.0);
+                        hardware_parts.push(format!("{} GiB", format_decimal(locale, gib, 0, 1)));
+                    }
+                    let reference = run
+                        .play_reference
+                        .as_ref()
+                        .map(|r| (&r.id, &r.sha256))
+                        .or_else(|| run.reference.as_ref().map(|r| (&r.id, &r.sha256)));
+                    let protocol = run
+                        .play_reference
+                        .as_ref()
+                        .map(|r| r.protocol_id.as_str())
+                        .or_else(|| run.protocol.as_ref().map(|pr| pr.id.as_str()));
 
-            rows_box = rows_box.child(
-                div()
-                    .v_flex()
-                    .border_b_1()
-                    .border_color(p.border)
-                    .child(row_line)
-                    .when(expanded, |this| {
-                        this.child(
-                            div()
-                                .v_flex()
-                                .gap(px(3.0))
-                                .px(px(12.0))
-                                .py(px(8.0))
-                                .bg(p.surface_alt)
-                                .text_meta()
-                                .text_color(p.muted)
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.text)
-                                        .child(format!(
-                                            "{} · {} · {}",
-                                            run.machine.name,
-                                            run.machine.os,
-                                            run.machine.architecture
-                                        )),
-                                )
-                                .when(!hardware_parts.is_empty(), |d| {
-                                    d.child(hardware_parts.join(" · "))
-                                })
-                                .child(format!(
-                                    "{}: {}",
-                                    I18n::t(locale, "benchmark", "recordedEngineVersion"),
-                                    run.engine_version
+                    this.child(
+                        div()
+                            .v_flex()
+                            .gap(px(3.0))
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .bg(p.surface_alt)
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child(format!(
+                                        "{} · {} · {}",
+                                        run.machine.name, run.machine.os, run.machine.architecture
+                                    )),
+                            )
+                            .when(!hardware_parts.is_empty(), |d| {
+                                d.child(hardware_parts.join(" · "))
+                            })
+                            .child(format!(
+                                "{}: {}",
+                                I18n::t(locale, "benchmark", "recordedEngineVersion"),
+                                run.engine_version
+                            ))
+                            .when_some(run.startup_elapsed_ms, |d, ms| {
+                                let init_label = I18n::t(locale, "benchmark", "initialization");
+                                d.child(format!(
+                                    "{init_label}: {}",
+                                    format_benchmark_ms(locale, ms)
                                 ))
-                                .when_some(run.startup_elapsed_ms, |d, ms| {
-                                    let init_label = I18n::t(locale, "benchmark", "initialization");
-                                    d.child(format!(
-                                        "{init_label}: {}",
-                                        format_benchmark_ms(locale, ms)
-                                    ))
-                                })
-                                .child(div().mono_font().child(run.engine_path.clone()))
-                                .when_some(reference, |d, (id, _)| {
-                                    let id = SharedString::from(id.clone());
-                                    d.child(
-                                        div()
-                                            .id(SharedString::from(format!(
-                                                "bench-reference-{run_id}"
-                                            )))
-                                            .test_support()
-                                            .role(gpui_kit::Role::Label)
-                                            .aria_label(I18n::t(locale, "benchmark", "reference"))
-                                            .aria_value(id.clone())
-                                            .mono_font()
-                                            .child(id),
-                                    )
-                                })
-                                .when_some(protocol, |d, proto| {
-                                    d.child(div().mono_font().child(format!(
-                                        "{}: {proto}",
-                                        I18n::t(locale, "benchmark", "protocol")
-                                    )))
-                                })
-                                .when_some(reference, |d, (_, hash)| {
-                                    d.child(div().mono_font().child(format!("SHA-256: {hash}")))
-                                }),
-                        )
-                    }),
-            );
-        }
+                            })
+                            .child(div().mono_font().child(run.engine_path.clone()))
+                            .when_some(reference, |d, (id, _)| {
+                                let id = SharedString::from(id.clone());
+                                d.child(
+                                    div()
+                                        .id(SharedString::from(format!("bench-reference-{run_id}")))
+                                        .test_support()
+                                        .role(gpui_kit::Role::Label)
+                                        .aria_label(I18n::t(locale, "benchmark", "reference"))
+                                        .aria_value(id.clone())
+                                        .mono_font()
+                                        .child(id),
+                                )
+                            })
+                            .when_some(protocol, |d, proto| {
+                                d.child(div().mono_font().child(format!(
+                                    "{}: {proto}",
+                                    I18n::t(locale, "benchmark", "protocol")
+                                )))
+                            })
+                            .when_some(reference, |d, (_, hash)| {
+                                d.child(div().mono_font().child(format!("SHA-256: {hash}")))
+                            }),
+                    )
+                })
+                .into_any_element()
+        })
+        .w_full()
+        .h(list_height);
+
+        let rows_box = table::sized(
+            "benchmark-history",
+            p,
+            columns
+                .into_iter()
+                .filter(|(sort, _, _)| !play || *sort != Total)
+                .map(|(_, _, width)| width)
+                .chain([Fill(100.)]),
+            6.,
+        )
+        .child(header_row)
+        .child(virtual_rows);
 
         container.child(table::scroll("benchmark-history-scroll", rows_box))
     }
@@ -2185,5 +2207,54 @@ mod tests {
         assert_eq!(by_status[0].status, "running");
         assert_eq!(by_status[1].status, "completed");
         assert_eq!(by_status[3].status, "failed");
+    }
+
+    #[gpui_kit::test]
+    async fn benchmark_history_virtualizes_1000_runs_and_defers_collapsed_details(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{AppContext, WindowOptions, test::TestWindowExt};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(crate::local_state::LocalUiState::default(), false, cx);
+        });
+
+        let runs: Vec<BenchmarkRun> = (1..=1_000u128)
+            .map(|i| sample_run(i, "completed", 3, Some(10.0 + (i as f64) * 0.01), i as i64))
+            .collect();
+        // Default sort is newest first (created_at desc): run 1000 is row 0, run 1 is row 999.
+        let first_id = Uuid::from_u128(1_000);
+        let last_id = Uuid::from_u128(1);
+
+        let (window, _ws) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        let mut ws = BenchmarkWorkspace::new(window, cx);
+                        ws.runs = runs;
+                        ws
+                    })
+                })
+            })
+            .unwrap();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("benchmark-history").visible());
+            assert!(
+                window
+                    .try_find(SharedString::from(format!("bench-details-{first_id}")))
+                    .is_some(),
+                "first visible row must be rendered"
+            );
+            assert!(
+                window
+                    .try_find(SharedString::from(format!("bench-details-{last_id}")))
+                    .is_none(),
+                "offscreen row 999 must not be eagerly materialized in virtualized 1,000-run list"
+            );
+        })
+        .unwrap();
     }
 }

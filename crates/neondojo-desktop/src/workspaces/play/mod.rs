@@ -332,6 +332,11 @@ impl PlayWorkspace {
                 cx,
             )
         });
+        let live_board_view = board_stage.read(cx).board_view().clone();
+        live_board_view.update(cx, |bv, _| bv.set_external_animation_clock(true));
+        animation_entity.update(cx, |anim, _| {
+            anim.attach_board_view(live_board_view.downgrade());
+        });
         let match_header_status = cx.new(|cx| {
             PlayMatchHeaderStatusView::new(
                 session_entity.clone(),
