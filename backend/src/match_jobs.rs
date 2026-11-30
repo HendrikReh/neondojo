@@ -84,7 +84,8 @@ pub(crate) async fn execute(
     if !remaining.is_empty() {
         let prepared = crate::engines::replay::MatchEvaluator::prepare(engine, source).await?;
         for &game_no in remaining {
-            crate::engine::with_shared_access(async {
+            // Keep the per-game analysis and checkpoint state out of the gate future.
+            let game = Box::pin(async {
                 crate::analysis_timing::start_game(&state.pool, job, token).await?;
                 let started = Instant::now();
                 let work = async {
@@ -119,8 +120,8 @@ pub(crate) async fn execute(
                     result = work => result,
                     result = samples => result,
                 }
-            })
-            .await?;
+            });
+            crate::engine::with_shared_access(game).await?;
         }
     }
     ensure!(

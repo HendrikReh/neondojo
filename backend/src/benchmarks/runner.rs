@@ -41,8 +41,10 @@ pub async fn run_one(state: &AppState) -> Result<bool> {
         return Ok(false);
     };
     state.notify_benchmark_update(run.id);
+    // Keep the measurement state on the heap as it passes through the engine gate.
+    let measurement = Box::pin(measure(state, &run, token));
     let result = tokio::select! {
-        result = benchmark_exclusive(measure(state, &run, token)) => result,
+        result = benchmark_exclusive(measurement) => result,
         watched = worker_lease::watch(Owner::Benchmark, &state.pool, run.id, token, claimed_at) => match watched {
             Ok(()) => {
                 state.notify_benchmark_update(run.id);
