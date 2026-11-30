@@ -9,10 +9,12 @@ use gpui_kit::Global;
 use neondojo_rules::options::analysis_board_width_bounds;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, mpsc};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub const UI_STATE_SCHEMA_VERSION: u32 = 1;
@@ -21,6 +23,37 @@ const DEFAULT_BOARD_THEME: &str = "forest";
 const DEFAULT_EXTRAS_TOOL: &str = "benchmark";
 const ALL_CARDS_DECK: &str = "__all__";
 const MAX_COLUMN_WIDTH: u32 = 2400;
+const DEBOUNCE_WINDOW: Duration = Duration::from_millis(150);
+
+/// Persisted top-level desktop window frame in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowBoundsPref {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+impl WindowBoundsPref {
+    pub fn sanitized(self) -> Option<Self> {
+        if !self.x.is_finite()
+            || !self.y.is_finite()
+            || !self.width.is_finite()
+            || !self.height.is_finite()
+        {
+            return None;
+        }
+        Some(Self {
+            x: self.x.clamp(-16_384.0, 16_384.0),
+            y: self.y.clamp(-16_384.0, 16_384.0),
+            width: self.width.clamp(800.0, 7_680.0),
+            height: self.height.clamp(600.0, 4_320.0),
+            maximized: self.maximized,
+        })
+    }
+}
 
 /// Cached appearance preference for zero-FOUC first frame startup
 /// (`neondojo.ui-appearance`).
@@ -201,6 +234,8 @@ pub struct LocalUiState {
     pub pending_configuration_journal: Option<PendingConfigJournal>,
     #[serde(default)]
     pub bootstrap: BootstrapPrefs,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_bounds: Option<WindowBoundsPref>,
 }
 
 impl Global for LocalUiState {}
@@ -224,6 +259,7 @@ impl Default for LocalUiState {
             study: StudyUiPrefs::default(),
             pending_configuration_journal: None,
             bootstrap: BootstrapPrefs::default(),
+            window_bounds: None,
         }
     }
 }
@@ -293,6 +329,7 @@ impl LocalUiState {
         if self.study.deck_id.trim().is_empty() {
             self.study.deck_id = default_deck_id();
         }
+        self.window_bounds = self.window_bounds.and_then(WindowBoundsPref::sanitized);
     }
 
     /// Persists state atomically by writing a sibling temp file and renaming.
@@ -320,6 +357,107 @@ impl LocalUiState {
         }
         fs::rename(&tmp_path, path)?;
         Ok(())
+    }
+
+    /// Queues an off-thread debounced (~150 ms) atomic persistence write so
+    /// interactive UI events (splitter release, selection stepping, window resize)
+    /// never stall the GPUI main thread with synchronous `fsync`.
+    pub fn save_debounced(&self, path: impl Into<PathBuf>) {
+        DEBOUNCED_WRITER.schedule(path.into(), self.clone());
+    }
+
+    /// Flushes all pending debounced writes synchronously (e.g., on app shutdown).
+    pub fn flush_pending_saves() {
+        DEBOUNCED_WRITER.flush();
+    }
+}
+
+enum WriterCommand {
+    Save {
+        path: PathBuf,
+        state: Box<LocalUiState>,
+    },
+    Flush(mpsc::SyncSender<()>),
+}
+
+struct DebouncedStateWriter {
+    tx: mpsc::Sender<WriterCommand>,
+}
+
+static DEBOUNCED_WRITER: LazyLock<DebouncedStateWriter> = LazyLock::new(DebouncedStateWriter::new);
+
+impl DebouncedStateWriter {
+    fn new() -> Self {
+        let (tx, rx) = mpsc::channel::<WriterCommand>();
+        let _ = std::thread::Builder::new()
+            .name("neondojo-ui-state-writer".to_string())
+            .spawn(move || writer_loop(rx));
+        Self { tx }
+    }
+
+    fn schedule(&self, path: PathBuf, state: LocalUiState) {
+        let _ = self.tx.send(WriterCommand::Save {
+            path,
+            state: Box::new(state),
+        });
+    }
+
+    fn flush(&self) {
+        let (done_tx, done_rx) = mpsc::sync_channel(1);
+        if self.tx.send(WriterCommand::Flush(done_tx)).is_ok() {
+            let _ = done_rx.recv_timeout(Duration::from_secs(5));
+        }
+    }
+}
+
+fn writer_loop(rx: mpsc::Receiver<WriterCommand>) {
+    let mut pending: HashMap<PathBuf, (LocalUiState, Instant)> = HashMap::new();
+
+    loop {
+        let next_deadline = pending.values().map(|(_, due)| *due).min();
+        let recv_result = match next_deadline {
+            Some(due) => {
+                let wait = due.saturating_duration_since(Instant::now());
+                rx.recv_timeout(wait)
+            }
+            None => rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+        };
+
+        match recv_result {
+            Ok(WriterCommand::Save { path, state }) => {
+                pending.insert(path, (*state, Instant::now() + DEBOUNCE_WINDOW));
+            }
+            Ok(WriterCommand::Flush(ack)) => {
+                for (path, (state, _)) in pending.drain() {
+                    if let Err(err) = state.save_atomic(&path) {
+                        tracing::warn!(
+                            "failed to flush local UI state to {}: {err:#}",
+                            path.display()
+                        );
+                    }
+                }
+                let _ = ack.send(());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let now = Instant::now();
+                let ready: Vec<PathBuf> = pending
+                    .iter()
+                    .filter(|(_, (_, due))| *due <= now)
+                    .map(|(path, _)| path.clone())
+                    .collect();
+                for path in ready {
+                    if let Some((state, _)) = pending.remove(&path)
+                        && let Err(err) = state.save_atomic(&path)
+                    {
+                        tracing::warn!(
+                            "failed to persist local UI state to {}: {err:#}",
+                            path.display()
+                        );
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
 }
 
@@ -469,6 +607,41 @@ mod tests {
         assert_eq!(
             LocalUiState::load_or_default(&corrupt),
             LocalUiState::default()
+        );
+    }
+
+    #[test]
+    fn debounced_background_writer_coalesces_and_flushes_window_bounds() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("debounced-ui-state.json");
+
+        for width in [900u32, 1000, 1100, 1280] {
+            let state = LocalUiState {
+                card_preview_width: Some(width),
+                window_bounds: Some(WindowBoundsPref {
+                    x: 120.0,
+                    y: 80.0,
+                    width: width as f32,
+                    height: 840.0,
+                    maximized: false,
+                }),
+                ..LocalUiState::default()
+            };
+            state.save_debounced(&path);
+        }
+
+        LocalUiState::flush_pending_saves();
+        let loaded = LocalUiState::load_or_default(&path);
+        assert_eq!(loaded.card_preview_width, Some(1280));
+        assert_eq!(
+            loaded.window_bounds,
+            Some(WindowBoundsPref {
+                x: 120.0,
+                y: 80.0,
+                width: 1280.0,
+                height: 840.0,
+                maximized: false,
+            })
         );
     }
 }

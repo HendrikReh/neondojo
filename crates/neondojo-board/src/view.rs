@@ -16,15 +16,18 @@ use crate::geometry::{
 };
 use crate::themes::{
     BgBlitzThemeEntry, BoardThemeConfig, BuiltInThemeId, ThemeAtlasCache, builtin_gallery_assets,
+    parsed_builtin_surface_tree, quantize_surface_dim, rasterize_surface_tree,
 };
 use gpui_kit::{
     App, BorderStyle, Bounds, BoxShadow, Context, Corners, ElementId, EventEmitter, Font,
-    FontWeight, Hsla, InteractiveElement, IntoElement, LineCap, LineJoin, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, PathStyle, Pixels,
-    Point, Render, SharedString, StrokeOptions, Styled, TestSupportExt, TextAlign, TextRun, Window,
-    canvas, div, fill, img, linear_color_stop, linear_gradient, point, px, quad, rgb, rgba, size,
+    FontFeatures, FontWeight, Hsla, InteractiveElement, IntoElement, LineCap, LineJoin,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder,
+    PathStyle, Pixels, Point, Render, RenderImage, SharedString, StrokeOptions, Styled,
+    TestSupportExt, TextAlign, TextRun, Window, canvas, div, fill, img, linear_color_stop,
+    linear_gradient, point, px, quad, rgb, rgba, size,
 };
 use neondojo_rules::backgammon::initial_board;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -94,6 +97,24 @@ pub enum BoardEvent {
     CubeClicked,
 }
 
+/// Localized player-bar labels rendered by [`BoardView`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardLabels {
+    pub pips: SharedString,
+    pub off: SharedString,
+    pub crawford: SharedString,
+}
+
+impl Default for BoardLabels {
+    fn default() -> Self {
+        Self {
+            pips: "pips".into(),
+            off: "off".into(),
+            crawford: "Crawford".into(),
+        }
+    }
+}
+
 /// Interactive GPU-accelerated Backgammon Board view supporting all 9 built-in
 /// themes, 13 BGBlitz ZIP themes, mixed piece artwork, 4 orientations, move
 /// preview arrows, live animations, hit-testing, and game audio.
@@ -102,6 +123,7 @@ pub struct BoardView {
     position: BoardPosition,
     white_name: String,
     black_name: String,
+    labels: BoardLabels,
     theme_config: BoardThemeConfig,
     play_orientation: Option<PlayOrientation>,
     preview: Option<MovePreview>,
@@ -116,6 +138,7 @@ pub struct BoardView {
     audio: Option<PlayAudioEngine>,
     atlas: Arc<Mutex<ThemeAtlasCache>>,
     last_hitboxes: Arc<Mutex<BoardHitboxes>>,
+    last_surface_bucket: Arc<AtomicU64>,
     hover_dice: bool,
     hover_cube: bool,
     pressed_dice: bool,
@@ -131,6 +154,7 @@ impl BoardView {
             position: BoardPosition::default(),
             white_name: "White".to_string(),
             black_name: "Black".to_string(),
+            labels: BoardLabels::default(),
             theme_config: BoardThemeConfig::default(),
             play_orientation: None,
             preview: None,
@@ -145,6 +169,7 @@ impl BoardView {
             audio: None,
             atlas,
             last_hitboxes: Arc::new(Mutex::new(BoardHitboxes::default())),
+            last_surface_bucket: Arc::new(AtomicU64::new(0)),
             hover_dice: false,
             hover_cube: false,
             pressed_dice: false,
@@ -153,6 +178,9 @@ impl BoardView {
     }
 
     pub fn set_position(&mut self, position: BoardPosition, cx: &mut Context<Self>) {
+        if self.position == position {
+            return;
+        }
         self.position = position;
         cx.notify();
     }
@@ -163,12 +191,28 @@ impl BoardView {
         black: impl Into<String>,
         cx: &mut Context<Self>,
     ) {
-        self.white_name = white.into();
-        self.black_name = black.into();
+        let white = white.into();
+        let black = black.into();
+        if self.white_name == white && self.black_name == black {
+            return;
+        }
+        self.white_name = white;
+        self.black_name = black;
+        cx.notify();
+    }
+
+    pub fn set_labels(&mut self, labels: BoardLabels, cx: &mut Context<Self>) {
+        if self.labels == labels {
+            return;
+        }
+        self.labels = labels;
         cx.notify();
     }
 
     pub fn set_theme_config(&mut self, config: BoardThemeConfig, cx: &mut Context<Self>) {
+        if self.theme_config == config {
+            return;
+        }
         self.theme_config = config;
         cx.notify();
     }
@@ -178,6 +222,9 @@ impl BoardView {
         orientation: Option<PlayOrientation>,
         cx: &mut Context<Self>,
     ) {
+        if self.play_orientation == orientation {
+            return;
+        }
         self.play_orientation = orientation;
         cx.notify();
     }
@@ -188,22 +235,34 @@ impl BoardView {
         mode: BoardViewMode,
         cx: &mut Context<Self>,
     ) {
+        if self.preview == preview && self.view_mode == mode {
+            return;
+        }
         self.preview = preview;
         self.view_mode = mode;
         cx.notify();
     }
 
     pub fn set_cube_offer_pending(&mut self, pending: bool, cx: &mut Context<Self>) {
+        if self.cube_offer_pending == pending {
+            return;
+        }
         self.cube_offer_pending = pending;
         cx.notify();
     }
 
     pub fn set_show_pip_counts(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_pip_counts == show {
+            return;
+        }
         self.show_pip_counts = show;
         cx.notify();
     }
 
     pub fn set_show_player_bars(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_player_bars == show {
+            return;
+        }
         self.show_player_bars = show;
         cx.notify();
     }
@@ -213,11 +272,17 @@ impl BoardView {
     }
 
     pub fn set_show_both_dice_colors(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_both_dice_colors == show {
+            return;
+        }
         self.show_both_dice_colors = show;
         cx.notify();
     }
 
     pub fn set_review_outline(&mut self, color: Option<Hsla>, cx: &mut Context<Self>) {
+        if self.review_outline == color {
+            return;
+        }
         self.review_outline = color;
         cx.notify();
     }
@@ -227,6 +292,9 @@ impl BoardView {
         interaction: Option<BoardInteractionState>,
         cx: &mut Context<Self>,
     ) {
+        if self.interaction == interaction {
+            return;
+        }
         self.interaction = interaction;
         cx.notify();
     }
@@ -366,13 +434,31 @@ impl BoardView {
     }
 }
 
+type SizedSprite = (Arc<RenderImage>, (f32, f32));
+type DiceSpritePair = (Arc<RenderImage>, Arc<RenderImage>);
+
+#[derive(Clone, Default)]
+struct FrameThemeTextures {
+    bgblitz_background: Option<Arc<RenderImage>>,
+    bgblitz_numbers: Option<[SizedSprite; 2]>,
+    bgblitz_white_checkers: Option<Vec<SizedSprite>>,
+    bgblitz_black_checkers: Option<Vec<SizedSprite>>,
+    bgblitz_cube_face: Option<Arc<RenderImage>>,
+    bgblitz_cube_dims: Option<(f32, f32)>,
+    bgblitz_white_dice: Option<[DiceSpritePair; 6]>,
+    bgblitz_black_dice: Option<[DiceSpritePair; 6]>,
+    builtin_white_checkers: Option<[Arc<RenderImage>; 2]>,
+    builtin_black_checkers: Option<[Arc<RenderImage>; 2]>,
+    builtin_cube: Option<Arc<RenderImage>>,
+    builtin_surface: Option<Arc<RenderImage>>,
+}
+
 struct PaintSnapshot {
     geom: BoardGeometry,
     board_theme_builtin: BuiltInThemeId,
     checker_theme_id: String,
     cube_theme_id: String,
     dice_theme_id: String,
-    board_theme_id: String,
     flip_x: f32,
     flip_y: f32,
     number_player: u8,
@@ -381,7 +467,6 @@ struct PaintSnapshot {
     tray_counts: [i32; 2],
     cube_value: i32,
     cube_owner: Option<u8>,
-    cube_pending: bool,
     dice_entries: Vec<(u8, Option<u8>)>,
     dice_split: bool,
     side_by_owner: bool,
@@ -400,8 +485,17 @@ struct PaintSnapshot {
     motion_progress: f32,
     motion_opacity: f32,
     arrows: Vec<ArrowGeometry>,
-    atlas: Arc<Mutex<ThemeAtlasCache>>,
+    textures: FrameThemeTextures,
     last_hitboxes: Arc<Mutex<BoardHitboxes>>,
+    last_surface_bucket: Arc<AtomicU64>,
+}
+
+fn pack_surface_bucket(w: u32, h: u32) -> u64 {
+    ((w as u64) << 32) | (h as u64)
+}
+
+fn unpack_surface_bucket(packed: u64) -> (u32, u32) {
+    ((packed >> 32) as u32, packed as u32)
 }
 
 impl Render for BoardView {
@@ -562,12 +656,199 @@ impl Render for BoardView {
             dice_inter.map_or([DieUsage::Unused, DieUsage::Unused], |d| d.used)
         };
 
-        // Resolve geometry and flush any previously evicted GPU textures.
-        let geom = {
+        let board_theme_builtin =
+            BuiltInThemeId::parse(&self.theme_config.board_theme).unwrap_or(BuiltInThemeId::Forest);
+        let checker_theme_id = self.theme_config.resolved_checker_id().to_string();
+        let cube_theme_id = self.theme_config.resolved_cube_id().to_string();
+        let dice_theme_id = self.theme_config.resolved_dice_id().to_string();
+
+        // Single per-frame atlas lock: flush evictions, snapshot all GPU textures
+        // needed for bars, prepaint, and paint_board, and collect any off-thread
+        // BGBlitz ZIP / surface raster requests without blocking the UI thread.
+        let (geom, textures, white_bar_sprite, black_bar_sprite, bgblitz_loads, surface_load) = {
             let mut atlas = self.atlas.lock().expect("atlas lock");
             atlas.flush_evictions(Some(window), cx);
-            atlas.geometry_for(&self.theme_config.board_theme)
+
+            let mut bgblitz_loads: Vec<(String, std::path::PathBuf)> = Vec::new();
+            for id in [
+                self.theme_config.board_theme.as_str(),
+                checker_theme_id.as_str(),
+                cube_theme_id.as_str(),
+                dice_theme_id.as_str(),
+            ] {
+                if let Some(zip_path) = atlas.take_bgblitz_load_request(id) {
+                    bgblitz_loads.push((id.to_string(), zip_path));
+                }
+            }
+
+            let mut textures = FrameThemeTextures::default();
+            let geom = if let Some(bg_board) =
+                atlas.get_bgblitz_cached_mut(&self.theme_config.board_theme)
+            {
+                let metrics = bg_board.metrics.clone();
+                textures.bgblitz_background =
+                    Some(bg_board.background_for_flip(flip_x < 0.0, flip_y < 0.0));
+                textures.bgblitz_numbers =
+                    bg_board.numbers.get(&number_orientation).map(|strips| {
+                        [
+                            (Arc::clone(&strips[0].0), strips[0].1),
+                            (Arc::clone(&strips[1].0), strips[1].1),
+                        ]
+                    });
+                BoardGeometry::BgBlitz(metrics)
+            } else {
+                BoardGeometry::BuiltIn
+            };
+
+            if let Some(bg_checkers) = atlas.get_bgblitz_cached_mut(&checker_theme_id) {
+                textures.bgblitz_white_checkers = Some(
+                    bg_checkers
+                        .white_checkers
+                        .iter()
+                        .map(|(img, dims)| (Arc::clone(img), *dims))
+                        .collect(),
+                );
+                textures.bgblitz_black_checkers = Some(
+                    bg_checkers
+                        .black_checkers
+                        .iter()
+                        .map(|(img, dims)| (Arc::clone(img), *dims))
+                        .collect(),
+                );
+            } else if let Some(builtin) = BuiltInThemeId::parse(&checker_theme_id) {
+                textures.builtin_white_checkers = atlas
+                    .builtin_checker_pair(builtin, true)
+                    .map(|pair| [Arc::clone(&pair[0]), Arc::clone(&pair[1])]);
+                textures.builtin_black_checkers = atlas
+                    .builtin_checker_pair(builtin, false)
+                    .map(|pair| [Arc::clone(&pair[0]), Arc::clone(&pair[1])]);
+            }
+
+            if let Some(bg_cube) = atlas.get_bgblitz_cached_mut(&cube_theme_id) {
+                if let Some((img, dims)) = bg_cube.cube_sprite(cube_value, cube_owner, cube_pending)
+                {
+                    textures.bgblitz_cube_face = Some(Arc::clone(img));
+                    textures.bgblitz_cube_dims = Some(*dims);
+                }
+            } else {
+                let cube_builtin =
+                    BuiltInThemeId::parse(&cube_theme_id).unwrap_or(BuiltInThemeId::Forest);
+                textures.builtin_cube = atlas.builtin_cube(cube_builtin);
+            }
+
+            if let Some(bg_dice) = atlas.get_bgblitz_cached_mut(&dice_theme_id) {
+                textures.bgblitz_white_dice = Some(std::array::from_fn(|i| {
+                    (
+                        Arc::clone(&bg_dice.white_dice[i].0),
+                        Arc::clone(&bg_dice.white_dice[i].1),
+                    )
+                }));
+                textures.bgblitz_black_dice = Some(std::array::from_fn(|i| {
+                    (
+                        Arc::clone(&bg_dice.black_dice[i].0),
+                        Arc::clone(&bg_dice.black_dice[i].1),
+                    )
+                }));
+            }
+
+            let mut surface_load = None;
+            if matches!(geom, BoardGeometry::BuiltIn) && board_theme_builtin.surface_svg().is_some()
+            {
+                let (bw, bh) =
+                    unpack_surface_bucket(self.last_surface_bucket.load(Ordering::Acquire));
+                let (req_w, req_h) = if bw > 0 && bh > 0 {
+                    (bw, bh)
+                } else {
+                    (640, 512)
+                };
+                let (cached, request) =
+                    atlas.lookup_or_request_builtin_surface(board_theme_builtin, req_w, req_h);
+                if cached.is_none() && request.is_some() {
+                    // Cold first frame: rasterize once from pre-parsed tree so frame 0 is never blank.
+                    textures.builtin_surface =
+                        atlas.builtin_surface(board_theme_builtin, req_w, req_h);
+                } else {
+                    textures.builtin_surface = cached;
+                    surface_load = request;
+                }
+            }
+
+            let white_bar_sprite = textures
+                .bgblitz_white_checkers
+                .as_ref()
+                .and_then(|list| list.first().map(|(img, _)| Arc::clone(img)))
+                .or_else(|| {
+                    textures
+                        .builtin_white_checkers
+                        .as_ref()
+                        .map(|pair| Arc::clone(&pair[0]))
+                });
+            let black_bar_sprite = textures
+                .bgblitz_black_checkers
+                .as_ref()
+                .and_then(|list| list.first().map(|(img, _)| Arc::clone(img)))
+                .or_else(|| {
+                    textures
+                        .builtin_black_checkers
+                        .as_ref()
+                        .map(|pair| Arc::clone(&pair[0]))
+                });
+
+            (
+                geom,
+                textures,
+                white_bar_sprite,
+                black_bar_sprite,
+                bgblitz_loads,
+                surface_load,
+            )
         };
+
+        // Decode any requested BGBlitz ZIP themes off the UI thread and commit via
+        // `ThemeAtlasCache::insert_bgblitz_decoded`.
+        for (theme_id, zip_path) in bgblitz_loads {
+            let atlas = Arc::clone(&self.atlas);
+            let bg = cx.background_executor().spawn(async move {
+                let res = ThemeAtlasCache::decode_bgblitz_background(&zip_path);
+                (theme_id, zip_path, res)
+            });
+            cx.spawn(async move |this, cx| {
+                let (theme_id, zip_path, res) = bg.await;
+                if let Ok(mut guard) = atlas.lock() {
+                    match res {
+                        Ok(decoded) => guard.insert_bgblitz_decoded(decoded, zip_path),
+                        Err(err) => {
+                            tracing::warn!("failed to decode BGBlitz theme {theme_id}: {err:#}");
+                            guard.mark_bgblitz_load_failed(&theme_id);
+                        }
+                    }
+                }
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+
+        // Rasterize resized built-in SVG surface buckets off the UI thread.
+        if let Some((theme, bucket_w, bucket_h)) = surface_load {
+            let atlas = Arc::clone(&self.atlas);
+            let bg = cx.background_executor().spawn(async move {
+                let rendered = parsed_builtin_surface_tree(theme)
+                    .and_then(|tree| rasterize_surface_tree(&tree, bucket_w, bucket_h).ok());
+                (theme, bucket_w, bucket_h, rendered)
+            });
+            cx.spawn(async move |this, cx| {
+                let (theme, bucket_w, bucket_h, rendered) = bg.await;
+                if let Ok(mut guard) = atlas.lock() {
+                    if let Some(image) = rendered {
+                        guard.insert_builtin_surface(theme, bucket_w, bucket_h, image);
+                    } else {
+                        guard.mark_builtin_surface_failed(theme, bucket_w, bucket_h);
+                    }
+                }
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
 
         let arrows = if effective_mode == BoardViewMode::Arrows
             && let Some(MovePreview::Ok { steps, .. }) = &self.preview
@@ -577,8 +858,6 @@ impl Render for BoardView {
             Vec::new()
         };
 
-        let board_theme_builtin =
-            BuiltInThemeId::parse(&self.theme_config.board_theme).unwrap_or(BuiltInThemeId::Forest);
         let destinations = self
             .interaction
             .as_ref()
@@ -591,10 +870,9 @@ impl Render for BoardView {
         let snapshot = PaintSnapshot {
             geom,
             board_theme_builtin,
-            board_theme_id: self.theme_config.board_theme.clone(),
-            checker_theme_id: self.theme_config.resolved_checker_id().to_string(),
-            cube_theme_id: self.theme_config.resolved_cube_id().to_string(),
-            dice_theme_id: self.theme_config.resolved_dice_id().to_string(),
+            checker_theme_id,
+            cube_theme_id,
+            dice_theme_id,
             flip_x,
             flip_y,
             number_player,
@@ -603,7 +881,6 @@ impl Render for BoardView {
             tray_counts,
             cube_value,
             cube_owner,
-            cube_pending,
             dice_entries,
             dice_split,
             side_by_owner: self.play_orientation.is_some(),
@@ -622,8 +899,9 @@ impl Render for BoardView {
             motion_progress,
             motion_opacity,
             arrows,
-            atlas: Arc::clone(&self.atlas),
+            textures,
             last_hitboxes: Arc::clone(&self.last_hitboxes),
+            last_surface_bucket: Arc::clone(&self.last_surface_bucket),
         };
 
         let pips = pip_counts(&displayed_board);
@@ -636,27 +914,7 @@ impl Render for BoardView {
         let checker_palette = BuiltInThemeId::parse(self.theme_config.resolved_checker_id())
             .unwrap_or(BuiltInThemeId::Forest)
             .palette();
-        let (white_bar_sprite, black_bar_sprite) = {
-            let checker_id = self.theme_config.resolved_checker_id();
-            let mut atlas = self.atlas.lock().expect("atlas lock");
-            if let Some(bg) = atlas.get_or_load_bgblitz(checker_id) {
-                (
-                    bg.white_checkers.first().map(|(img, _)| Arc::clone(img)),
-                    bg.black_checkers.first().map(|(img, _)| Arc::clone(img)),
-                )
-            } else if let Some(builtin) = BuiltInThemeId::parse(checker_id) {
-                (
-                    atlas
-                        .builtin_checker_pair(builtin, true)
-                        .map(|pair| Arc::clone(&pair[0])),
-                    atlas
-                        .builtin_checker_pair(builtin, false)
-                        .map(|pair| Arc::clone(&pair[0])),
-                )
-            } else {
-                (None, None)
-            }
-        };
+        let tabular_nums = FontFeatures(Arc::new(vec![("tnum".to_string(), 1)]));
 
         let render_player_bar = |player_idx: usize| {
             let dot_color = if player_idx == 0 {
@@ -670,16 +928,19 @@ impl Render for BoardView {
                 black_bar_sprite.clone()
             };
             let crawford = if player_idx == 0 && context.crawford {
-                " · Crawford"
+                format!(" · {}", self.labels.crawford)
             } else {
-                ""
+                String::new()
             };
             let left_label = format!(
                 "{} · {}{}",
                 player_names[player_idx], context.scores[player_idx], crawford
             );
             let right_label = if self.show_pip_counts {
-                format!("{} pips · {} off", pips[player_idx], off[player_idx])
+                format!(
+                    "{} {} · {} {}",
+                    pips[player_idx], self.labels.pips, off[player_idx], self.labels.off
+                )
             } else {
                 String::new()
             };
@@ -707,6 +968,7 @@ impl Render for BoardView {
                 .w_full()
                 .py(px(2.0))
                 .text_xs()
+                .font_features(tabular_nums.clone())
                 .child(
                     div()
                         .flex()
@@ -720,34 +982,36 @@ impl Render for BoardView {
         };
 
         let board_canvas = canvas(
-            move |bounds, _window, _cx| {
+            move |bounds, window, _cx| {
                 let (lw, lh) = snapshot.geom.dimensions();
                 let transform =
                     BoardTransform::fit(bounds, lw, lh, snapshot.flip_x, snapshot.flip_y);
+                if matches!(snapshot.geom, BoardGeometry::BuiltIn)
+                    && snapshot.board_theme_builtin.surface_svg().is_some()
+                {
+                    let field_bounds = transform.map_rect(NATIVE_FIELD);
+                    let scale = window.scale_factor();
+                    let bw = quantize_surface_dim(
+                        (f32::from(field_bounds.size.width) * scale).ceil() as u32,
+                    );
+                    let bh = quantize_surface_dim(
+                        (f32::from(field_bounds.size.height) * scale).ceil() as u32,
+                    );
+                    snapshot
+                        .last_surface_bucket
+                        .store(pack_surface_bucket(bw, bh), Ordering::Release);
+                }
                 let dice = dice_placements(
                     &snapshot.geom,
                     &snapshot.dice_entries,
                     snapshot.side_by_owner,
                     snapshot.dice_split,
                 );
-                let cube_logical = {
-                    let mut atlas = snapshot.atlas.lock().expect("atlas lock");
-                    let bgblitz_cube_dims = atlas
-                        .get_or_load_bgblitz(&snapshot.board_theme_id)
-                        .and_then(|t| {
-                            t.cube_sprite(
-                                snapshot.cube_value,
-                                snapshot.cube_owner,
-                                snapshot.cube_pending,
-                            )
-                        })
-                        .map(|(_, dims)| *dims);
-                    Some(cube_rect(
-                        &snapshot.geom,
-                        snapshot.cube_owner,
-                        bgblitz_cube_dims,
-                    ))
-                };
+                let cube_logical = Some(cube_rect(
+                    &snapshot.geom,
+                    snapshot.cube_owner,
+                    snapshot.textures.bgblitz_cube_dims,
+                ));
                 let hitboxes = BoardHitboxes::compute(
                     &snapshot.geom,
                     &transform,
@@ -808,24 +1072,20 @@ fn paint_board(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let mut atlas = s.atlas.lock().expect("atlas lock");
-    let scale_factor = window.scale_factor();
-
     // Layer 1 & 2: Board frame, surface/background, bar, off-tray, points, point numbers.
     match &s.geom {
         BoardGeometry::BgBlitz(metrics) => {
-            if let Some(bg_theme) = atlas.get_or_load_bgblitz(&s.board_theme_id) {
-                let bg_img = bg_theme.background_for_flip(s.flip_x < 0.0, s.flip_y < 0.0);
+            if let Some(bg_img) = &s.textures.bgblitz_background {
                 let board_bounds = transform.board_bounds();
                 let _ = window.paint_image(
                     board_bounds,
                     board_bounds,
                     Corners::all(px(5.0)),
-                    bg_img,
+                    Arc::clone(bg_img),
                     0,
                     false,
                 );
-                if let Some(strips) = bg_theme.numbers.get(&s.number_orientation) {
+                if let Some(strips) = &s.textures.bgblitz_numbers {
                     let strip_rects = number_strip_rects(
                         metrics,
                         s.number_orientation,
@@ -890,19 +1150,15 @@ fn paint_board(
                 BorderStyle::Solid,
             ));
 
-            if s.board_theme_builtin.surface_svg().is_some() {
-                let pw = (f32::from(field_bounds.size.width) * scale_factor).ceil() as u32;
-                let ph = (f32::from(field_bounds.size.height) * scale_factor).ceil() as u32;
-                if let Some(surf) = atlas.builtin_surface(s.board_theme_builtin, pw, ph) {
-                    let _ = window.paint_image(
-                        field_bounds,
-                        field_bounds,
-                        Corners::all(transform.scale_len(3.0)),
-                        surf,
-                        0,
-                        false,
-                    );
-                }
+            if let Some(surf) = &s.textures.builtin_surface {
+                let _ = window.paint_image(
+                    field_bounds,
+                    field_bounds,
+                    Corners::all(transform.scale_len(3.0)),
+                    Arc::clone(surf),
+                    0,
+                    false,
+                );
             }
 
             // Central bar and right bear-off tray.
@@ -1021,7 +1277,7 @@ fn paint_board(
         for (i, slot) in stack.checker_rects().into_iter().enumerate() {
             paint_checker_piece(
                 window,
-                &mut atlas,
+                &s.textures,
                 &s.checker_theme_id,
                 s.board_theme_builtin,
                 transform,
@@ -1099,18 +1355,27 @@ fn paint_board(
             );
         }
 
-        let bgblitz_face = atlas
-            .get_or_load_bgblitz(&s.cube_theme_id)
-            .and_then(|t| t.cube_sprite(s.cube_value, s.cube_owner, s.cube_pending))
-            .map(|(img, _)| Arc::clone(img));
-
-        if let Some(face_img) = bgblitz_face {
-            let _ = window.paint_image(bounds, bounds, Corners::default(), face_img, 0, false);
+        if let Some(face_img) = &s.textures.bgblitz_cube_face {
+            let _ = window.paint_image(
+                bounds,
+                bounds,
+                Corners::default(),
+                Arc::clone(face_img),
+                0,
+                false,
+            );
         } else {
             let cube_builtin =
                 BuiltInThemeId::parse(&s.cube_theme_id).unwrap_or(BuiltInThemeId::Forest);
-            if let Some(body) = atlas.builtin_cube(cube_builtin) {
-                let _ = window.paint_image(bounds, bounds, Corners::default(), body, 0, false);
+            if let Some(body) = &s.textures.builtin_cube {
+                let _ = window.paint_image(
+                    bounds,
+                    bounds,
+                    Corners::default(),
+                    Arc::clone(body),
+                    0,
+                    false,
+                );
             }
             let numeral = if s.cube_value == 1 {
                 "64".to_string()
@@ -1174,13 +1439,16 @@ fn paint_board(
         }
 
         let face_idx = die.value.unwrap_or(1).clamp(1, 6) as usize - 1;
-        let bgblitz_die = atlas.get_or_load_bgblitz(&s.dice_theme_id).map(|t| {
-            let pair = if die.owner == 0 {
-                &t.white_dice[face_idx]
-            } else {
-                &t.black_dice[face_idx]
-            };
-            (Arc::clone(&pair.0), Arc::clone(&pair.1))
+        let bgblitz_die = if die.owner == 0 {
+            s.textures.bgblitz_white_dice.as_ref()
+        } else {
+            s.textures.bgblitz_black_dice.as_ref()
+        }
+        .map(|faces| {
+            (
+                Arc::clone(&faces[face_idx].0),
+                Arc::clone(&faces[face_idx].1),
+            )
         });
 
         if let Some((full_img, dim_img)) = bgblitz_die {
@@ -1285,7 +1553,7 @@ fn paint_board(
 
         paint_checker_piece(
             window,
-            &mut atlas,
+            &s.textures,
             &s.checker_theme_id,
             s.board_theme_builtin,
             transform,
@@ -1349,7 +1617,7 @@ fn paint_board(
 #[allow(clippy::too_many_arguments)]
 fn paint_checker_piece(
     window: &mut Window,
-    atlas: &mut ThemeAtlasCache,
+    textures: &FrameThemeTextures,
     checker_theme_id: &str,
     board_builtin: BuiltInThemeId,
     transform: &BoardTransform,
@@ -1358,23 +1626,28 @@ fn paint_checker_piece(
     variant: usize,
     opacity: f32,
 ) {
-    if let Some(bg_theme) = atlas.get_or_load_bgblitz(checker_theme_id) {
-        let list = if white {
-            &bg_theme.white_checkers
-        } else {
-            &bg_theme.black_checkers
-        };
-        if !list.is_empty() {
-            let (img, (iw, ih)) = &list[variant % list.len()];
-            let face = checker_face_rect(slot, *iw, *ih);
-            let b = transform.map_rect(face);
-            let _ = window.paint_image(b, b, Corners::default(), Arc::clone(img), 0, false);
-            return;
-        }
+    let bg_list = if white {
+        textures.bgblitz_white_checkers.as_deref()
+    } else {
+        textures.bgblitz_black_checkers.as_deref()
+    };
+    if let Some(list) = bg_list
+        && !list.is_empty()
+    {
+        let (img, (iw, ih)) = &list[variant % list.len()];
+        let face = checker_face_rect(slot, *iw, *ih);
+        let b = transform.map_rect(face);
+        let _ = window.paint_image(b, b, Corners::default(), Arc::clone(img), 0, false);
+        return;
     }
 
     let checker_builtin = BuiltInThemeId::parse(checker_theme_id).unwrap_or(BuiltInThemeId::Forest);
-    if let Some(pair) = atlas.builtin_checker_pair(checker_builtin, white) {
+    let builtin_pair = if white {
+        textures.builtin_white_checkers.as_ref()
+    } else {
+        textures.builtin_black_checkers.as_ref()
+    };
+    if let Some(pair) = builtin_pair {
         let face = checker_face_rect(slot, 192.0, 192.0);
         let b = transform.map_rect(face);
         let _ = window.paint_image(
@@ -2334,7 +2607,7 @@ mod tests {
             assert!(window.find("tile-viridian").visible());
             assert!(window.find("preview-board").visible());
 
-            // Verify After mode cleared dice hitboxes and flush_evictions drops cleanly.
+            // Verify After mode cleared dice hitboxes.
             let board_ent = host.read(cx).board.clone();
             assert!(
                 board_ent
@@ -2343,7 +2616,14 @@ mod tests {
                     .dice_pair_bounds
                     .is_none()
             );
+        })
+        .expect("update gallery host window");
 
+        // Let the background BGBlitz decode commit via `insert_bgblitz_decoded`.
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
             let mut guard = atlas.lock().unwrap();
             let second_id = guard.bgblitz_entries().get(1).map(|e| e.id.clone());
             if let Some(second) = second_id {
@@ -2355,6 +2635,59 @@ mod tests {
                 );
             }
         })
-        .expect("update gallery host window");
+        .expect("verify async BGBlitz decode and LRU eviction");
+    }
+
+    #[gpui_kit::test]
+    async fn setters_skip_redundant_notifications_for_equal_values(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use std::sync::atomic::AtomicUsize;
+
+        let atlas = Arc::new(Mutex::new(ThemeAtlasCache::default()));
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&notifications);
+
+        let board = cx.update(|cx| {
+            let entity = cx.new(|_| BoardView::new("guard-board", atlas));
+            cx.observe(&entity, move |_, _| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            })
+            .detach();
+            entity
+        });
+
+        cx.update(|cx| {
+            board.update(cx, |b, cx| {
+                // Setting defaults again must not emit any notification.
+                b.set_position(BoardPosition::default(), cx);
+                b.set_players("White", "Black", cx);
+                b.set_labels(BoardLabels::default(), cx);
+                b.set_theme_config(BoardThemeConfig::default(), cx);
+                b.set_play_orientation(None, cx);
+                b.set_preview(None, BoardViewMode::Before, cx);
+                b.set_cube_offer_pending(false, cx);
+                b.set_show_pip_counts(true, cx);
+                b.set_show_player_bars(true, cx);
+                b.set_show_both_dice_colors(false, cx);
+                b.set_review_outline(None, cx);
+                b.set_interaction(None, cx);
+            });
+        });
+        assert_eq!(notifications.load(Ordering::SeqCst), 0);
+
+        cx.update(|cx| {
+            board.update(cx, |b, cx| {
+                b.set_labels(
+                    BoardLabels {
+                        pips: "Pips".into(),
+                        off: "abgetragen".into(),
+                        crawford: "Crawford".into(),
+                    },
+                    cx,
+                );
+            });
+        });
+        assert_eq!(notifications.load(Ordering::SeqCst), 1);
     }
 }

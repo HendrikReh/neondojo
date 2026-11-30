@@ -10,7 +10,7 @@ use gpui_kit::{App, Hsla, RenderImage, Window, rgb};
 use image::{Frame, RgbaImage, imageops};
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use std::collections::{HashMap, VecDeque, hash_map::Entry};
+use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -60,8 +60,8 @@ pub fn builtin_gallery_assets(theme: BuiltInThemeId) -> BuiltInGalleryAssets {
     cache
         .entry(theme)
         .or_insert_with(|| {
-            let surface = theme.surface_svg().and_then(|svg| {
-                rasterize_surface_svg(svg, BUILTIN_GALLERY_SURFACE_W, BUILTIN_GALLERY_SURFACE_H)
+            let surface = parsed_builtin_surface_tree(theme).and_then(|tree| {
+                rasterize_surface_tree(&tree, BUILTIN_GALLERY_SURFACE_W, BUILTIN_GALLERY_SURFACE_H)
                     .ok()
             });
             let white_checker = theme.checker_webps(true).and_then(|[b0, _]| {
@@ -541,24 +541,41 @@ pub fn quantize_surface_dim(pixels: u32) -> u32 {
     pixels.max(b).div_ceil(b).saturating_mul(b).clamp(b, 4096)
 }
 
-/// Rasterizes one of the 6 built-in full-color surface SVGs via `resvg` into a
-/// BGRA GPUI `RenderImage` at `(width, height)` pixels.
-pub fn rasterize_surface_svg(
-    svg_bytes: &[u8],
+static PARSED_SURFACE_TREES: LazyLock<HashMap<BuiltInThemeId, Arc<resvg::usvg::Tree>>> =
+    LazyLock::new(|| {
+        let mut map = HashMap::new();
+        let opts = resvg::usvg::Options::default();
+        for theme in BuiltInThemeId::ALL {
+            if let Some(svg_bytes) = theme.surface_svg()
+                && let Ok(tree) = resvg::usvg::Tree::from_data(svg_bytes, &opts)
+            {
+                map.insert(theme, Arc::new(tree));
+            }
+        }
+        map
+    });
+
+/// Returns the pre-parsed `usvg::Tree` for a textured built-in surface theme.
+pub fn parsed_builtin_surface_tree(theme: BuiltInThemeId) -> Option<Arc<resvg::usvg::Tree>> {
+    PARSED_SURFACE_TREES.get(&theme).cloned()
+}
+
+/// Rasterizes an already-parsed `usvg::Tree` via `resvg` into a BGRA GPUI
+/// `RenderImage` at `(width, height)` pixels.
+pub fn rasterize_surface_tree(
+    tree: &resvg::usvg::Tree,
     width: u32,
     height: u32,
 ) -> Result<Arc<RenderImage>> {
     let w = width.clamp(1, 4096);
     let h = height.clamp(1, 4096);
-    let tree = resvg::usvg::Tree::from_data(svg_bytes, &resvg::usvg::Options::default())
-        .context("parse built-in surface SVG")?;
     let svg_size = tree.size();
     let sx = w as f32 / svg_size.width().max(1.0);
     let sy = h as f32 / svg_size.height().max(1.0);
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)
         .ok_or_else(|| anyhow!("failed to allocate {w}x{h} pixmap for surface SVG"))?;
     resvg::render(
-        &tree,
+        tree,
         resvg::tiny_skia::Transform::from_scale(sx, sy),
         &mut pixmap.as_mut(),
     );
@@ -579,6 +596,18 @@ pub fn rasterize_surface_svg(
     let img = RgbaImage::from_raw(w, h, rgba)
         .ok_or_else(|| anyhow!("surface SVG buffer size mismatch"))?;
     Ok(Arc::new(RenderImage::new([Frame::new(img)])))
+}
+
+/// Rasterizes one of the 6 built-in full-color surface SVGs via `resvg` into a
+/// BGRA GPUI `RenderImage` at `(width, height)` pixels.
+pub fn rasterize_surface_svg(
+    svg_bytes: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<Arc<RenderImage>> {
+    let tree = resvg::usvg::Tree::from_data(svg_bytes, &resvg::usvg::Options::default())
+        .context("parse built-in surface SVG")?;
+    rasterize_surface_tree(&tree, width, height)
 }
 
 /// Mean Rec.709 relative luminance (`0.0..=255.0`) of opaque pixels (`alpha >=
@@ -1371,6 +1400,13 @@ fn parse_theme_xml(data: &[u8]) -> Result<Option<ParsedThemeXml>> {
     }))
 }
 
+/// Quantized built-in surface cache key `(theme, bucket_w, bucket_h)`.
+pub type SurfaceBucketKey = (BuiltInThemeId, u32, u32);
+
+/// Result of a non-blocking surface lookup: nearest cached image plus optional
+/// off-thread rasterization request for the exact bucket.
+pub type SurfaceLookup = (Option<Arc<RenderImage>>, Option<SurfaceBucketKey>);
+
 /// GPU texture & sprite cache managing built-in WebPs, quantized `resvg`
 /// surface textures, BGBlitz gallery thumbnails, and LRU-evicted full BGBlitz
 /// themes (`cx.drop_image`).
@@ -1384,12 +1420,14 @@ pub struct ThemeAtlasCache {
     /// Quantized `resvg` surface textures keyed by `(theme, bucket_w, bucket_h)`.
     surface_rasters: HashMap<(BuiltInThemeId, u32, u32), Arc<RenderImage>>,
     surface_lru: VecDeque<(BuiltInThemeId, u32, u32)>,
+    surface_in_flight: HashSet<(BuiltInThemeId, u32, u32)>,
     /// Discovered BGBlitz ZIP index (thumbnails + paths).
     bgblitz_catalog: HashMap<String, BgBlitzThemeEntry>,
     bgblitz_catalog_order: Vec<String>,
     /// Full-resolution GPU-resident BGBlitz themes + LRU queue.
     bgblitz_gpu: HashMap<String, BgBlitzGpuTheme>,
     bgblitz_lru: VecDeque<String>,
+    bgblitz_in_flight: HashSet<String>,
     /// Evicted `RenderImage`s waiting to be dropped via `cx.drop_image`.
     pending_drops: Vec<Arc<RenderImage>>,
 }
@@ -1409,10 +1447,12 @@ impl ThemeAtlasCache {
             builtin_cubes: HashMap::new(),
             surface_rasters: HashMap::new(),
             surface_lru: VecDeque::new(),
+            surface_in_flight: HashSet::new(),
             bgblitz_catalog: HashMap::new(),
             bgblitz_catalog_order: Vec::new(),
             bgblitz_gpu: HashMap::new(),
             bgblitz_lru: VecDeque::new(),
+            bgblitz_in_flight: HashSet::new(),
             pending_drops: Vec::new(),
         }
     }
@@ -1445,6 +1485,7 @@ impl ThemeAtlasCache {
     /// UI thread via `cx.background_executor()`).
     pub fn insert_bgblitz_decoded(&mut self, decoded: DecodedBgBlitzTheme, zip_path: PathBuf) {
         let id = decoded.id.clone();
+        self.bgblitz_in_flight.remove(&id);
         if !self.bgblitz_catalog.contains_key(&id) {
             self.bgblitz_catalog_order.push(id.clone());
             self.bgblitz_catalog
@@ -1455,6 +1496,41 @@ impl ThemeAtlasCache {
             self.pending_drops.extend(old.all_render_images());
         }
         self.touch_bgblitz_lru(&id);
+    }
+
+    /// Returns a GPU-resident BGBlitz theme if already decoded, without ever
+    /// blocking on ZIP I/O on the UI thread.
+    pub fn get_bgblitz_cached_mut(&mut self, id: &str) -> Option<&mut BgBlitzGpuTheme> {
+        if !id.starts_with("bgblitz:") || !self.bgblitz_gpu.contains_key(id) {
+            return None;
+        }
+        self.touch_bgblitz_lru(id);
+        self.bgblitz_gpu.get_mut(id)
+    }
+
+    /// Claims a background decode job for `id` if it is cataloged, not yet
+    /// resident in GPU memory, and not already being decoded off-thread.
+    pub fn take_bgblitz_load_request(&mut self, id: &str) -> Option<PathBuf> {
+        if !id.starts_with("bgblitz:")
+            || self.bgblitz_gpu.contains_key(id)
+            || self.bgblitz_in_flight.contains(id)
+        {
+            return None;
+        }
+        let zip_path = self.bgblitz_catalog.get(id)?.zip_path.clone();
+        self.bgblitz_in_flight.insert(id.to_string());
+        Some(zip_path)
+    }
+
+    /// Releases an in-flight background decode reservation after an I/O or parse error.
+    pub fn mark_bgblitz_load_failed(&mut self, id: &str) {
+        self.bgblitz_in_flight.remove(id);
+    }
+
+    /// Decodes a BGBlitz ZIP archive off the UI thread and returns the decoded
+    /// payload ready to commit via [`Self::insert_bgblitz_decoded`].
+    pub fn decode_bgblitz_background(zip_path: &Path) -> Result<DecodedBgBlitzTheme> {
+        load_bgblitz_zip(zip_path)
     }
 
     /// Returns all discovered BGBlitz gallery entries in canonical order.
@@ -1532,34 +1608,100 @@ impl ThemeAtlasCache {
     }
 
     /// Returns a quantized `resvg`-rasterized surface `RenderImage` for a
-    /// textured built-in theme, caching up to 8 `(theme, bucket_w, bucket_h)`
-    /// entries and queuing older ones for `cx.drop_image`.
+    /// textured built-in theme using the pre-parsed `usvg::Tree`, caching up to
+    /// 8 `(theme, bucket_w, bucket_h)` entries and queuing older ones for
+    /// `cx.drop_image`.
     pub fn builtin_surface(
         &mut self,
         theme: BuiltInThemeId,
         pixel_width: u32,
         pixel_height: u32,
     ) -> Option<Arc<RenderImage>> {
-        let svg = theme.surface_svg()?;
+        let tree = parsed_builtin_surface_tree(theme)?;
         let key = (
             theme,
             quantize_surface_dim(pixel_width),
             quantize_surface_dim(pixel_height),
         );
-        if let Entry::Vacant(slot) = self.surface_rasters.entry(key) {
-            let rendered = rasterize_surface_svg(svg, key.1, key.2).ok()?;
-            slot.insert(rendered);
-            self.surface_lru.push_back(key);
-            while self.surface_lru.len() > 8 {
-                if let Some(evicted) = self.surface_lru.pop_front()
-                    && evicted != key
-                    && let Some(img) = self.surface_rasters.remove(&evicted)
-                {
-                    self.pending_drops.push(img);
-                }
-            }
+        if !self.surface_rasters.contains_key(&key) {
+            let rendered = rasterize_surface_tree(&tree, key.1, key.2).ok()?;
+            self.insert_builtin_surface(key.0, key.1, key.2, rendered);
         }
         self.surface_rasters.get(&key).cloned()
+    }
+
+    /// Looks up a cached quantized surface texture without running `resvg` on
+    /// the UI thread. When the exact size bucket is absent, returns the nearest
+    /// cached bucket for `theme` (if any) and optionally claims an off-thread
+    /// rasterization request `(theme, bucket_w, bucket_h)` for the missing bucket.
+    pub fn lookup_or_request_builtin_surface(
+        &mut self,
+        theme: BuiltInThemeId,
+        pixel_width: u32,
+        pixel_height: u32,
+    ) -> SurfaceLookup {
+        if parsed_builtin_surface_tree(theme).is_none() {
+            return (None, None);
+        }
+        let key = (
+            theme,
+            quantize_surface_dim(pixel_width),
+            quantize_surface_dim(pixel_height),
+        );
+        if let Some(exact) = self.surface_rasters.get(&key) {
+            return (Some(Arc::clone(exact)), None);
+        }
+        let nearest = self
+            .surface_rasters
+            .iter()
+            .filter(|((t, _, _), _)| *t == theme)
+            .min_by_key(|((_, w, h), _)| {
+                let dw = w.abs_diff(key.1) as u64;
+                let dh = h.abs_diff(key.2) as u64;
+                dw * dw + dh * dh
+            })
+            .map(|(_, img)| Arc::clone(img));
+        let request = if self.surface_in_flight.insert(key) {
+            Some(key)
+        } else {
+            None
+        };
+        (nearest, request)
+    }
+
+    /// Commits a surface rasterized off the UI thread into the LRU surface cache.
+    pub fn insert_builtin_surface(
+        &mut self,
+        theme: BuiltInThemeId,
+        bucket_w: u32,
+        bucket_h: u32,
+        image: Arc<RenderImage>,
+    ) {
+        let key = (theme, bucket_w, bucket_h);
+        self.surface_in_flight.remove(&key);
+        if let Some(old) = self.surface_rasters.insert(key, image) {
+            self.pending_drops.push(old);
+        }
+        self.surface_lru.retain(|existing| existing != &key);
+        self.surface_lru.push_back(key);
+        while self.surface_lru.len() > 8 {
+            if let Some(evicted) = self.surface_lru.pop_front()
+                && evicted != key
+                && let Some(img) = self.surface_rasters.remove(&evicted)
+            {
+                self.pending_drops.push(img);
+            }
+        }
+    }
+
+    /// Releases an in-flight surface raster reservation if rasterization fails.
+    pub fn mark_builtin_surface_failed(
+        &mut self,
+        theme: BuiltInThemeId,
+        bucket_w: u32,
+        bucket_h: u32,
+    ) {
+        self.surface_in_flight.remove(&(theme, bucket_w, bucket_h));
     }
 
     /// Evicts any queued GPU textures via GPUI's `cx.drop_image(img, window)` so

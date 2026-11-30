@@ -309,7 +309,7 @@ impl NeonPalette {
                 RgbHex(0xe5eaf2),
                 RgbHex(0xa9b5c6),
                 RgbHex(0x35404f),
-                RgbHex(0x6b798d),
+                RgbHex(0x7e8da3),
                 RgbHex(0x98b6ff),
                 RgbHex(0x2c3c59),
             ),
@@ -331,7 +331,7 @@ impl NeonPalette {
                 RgbHex(0xe4ebdf),
                 RgbHex(0xacbcac),
                 RgbHex(0x3c4e40),
-                RgbHex(0x698071),
+                RgbHex(0x7e9787),
                 RgbHex(0xacce9a),
                 RgbHex(0x314634),
             ),
@@ -342,7 +342,7 @@ impl NeonPalette {
                 RgbHex(0x362d2e),
                 RgbHex(0x726563),
                 RgbHex(0xe0d6ca),
-                RgbHex(0x91837c),
+                RgbHex(0x8a7c75),
                 RgbHex(0x78528e),
                 RgbHex(0xefe5f1),
             ),
@@ -353,7 +353,7 @@ impl NeonPalette {
                 RgbHex(0xeee5da),
                 RgbHex(0xc1afa9),
                 RgbHex(0x514342),
-                RgbHex(0x867674),
+                RgbHex(0x968583),
                 RgbHex(0xd0aae6),
                 RgbHex(0x453248),
             ),
@@ -523,23 +523,75 @@ impl NeonPalette {
             c.button_danger_foreground = p.danger_button_text;
             c.button_danger_hover = p.danger_button;
             c.button_danger_active = p.danger_button;
+            c.button_info = p.accent;
+            c.button_info_foreground = p.accent_text;
+            c.button_info_hover = p.accent_hover;
+            c.button_info_active = p.accent_hover;
+            c.button_success = p.success_text;
+            c.button_success_foreground = p.accent_text;
+            c.button_success_hover = p.success_text;
+            c.button_success_active = p.success_text;
+            c.button_warning = p.warning_text;
+            c.button_warning_foreground = p.accent_text;
+            c.button_warning_hover = p.warning_text;
+            c.button_warning_active = p.warning_text;
 
-            c.success = p.success_bg;
-            c.success_foreground = p.success_text;
-            c.success_hover = p.success_bg;
-            c.success_active = p.success_bg;
-            c.warning = p.warning_bg;
-            c.warning_foreground = p.warning_text;
-            c.warning_hover = p.warning_bg;
-            c.warning_active = p.warning_bg;
-            c.danger = p.danger_bg;
-            c.danger_foreground = p.danger_text;
-            c.danger_hover = p.danger_bg;
-            c.danger_active = p.danger_bg;
+            // gpui-component semantic tokens: primary color is the saturated
+            // semantic accent/foreground (used directly for Alert text and washed
+            // via `mix_oklab(transparent, 0.04)` for Alert backgrounds);
+            // `*_foreground` is the contrasting label drawn on solid fills.
+            c.success = p.success_text;
+            c.success_foreground = p.accent_text;
+            c.success_hover = p.success_text;
+            c.success_active = p.success_text;
+            c.warning = p.warning_text;
+            c.warning_foreground = p.accent_text;
+            c.warning_hover = p.warning_text;
+            c.warning_active = p.warning_text;
+            c.danger = p.danger_text;
+            c.danger_foreground = p.accent_text;
+            c.danger_hover = p.danger_text;
+            c.danger_active = p.danger_text;
+            c.info = p.accent;
+            c.info_foreground = p.accent_text;
+            c.info_hover = p.accent_hover;
+            c.info_active = p.accent_hover;
 
             c.popover = p.surface;
             c.popover_foreground = p.text;
             c.overlay = p.overlay;
+            c.window_border = p.border;
+            c.accordion = p.surface;
+            c.skeleton = p.border;
+            c.switch = p.control_border;
+            c.switch_thumb = p.surface;
+            c.slider_bar = p.accent;
+            c.slider_thumb = p.surface;
+            c.scrollbar = p.bg;
+            c.scrollbar_thumb = p.control_border;
+            c.scrollbar_thumb_hover = p.border_strong;
+
+            c.chart_1 = p.accent;
+            c.chart_2 = p.success_text;
+            c.chart_3 = p.warning_text;
+            c.chart_4 = p.bad_text;
+            c.chart_5 = p.danger_text;
+            c.chart_bullish = p.success_text;
+            c.chart_bearish = p.danger_text;
+            c.chart_grid = p.border;
+
+            c.red = p.danger_text;
+            c.red_light = p.danger_bg;
+            c.green = p.success_text;
+            c.green_light = p.success_bg;
+            c.blue = p.accent;
+            c.blue_light = p.selected;
+            c.yellow = p.warning_text;
+            c.yellow_light = p.warning_bg;
+            c.magenta = p.bad_text;
+            c.magenta_light = p.bad_bg;
+            c.cyan = p.accent_hover;
+            c.cyan_light = p.surface_alt;
 
             c.link = p.accent;
             c.link_hover = p.accent_hover;
@@ -817,7 +869,8 @@ mod tests {
         }
     }
 
-    /// Ports `web/src/styles/ui-appearance-styles.test.ts` WCAG 2.1 SC 1.4.11 check.
+    /// Ports `web/src/styles/ui-appearance-styles.test.ts` WCAG 2.1 SC 1.4.11 check
+    /// including `selected` rows/bars, focus rings, and semantic `Alert` wash contrast.
     #[test]
     fn control_border_meets_wcag_3_to_1_across_all_six_palettes() {
         for &id in NeonPaletteId::ALL {
@@ -827,6 +880,7 @@ mod tests {
                     ("surface", p.surface_hex),
                     ("surface_alt", p.surface_alt_hex),
                     ("bg", p.bg_hex),
+                    ("selected", p.selected_hex),
                 ] {
                     let ratio = p.control_border_hex.contrast_ratio(target);
                     assert!(
@@ -834,6 +888,374 @@ mod tests {
                         "{id:?} {mode:?} control_border vs {name} contrast {ratio:.2} < 3.0"
                     );
                 }
+
+                // Focus ring (accent) must achieve >= 3.0:1 on surface and bg.
+                for (name, target) in [("surface", p.surface_hex), ("bg", p.bg_hex)] {
+                    let ratio = p.accent_hex.contrast_ratio(target);
+                    assert!(
+                        ratio >= 3.0,
+                        "{id:?} {mode:?} focus ring vs {name} contrast {ratio:.2} < 3.0"
+                    );
+                }
+            }
+        }
+    }
+
+    fn hsla_to_rgb_hex(color: Hsla) -> RgbHex {
+        let rgba: gpui_kit::Rgba = color.into();
+        let r = (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let g = (rgba.g.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let b = (rgba.b.clamp(0.0, 1.0) * 255.0).round() as u32;
+        RgbHex((r << 16) | (g << 8) | b)
+    }
+
+    #[gpui_kit::test]
+    async fn gpui_theme_projection_maps_all_semantic_tokens_with_wcag_alert_contrast(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::component::theme::ThemeColor;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+
+        let sentinel = Hsla {
+            h: 0.371,
+            s: 0.913,
+            l: 0.417,
+            a: 0.91,
+        };
+
+        for &id in NeonPaletteId::ALL {
+            for &mode in ResolvedMode::ALL {
+                cx.update(|cx| {
+                    // Seed every ThemeColor field with a sentinel before projecting,
+                    // then verify zero sentinel leaks remain across all tokens.
+                    Theme::update(cx, |theme| {
+                        let c = &mut theme.colors;
+                        *c = ThemeColor::default();
+                        for field in [
+                            &mut c.accent,
+                            &mut c.accent_foreground,
+                            &mut c.accordion,
+                            &mut c.background,
+                            &mut c.border,
+                            &mut c.button,
+                            &mut c.button_active,
+                            &mut c.button_foreground,
+                            &mut c.button_hover,
+                            &mut c.button_danger,
+                            &mut c.button_danger_active,
+                            &mut c.button_danger_foreground,
+                            &mut c.button_danger_hover,
+                            &mut c.button_info,
+                            &mut c.button_info_active,
+                            &mut c.button_info_foreground,
+                            &mut c.button_info_hover,
+                            &mut c.button_primary,
+                            &mut c.button_primary_active,
+                            &mut c.button_primary_foreground,
+                            &mut c.button_primary_hover,
+                            &mut c.button_secondary,
+                            &mut c.button_secondary_active,
+                            &mut c.button_secondary_foreground,
+                            &mut c.button_secondary_hover,
+                            &mut c.button_success,
+                            &mut c.button_success_active,
+                            &mut c.button_success_foreground,
+                            &mut c.button_success_hover,
+                            &mut c.button_warning,
+                            &mut c.button_warning_active,
+                            &mut c.button_warning_foreground,
+                            &mut c.button_warning_hover,
+                            &mut c.group_box,
+                            &mut c.group_box_foreground,
+                            &mut c.caret,
+                            &mut c.chart_1,
+                            &mut c.chart_2,
+                            &mut c.chart_3,
+                            &mut c.chart_4,
+                            &mut c.chart_5,
+                            &mut c.chart_bullish,
+                            &mut c.chart_bearish,
+                            &mut c.chart_grid,
+                            &mut c.danger,
+                            &mut c.danger_active,
+                            &mut c.danger_foreground,
+                            &mut c.danger_hover,
+                            &mut c.description_list_label,
+                            &mut c.description_list_label_foreground,
+                            &mut c.drag_border,
+                            &mut c.drop_target,
+                            &mut c.foreground,
+                            &mut c.info,
+                            &mut c.info_active,
+                            &mut c.info_foreground,
+                            &mut c.info_hover,
+                            &mut c.input,
+                            &mut c.link,
+                            &mut c.link_active,
+                            &mut c.link_hover,
+                            &mut c.list,
+                            &mut c.list_active,
+                            &mut c.list_active_border,
+                            &mut c.list_even,
+                            &mut c.list_head,
+                            &mut c.list_hover,
+                            &mut c.list_highlight_foreground,
+                            &mut c.muted,
+                            &mut c.muted_foreground,
+                            &mut c.popover,
+                            &mut c.popover_foreground,
+                            &mut c.primary,
+                            &mut c.primary_active,
+                            &mut c.primary_foreground,
+                            &mut c.primary_hover,
+                            &mut c.progress_bar,
+                            &mut c.ring,
+                            &mut c.scrollbar,
+                            &mut c.scrollbar_thumb,
+                            &mut c.scrollbar_thumb_hover,
+                            &mut c.secondary,
+                            &mut c.secondary_active,
+                            &mut c.secondary_foreground,
+                            &mut c.secondary_hover,
+                            &mut c.selection,
+                            &mut c.sidebar,
+                            &mut c.sidebar_accent,
+                            &mut c.sidebar_accent_foreground,
+                            &mut c.sidebar_border,
+                            &mut c.sidebar_foreground,
+                            &mut c.sidebar_primary,
+                            &mut c.sidebar_primary_foreground,
+                            &mut c.skeleton,
+                            &mut c.slider_bar,
+                            &mut c.slider_thumb,
+                            &mut c.success,
+                            &mut c.success_foreground,
+                            &mut c.success_hover,
+                            &mut c.success_active,
+                            &mut c.switch,
+                            &mut c.switch_thumb,
+                            &mut c.tab,
+                            &mut c.tab_active,
+                            &mut c.tab_active_foreground,
+                            &mut c.tab_bar,
+                            &mut c.tab_bar_segmented,
+                            &mut c.tab_foreground,
+                            &mut c.table,
+                            &mut c.table_active,
+                            &mut c.table_active_border,
+                            &mut c.table_even,
+                            &mut c.table_head,
+                            &mut c.table_head_foreground,
+                            &mut c.table_foot,
+                            &mut c.table_foot_foreground,
+                            &mut c.table_hover,
+                            &mut c.table_row_border,
+                            &mut c.title_bar,
+                            &mut c.title_bar_border,
+                            &mut c.status_bar,
+                            &mut c.status_bar_border,
+                            &mut c.warning,
+                            &mut c.warning_active,
+                            &mut c.warning_hover,
+                            &mut c.warning_foreground,
+                            &mut c.overlay,
+                            &mut c.window_border,
+                            &mut c.red,
+                            &mut c.red_light,
+                            &mut c.green,
+                            &mut c.green_light,
+                            &mut c.blue,
+                            &mut c.blue_light,
+                            &mut c.yellow,
+                            &mut c.yellow_light,
+                            &mut c.magenta,
+                            &mut c.magenta_light,
+                            &mut c.cyan,
+                            &mut c.cyan_light,
+                        ] {
+                            *field = sentinel;
+                        }
+                    });
+
+                    let p = NeonPalette::resolve(id, mode);
+                    p.apply_to_gpui_theme(cx);
+                    let c = Theme::global(cx).colors;
+
+                    let all_tokens = [
+                        ("accent", c.accent),
+                        ("accent_foreground", c.accent_foreground),
+                        ("accordion", c.accordion),
+                        ("background", c.background),
+                        ("border", c.border),
+                        ("button", c.button),
+                        ("button_active", c.button_active),
+                        ("button_foreground", c.button_foreground),
+                        ("button_hover", c.button_hover),
+                        ("button_danger", c.button_danger),
+                        ("button_danger_active", c.button_danger_active),
+                        ("button_danger_foreground", c.button_danger_foreground),
+                        ("button_danger_hover", c.button_danger_hover),
+                        ("button_info", c.button_info),
+                        ("button_info_active", c.button_info_active),
+                        ("button_info_foreground", c.button_info_foreground),
+                        ("button_info_hover", c.button_info_hover),
+                        ("button_primary", c.button_primary),
+                        ("button_primary_active", c.button_primary_active),
+                        ("button_primary_foreground", c.button_primary_foreground),
+                        ("button_primary_hover", c.button_primary_hover),
+                        ("button_secondary", c.button_secondary),
+                        ("button_secondary_active", c.button_secondary_active),
+                        ("button_secondary_foreground", c.button_secondary_foreground),
+                        ("button_secondary_hover", c.button_secondary_hover),
+                        ("button_success", c.button_success),
+                        ("button_success_active", c.button_success_active),
+                        ("button_success_foreground", c.button_success_foreground),
+                        ("button_success_hover", c.button_success_hover),
+                        ("button_warning", c.button_warning),
+                        ("button_warning_active", c.button_warning_active),
+                        ("button_warning_foreground", c.button_warning_foreground),
+                        ("button_warning_hover", c.button_warning_hover),
+                        ("group_box", c.group_box),
+                        ("group_box_foreground", c.group_box_foreground),
+                        ("caret", c.caret),
+                        ("chart_1", c.chart_1),
+                        ("chart_2", c.chart_2),
+                        ("chart_3", c.chart_3),
+                        ("chart_4", c.chart_4),
+                        ("chart_5", c.chart_5),
+                        ("chart_bullish", c.chart_bullish),
+                        ("chart_bearish", c.chart_bearish),
+                        ("chart_grid", c.chart_grid),
+                        ("danger", c.danger),
+                        ("danger_active", c.danger_active),
+                        ("danger_foreground", c.danger_foreground),
+                        ("danger_hover", c.danger_hover),
+                        ("description_list_label", c.description_list_label),
+                        (
+                            "description_list_label_foreground",
+                            c.description_list_label_foreground,
+                        ),
+                        ("drag_border", c.drag_border),
+                        ("drop_target", c.drop_target),
+                        ("foreground", c.foreground),
+                        ("info", c.info),
+                        ("info_active", c.info_active),
+                        ("info_foreground", c.info_foreground),
+                        ("info_hover", c.info_hover),
+                        ("input", c.input),
+                        ("link", c.link),
+                        ("link_active", c.link_active),
+                        ("link_hover", c.link_hover),
+                        ("list", c.list),
+                        ("list_active", c.list_active),
+                        ("list_active_border", c.list_active_border),
+                        ("list_even", c.list_even),
+                        ("list_head", c.list_head),
+                        ("list_hover", c.list_hover),
+                        ("list_highlight_foreground", c.list_highlight_foreground),
+                        ("muted", c.muted),
+                        ("muted_foreground", c.muted_foreground),
+                        ("popover", c.popover),
+                        ("popover_foreground", c.popover_foreground),
+                        ("primary", c.primary),
+                        ("primary_active", c.primary_active),
+                        ("primary_foreground", c.primary_foreground),
+                        ("primary_hover", c.primary_hover),
+                        ("progress_bar", c.progress_bar),
+                        ("ring", c.ring),
+                        ("scrollbar", c.scrollbar),
+                        ("scrollbar_thumb", c.scrollbar_thumb),
+                        ("scrollbar_thumb_hover", c.scrollbar_thumb_hover),
+                        ("secondary", c.secondary),
+                        ("secondary_active", c.secondary_active),
+                        ("secondary_foreground", c.secondary_foreground),
+                        ("secondary_hover", c.secondary_hover),
+                        ("selection", c.selection),
+                        ("sidebar", c.sidebar),
+                        ("sidebar_accent", c.sidebar_accent),
+                        ("sidebar_accent_foreground", c.sidebar_accent_foreground),
+                        ("sidebar_border", c.sidebar_border),
+                        ("sidebar_foreground", c.sidebar_foreground),
+                        ("sidebar_primary", c.sidebar_primary),
+                        ("sidebar_primary_foreground", c.sidebar_primary_foreground),
+                        ("skeleton", c.skeleton),
+                        ("slider_bar", c.slider_bar),
+                        ("slider_thumb", c.slider_thumb),
+                        ("success", c.success),
+                        ("success_foreground", c.success_foreground),
+                        ("success_hover", c.success_hover),
+                        ("success_active", c.success_active),
+                        ("switch", c.switch),
+                        ("switch_thumb", c.switch_thumb),
+                        ("tab", c.tab),
+                        ("tab_active", c.tab_active),
+                        ("tab_active_foreground", c.tab_active_foreground),
+                        ("tab_bar", c.tab_bar),
+                        ("tab_bar_segmented", c.tab_bar_segmented),
+                        ("tab_foreground", c.tab_foreground),
+                        ("table", c.table),
+                        ("table_active", c.table_active),
+                        ("table_active_border", c.table_active_border),
+                        ("table_even", c.table_even),
+                        ("table_head", c.table_head),
+                        ("table_head_foreground", c.table_head_foreground),
+                        ("table_foot", c.table_foot),
+                        ("table_foot_foreground", c.table_foot_foreground),
+                        ("table_hover", c.table_hover),
+                        ("table_row_border", c.table_row_border),
+                        ("title_bar", c.title_bar),
+                        ("title_bar_border", c.title_bar_border),
+                        ("status_bar", c.status_bar),
+                        ("status_bar_border", c.status_bar_border),
+                        ("warning", c.warning),
+                        ("warning_active", c.warning_active),
+                        ("warning_hover", c.warning_hover),
+                        ("warning_foreground", c.warning_foreground),
+                        ("overlay", c.overlay),
+                        ("window_border", c.window_border),
+                        ("red", c.red),
+                        ("red_light", c.red_light),
+                        ("green", c.green),
+                        ("green_light", c.green_light),
+                        ("blue", c.blue),
+                        ("blue_light", c.blue_light),
+                        ("yellow", c.yellow),
+                        ("yellow_light", c.yellow_light),
+                        ("magenta", c.magenta),
+                        ("magenta_light", c.magenta_light),
+                        ("cyan", c.cyan),
+                        ("cyan_light", c.cyan_light),
+                    ];
+                    for (name, token) in all_tokens {
+                        assert_ne!(
+                            token, sentinel,
+                            "{id:?} {mode:?} left ThemeColor::{name} unmapped"
+                        );
+                    }
+
+                    // Verify Alert text vs 4% tinted wash achieves >= 4.5:1 across all 4 semantic tones.
+                    for (tone, fg) in [
+                        ("info", c.info),
+                        ("success", c.success),
+                        ("warning", c.warning),
+                        ("danger", c.danger),
+                    ] {
+                        let fg_hex = hsla_to_rgb_hex(fg);
+                        for (surface_name, base_hex) in
+                            [("surface", p.surface_hex), ("bg", p.bg_hex)]
+                        {
+                            let wash_hex = fg_hex.mix_srgb(0.04, base_hex);
+                            let ratio = fg_hex.contrast_ratio(wash_hex);
+                            assert!(
+                                ratio >= 4.5,
+                                "{id:?} {mode:?} Alert {tone} vs {surface_name} wash contrast {ratio:.2} < 4.5"
+                            );
+                        }
+                    }
+                });
             }
         }
     }

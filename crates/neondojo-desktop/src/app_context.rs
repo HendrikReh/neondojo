@@ -5,19 +5,22 @@
 //! `CWD = /`), and custom BGBlitz theme directories without requiring a terminal
 //! shell environment.
 
+use crate::i18n::{LocaleGlobal, current_locale};
 use crate::local_state::LocalUiState;
 use gpui_kit::{Context, Global};
 use neondojo::facade::BackendFacade;
 use neondojo::runtime::{CoreConfig, CoreRuntime};
-use neondojo_board::BoardView;
 use neondojo_board::themes::{BoardThemeConfig, ThemeAtlasCache};
+use neondojo_board::{BoardLabels, BoardView};
+use neondojo_i18n::{I18n, Locale};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgConnectOptions;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use uuid::Uuid;
 
 /// Default local PostgreSQL connection string used only when no `DATABASE_URL`,
 /// `bootstrap.json`, `LocalUiState`, or `.env` entry is configured.
@@ -55,7 +58,8 @@ impl BootstrapConfig {
             .unwrap_or_default()
     }
 
-    /// Writes `bootstrap.json` atomically (`tmp` → `rename`).
+    /// Writes `bootstrap.json` atomically (`tmp` → `rename`) with `0600`
+    /// owner-only permissions on Unix so database credentials are never world-readable.
     pub fn save_atomic(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -67,11 +71,18 @@ impl BootstrapConfig {
             path.file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("bootstrap.json"),
-            std::process::id()
+            Uuid::new_v4()
         );
         let tmp_path = path.with_file_name(tmp_name);
         {
-            let mut file = fs::File::create(&tmp_path)?;
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp_path)?;
             file.write_all(&payload)?;
             file.sync_all()?;
         }
@@ -95,9 +106,11 @@ impl ResolvedBootstrap {
         let options = PgConnectOptions::from_str(&self.database_url)?;
         let mut config = CoreConfig::new(options);
         config.gnubg_binary = self.gnubg_binary.clone();
-        config.assessment_dotenv = std::env::current_exe()
-            .ok()
-            .and_then(|exe| assessment_dotenv_path(&exe));
+        let app_support = LocalUiState::app_support_dir();
+        let exe = std::env::current_exe().ok();
+        let cwd = std::env::current_dir().ok();
+        config.assessment_dotenv =
+            assessment_dotenv_path_from(&app_support, exe.as_deref(), cwd.as_deref());
         if let Some(max_conns) = self.max_connections {
             config = config.with_max_connections(&max_conns.to_string())?;
         }
@@ -110,17 +123,77 @@ impl ResolvedBootstrap {
     }
 }
 
-fn assessment_dotenv_path(exe: &Path) -> Option<PathBuf> {
-    let bin_dir = exe.parent()?;
-    if bin_dir.ends_with("Contents/MacOS") {
-        let resource = bin_dir.parent()?.join("Resources/assessment-env-path");
-        let path = PathBuf::from(fs::read_to_string(resource).ok()?);
-        return path.is_absolute().then_some(path);
+/// Unified ordered `.env` candidate list shared by desktop bootstrap and
+/// OpenAI assessment configuration:
+/// 1. User Application Support override (`~/Library/Application Support/NeonDojo/.env`)
+/// 2. Trimmed explicit bundle pointer (`Contents/Resources/assessment-env-path`)
+/// 3. Checkout `.env` when running via `cargo run` from the repository root
+///
+/// Never inspects `cwd.parent()/.env`.
+pub fn dotenv_candidates_from(
+    app_support: &Path,
+    exe: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Vec<(PathBuf, bool)> {
+    let mut candidates: Vec<(PathBuf, bool)> = Vec::new();
+    candidates.push((app_support.join(".env"), false));
+
+    if let Some(exe_path) = exe
+        && let Some(bin_dir) = exe_path.parent()
+        && bin_dir.ends_with("Contents/MacOS")
+        && let Some(contents_dir) = bin_dir.parent()
+    {
+        let resource = contents_dir.join("Resources/assessment-env-path");
+        match fs::read_to_string(&resource) {
+            Ok(raw) => {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    let path = PathBuf::from(trimmed);
+                    if path.is_absolute() && !candidates.iter().any(|(p, _)| p == &path) {
+                        candidates.push((path, true));
+                    }
+                }
+            }
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!(
+                    "failed to read bundle assessment-env-path {}: {err}",
+                    resource.display()
+                );
+            }
+            Err(_) => {}
+        }
     }
-    // cargo run from the checkout root.
-    Path::new("crates/neondojo-desktop/Cargo.toml")
-        .is_file()
-        .then(|| PathBuf::from(".env"))
+
+    if let Some(cwd_path) = cwd
+        && cwd_path
+            .join("crates/neondojo-desktop/Cargo.toml")
+            .is_file()
+    {
+        let repo_env = cwd_path.join(".env");
+        if !candidates.iter().any(|(p, _)| p == &repo_env) {
+            candidates.push((repo_env, false));
+        }
+    }
+
+    candidates
+}
+
+fn assessment_dotenv_path_from(
+    app_support: &Path,
+    exe: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Option<PathBuf> {
+    let candidates = dotenv_candidates_from(app_support, exe, cwd);
+    if let Some((existing, _)) = candidates.iter().find(|(path, _)| path.is_file()) {
+        return Some(existing.clone());
+    }
+    candidates
+        .into_iter()
+        .find_map(|(path, explicit)| explicit.then_some(path))
+        .or_else(|| {
+            cwd.filter(|c| c.join("crates/neondojo-desktop/Cargo.toml").is_file())
+                .map(|c| c.join(".env"))
+        })
 }
 
 /// Redacts any password segment in a PostgreSQL URI before surfacing it in UI banners.
@@ -145,58 +218,58 @@ pub fn redact_database_url(url: &str) -> String {
     }
 }
 
-/// Parses a single `KEY=VALUE` line from `.env` content (handling optional quotes).
+/// Parses a single `KEY=VALUE` entry from `.env` content via `dotenvy`.
 pub fn parse_dotenv_value(content: &str, key: &str) -> Option<String> {
-    for raw_line in content.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+    let iter = dotenvy::from_read_iter(content.as_bytes());
+    for entry in iter.flatten() {
+        let (k, v) = entry;
+        if k == key && !v.is_empty() {
+            return Some(v);
         }
-        let line = line.strip_prefix("export ").map(str::trim).unwrap_or(line);
-        let Some((k, v)) = line.split_once('=') else {
-            continue;
-        };
-        if k.trim() != key {
-            continue;
-        }
-        let value = v.trim();
-        let unquoted = if (value.starts_with('"') && value.ends_with('"') && value.len() >= 2)
-            || (value.starts_with('\'') && value.ends_with('\'') && value.len() >= 2)
-        {
-            &value[1..value.len() - 1]
-        } else {
-            value.split('#').next().unwrap_or(value).trim()
-        };
-        if !unquoted.is_empty() {
-            return Some(unquoted.to_string());
+    }
+    None
+}
+
+fn find_dotenv_value_from(
+    key: &str,
+    app_support: &Path,
+    exe: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Option<String> {
+    for (path, explicit) in dotenv_candidates_from(app_support, exe, cwd) {
+        match dotenvy::from_path_iter(&path) {
+            Ok(iter) => {
+                for item in iter {
+                    match item {
+                        Ok((k, v)) if k == key && !v.is_empty() => return Some(v),
+                        Ok(_) => {}
+                        Err(err) => {
+                            tracing::warn!("invalid .env entry in {}: {err}", path.display());
+                        }
+                    }
+                }
+            }
+            Err(dotenvy::Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+                if explicit {
+                    tracing::warn!(
+                        "configured assessment-env-path {} was not found",
+                        path.display()
+                    );
+                }
+            }
+            Err(err) => {
+                tracing::warn!("failed to read .env at {}: {err}", path.display());
+            }
         }
     }
     None
 }
 
 fn find_dotenv_value(key: &str) -> Option<String> {
-    let mut candidates = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(".env"));
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join(".env"));
-        }
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join(".env"));
-    }
-    candidates.push(LocalUiState::app_support_dir().join(".env"));
-
-    for path in candidates {
-        if let Ok(content) = fs::read_to_string(&path)
-            && let Some(value) = parse_dotenv_value(&content, key)
-        {
-            return Some(value);
-        }
-    }
-    None
+    let app_support = LocalUiState::app_support_dir();
+    let exe = std::env::current_exe().ok();
+    let cwd = std::env::current_dir().ok();
+    find_dotenv_value_from(key, &app_support, exe.as_deref(), cwd.as_deref())
 }
 
 /// Probes candidate directories (e.g. `/opt/homebrew/bin`, `/usr/local/bin`,
@@ -464,7 +537,17 @@ impl DesktopAppContext {
     }
 }
 
-/// Creates a board that follows the applied desktop artwork, including in dialogs.
+/// Builds localized [`BoardLabels`] for [`BoardView`] player bars.
+pub fn localized_board_labels(locale: Locale) -> BoardLabels {
+    BoardLabels {
+        pips: I18n::t(locale, "app", "board.pips").into(),
+        off: I18n::t(locale, "app", "board.off").into(),
+        crawford: I18n::t(locale, "app", "board.crawford").into(),
+    }
+}
+
+/// Creates a board that follows the applied desktop artwork and active language,
+/// including in dialogs.
 pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> BoardView {
     let desktop = cx.try_global::<DesktopAppContext>();
     let atlas = desktop
@@ -481,6 +564,7 @@ pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> Boa
         });
     let mut board = BoardView::new(id, atlas);
     board.set_theme_config(config.clone(), cx);
+    board.set_labels(localized_board_labels(current_locale(cx)), cx);
     cx.observe_global::<DesktopAppContext>(move |board, cx| {
         if let Some(desktop) = cx.try_global::<DesktopAppContext>()
             && desktop.board_config != config
@@ -488,6 +572,10 @@ pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> Boa
             config = desktop.board_config.clone();
             board.set_theme_config(config.clone(), cx);
         }
+    })
+    .detach();
+    cx.observe_global::<LocaleGlobal>(|board, cx| {
+        board.set_labels(localized_board_labels(current_locale(cx)), cx);
     })
     .detach();
     board
@@ -499,18 +587,57 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn finder_bundle_locates_the_packaging_checkouts_dotenv_after_being_moved() {
+    fn finder_bundle_locates_trimmed_assessment_env_and_prefers_app_support_dotenv() {
         let dir = tempdir().unwrap();
+        let app_support = dir.path().join("AppSupport");
         let dotenv = dir.path().join("NeonDojo checkout/.env");
         let contents = dir.path().join("Applications/NeonDojo.app/Contents");
         fs::create_dir_all(contents.join("Resources")).unwrap();
+        // Trailing newline/whitespace in assessment-env-path must be trimmed.
         fs::write(
             contents.join("Resources/assessment-env-path"),
-            dotenv.to_str().unwrap(),
+            format!("  {}\n", dotenv.to_str().unwrap()),
         )
         .unwrap();
         let exe = contents.join("MacOS/neondojo-desktop");
-        assert_eq!(assessment_dotenv_path(&exe), Some(dotenv));
+        assert_eq!(
+            assessment_dotenv_path_from(&app_support, Some(&exe), Some(Path::new("/"))),
+            Some(dotenv.clone())
+        );
+
+        // When AppSupport/.env exists, it takes highest priority for both assessment_dotenv and lookups.
+        fs::create_dir_all(&app_support).unwrap();
+        let app_support_env = app_support.join(".env");
+        fs::write(&app_support_env, "OPENAI_API_KEY=sk-user-support\n").unwrap();
+        assert_eq!(
+            assessment_dotenv_path_from(&app_support, Some(&exe), Some(Path::new("/"))),
+            Some(app_support_env)
+        );
+        assert_eq!(
+            find_dotenv_value_from(
+                "OPENAI_API_KEY",
+                &app_support,
+                Some(&exe),
+                Some(Path::new("/")),
+            )
+            .as_deref(),
+            Some("sk-user-support")
+        );
+
+        // cwd.parent()/.env must never be consulted.
+        let parent_dir = dir.path().join("parent_isolation");
+        let child_dir = parent_dir.join("child");
+        fs::create_dir_all(&child_dir).unwrap();
+        fs::write(parent_dir.join(".env"), "SECRET_LEAK=from-parent\n").unwrap();
+        assert_eq!(
+            find_dotenv_value_from(
+                "SECRET_LEAK",
+                &dir.path().join("empty_as"),
+                None,
+                Some(&child_dir)
+            ),
+            None
+        );
     }
 
     #[test]
@@ -568,6 +695,16 @@ mod tests {
         cfg.save_atomic(&cfg_path).unwrap();
         let loaded = BootstrapConfig::load_or_default(&cfg_path);
         assert_eq!(loaded, cfg);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&cfg_path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "bootstrap.json must be written with mode 0600, got {mode:o}"
+            );
+        }
     }
 
     #[test]

@@ -37,7 +37,6 @@ actions!(
         ImportMatchFiles,
         ImportMatchFolder,
         NewPlayMatch,
-        ExportCurrentMatch,
         OpenDatabaseBackup,
         // Standard macOS Edit actions
         Undo,
@@ -47,7 +46,9 @@ actions!(
         Paste,
         SelectAll,
         CopyPositionId,
+        FocusSearch,
         // View & Appearance
+        OpenCommandPalette,
         ResetPaneWidths,
         SetPaletteGraphite,
         SetPaletteClub,
@@ -55,6 +56,10 @@ actions!(
         SetModeLight,
         SetModeDark,
         SetModeSystem,
+        // Window
+        CloseWindow,
+        MinimizeWindow,
+        ZoomWindow,
         // Profile
         ShowProfileChanges,
         ManageProfiles,
@@ -132,6 +137,10 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("cmd-shift-o", ImportMatchFolder, None),
         KeyBinding::new("cmd-n", NewPlayMatch, None),
         KeyBinding::new("cmd-shift-c", CopyPositionId, None),
+        KeyBinding::new("cmd-f", FocusSearch, None),
+        KeyBinding::new("cmd-k", OpenCommandPalette, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-m", MinimizeWindow, None),
         // Analysis shortcuts (outside text inputs and modals)
         KeyBinding::new("left", PrevPosition, analysis_ctx),
         KeyBinding::new("right", NextPosition, analysis_ctx),
@@ -211,6 +220,7 @@ impl Default for MenuState {
 pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
     let l = state.locale;
     let menu = |key| I18n::t(l, "app", key);
+    let analysis_active = state.active_workspace_index == Some(1) && state.has_open_match;
     let profile_header = if state.profile_modified {
         format!(
             "{}: {} · {}",
@@ -257,8 +267,6 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                     NewPlayMatch,
                 ),
                 MenuItem::separator(),
-                MenuItem::action(menu("menu.exportMatch"), ExportCurrentMatch)
-                    .disabled(!state.has_open_match),
                 MenuItem::action(menu("menu.backup"), OpenDatabaseBackup),
             ],
             disabled: false,
@@ -274,14 +282,17 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                 MenuItem::os_action(menu("menu.paste"), Paste, OsAction::Paste),
                 MenuItem::os_action(menu("menu.selectAll"), SelectAll, OsAction::SelectAll),
                 MenuItem::separator(),
+                MenuItem::action(menu("menu.find"), FocusSearch),
                 MenuItem::action(I18n::t(l, "app", "app.positionId"), CopyPositionId)
-                    .disabled(!state.has_open_match),
+                    .disabled(!analysis_active),
             ],
             disabled: false,
         },
         Menu {
             name: menu("menu.view").into(),
             items: vec![
+                MenuItem::action(menu("menu.commandPalette"), OpenCommandPalette),
+                MenuItem::separator(),
                 MenuItem::action(I18n::t(l, "workspace", "homeTitle"), GoHome)
                     .checked(state.active_workspace_index.is_none()),
                 MenuItem::separator(),
@@ -350,30 +361,36 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
             name: I18n::t(l, "workspace", "analysis").into(),
             items: vec![
                 MenuItem::action(I18n::t(l, "app", "gameAnalysis.start"), AnalyzeGame)
-                    .disabled(!state.has_open_match),
+                    .disabled(!analysis_active),
                 MenuItem::action(
                     format!("{}…", I18n::t(l, "app", "gameAnalysis.scopeMatch")),
                     AnalyzeMatch,
                 )
-                .disabled(!state.has_open_match),
+                .disabled(!analysis_active),
                 MenuItem::separator(),
                 MenuItem::action(I18n::t(l, "app", "app.previousMove"), PrevPosition)
-                    .disabled(!state.has_open_match),
+                    .disabled(!analysis_active),
                 MenuItem::action(I18n::t(l, "app", "app.nextMove"), NextPosition)
-                    .disabled(!state.has_open_match),
+                    .disabled(!analysis_active),
                 MenuItem::action(I18n::t(l, "board-review", "previousError"), PrevError)
-                    .disabled(!state.has_open_match),
+                    .disabled(!analysis_active),
                 MenuItem::action(I18n::t(l, "workspace", "nextError"), NextError)
-                    .disabled(!state.has_open_match),
+                    .disabled(!analysis_active),
                 MenuItem::separator(),
                 MenuItem::action(I18n::t(l, "app", "analysis.diceEquity"), ToggleDiceEquity)
-                    .disabled(!state.has_open_match),
+                    .disabled(!analysis_active),
             ],
             disabled: false,
         },
         Menu {
             name: menu("menu.window").into(),
-            items: vec![MenuItem::action(I18n::t(l, "settings", "done"), CloseModal)],
+            items: vec![
+                MenuItem::action(menu("menu.closeWindow"), CloseWindow),
+                MenuItem::action(menu("menu.minimize"), MinimizeWindow),
+                MenuItem::action(menu("menu.zoom"), ZoomWindow),
+                MenuItem::separator(),
+                MenuItem::action(I18n::t(l, "settings", "done"), CloseModal),
+            ],
             disabled: false,
         },
         Menu {
@@ -422,19 +439,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn file_menu_and_commands_follow_the_selected_language() {
-        for (locale, file, import, export) in [
+    fn file_and_window_menus_follow_the_selected_language() {
+        for (locale, file, import, backup, window_menu, close_win, minimize, zoom) in [
             (
                 Locale::De,
                 "Ablage",
                 "Match-Ordner importieren…",
-                "Aktuelles Match exportieren…",
+                "Datenbank sichern…",
+                "Fenster",
+                "Fenster schließen",
+                "Im Dock ablegen",
+                "Zoomen",
             ),
             (
                 Locale::En,
                 "File",
                 "Import Match Folder…",
-                "Export Current Match…",
+                "Database Backup…",
+                "Window",
+                "Close Window",
+                "Minimize",
+                "Zoom",
             ),
         ] {
             let menus = build_app_menus(&MenuState {
@@ -445,12 +470,52 @@ mod tests {
                 .iter()
                 .find(|m| m.name.as_ref() == file)
                 .expect("localized File menu");
-            for label in [import, export] {
+            for label in [import, backup] {
                 assert!(menu.items.iter().any(
                     |item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == label)
                 ));
             }
+            let win_menu = menus
+                .iter()
+                .find(|m| m.name.as_ref() == window_menu)
+                .expect("localized Window menu");
+            for label in [close_win, minimize, zoom] {
+                assert!(win_menu.items.iter().any(
+                    |item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == label)
+                ));
+            }
         }
+    }
+
+    #[test]
+    fn analysis_menu_is_only_enabled_when_analysis_workspace_is_active_with_open_match() {
+        let off_workspace = build_app_menus(&MenuState {
+            active_workspace_index: Some(4), // Library, not Analysis
+            has_open_match: true,
+            ..Default::default()
+        });
+        let analysis_menu = off_workspace
+            .iter()
+            .find(|m| m.name.as_ref() == "Analysis")
+            .expect("Analysis menu");
+        assert!(analysis_menu.items.iter().all(|item| match item {
+            MenuItem::Action { disabled, .. } => *disabled,
+            _ => true,
+        }));
+
+        let on_analysis = build_app_menus(&MenuState {
+            active_workspace_index: Some(1),
+            has_open_match: true,
+            ..Default::default()
+        });
+        let analysis_menu = on_analysis
+            .iter()
+            .find(|m| m.name.as_ref() == "Analysis")
+            .expect("Analysis menu");
+        assert!(analysis_menu.items.iter().any(|item| match item {
+            MenuItem::Action { disabled, .. } => !*disabled,
+            _ => false,
+        }));
     }
 
     #[test]

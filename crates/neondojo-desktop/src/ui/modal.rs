@@ -12,7 +12,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ParentElement, Styled, Window,
+    AnyElement, App, AppContext, ClickEvent, Entity, ParentElement, Styled, Window,
     base::StyledExt,
     component::{WindowExt, dialog::DialogEntrance},
     div,
@@ -20,28 +20,87 @@ use gpui_kit::{
     px,
 };
 use neondojo_i18n::I18n;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Callback invoked when a modal dialog closes.
 pub type ModalCloseCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+#[derive(Debug, Default)]
+struct ModalBusyInner {
+    busy: Cell<bool>,
+    entity: RefCell<Option<Entity<bool>>>,
+}
+
 /// Shared handle locking modal dismissal while an async mutation (import,
 /// backup restore, delete, analysis start) is in flight.
+///
+/// Backed by a GPUI [`Entity<bool>`] (attached eagerly via [`Self::new_entity`]
+/// or lazily on [`open_modal_dialog`]) so `Root`-owned modal chrome
+/// (`modal-close-button`) tracks busy transitions reactively under `gpui-fast`.
 #[derive(Debug, Clone, Default)]
-pub struct ModalBusyLock(Rc<Cell<bool>>);
+pub struct ModalBusyLock(Rc<ModalBusyInner>);
 
 impl ModalBusyLock {
     pub fn new(busy: bool) -> Self {
-        Self(Rc::new(Cell::new(busy)))
+        Self(Rc::new(ModalBusyInner {
+            busy: Cell::new(busy),
+            entity: RefCell::new(None),
+        }))
+    }
+
+    /// Creates a lock already backed by a reactive [`Entity<bool>`].
+    pub fn new_entity(busy: bool, cx: &mut App) -> Self {
+        let entity = cx.new(|_| busy);
+        Self(Rc::new(ModalBusyInner {
+            busy: Cell::new(busy),
+            entity: RefCell::new(Some(entity)),
+        }))
+    }
+
+    /// Ensures an [`Entity<bool>`] is attached for reactive `Root` tracking.
+    pub(crate) fn ensure_entity(&self, cx: &mut App) -> Entity<bool> {
+        let mut slot = self.0.entity.borrow_mut();
+        if let Some(entity) = slot.as_ref() {
+            entity.clone()
+        } else {
+            let entity = cx.new(|_| self.0.busy.get());
+            *slot = Some(entity.clone());
+            entity
+        }
+    }
+
+    /// Reads busy state while registering the backing [`Entity<bool>`] in the
+    /// active render pass's entity-access log.
+    pub fn is_busy_cx(&self, cx: &App) -> bool {
+        if let Some(entity) = self.0.entity.borrow().as_ref() {
+            let _ = *entity.read(cx);
+        }
+        self.0.busy.get()
     }
 
     pub fn is_busy(&self) -> bool {
-        self.0.get()
+        self.0.busy.get()
     }
 
+    /// Updates busy state and notifies the backing [`Entity<bool>`] on change so
+    /// `Root`-owned modal chrome repaints on the next frame without `window.refresh()`.
+    pub fn set_busy_cx(&self, busy: bool, cx: &mut App) {
+        self.0.busy.set(busy);
+        if let Some(entity) = self.0.entity.borrow().clone() {
+            entity.update(cx, |state, cx| {
+                if *state != busy {
+                    *state = busy;
+                    cx.notify();
+                }
+            });
+        }
+    }
+
+    /// Updates busy state without an [`App`] context. Prefer [`Self::set_busy_cx`]
+    /// wherever `&mut App` is available.
     pub fn set_busy(&self, busy: bool) {
-        self.0.set(busy);
+        self.0.busy.set(busy);
     }
 }
 
@@ -164,11 +223,15 @@ pub fn open_modal_dialog<B, F>(
 {
     let body = Rc::new(body);
     let footer = footer.map(Rc::new);
+    let busy_entity = config.busy.ensure_entity(cx);
 
     window.open_dialog(cx, move |mut dialog, window, cx| {
         let palette = config
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
+        // Reading the backing Entity<bool> registers this Root render closure
+        // with gpui-fast's EntityAccessLog so set_busy_cx triggers a repaint.
+        let _tracked = *busy_entity.read(cx);
         let is_busy = config.busy.is_busy();
         let busy = config.busy.clone();
         let request_close = config.on_request_close.clone();
@@ -264,6 +327,8 @@ pub fn open_modal_dialog<B, F>(
             dialog = dialog.footer(
                 div()
                     .h_flex()
+                    .w_full()
+                    .flex_wrap()
                     .items_center()
                     .justify_end()
                     .gap(px(8.0))

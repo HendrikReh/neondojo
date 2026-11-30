@@ -3,12 +3,13 @@
 //! Renders removable chips with `28px` minimum height, `300px` maximum width
 //! with text truncation, and a `12px` close icon.
 
+use crate::i18n::t;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
 use gpui_kit::{
     App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, accesskit,
+    base::StyledExt, div, prelude::FluentBuilder, px,
 };
 use std::rc::Rc;
 
@@ -61,7 +62,7 @@ impl AppliedFilterChips {
         Self {
             id: id.into(),
             chips,
-            clear_all_label: Some("Clear all".into()),
+            clear_all_label: None,
             palette: None,
             on_remove: None,
             on_clear_all: None,
@@ -137,10 +138,17 @@ impl RenderOnce for AppliedFilterChips {
             if chip.removable {
                 let remove_handler = self.on_remove.clone();
                 let hover_bg = p.selected;
+                let focus_accent = p.accent;
+                let remove_label =
+                    SharedString::from(format!("{}: {}", t(cx, "settings", "done"), chip.id));
                 pill = pill.child(
                     div()
                         .id(SharedString::from(format!("filter-chip-remove-{chip_id}")))
                         .test_support()
+                        .role(accesskit::Role::Button)
+                        .aria_label(remove_label)
+                        .tab_index(0)
+                        .focus_visible(move |s| s.border_1().border_color(focus_accent))
                         .h_flex()
                         .items_center()
                         .justify_center()
@@ -160,13 +168,21 @@ impl RenderOnce for AppliedFilterChips {
         }
 
         if removable_count > 1
-            && let (Some(label), Some(on_clear)) = (self.clear_all_label, self.on_clear_all)
+            && let Some(on_clear) = self.on_clear_all
         {
+            let label = self
+                .clear_all_label
+                .unwrap_or_else(|| t(cx, "app", "filter.clearAll").into());
             let hover_color = p.text;
+            let focus_accent = p.accent;
             strip = strip.child(
                 div()
                     .id("filter-chips-clear-all")
                     .test_support()
+                    .role(accesskit::Role::Button)
+                    .aria_label(label.clone())
+                    .tab_index(0)
+                    .focus_visible(move |s| s.border_1().border_color(focus_accent))
                     .px(px(6.0))
                     .py(px(4.0))
                     .text_label()

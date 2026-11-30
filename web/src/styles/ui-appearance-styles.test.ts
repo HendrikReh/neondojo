@@ -88,6 +88,7 @@ it('meets WCAG 2.1 SC 1.4.11 (>= 3:1) for interactive control borders across all
       const surface = tokenHex(block!, '--ui-surface');
       const surfaceAlt = tokenHex(block!, '--ui-surface-alt');
       const bg = tokenHex(block!, '--ui-bg');
+      const selected = tokenHex(block!, '--ui-selected');
       expect(
         contrastRatio(controlBorder, surface),
         `${theme} ${mode} control border vs surface`,
@@ -99,6 +100,10 @@ it('meets WCAG 2.1 SC 1.4.11 (>= 3:1) for interactive control borders across all
       expect(
         contrastRatio(controlBorder, bg),
         `${theme} ${mode} control border vs bg`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(controlBorder, selected),
+        `${theme} ${mode} control border vs selected`,
       ).toBeGreaterThanOrEqual(3);
     }
   }

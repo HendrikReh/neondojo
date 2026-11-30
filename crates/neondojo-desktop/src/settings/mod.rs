@@ -671,7 +671,7 @@ impl SettingsDialogView {
 
         if let Some(facade) = self.facade.clone() {
             self.saving = true;
-            self.busy.set_busy(true);
+            self.busy.set_busy_cx(true, cx);
             self.save_error = None;
             self.conflict = false;
             cx.notify();
@@ -712,7 +712,7 @@ impl SettingsDialogView {
                 };
                 let _ = this.update_in(cx, |view, window, cx| {
                     view.saving = false;
-                    view.busy.set_busy(false);
+                    view.busy.set_busy_cx(false, cx);
                     match res {
                         Ok((saved_cfg, saved_host, saved_my)) => {
                             if let Some(cfg_state) = saved_cfg {
@@ -876,7 +876,7 @@ impl SettingsDialogView {
             .map(|s| s.version)
             .unwrap_or(1);
         self.verifying_sage = true;
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.sage_error = None;
         cx.notify();
 
@@ -891,7 +891,7 @@ impl SettingsDialogView {
             };
             let _ = this.update_in(cx, |view, _, cx| {
                 view.verifying_sage = false;
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match res {
                     Ok(inst) => view.sage_installation = Some(inst),
                     Err(err) => {
@@ -1056,7 +1056,7 @@ impl SettingsDialogView {
             + 'static,
     {
         self.saving = true;
-        self.busy.set_busy(true);
+        self.busy.set_busy_cx(true, cx);
         self.profile_error = None;
         self.profile_conflict = false;
         cx.notify();
@@ -1078,7 +1078,7 @@ impl SettingsDialogView {
             };
             let _ = this.update_in(cx, |view, window, cx| {
                 view.saving = false;
-                view.busy.set_busy(false);
+                view.busy.set_busy_cx(false, cx);
                 match res {
                     Ok((cfg_state, maybe_list)) => {
                         view.active_profile_id = Some(cfg_state.active_profile.id);
