@@ -421,6 +421,8 @@ enum HeaderPopover {
 
 /// Top-level NeonDojo desktop application shell.
 pub struct AppShell {
+    #[cfg(test)]
+    render_count: usize,
     focus_handle: FocusHandle,
     header_view: Entity<ShellHeaderView>,
     footer_view: Entity<ShellFooterView>,
@@ -497,6 +499,8 @@ impl AppShell {
         });
 
         let shell = Self {
+            #[cfg(test)]
+            render_count: 0,
             focus_handle,
             header_view,
             footer_view,
@@ -614,7 +618,7 @@ impl AppShell {
                     return;
                 };
                 if let Ok(mut guard) = atlas_for_scan.lock() {
-                    guard.set_bgblitz_entries(entries);
+                    guard.merge_bgblitz_entries(entries);
                 }
                 let _ = this.update_in(cx, |_, _, cx| {
                     neondojo_board::BoardAtlasGeneration::bump(cx);
@@ -631,10 +635,21 @@ impl AppShell {
             local.appearance.mode,
             &local,
         );
-        let task = TokioBridge::spawn_write(
-            cx,
-            boot_core_and_snapshot(prior_runtime, core_config, defaults),
-        );
+        let credentials = cx.read_credentials(crate::settings::provider::KEYCHAIN_SERVICE);
+        let task = TokioBridge::spawn_write(cx, async move {
+            let mut core_config = core_config;
+            core_config.desktop_provider = match credentials
+                .await
+                .and_then(crate::settings::provider::decode_credentials)
+            {
+                Ok(provider) => provider,
+                Err(_) => {
+                    tracing::warn!("AI assessment Keychain item could not be read");
+                    Some(neondojo::match_assessment::AssessmentProvider::unavailable())
+                }
+            };
+            boot_core_and_snapshot(prior_runtime, core_config, defaults).await
+        });
 
         cx.spawn_in(window, async move |this, cx| {
             let result = task
@@ -2624,6 +2639,10 @@ impl Focusable for AppShell {
 
 impl Render for AppShell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.render_count += 1;
+        }
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
         let shell_for_dismiss = cx.entity();
@@ -2964,6 +2983,57 @@ mod tests {
     use super::*;
     use neondojo::configuration::{ConfigurationLocale, UpdateConfiguration};
     use neondojo::runtime::CoreConfig;
+
+    #[gpui_kit::test]
+    fn retention_hidden_analysis_ticks_reuse_shell_in_play(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        let (analysis, jobs) = cx
+            .update_window(window, |_, window, cx| {
+                shell.update(cx, |s, cx| {
+                    s.select_workspace(WorkspaceId::Analysis, window, cx)
+                });
+                let analysis = shell.read(cx).analysis_workspace().unwrap();
+                let jobs = analysis.read(cx).job_controller.clone();
+                shell.update(cx, |s, cx| {
+                    s.select_workspace(WorkspaceId::Play, window, cx)
+                });
+                (analysis, jobs)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let before = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.reset_layout_stats();
+                shell.read(cx).render_count
+            })
+            .unwrap();
+        for _ in 0..3 {
+            cx.update(|cx| {
+                jobs.update(cx, |_, cx| cx.notify());
+                analysis.update(cx, |_, cx| cx.notify());
+            });
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        }
+        cx.update_window(window, |_, window, cx| {
+            assert!(window.layout_stats().views_reused > 0);
+            assert_eq!(
+                shell.read(cx).render_count,
+                before,
+                "hidden Analysis invalidated AppShell"
+            );
+        })
+        .unwrap();
+    }
 
     #[sqlx::test(migrations = false)]
     async fn first_run_persists_language_changes_across_native_restarts(pool: sqlx::PgPool) {

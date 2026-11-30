@@ -48,7 +48,7 @@ impl CheckerPracticeDraft {
                 [i32::from(dice_pair[0]), i32::from(dice_pair[1])],
             ) {
                 Ok(t) => (t, None),
-                Err(err) => (Vec::new(), Some(err)),
+                Err(err) => (Vec::new(), Some(err.to_string())),
             }
         } else {
             (
@@ -140,7 +140,7 @@ impl CheckerPracticeDraft {
 
     /// Builds [`BoardInteractionState`] for [`neondojo_board::BoardView`].
     pub fn interaction_state(&self, busy: bool) -> BoardInteractionState {
-        self.turn.interaction_state(!busy, false)
+        self.turn.interaction_state(!busy)
     }
 
     /// Clicks a checker source point, advancing one step along the preferred (or sole legal) die.

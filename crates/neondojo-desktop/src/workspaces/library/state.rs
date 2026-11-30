@@ -53,21 +53,6 @@ const SUCCEEDED_ACTION_STATUSES: &[&str] = &[
     "duplicate",
 ];
 
-/// Explicit clone helper for `neondojo::databases::Database` (which does not derive `Clone`).
-pub fn clone_database(db: &Database) -> Database {
-    Database {
-        id: db.id,
-        name: db.name.clone(),
-        description: db.description.clone(),
-        version: db.version,
-        is_default: db.is_default,
-        is_system: db.is_system,
-        created_at: db.created_at,
-        updated_at: db.updated_at,
-        match_count: db.match_count,
-    }
-}
-
 /// Explicit clone helper for `neondojo::databases::LibraryOccurrence`.
 pub fn clone_occurrence(occ: &LibraryOccurrence) -> LibraryOccurrence {
     LibraryOccurrence {
@@ -1375,7 +1360,7 @@ impl LibrarySelectionState {
 
 // ── Bulk Analysis Progress Tracking ──────────────────────────────────────────
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct TrackedBulkJob {
     database_id: Option<Uuid>,
     job: LibraryBulkJobStatus,
@@ -1398,7 +1383,7 @@ pub struct BulkAnalysisProgress {
 
 /// Tracks bulk-analysis jobs across refreshes and persists the accepted IDs
 /// in `LocalUiState::library.bulk_analysis_jobs`.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct BulkAnalysisTracker {
     jobs: BTreeMap<Uuid, TrackedBulkJob>,
     match_jobs: BTreeSet<(Uuid, Uuid)>,

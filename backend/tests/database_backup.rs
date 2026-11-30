@@ -100,6 +100,35 @@ async fn analysis_snapshot(pool: &PgPool, match_id: uuid::Uuid) -> serde_json::V
 }
 
 #[sqlx::test(migrations = false)]
+async fn adopts_provider_preview_and_restores_its_archive(pool: PgPool) {
+    let mut preview = sqlx::migrate!("./migrations");
+    let migrations = preview.migrations.to_mut();
+    migrations.retain(|m| m.version <= 100 || m.version == 106);
+    migrations.last_mut().unwrap().version = 101;
+    preview.run(&pool).await.unwrap();
+
+    let (id, _) = insert_match(&pool, "preview.sgf").await;
+    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
+    let archive = export_archive(&app).await;
+    neondojo::schema_migrations::run(&pool).await.unwrap();
+    neondojo::schema_migrations::MIGRATOR
+        .run(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.oneshot(restore(archive, true)).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM matches WHERE id=$1)")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn restores_archive_layouts_before_and_after_duel_game_checkpoints(pool: PgPool) {
     migrate_through(&pool, 98).await;
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));

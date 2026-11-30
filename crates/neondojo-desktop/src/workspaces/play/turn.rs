@@ -6,19 +6,14 @@
 //! clicking dice to swap die order, half-used doubles die masks, `Z` undo with
 //! silent reverse animation, forced pass detection, and turn confirmation.
 
-pub use crate::review::checker_turn::{
-    CheckerStepWithDie, checker_turn_from_rules_path as checker_turn_from_path,
-    matching_checker_turns, next_checker_steps,
-};
-use crate::workspaces::play::interruption::board_array;
+use crate::review::checker_turn::InteractiveCheckerTurn;
 use gpui_kit::Context;
-use neondojo::play::{LiveCheckerTurn, PlaySession};
+use neondojo::play::{CheckerTurn, LiveCheckerTurn, PlaySession, live_checker_turns};
 use neondojo_board::{
-    CheckerFrame, DieUsage, apply_absolute_steps, checker_frame, relative_point, reverse_frame,
+    CheckerFrame, apply_absolute_steps, checker_frame, relative_point, reverse_frame,
 };
 use neondojo_i18n::{I18n, Locale};
 use neondojo_rules::backgammon::checker_paths;
-use std::collections::BTreeMap;
 
 /// Computes live checker turns synchronously for `session`, preferring the
 /// server's pre-matched `legal_turns` catalog and falling back to
@@ -33,35 +28,7 @@ pub fn resolve_live_checker_turns(session: &PlaySession) -> Vec<LiveCheckerTurn>
     {
         return turns.clone();
     }
-    if session.position.dice.len() < 2 {
-        return Vec::new();
-    }
-    let board = board_array(&session.position.board);
-    let player = session.position.player;
-    let dice = [session.position.dice[0], session.position.dice[1]];
-    let Ok(paths) = checker_paths(&board, player, dice) else {
-        return Vec::new();
-    };
-    let mover = u8::try_from(player).unwrap_or(0).min(1);
-    let legal_end_boards: Vec<[i32; 26]> = session
-        .legal_moves
-        .iter()
-        .map(|mv| {
-            let pairs: Vec<(i32, i32)> = mv.steps.iter().map(|s| (s.from, s.to)).collect();
-            apply_absolute_steps(&board, &pairs, mover)
-        })
-        .collect();
-
-    let mut matched = Vec::new();
-    for path in &paths {
-        if let Some(move_index) = legal_end_boards.iter().position(|b| *b == path.board) {
-            matched.push(LiveCheckerTurn {
-                turn: checker_turn_from_path(path, player),
-                move_index,
-            });
-        }
-    }
-    matched
+    live_checker_turns(session).unwrap_or_default()
 }
 
 /// Pure helper computing legal turns directly from `(board, player, dice)`
@@ -85,7 +52,7 @@ pub fn synchronous_checker_turns(
             idx
         };
         out.push(LiveCheckerTurn {
-            turn: checker_turn_from_path(path, player),
+            turn: CheckerTurn::from_path(path, player),
             move_index,
         });
     }
@@ -95,12 +62,10 @@ pub fn synchronous_checker_turns(
 /// GPUI entity managing the human player's local uncommitted checker turn.
 #[derive(Debug, Default)]
 pub struct PlayTurnEntity {
-    saved_dice: Vec<u8>,
-    legal_turns: Vec<LiveCheckerTurn>,
+    checker: InteractiveCheckerTurn,
+    /// Backend move index for each path in the shared controller's catalog.
+    move_indices: Vec<usize>,
     legal_moves_count: usize,
-    steps: Vec<CheckerStepWithDie>,
-    hovered: Option<i32>,
-    swapped: bool,
 }
 
 impl PlayTurnEntity {
@@ -120,82 +85,65 @@ impl PlayTurnEntity {
         cx: &mut Context<Self>,
     ) {
         if let Some(session) = session {
-            self.saved_dice = session
+            let dice = session
                 .position
                 .dice
                 .iter()
                 .filter_map(|&d| u8::try_from(d).ok().filter(|&v| (1..=6).contains(&v)))
                 .collect();
-            self.legal_moves_count = session.legal_moves.len();
-            self.legal_turns = resolve_live_checker_turns(session);
+            self.load_catalog(
+                dice,
+                resolve_live_checker_turns(session),
+                session.legal_moves.len(),
+                preserve_steps,
+            );
         } else {
-            self.saved_dice.clear();
-            self.legal_moves_count = 0;
-            self.legal_turns.clear();
-        }
-        if !preserve_steps {
-            self.steps.clear();
-            self.hovered = None;
-            self.swapped = false;
+            *self = Self::default();
         }
         cx.notify();
+    }
+
+    fn load_catalog(
+        &mut self,
+        dice: Vec<u8>,
+        paths: Vec<LiveCheckerTurn>,
+        move_count: usize,
+        preserve_steps: bool,
+    ) {
+        let (turns, indices) = paths
+            .into_iter()
+            .map(|path| (path.turn, path.move_index))
+            .unzip();
+        self.checker.replace_catalog(dice, turns, preserve_steps);
+        self.move_indices = indices;
+        self.legal_moves_count = move_count;
     }
 
     /// Directly loads turns and dice (useful in synchronous unit tests).
     pub fn load_local_position(&mut self, board: &[i32; 26], player: i32, dice: [u8; 2]) {
-        self.saved_dice = dice.to_vec();
-        self.legal_turns =
-            synchronous_checker_turns(board, player, [i32::from(dice[0]), i32::from(dice[1])]);
-        self.legal_moves_count = self
-            .legal_turns
+        let turns = synchronous_checker_turns(board, player, dice.map(i32::from));
+        let move_count = turns
             .iter()
             .map(|t| t.move_index)
             .max()
             .map_or(0, |m| m + 1);
-        self.steps.clear();
-        self.hovered = None;
-        self.swapped = false;
+        self.load_catalog(dice.to_vec(), turns, move_count, false);
     }
 
     /// Clears all uncommitted steps, hover state, and die-swap state.
     pub fn reset(&mut self, cx: &mut Context<Self>) {
-        if self.steps.is_empty() && self.hovered.is_none() && !self.swapped {
-            return;
-        }
-        self.steps.clear();
-        self.hovered = None;
-        self.swapped = false;
-        cx.notify();
-    }
-
-    /// Active dice in display order (reversed when swapped).
-    pub fn dice(&self) -> Vec<u8> {
-        if self.swapped {
-            self.saved_dice.iter().copied().rev().collect()
-        } else {
-            self.saved_dice.clone()
+        if self.checker.reset() {
+            cx.notify();
         }
     }
 
-    pub fn steps(&self) -> &[CheckerStepWithDie] {
-        &self.steps
-    }
-
-    pub fn step_pairs(&self) -> Vec<(i32, i32)> {
-        self.steps.iter().map(|s| (s.from, s.to)).collect()
-    }
-
-    pub fn hovered(&self) -> Option<i32> {
-        self.hovered
-    }
-
-    pub fn is_swapped(&self) -> bool {
-        self.swapped
+    pub fn checker(&self) -> &InteractiveCheckerTurn {
+        &self.checker
     }
 
     /// True when the human can move, has legal moves, yet no paths were resolved.
     pub fn missing_checker_paths(&self, can_move: bool) -> bool {
-        can_move && self.legal_turns.is_empty() && self.legal_moves_count > 0
+        can_move && self.move_indices.is_empty() && self.legal_moves_count > 0
     }
 
     /// True when the human is on move with zero legal checker plays.
@@ -203,96 +151,24 @@ impl PlayTurnEntity {
         can_move && self.legal_moves_count == 0
     }
 
-    /// True when clicking the dice pair swaps their priority order.
-    pub fn can_swap(&self, can_move: bool, animating: bool) -> bool {
-        let dice = self.dice();
-        can_move
-            && !self.forced_pass(can_move)
-            && !animating
-            && self.steps.is_empty()
-            && dice.len() == 2
-            && dice[0] != dice[1]
-    }
-
-    /// Consumed-die mask (`Unused` / `Half` / `Used`) for the two displayed dice.
-    pub fn used_dice(&self) -> [DieUsage; 2] {
-        let dice = self.dice();
-        let played: Vec<u8> = self.steps.iter().map(|s| s.die).collect();
-        DieUsage::for_turn(&dice, &played)
-    }
-
-    fn continuations(&self, can_move: bool) -> Vec<&LiveCheckerTurn> {
-        if !can_move {
-            return Vec::new();
-        }
-        matching_checker_turns(&self.legal_turns, &self.steps)
-    }
-
-    fn choices(&self, can_move: bool) -> BTreeMap<i32, CheckerStepWithDie> {
-        let continuations = self.continuations(can_move);
-        let dice = self.dice();
-        let preferred = dice.get(self.steps.len()).copied();
-        next_checker_steps(&continuations, self.steps.len(), preferred)
-    }
-
-    /// Points holding checkers that can legally perform the next step.
-    pub fn sources(&self, can_move: bool) -> Vec<i32> {
-        self.choices(can_move).keys().copied().collect()
-    }
-
-    /// Destination dot(s) for an explicit hovered source point.
-    pub fn destinations_for(&self, can_move: bool, source: Option<i32>) -> Vec<i32> {
-        let Some(src) = source else {
-            return Vec::new();
-        };
-        self.choices(can_move)
-            .get(&src)
-            .map(|step| vec![step.to])
-            .unwrap_or_default()
-    }
-
-    /// Destination dot(s) for the currently hovered checker source.
-    pub fn destinations(&self, can_move: bool) -> Vec<i32> {
-        self.destinations_for(can_move, self.hovered)
-    }
-
-    /// Returns the matching legal move index once all required dice have been played.
+    /// Returns the backend move index once the human has staged a complete checker turn.
     pub fn completed_move_index(&self, can_move: bool) -> Option<usize> {
-        if self.steps.is_empty() {
+        if !can_move || self.checker.steps().is_empty() {
             return None;
         }
-        self.continuations(can_move)
-            .into_iter()
-            .find(|t| t.turn.steps.len() == self.steps.len())
-            .map(|t| t.move_index)
+        self.move_indices
+            .get(self.checker.completed_path_index()?)
+            .copied()
     }
 
-    /// Updates hovered source point for live destination dot preview.
-    pub fn set_hover(&mut self, point: Option<i32>, cx: &mut Context<Self>) {
-        if self.hovered != point {
-            self.hovered = point;
-            cx.notify();
-        }
-    }
-
-    /// Non-GPUI helper for synchronous unit tests.
-    pub fn set_hover_local(&mut self, point: Option<i32>) {
-        self.hovered = point;
-    }
-
-    /// Swaps the priority order of two non-double dice before any step is played.
     pub fn swap_dice_local(
         &mut self,
         can_move: bool,
         animating: bool,
         review_active: bool,
     ) -> bool {
-        if !self.can_swap(can_move, animating) || review_active {
-            return false;
-        }
-        self.swapped = !self.swapped;
-        self.hovered = None;
-        true
+        self.checker
+            .swap_dice(can_move && !animating && !review_active)
     }
 
     pub fn swap_dice(
@@ -320,15 +196,18 @@ impl PlayTurnEntity {
         can_move: bool,
         review_active: bool,
     ) -> Option<CheckerFrame> {
-        if review_active {
+        if review_active || !can_move {
             return None;
         }
-        let step = *self.choices(can_move).get(&point)?;
-        let before = apply_absolute_steps(base_board, &self.step_pairs(), human_player);
-        let frame = checker_frame(&before, step.from, step.to, human_player, self.dice());
-        self.steps.push(step);
-        self.hovered = Some(point);
-        Some(frame)
+        let before = apply_absolute_steps(base_board, &self.checker.step_pairs(), human_player);
+        let step = self.checker.click_point(point)?;
+        Some(checker_frame(
+            &before,
+            step.from,
+            step.to,
+            human_player,
+            self.checker.dice(),
+        ))
     }
 
     pub fn click_point(
@@ -356,20 +235,19 @@ impl PlayTurnEntity {
         animating: bool,
         review_active: bool,
     ) -> Option<CheckerFrame> {
-        if self.steps.is_empty() || locked || animating || review_active {
+        if locked || animating || review_active {
             return None;
         }
-        let popped = self.steps.pop()?;
+        let popped = self.checker.undo()?;
         let board_before_popped =
-            apply_absolute_steps(base_board, &self.step_pairs(), human_player);
+            apply_absolute_steps(base_board, &self.checker.step_pairs(), human_player);
         let forward = checker_frame(
             &board_before_popped,
             popped.from,
             popped.to,
             human_player,
-            self.dice(),
+            self.checker.dice(),
         );
-        self.hovered = None;
         Some(reverse_frame(&forward))
     }
 
@@ -391,7 +269,8 @@ impl PlayTurnEntity {
     pub fn notation_summary(&self, locale: Locale, human_player: u8) -> String {
         let bar = I18n::t(locale, "play", "bar");
         let off = I18n::t(locale, "play", "off");
-        self.steps
+        self.checker
+            .steps()
             .iter()
             .map(|step| {
                 let from = if step.from == 0 || step.from == 25 {
@@ -408,5 +287,86 @@ impl PlayTurnEntity {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspaces::play::interruption::board_array;
+    use crate::workspaces::play::tests::make_session;
+    use neondojo::play::{PlayMode, PlayPhase};
+
+    #[test]
+    fn play_study_and_positions_offer_the_same_swapped_steps_for_both_colors() {
+        use crate::workspaces::positions::practice_board::CheckerPracticeDraft;
+        use crate::workspaces::study::common::CheckerExerciseController;
+
+        for (player, src, dest) in [(0, 8, 5), (1, 17, 20)] {
+            let mut position = make_session(PlayPhase::Move, PlayMode::Competition).position;
+            position.player = player;
+            position.dice = vec![5, 3];
+            let board = board_array(&position.board);
+            let mut play = PlayTurnEntity::new();
+            play.load_local_position(&board, player, [5, 3]);
+            let mut study = CheckerExerciseController::from_position(&position, None);
+            let mut practice = CheckerPracticeDraft::from_position(&position);
+
+            assert!(play.swap_dice_local(true, false, false));
+            assert!(study.swap_dice());
+            assert!(practice.swap_dice(false));
+            let options = play.checker().interaction_state(true);
+            assert_eq!(study.interaction_state(), options);
+            assert_eq!(practice.interaction_state(false), options);
+            assert_eq!(options.checker_moves.get(&src), Some(&dest));
+
+            assert!(
+                play.click_point_local(src, &board, player as u8, true, false)
+                    .is_some()
+            );
+            assert!(study.handle_point_click(src));
+            assert!(practice.click_point(src, false));
+            let after_step = play.checker().interaction_state(true);
+            assert_eq!(study.interaction_state(), after_step);
+            assert_eq!(practice.interaction_state(false), after_step);
+
+            assert!(
+                play.undo_local(&board, player as u8, false, false, false)
+                    .is_some()
+            );
+            assert!(study.undo_step());
+            assert!(practice.undo_step());
+            assert_eq!(play.checker().interaction_state(true), options);
+            assert_eq!(study.interaction_state(), options);
+            assert_eq!(practice.interaction_state(false), options);
+        }
+    }
+
+    #[test]
+    fn refreshed_catalog_preserves_die_prefix_and_maps_completed_path_to_backend_move() {
+        let session = make_session(PlayPhase::Move, PlayMode::Competition);
+        let board = board_array(&session.position.board);
+        let mut paths = resolve_live_checker_turns(&session);
+        let mut turn = PlayTurnEntity::new();
+        turn.load_catalog(vec![3, 1], paths.clone(), session.legal_moves.len(), false);
+        assert!(turn.swap_dice_local(true, false, false));
+        let step = turn.click_point_local(24, &board, 0, true, false).unwrap();
+        assert_eq!((step.motions[0].from, step.motions[0].to), (24, 23));
+        paths.reverse();
+        turn.load_catalog(vec![3, 1], paths, session.legal_moves.len(), true);
+        assert_eq!(turn.checker().dice(), [1, 3]);
+        assert_eq!(turn.checker().steps()[0].die, 1);
+        assert!(turn.completed_move_index(true).is_none());
+        assert!(turn.click_point_local(13, &board, 0, true, false).is_some());
+        assert_eq!(turn.completed_move_index(true), Some(1));
+        assert_eq!(turn.completed_move_index(false), None);
+        assert_eq!(turn.checker().steps()[1].die, 3);
+
+        // Backend moves with missing paths cannot be submitted as a forced pass.
+        turn.load_catalog(vec![6, 4], Vec::new(), 1, false);
+        assert!(turn.missing_checker_paths(true));
+        assert!(!turn.forced_pass(true));
+        assert_eq!(turn.completed_move_index(true), None);
+        assert!(turn.checker().steps().is_empty());
     }
 }

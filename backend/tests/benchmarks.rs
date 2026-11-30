@@ -201,8 +201,17 @@ async fn deletes_only_finished_runs_from_the_history(pool: PgPool) {
 async fn runs_are_immutable_snapshots_and_cancellation_survives_reload(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), engine()));
     let body = json!({"engine_id":"gnubg","plies":[1,3]});
-    let (status, first) = call(app.clone(), "POST", "/api/benchmarks", body.clone()).await;
-    assert_eq!(status, 202, "{first}");
+    let (left, right) = tokio::join!(
+        call(app.clone(), "POST", "/api/benchmarks", body.clone()),
+        call(app.clone(), "POST", "/api/benchmarks", body),
+    );
+    let ((accepted, first), (conflict, detail)) = if left.0 == 202 {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    assert_eq!(accepted, 202, "{first}");
+    assert_eq!(conflict, 409, "{detail}");
     assert_eq!(first.as_array().unwrap().len(), 2);
     assert_eq!(first[0]["status"], "queued");
     assert!(first[0]["engine_path"].as_str().unwrap().starts_with('/'));
@@ -215,8 +224,6 @@ async fn runs_are_immutable_snapshots_and_cancellation_survives_reload(pool: PgP
     assert!(first[0]["total_elapsed_ms"].is_null());
     assert!(!first[0]["machine"]["id"].as_str().unwrap().is_empty());
     assert_eq!(first[0]["machine"], first[1]["machine"]);
-    let (_, second) = call(app.clone(), "POST", "/api/benchmarks", body).await;
-    assert_ne!(first[0]["id"], second[0]["id"]);
     let uri = format!(
         "/api/benchmarks/{}/cancel",
         first[0]["id"].as_str().unwrap()
@@ -231,7 +238,7 @@ async fn runs_are_immutable_snapshots_and_cancellation_survives_reload(pool: PgP
     );
     let reloaded = api::router(AppState::new(pool, Engine::new("/different-engine".into())));
     let (_, list) = call(reloaded, "GET", "/api/benchmarks", Value::Null).await;
-    assert_eq!(list["runs"].as_array().unwrap().len(), 4);
+    assert_eq!(list["runs"].as_array().unwrap().len(), 2);
     let saved = list["runs"]
         .as_array()
         .unwrap()

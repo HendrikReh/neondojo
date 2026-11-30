@@ -14,6 +14,7 @@ use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig, decimal_separator_for_locale};
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
+use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::table::{
@@ -43,7 +44,7 @@ use uuid::Uuid;
 
 /// Interactive state for Study → Recurring Mistakes.
 pub struct RecurringMistakesState {
-    pub databases: Vec<Database>,
+    pub databases: std::rc::Rc<[Database]>,
     pub database_id: Option<Uuid>,
     pub game_plan: Option<GamePlan>,
     pub min_loss_input: Entity<DecimalInput>,
@@ -67,7 +68,7 @@ impl RecurringMistakesState {
             .width(96.0);
         let min_loss_input = cx.new(|cx| DecimalInput::new(cfg, "0.08", None, window, cx));
         Self {
-            databases: Vec::new(),
+            databases: Default::default(),
             database_id: None,
             game_plan: None,
             min_loss_input,
@@ -127,29 +128,15 @@ pub fn render_recurring_mistakes(
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
-    let mut plan_row = div()
-        .h_flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(6.0))
-        .child({
-            let on_gp = cb.on_select_game_plan.clone();
-            ActionButton::new("mistakes-plan-any")
-                .label(I18n::t(locale, "recurring-mistakes", "any"))
-                .active(state.game_plan.is_none())
-                .palette(palette)
-                .on_click(move |_, window, cx| on_gp(None, window, cx))
-        });
-    for &plan in ALL_GAME_PLANS {
-        let on_gp = cb.on_select_game_plan.clone();
-        plan_row = plan_row.child(
-            ActionButton::new(SharedString::from(format!("mistakes-plan-{plan:?}")))
-                .label(game_plan_label(locale, plan))
-                .active(state.game_plan == Some(plan))
-                .palette(palette)
-                .on_click(move |_, window, cx| on_gp(Some(plan), window, cx)),
-        );
-    }
+    let on_plan = cb.on_select_game_plan.clone();
+    let plan_row = filter_radios(
+        "mistakes-plan-group",
+        ALL_GAME_PLANS,
+        state.game_plan,
+        I18n::t(locale, "recurring-mistakes", "any"),
+        |plan| game_plan_label(locale, plan).into(),
+        move |&plan, window, cx| on_plan(plan, window, cx),
+    );
 
     let on_ref = cb.on_refresh.clone();
     let mut chips = Vec::new();

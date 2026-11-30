@@ -64,6 +64,48 @@ fn neongammon_with_presets() -> EngineInfo {
 }
 
 #[gpui_kit::test]
+fn retention_checker_hover_sweep_reuses_play_workspace(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let board = cx.update(|cx| {
+        let session = super::tests::make_session(PlayPhase::Move, PlayMode::Competition);
+        play.read(cx)
+            .session_entity()
+            .clone()
+            .update(cx, |se, cx| se.set_session_for_test(session, false, cx));
+        play.read(cx).board_stage.read(cx).board_view().clone()
+    });
+    cx.run_until_parked();
+    let before = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.reset_layout_stats();
+            play.read(cx).render_count()
+        })
+        .unwrap();
+    for point in [Some(8), Some(6), None] {
+        cx.update(|cx| {
+            board.update(cx, |_, cx| {
+                cx.emit(neondojo_board::BoardEvent::SourceHovered(point))
+            })
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(play.read(cx).board_stage.read(cx).hovered_source(), point);
+        })
+        .unwrap();
+    }
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.layout_stats().views_reused > 0);
+        assert_eq!(
+            play.read(cx).render_count(),
+            before,
+            "hover rebuilt PlayWorkspace"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
     let (window, play) = open_play(cx);
     cx.update_window(window, |_, window, cx| {
@@ -803,13 +845,54 @@ async fn painted_sources_complete_a_checker_turn_across_a_resize(cx: &mut TestAp
     }
     cx.update_window(window, |_, window, cx| {
         assert_eq!(
-            play.read(cx).turn_entity().read(cx).step_pairs(),
+            play.read(cx).turn_entity().read(cx).checker().step_pairs(),
             [(8, 5), (6, 5)]
         );
         window.click("play-action-confirm", cx);
     })
     .unwrap();
     assert_eq!(confirmed.get(), Some(0));
+}
+
+#[gpui_kit::test]
+async fn keyboard_move_menu_stages_the_selected_step_in_live_play(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.click("play-setup-dialog-close", cx);
+        let session = super::tests::make_session(PlayPhase::Move, PlayMode::Competition);
+        play.read(cx).session_entity().clone().update(cx, |se, cx| {
+            se.set_session_for_test(session, false, cx);
+        });
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for _ in 0..64 {
+            if window.find("board-move-chooser").focused() == Some(true) {
+                break;
+            }
+            window.focus_next(cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("board-move-chooser").focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            window
+                .within("popup-menu")
+                .find_by_label("Move from 6 to 5")
+                .visible()
+        );
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let turn = play.read(cx).turn_entity().read(cx);
+        assert_eq!(turn.checker().step_pairs(), [(6, 5)]);
+        assert_eq!(turn.checker().steps()[0].die, 1);
+        assert_eq!(turn.completed_move_index(true), None);
+    });
 }
 
 #[gpui_kit::test]

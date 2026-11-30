@@ -1,5 +1,6 @@
-//! Virtualized match rows read the current page and selection from their owning workspace.
+//! Virtualized match rows depend only on the displayed page, selection and job status.
 use super::LibraryWorkspace;
+use super::state::BulkAnalysisTracker;
 use super::state::{
     LibraryDataColumn, MAX_COLUMN_WIDTH, OccurrenceColumn, SortDirection, can_show_match_pr,
     clone_database_match, database_display_name, format_library_analysis_status, format_naive_date,
@@ -24,8 +25,10 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::databases::DatabaseMatch;
+use neondojo::databases::{Database, DatabaseMatch};
 use neondojo_i18n::{I18n, Locale, Param};
+use std::{collections::HashSet, rc::Rc};
+use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MatchColumn {
@@ -75,25 +78,18 @@ impl MatchColumn {
         }
     }
 
-    fn opens_match(self, ws: &LibraryWorkspace) -> bool {
+    fn opens_match(self, ws: &MatchRows) -> bool {
         match self {
             Self::Data(LibraryDataColumn::White) | Self::Occurrence(OccurrenceColumn::Move) => true,
-            Self::Data(LibraryDataColumn::Black) => {
-                !ws.columns.is_visible(LibraryDataColumn::White)
-            }
+            Self::Data(LibraryDataColumn::Black) => !ws.white_visible,
             _ => false,
         }
     }
 
-    fn text(self, ws: &LibraryWorkspace, item: &DatabaseMatch, locale: Locale) -> String {
+    fn text(self, ws: &MatchRows, item: &DatabaseMatch, locale: Locale) -> String {
         use LibraryDataColumn as Data;
         match self {
-            Self::Select => I18n::format(
-                locale,
-                "library",
-                "selectMatch",
-                &[("name", item.display_name.as_str().into())],
-            ),
+            Self::Select => select_match_label(item, locale),
             Self::Occurrence(OccurrenceColumn::Database) => item
                 .occurrence
                 .as_ref()
@@ -193,6 +189,15 @@ impl MatchColumn {
     }
 }
 
+fn select_match_label(item: &DatabaseMatch, locale: Locale) -> String {
+    I18n::format(
+        locale,
+        "library",
+        "selectMatch",
+        &[("name", item.display_name.as_str().into())],
+    )
+}
+
 fn pr_value(item: &DatabaseMatch, col: LibraryDataColumn) -> Option<f64> {
     if !can_show_match_pr(item) {
         return None;
@@ -211,8 +216,50 @@ struct ColumnSpec {
     sort: Option<ColumnSort>,
 }
 
-/// Only the header layout is cached by the toolkit. Rows and checkboxes consult the workspace.
+/// The workspace and delegate share immutable pages. Filter drafts are not table inputs.
+#[derive(Default)]
+struct MatchRows {
+    matches: Rc<[DatabaseMatch]>,
+    databases: Rc<Vec<Database>>,
+    selected: HashSet<Uuid>,
+    at_cap: bool,
+    white_visible: bool,
+    loading_matches: bool,
+    bulk_tracker: BulkAnalysisTracker,
+}
+
+impl MatchRows {
+    fn is_current(&self, ws: &LibraryWorkspace) -> bool {
+        Rc::ptr_eq(&self.matches, &ws.matches)
+            && Rc::ptr_eq(&self.databases, &ws.databases)
+            && self.loading_matches == ws.loading_matches
+            && self.white_visible == ws.columns.is_visible(LibraryDataColumn::White)
+            && self.selected.len() == ws.selection.len()
+            && ws
+                .selection
+                .items()
+                .iter()
+                .all(|m| self.selected.contains(&m.id))
+            && self.bulk_tracker == ws.bulk_tracker
+    }
+
+    fn from_workspace(ws: &LibraryWorkspace) -> Self {
+        Self {
+            matches: ws.matches.clone(),
+            databases: ws.databases.clone(),
+            selected: ws.selection.items().iter().map(|m| m.id).collect(),
+            at_cap: ws.selection.is_at_cap(),
+            white_visible: ws.columns.is_visible(LibraryDataColumn::White),
+            loading_matches: ws.loading_matches,
+            bulk_tracker: ws.bulk_tracker.clone(),
+        }
+    }
+}
+
 pub(super) struct MatchGrid {
+    #[cfg(test)]
+    pub(super) rendered_cells: usize,
+    rows: MatchRows,
     owner: WeakEntity<LibraryWorkspace>,
     columns: Vec<ColumnSpec>,
     locale: Locale,
@@ -224,6 +271,9 @@ impl MatchGrid {
         cx: &mut Context<LibraryWorkspace>,
     ) -> Entity<TableState<Self>> {
         let delegate = Self {
+            #[cfg(test)]
+            rendered_cells: 0,
+            rows: MatchRows::default(),
             owner: cx.weak_entity(),
             columns: Vec::new(),
             locale: crate::i18n::current_locale(cx),
@@ -265,7 +315,7 @@ impl gpui_kit::Render for MatchTableHost {
             .id("library-table-scroll-container")
             .test_support()
             .v_flex()
-            .flex_1()
+            .size_full()
             .min_h(px(0.0))
             .rounded(px(8.0))
             .border_1()
@@ -285,7 +335,17 @@ impl gpui_kit::Render for MatchTableHost {
 }
 
 impl LibraryWorkspace {
+    pub(super) fn sync_match_rows(&self, cx: &mut Context<Self>) {
+        if !self.match_table.read(cx).delegate().rows.is_current(self) {
+            self.match_table.update(cx, |table, cx| {
+                table.delegate_mut().rows = MatchRows::from_workspace(self);
+                cx.notify();
+            });
+        }
+    }
+
     pub(super) fn sync_match_table(&self, locale: Locale, cx: &mut Context<Self>) {
+        self.sync_match_rows(cx);
         let occurrence_cols = OccurrenceColumn::ALL
             .iter()
             .copied()
@@ -346,31 +406,49 @@ impl LibraryWorkspace {
         &self,
         id: impl Into<ElementId>,
         item: &DatabaseMatch,
-        row_ix: Option<usize>,
         locale: Locale,
         owner: &Entity<Self>,
     ) -> Checkbox {
-        let checked = self.selection.contains(item.id);
-        let label = MatchColumn::Select.text(self, item, locale);
-        let item = clone_database_match(item);
-        let owner = owner.clone();
-        table_checkbox(id)
-            .accessibility_label(label)
-            .checked(checked)
-            .disabled(!checked && self.selection.is_at_cap())
-            .on_change(move |checked, _, cx| {
-                owner.update(cx, |ws, cx| {
-                    let show_toolbar = *checked && ws.selection.is_empty();
-                    ws.selection.set_many(std::slice::from_ref(&item), *checked);
-                    ws.match_table_host.update(cx, |_, cx| cx.notify());
-                    if show_toolbar && let Some(row_ix) = row_ix {
-                        ws.match_table
-                            .update(cx, |table, cx| table.scroll_to_row(row_ix, cx));
-                    }
-                    cx.notify();
-                })
-            })
+        match_row_checkbox(
+            id,
+            item,
+            None,
+            locale,
+            owner,
+            self.selection.contains(item.id),
+            self.selection.is_at_cap(),
+        )
     }
+}
+
+fn match_row_checkbox(
+    id: impl Into<ElementId>,
+    item: &DatabaseMatch,
+    row_ix: Option<usize>,
+    locale: Locale,
+    owner: &Entity<LibraryWorkspace>,
+    checked: bool,
+    at_cap: bool,
+) -> Checkbox {
+    let label = select_match_label(item, locale);
+    let item = clone_database_match(item);
+    let owner = owner.clone();
+    table_checkbox(id)
+        .accessibility_label(label)
+        .checked(checked)
+        .disabled(!checked && at_cap)
+        .on_change(move |checked, _, cx| {
+            owner.update(cx, |ws, cx| {
+                let show_toolbar = *checked && ws.selection.is_empty();
+                ws.selection.set_many(std::slice::from_ref(&item), *checked);
+                ws.sync_match_rows(cx);
+                if show_toolbar && let Some(row_ix) = row_ix {
+                    ws.match_table
+                        .update(cx, |table, cx| table.scroll_to_row(row_ix, cx));
+                }
+                cx.notify();
+            })
+        })
 }
 
 impl TableDelegate for MatchGrid {
@@ -378,17 +456,12 @@ impl TableDelegate for MatchGrid {
         self.columns.len()
     }
 
-    fn rows_count(&self, cx: &App) -> usize {
-        self.owner
-            .upgrade()
-            .map_or(0, |owner| owner.read(cx).matches.len())
+    fn rows_count(&self, _: &App) -> usize {
+        self.rows.matches.len()
     }
 
-    fn loading(&self, cx: &App) -> bool {
-        self.owner.upgrade().is_some_and(|owner| {
-            let ws = owner.read(cx);
-            ws.loading_matches && ws.matches.is_empty()
-        })
+    fn loading(&self, _: &App) -> bool {
+        self.rows.loading_matches && self.rows.matches.is_empty()
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
@@ -426,10 +499,10 @@ impl TableDelegate for MatchGrid {
         let Some(owner) = self.owner.upgrade() else {
             return div().into_any_element();
         };
-        let ws = owner.read(cx);
+        let ws = &self.rows;
         if spec.kind == MatchColumn::Select {
-            let any = ws.matches.iter().any(|m| ws.selection.contains(m.id));
-            let all = any && ws.matches.iter().all(|m| ws.selection.contains(m.id));
+            let any = ws.matches.iter().any(|m| ws.selected.contains(&m.id));
+            let all = any && ws.matches.iter().all(|m| ws.selected.contains(&m.id));
             return div()
                 .size_full()
                 .h_flex()
@@ -444,6 +517,7 @@ impl TableDelegate for MatchGrid {
                         .on_change(move |checked, _, cx| {
                             owner.update(cx, |ws, cx| {
                                 ws.selection.set_many(&ws.matches, *checked);
+                                ws.sync_match_rows(cx);
                                 cx.notify();
                             })
                         }),
@@ -492,10 +566,7 @@ impl TableDelegate for MatchGrid {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
-        let owner = self.owner.upgrade();
-        let Some(ws) = owner.as_ref().map(|entity| entity.read(cx)) else {
-            return div().id(("library-placeholder", row_ix));
-        };
+        let ws = &self.rows;
         // DataTable also asks for empty rows to fill the space below a short page.
         let Some(item) = ws.matches.get(row_ix) else {
             return div().id(("library-placeholder", row_ix));
@@ -505,14 +576,13 @@ impl TableDelegate for MatchGrid {
                 "library-row-{}",
                 library_row_key(item)
             )))
-            .when(ws.selection.contains(item.id), |row| {
+            .when(ws.selected.contains(&item.id), |row| {
                 row.bg(NeonTheme::current_palette(cx).selected)
             })
     }
 
-    fn cell_label(&self, row_ix: usize, col_ix: usize, cx: &App) -> Option<SharedString> {
-        let owner = self.owner.upgrade()?;
-        let ws = owner.read(cx);
+    fn cell_label(&self, row_ix: usize, col_ix: usize, _: &App) -> Option<SharedString> {
+        let ws = &self.rows;
         Some(
             self.columns[col_ix]
                 .kind
@@ -528,10 +598,14 @@ impl TableDelegate for MatchGrid {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.rendered_cells += 1;
+        }
         let Some(owner) = self.owner.upgrade() else {
             return div().into_any_element();
         };
-        let ws = owner.read(cx);
+        let ws = &self.rows;
         let Some(item) = ws.matches.get(row_ix) else {
             return div().into_any_element();
         };
@@ -556,7 +630,15 @@ impl TableDelegate for MatchGrid {
                 .h_flex()
                 .items_center()
                 .justify_center()
-                .child(ws.match_row_checkbox(id, item, Some(row_ix), locale, &owner))
+                .child(match_row_checkbox(
+                    id,
+                    item,
+                    Some(row_ix),
+                    locale,
+                    &owner,
+                    ws.selected.contains(&item.id),
+                    ws.at_cap,
+                ))
                 .into_any_element();
         }
         if kind == MatchColumn::Data(LibraryDataColumn::Tags) {

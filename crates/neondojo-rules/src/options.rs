@@ -59,6 +59,27 @@ pub fn board_themes() -> Vec<&'static str> {
         .unwrap_or_default()
 }
 
+/// Canonical archive stems are shared by profile validation and the ZIP importer.
+pub fn valid_bgblitz_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= 251
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+}
+
+pub fn valid_board_theme(id: &str) -> bool {
+    if let Some(slug) = id.strip_prefix("bgblitz:") {
+        valid_bgblitz_slug(slug)
+    } else {
+        OPTIONS["board_themes"]
+            .as_array()
+            .expect("embedded board themes")
+            .iter()
+            .any(|theme| theme.as_str() == Some(id))
+    }
+}
+
 /// Supported match file extensions (lowercase, with leading dot).
 pub fn match_file_extensions() -> Vec<&'static str> {
     OPTIONS["match_file_extensions"]
