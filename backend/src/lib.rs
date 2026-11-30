@@ -8,6 +8,7 @@ mod database_pool;
 pub mod domain_error;
 pub mod engine;
 pub mod engines;
+mod export_file;
 pub mod facade;
 pub mod game_plan;
 pub mod import;

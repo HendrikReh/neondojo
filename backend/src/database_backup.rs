@@ -888,7 +888,7 @@ pub(crate) async fn export_to_path(
         .try_acquire_owned()
         .map_err(|_| DomainError::from(busy()))?;
     let created_at = Utc::now();
-    let (mut file, _length) = archive::export(&state.pool, created_at).await?;
+    let (file, _length) = archive::export(&state.pool, created_at).await?;
     let filename = format!(
         "neondojo-{}.neondojo-backup",
         created_at.format("%Y-%m-%d-%H%M%S")
@@ -901,39 +901,8 @@ pub(crate) async fn export_to_path(
     } else {
         destination.to_path_buf()
     };
-    write_backup_file_atomically(&mut file, &target).await?;
+    crate::export_file::write(&target, file.into_std().await, "backup file").await?;
     Ok(target)
-}
-
-async fn write_backup_file_atomically(
-    source: &mut File,
-    target: &FsPath,
-) -> Result<(), DomainError> {
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| FsPath::new("."));
-    let temp = parent.join(format!(".neondojo-backup-{}.tmp", uuid::Uuid::new_v4()));
-    let write_res: std::io::Result<()> = async {
-        let mut output = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .await?;
-        tokio::io::copy(source, &mut output).await?;
-        output.sync_all().await?;
-        drop(output);
-        tokio::fs::rename(&temp, target).await?;
-        Ok(())
-    }
-    .await;
-    if let Err(error) = write_res {
-        let _ = tokio::fs::remove_file(&temp).await;
-        return Err(DomainError::invalid(format!(
-            "Cannot write backup file: {error}"
-        )));
-    }
-    Ok(())
 }
 
 pub(crate) async fn check_path(
@@ -1263,43 +1232,5 @@ mod tests {
         // Subscribers created after a restore do not see prior notifications as pending.
         let later = access.subscribe_restore();
         assert!(!later.has_changed().unwrap());
-    }
-
-    #[tokio::test]
-    async fn atomic_backup_write_replaces_target_and_maps_unwritable_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let src_path = dir.path().join("source.bin");
-        tokio::fs::write(&src_path, b"backup-payload")
-            .await
-            .unwrap();
-        let mut src = tokio::fs::File::open(&src_path).await.unwrap();
-        let dest = dir.path().join("out.neondojo-backup");
-        tokio::fs::write(&dest, b"stale").await.unwrap();
-
-        super::write_backup_file_atomically(&mut src, &dest)
-            .await
-            .unwrap();
-        assert_eq!(tokio::fs::read(&dest).await.unwrap(), b"backup-payload");
-
-        // No leftover temp files in destination directory.
-        let mut entries = tokio::fs::read_dir(dir.path()).await.unwrap();
-        while let Some(entry) = entries.next_entry().await.unwrap() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            assert!(!name.ends_with(".tmp"), "leftover temp file {name}");
-        }
-
-        // Missing parent directory maps to DomainError::Invalid.
-        let mut src2 = tokio::fs::File::open(&src_path).await.unwrap();
-        let bad_dest = dir
-            .path()
-            .join("nonexistent-dir")
-            .join("out.neondojo-backup");
-        let err = super::write_backup_file_atomically(&mut src2, &bad_dest)
-            .await
-            .unwrap_err();
-        assert_eq!(
-            err.kind,
-            crate::domain_error::ErrorKind::UnprocessableEntity
-        );
     }
 }

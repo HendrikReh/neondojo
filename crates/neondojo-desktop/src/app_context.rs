@@ -556,6 +556,7 @@ pub(crate) async fn shutdown_core_runtime(runtime: Arc<CoreRuntime>) {
 /// Builds localized [`BoardLabels`] for [`BoardView`] player bars.
 pub fn localized_board_labels(locale: Locale) -> BoardLabels {
     BoardLabels {
+        locale,
         pips: I18n::t(locale, "app", "board.pips").into(),
         off: I18n::t(locale, "app", "board.off").into(),
         crawford: I18n::t(locale, "app", "board.crawford").into(),
@@ -607,6 +608,34 @@ pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> Boa
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn finder_launch_uses_user_settings_after_moving_a_new_bundle() {
+        let dir = tempdir().unwrap();
+        let support = dir.path().join("Library/Application Support/NeonDojo");
+        fs::create_dir_all(&support).unwrap();
+        let user_env = support.join(".env");
+        fs::write(
+            &user_env,
+            "NEONDOJO_ASSESSMENT_MODEL=user-model\nGNUBG_BIN=/custom/gnubg\n",
+        )
+        .unwrap();
+
+        for install_dir in ["build output", "Applications"] {
+            let contents = dir.path().join(install_dir).join("NeonDojo.app/Contents");
+            fs::create_dir_all(contents.join("Resources")).unwrap();
+            let exe = contents.join("MacOS/neondojo-desktop");
+            let cwd = Some(Path::new("/"));
+            assert_eq!(
+                assessment_dotenv_paths_from(&support, Some(&exe), cwd).as_slice(),
+                std::slice::from_ref(&user_env)
+            );
+            assert_eq!(
+                find_dotenv_value_from("GNUBG_BIN", &support, Some(&exe), cwd).as_deref(),
+                Some("/custom/gnubg")
+            );
+        }
+    }
 
     #[test]
     fn finder_bundle_locates_trimmed_assessment_env_and_prefers_app_support_dotenv() {
