@@ -9,7 +9,7 @@ use neondojo::learning::Deck;
 use neondojo_i18n::{I18n, Param};
 use uuid::Uuid;
 
-pub(super) fn deck_picker<V: 'static>(
+pub(crate) fn deck_picker<V: 'static>(
     id: &'static str,
     decks: &[Deck],
     selected: Option<Uuid>,
