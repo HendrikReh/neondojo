@@ -281,6 +281,17 @@ fn openapi_documents_metadata_get_and_existing_update() {
     );
     assert!(path["get"]["responses"].get("404").is_some());
     assert!(path.get("put").is_some());
+    assert!(path.get("patch").is_some());
+
+    let anki_side = &doc["components"]["schemas"]["Side"];
+    assert_eq!(anki_side["enum"], json!(["front", "back"]));
+    let side_param = doc["paths"]["/api/cards/{id}/anki/{side}"]["get"]["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "side")
+        .expect("side path parameter");
+    assert_eq!(side_param["schema"]["$ref"], "#/components/schemas/Side");
 }
 
 #[sqlx::test(migrations = "./migrations")]

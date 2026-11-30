@@ -123,6 +123,7 @@ pub fn routes() -> Router<AppState> {
         AddCardsResult,
         anki::import::AnkiUpload,
         anki_flashcards::ImportedAnkiDeck,
+        anki_flashcards::Side,
         management::DuplicateCard,
         management::DuplicateDeck,
         management::DuplicatePage,

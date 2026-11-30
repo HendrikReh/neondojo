@@ -51,7 +51,8 @@ const DERIVED_TABLES: &[&str] = &[
 // with earlier archives. They only affect derived data, notifications,
 // indexes, views, triggers, how long job progress events are kept (0094) or
 // legacy catalog labels (0097).
-const ARCHIVE_COMPATIBLE_MIGRATIONS: &[i64] = &[89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102, 105];
+const ARCHIVE_COMPATIBLE_MIGRATIONS: &[i64] =
+    &[89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102, 105, 107];
 
 // Parent tables precede their children so foreign keys remain enforced. Host
 // installations and the benchmark machine identity belong to the destination.
