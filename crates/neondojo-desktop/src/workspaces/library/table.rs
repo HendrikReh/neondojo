@@ -664,9 +664,30 @@ impl LibraryWorkspace {
                             .disabled(!can_export)
                             .palette(p)
                             .on_click(move |_, window, cx| {
-                                ent.update(cx, |this, cx| {
-                                    this.open_batch_modal(BatchDialogKind::Export, window, cx);
-                                });
+                                let ws = ent.read(cx);
+                                let Some(facade) = ws.facade.clone() else {
+                                    return;
+                                };
+                                let matches = ws
+                                    .selection
+                                    .items()
+                                    .iter()
+                                    .map(|m| (m.id, m.filename.clone()))
+                                    .collect();
+                                let library = ent.clone();
+                                crate::ui::match_export::open_match_export(
+                                    matches,
+                                    facade,
+                                    window,
+                                    cx,
+                                    move |path, cx| {
+                                        library.update(cx, |ws, cx| {
+                                            ws.last_batch_banner =
+                                                Some(super::BatchResult::Export(path));
+                                            cx.notify();
+                                        });
+                                    },
+                                );
                             })
                     })
                     .child({

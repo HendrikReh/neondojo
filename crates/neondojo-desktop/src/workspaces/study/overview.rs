@@ -561,7 +561,7 @@ pub fn render_study_overview(
                     .child(
                         ActionButton::new("study-save-new-cards-per-day")
                             .icon(ActionIconName::Save)
-                            .label(I18n::t(locale, "deck-management", "save"))
+                            .label(I18n::t(locale, "study-overview", "saveLimit"))
                             .disabled(!save_enabled)
                             .palette(palette)
                             .on_click(move |_, window, cx| {

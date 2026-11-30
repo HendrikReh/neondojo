@@ -131,13 +131,18 @@ pub fn can_delete_database(db: &Database) -> bool {
     !db.is_system
 }
 
-/// Localized display name for a database (localizes the protected `Paused Matches` DB).
+/// Translates seeded collection labels without changing stored names or user renames.
 pub fn database_display_name(db: &Database, locale: Locale) -> String {
-    if db.id == PAUSED_MATCHES_DATABASE_ID {
-        I18n::t(locale, "library", "pausedMatches").to_string()
-    } else {
-        db.name.clone()
-    }
+    const MY_MATCHES_ID: Uuid = Uuid::from_u128(1);
+    let key = match db.id {
+        PAUSED_MATCHES_DATABASE_ID => "pausedMatches",
+        BOT_DATABASE_ID => "botMatches",
+        ENGINE_DUELS_DATABASE_ID if db.name == "Engine Duels" => "engineDuels",
+        MY_MATCHES_ID if db.name == "My matches" => "myMatches",
+        _ if db.is_default && db.name == "Unsorted" => "unsorted",
+        _ => return db.name.clone(),
+    };
+    I18n::t(locale, "library", key).to_string()
 }
 
 /// Builds the sidebar tooltip for a database matching `DatabaseSidebar.tsx`.

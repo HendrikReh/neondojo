@@ -1,5 +1,5 @@
 //! Modal dialogs for Match Library CRUD, metadata editing, batch operations
-//! (Copy, Move, Tags, Delete, native Export), and Bulk Match Analysis.
+//! (Copy, Move, Tags, Delete), and Bulk Match Analysis.
 
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonTheme, NeonTypographyExt};
@@ -34,13 +34,11 @@ use gpui_kit::{
 };
 use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
 use neondojo::databases::{
-    Database, DatabaseMatch, DatabaseWrite, ExportFormat, LibraryAction, METADATA_RESULT_STATES,
-    MetadataWrite, export_basename,
+    Database, DatabaseMatch, DatabaseWrite, LibraryAction, METADATA_RESULT_STATES, MetadataWrite,
 };
 use neondojo::facade::BackendFacade;
 use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Param};
-use std::path::PathBuf;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +46,6 @@ pub(super) enum BatchDialogKind {
     Copy,
     Move,
     Tags,
-    Export,
     Delete,
 }
 
@@ -628,7 +625,7 @@ impl Render for EditMatchMetadataView {
     }
 }
 
-// ── 4. Batch Action Modal (Copy / Move / Tags / Export / Delete) ─────────────
+// ── 4. Batch Action Modal (Copy / Move / Tags / Delete) ─────────────
 
 struct BatchActionModalView {
     workspace: Entity<LibraryWorkspace>,
@@ -640,18 +637,8 @@ struct BatchActionModalView {
     selected_target_db: Option<Uuid>,
     add_tags_input: Entity<InputState>,
     remove_tags_input: Entity<InputState>,
-    export_format: ExportFormat,
     busy: ModalBusyLock,
     error: Option<SharedString>,
-}
-
-pub(super) fn suggested_export_name(matches: &[BatchMatch], format: ExportFormat) -> String {
-    match (matches, format) {
-        ([m], ExportFormat::Original) => export_basename(&m.filename),
-        ([_], ExportFormat::Sgf) => "match.sgf".into(),
-        ([_], ExportFormat::Xg) => "match.xg".into(),
-        _ => "neondojo-matches.zip".into(),
-    }
 }
 
 impl BatchActionModalView {
@@ -661,17 +648,11 @@ impl BatchActionModalView {
         }
         let locale = current_locale(cx);
 
-        if self.kind == BatchDialogKind::Export {
-            self.execute_export(window, cx);
-            return;
-        }
-
         let action_name = match self.kind {
             BatchDialogKind::Copy => "copy",
             BatchDialogKind::Move => "move",
             BatchDialogKind::Tags => "tags",
             BatchDialogKind::Delete => "delete",
-            BatchDialogKind::Export => return,
         };
 
         if matches!(self.kind, BatchDialogKind::Copy | BatchDialogKind::Move)
@@ -725,86 +706,6 @@ impl BatchActionModalView {
                     Ok(Ok(response)) => {
                         workspace.update(cx, |ws, cx| {
                             ws.apply_batch_action_response(&response, cx);
-                        });
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            window.close_dialog(cx);
-                        });
-                    }
-                    Ok(Err(err)) => {
-                        view.error = Some(SharedString::from(format_domain_error(locale, &err)));
-                        cx.notify();
-                    }
-                    Err(join_err) => {
-                        view.error = Some(SharedString::from(join_err.to_string()));
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn execute_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let locale = current_locale(cx);
-        let default_dir = dirs::download_dir()
-            .or_else(dirs::desktop_dir)
-            .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let suggested = suggested_export_name(&self.matches, self.export_format);
-        let rx = cx.prompt_for_new_path(&default_dir, Some(&suggested));
-        let facade = self.facade.clone();
-        let match_ids = self.matches.iter().map(|m| m.id).collect();
-        let format = self.export_format;
-        let workspace = self.workspace.clone();
-        let window_handle = window.window_handle();
-
-        self.busy.set_busy_cx(true, cx);
-        self.error = None;
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let picked = rx.await;
-            let dest = match picked {
-                Ok(Ok(Some(path))) => path,
-                Ok(Ok(None)) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.busy.set_busy_cx(false, cx);
-                        cx.notify();
-                    });
-                    return;
-                }
-                Ok(Err(err)) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.busy.set_busy_cx(false, cx);
-                        view.error = Some(SharedString::from(err.to_string()));
-                        cx.notify();
-                    });
-                    return;
-                }
-                Err(_) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.busy.set_busy_cx(false, cx);
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
-
-            let write_task = cx.update(|cx| {
-                TokioBridge::write(cx, move || async move {
-                    facade
-                        .export_matches_to_path(match_ids, format, &dest)
-                        .await
-                })
-            });
-            let export_result = write_task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.busy.set_busy_cx(false, cx);
-                match export_result {
-                    Ok(Ok(written_path)) => {
-                        workspace.update(cx, |ws, cx| {
-                            ws.last_batch_banner = Some(super::BatchResult::Export(written_path));
-                            cx.notify();
                         });
                         let _ = window_handle.update(cx, |_, window, cx| {
                             window.close_dialog(cx);
@@ -925,44 +826,6 @@ impl Render for BatchActionModalView {
                         .child(Input::new(&self.remove_tags_input).id("library-batch-remove-tags")),
                 )
                 .into_any_element(),
-            BatchDialogKind::Export => {
-                let formats = [
-                    (
-                        ExportFormat::Original,
-                        I18n::t(locale, "library", "original"),
-                    ),
-                    (ExportFormat::Sgf, "SGF"),
-                    (ExportFormat::Xg, "XG"),
-                ];
-                let format_group = RadioGroup::horizontal("library-export-format-group")
-                    .flex_none()
-                    .children(formats.map(|(_, label)| label))
-                    .selected_index(
-                        formats
-                            .iter()
-                            .position(|(format, _)| *format == self.export_format),
-                    )
-                    .disabled(busy)
-                    .on_change(cx.listener(move |view, index: &usize, _, cx| {
-                        view.export_format = formats[*index].0;
-                        cx.notify();
-                    }));
-                div()
-                    .v_flex()
-                    .gap(px(8.0))
-                    .child(div().text_label().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "library",
-                        "exportFormat",
-                    )))
-                    .child(format_group)
-                    .child(div().text_meta().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "library",
-                        "exportHelp",
-                    )))
-                    .into_any_element()
-            }
             BatchDialogKind::Delete => {
                 const VIRTUALIZE_DELETE_THRESHOLD: usize = 25;
                 let delete_rows: Vec<(Uuid, SharedString, String)> = self
@@ -1068,7 +931,6 @@ impl Render for BatchActionModalView {
             BatchDialogKind::Copy => I18n::t(locale, "library", "copy"),
             BatchDialogKind::Move => I18n::t(locale, "library", "move"),
             BatchDialogKind::Tags => I18n::t(locale, "library", "save"),
-            BatchDialogKind::Export => I18n::t(locale, "library", "export"),
             BatchDialogKind::Delete => I18n::t(locale, "library", "delete"),
         };
 
@@ -1731,7 +1593,6 @@ impl LibraryWorkspace {
             BatchDialogKind::Copy => I18n::t(locale, "library", "copy"),
             BatchDialogKind::Move => I18n::t(locale, "library", "move"),
             BatchDialogKind::Tags => I18n::t(locale, "library", "tags"),
-            BatchDialogKind::Export => I18n::t(locale, "library", "export"),
             BatchDialogKind::Delete => I18n::t(locale, "library", "delete"),
         };
 
@@ -1765,7 +1626,6 @@ impl LibraryWorkspace {
                 selected_target_db: default_target,
                 add_tags_input,
                 remove_tags_input,
-                export_format: ExportFormat::Original,
                 busy: busy.clone(),
                 error: None,
             }
