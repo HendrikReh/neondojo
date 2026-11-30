@@ -61,6 +61,29 @@ pub(crate) const ALL_GAME_PLANS: &[GamePlan] = &[
     GamePlan::Anchoring,
 ];
 
+/// A missing filter value is the explicit first choice ("Any") in each group.
+fn filter_radios<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    values: &[T],
+    selected: Option<T>,
+    any_label: &'static str,
+    label: impl Fn(T) -> gpui_kit::SharedString,
+    on_change: impl Fn(&Option<T>, &mut Window, &mut App) + 'static,
+) -> gpui_kit::component::radio::RadioGroup {
+    let choices: Vec<_> = std::iter::once(None)
+        .chain(values.iter().copied().map(Some))
+        .collect();
+    gpui_kit::component::radio::RadioGroup::horizontal(id)
+        .flex_none()
+        .selected_index(choices.iter().position(|&choice| choice == selected))
+        .children(
+            choices
+                .iter()
+                .map(|choice| choice.map_or_else(|| any_label.into(), &label)),
+        )
+        .on_change(move |&index, window, cx| on_change(&choices[index], window, cx))
+}
+
 /// All six mistake categories in canonical UI order.
 pub(crate) const ALL_MISTAKE_KINDS: &[MistakeKind] = &[
     MistakeKind::Checker,

@@ -17,8 +17,8 @@
 use super::columns::{DecisionTableColumn, DecisionTableLayout, POSITION_SELECTION_LIMIT};
 use super::practice_board::{CheckerPracticeDraft, position_to_board_position};
 use super::{
-    ALL_GAME_PLANS, ALL_MISTAKE_KINDS, game_plan_label, mistake_kind_label, spawn_facade_read,
-    spawn_facade_write,
+    ALL_GAME_PLANS, ALL_MISTAKE_KINDS, filter_radios, game_plan_label, mistake_kind_label,
+    spawn_facade_read, spawn_facade_write,
 };
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::WorkspaceEvent;
@@ -1078,102 +1078,68 @@ impl DecisionSearchView {
                 cx,
             );
 
-            let mut plan_row = div()
-                .h_flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(4.0))
-                .child(div().text_meta().text_color(p.muted).child(ds("plan")))
-                .child({
-                    let ent_p = ent.clone();
-                    ActionButton::new("ds-plan-any")
-                        .label(ds("any"))
-                        .active(self.draft.game_plan.is_none())
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_p.update(cx, |v, cx| {
-                                v.draft.game_plan = None;
-                                cx.notify();
-                            });
+            let labeled = |label: &'static str, group: RadioGroup| {
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(div().text_meta().text_color(p.muted).child(label))
+                    .child(group)
+            };
+            let plan_row = labeled(
+                ds("plan"),
+                filter_radios(
+                    "ds-plan-group",
+                    ALL_GAME_PLANS,
+                    self.draft.game_plan,
+                    ds("any"),
+                    |plan| game_plan_label(locale, plan).into(),
+                    cx.listener(|view, &plan, _, cx| {
+                        view.draft.game_plan = plan;
+                        cx.notify();
+                    }),
+                ),
+            );
+            let cube_val_row = labeled(
+                ds("cubeValue"),
+                filter_radios(
+                    "ds-cube-value-group",
+                    &[1, 2, 4, 8, 16, 32, 64],
+                    self.draft.cube_value,
+                    ds("any"),
+                    |value| format_int(locale, i64::from(value)).into(),
+                    cx.listener(|view, &value, _, cx| {
+                        view.draft.cube_value = value;
+                        cx.notify();
+                    }),
+                ),
+            );
+            let owner_row = labeled(
+                ds("cubeOwner"),
+                filter_radios(
+                    "ds-cube-owner-group",
+                    &[
+                        CubeOwnerFilter::Own,
+                        CubeOwnerFilter::Opponent,
+                        CubeOwnerFilter::Centered,
+                    ],
+                    self.draft.cube_owner,
+                    ds("any"),
+                    |owner| {
+                        ds(match owner {
+                            CubeOwnerFilter::Own => "ownerSelf",
+                            CubeOwnerFilter::Opponent => "ownerOpponent",
+                            CubeOwnerFilter::Centered => "ownerCentered",
                         })
-                });
-            for &plan in ALL_GAME_PLANS {
-                let ent_p = ent.clone();
-                plan_row = plan_row.child(
-                    ActionButton::new(SharedString::from(format!("ds-plan-{plan:?}")))
-                        .label(game_plan_label(locale, plan))
-                        .active(self.draft.game_plan == Some(plan))
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_p.update(cx, |v, cx| {
-                                v.draft.game_plan = Some(plan);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-
-            let mut cube_val_row = div()
-                .h_flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(4.0))
-                .child(div().text_meta().text_color(p.muted).child(ds("cubeValue")))
-                .child({
-                    let ent_cv = ent.clone();
-                    ActionButton::new("ds-cube-any")
-                        .label(ds("any"))
-                        .active(self.draft.cube_value.is_none())
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_cv.update(cx, |v, cx| {
-                                v.draft.cube_value = None;
-                                cx.notify();
-                            });
-                        })
-                });
-            for val in [1, 2, 4, 8, 16, 32, 64] {
-                let ent_cv = ent.clone();
-                cube_val_row = cube_val_row.child(
-                    ActionButton::new(SharedString::from(format!("ds-cube-{val}")))
-                        .label(val.to_string())
-                        .active(self.draft.cube_value == Some(val))
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_cv.update(cx, |v, cx| {
-                                v.draft.cube_value = Some(val);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-
-            let mut owner_row = div()
-                .h_flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(4.0))
-                .child(div().text_meta().text_color(p.muted).child(ds("cubeOwner")));
-            for (opt, key) in [
-                (None, "any"),
-                (Some(CubeOwnerFilter::Own), "ownerSelf"),
-                (Some(CubeOwnerFilter::Opponent), "ownerOpponent"),
-                (Some(CubeOwnerFilter::Centered), "ownerCentered"),
-            ] {
-                let ent_o = ent.clone();
-                owner_row = owner_row.child(
-                    ActionButton::new(SharedString::from(format!("ds-owner-{key}")))
-                        .label(ds(key))
-                        .active(self.draft.cube_owner == opt)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_o.update(cx, |v, cx| {
-                                v.draft.cube_owner = opt;
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+                        .into()
+                    },
+                    cx.listener(|view, &owner, _, cx| {
+                        view.draft.cube_owner = owner;
+                        cx.notify();
+                    }),
+                ),
+            );
 
             div()
                 .id("decision-more-filters")
@@ -2829,7 +2795,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
 
     #[gpui_kit::test]
-    fn decision_and_error_type_radios_apply_together_on_search(cx: &mut gpui_kit::TestAppContext) {
+    fn decision_filter_radios_apply_together_on_search(cx: &mut gpui_kit::TestAppContext) {
         let (window, view) = cx.update(|cx| {
             gpui_kit::init(cx);
             crate::configure_app(Default::default(), false, cx);
@@ -2871,16 +2837,58 @@ mod tests {
             );
             assert!(view.read(cx).applied_query.is_none());
 
+            let plan = "ds-plan-group";
+            let cube = "ds-cube-value-group";
+            let owner = "ds-cube-owner-group";
+            window.click("ds-more-filters-btn", cx);
+            window.render_frame(cx);
+            for (group, count) in [(plan, 7), (cube, 8), (owner, 4)] {
+                assert_eq!(
+                    window
+                        .within(group)
+                        .find_all_by_role(gpui_kit::Role::RadioButton)
+                        .len(),
+                    count
+                );
+                assert_eq!(
+                    window.within(group).find_by_label("Any").checked(),
+                    Some(true)
+                );
+            }
+            window.within(plan).click(6usize, cx);
+            window.within(cube).click(7usize, cx);
+            window.within(owner).click(3usize, cx);
+            window.click("ds-more-filters-btn", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("decision-more-filters").is_none());
+            assert!(view.read(cx).applied_query.is_none());
             window.click("ds-search-submit", cx);
             window.within(mistake).click(0usize, cx);
             let applied = view.read(cx).applied_query.as_ref().unwrap();
             assert_eq!(applied.kind, Some(DecisionKind::CubeResponse));
             assert_eq!(applied.mistake_kind, Some(MistakeKind::WrongTake));
             assert!(view.read(cx).draft.mistake_kind.is_none());
+            assert_eq!(applied.game_plan, Some(GamePlan::Anchoring));
+            assert_eq!(applied.cube_value, Some(64));
+            assert_eq!(applied.cube_owner, Some(CubeOwnerFilter::Centered));
+            window.click("ds-more-filters-btn", cx);
+            window.render_frame(cx);
+            for (group, label) in [(plan, "Anchoring"), (cube, "64"), (owner, "Centered")] {
+                assert_eq!(
+                    window.within(group).find_by_label(label).checked(),
+                    Some(true)
+                );
+            }
+            window.within(owner).click(0usize, cx);
+            assert!(view.read(cx).draft.cube_owner.is_none());
+            assert_eq!(
+                view.read(cx).applied_query.as_ref().unwrap().cube_owner,
+                Some(CubeOwnerFilter::Centered)
+            );
 
             window.click("ds-clear-btn", cx);
             window.render_frame(cx);
-            for group in [kind, mistake] {
+            for group in [kind, mistake, plan, cube, owner] {
                 assert_eq!(
                     window.within(group).find_by_label("Any").checked(),
                     Some(true)
@@ -2889,6 +2897,11 @@ mod tests {
             let cleared = view.read(cx).applied_query.as_ref().unwrap();
             assert_eq!(cleared.player, "Alice");
             assert!(cleared.kind.is_none() && cleared.mistake_kind.is_none());
+            assert!(
+                cleared.game_plan.is_none()
+                    && cleared.cube_value.is_none()
+                    && cleared.cube_owner.is_none()
+            );
         })
         .unwrap();
     }
