@@ -1,6 +1,6 @@
 # Track B3 — Bulk local folder import
 
-On 30 November 2026, the folder picker and a Finder drop in both packaged GPUI and React stored all 54 expected matches in **Unsorted**. Every repeat preserved its original 54 match IDs. **React scored Pass. GPUI scored Friction** because the native result rows omit the containing folders. Both panels reported the two skipped files as a count. The fixture manifest identified the individual files.
+On 30 November 2026, the folder picker and a Finder drop in both packaged GPUI and React stored all 54 expected matches in **Unsorted**. Every repeat preserved its original 54 match IDs. **React scored Pass. GPUI initially scored Friction** because the native result rows omitted the containing folders. GPUI passed the [folder-label follow-up](#folder-label-follow-up). Both panels reported the two skipped files as a count. The fixture manifest identified the individual files.
 
 ## Browser measurements
 
@@ -31,7 +31,7 @@ Timing started with the final macOS folder-picker confirmation or the start of t
 
 The GPUI integration checks also exercised both inputs on separate empty databases. One clicked the Library button and supplied a directory to the GPUI path prompt. The other dispatched external-file enter, pending and submit events at the rendered drop zone. Both used the production importer, real `CoreRuntime` and PostgreSQL. Each processed the 60 expected paths, identified one hidden and one unsupported file, and preserved match IDs on reimport.
 
-**Result-row difference.** The native results identify the two XG files as `WC2014.xg` and `xg-rollout.xg`. React includes `Finals/` in both labels. GPUI retains the full path in each result, but builds its display label from `path.file_name()`. Files with the same basename in two folders would have indistinguishable labels. Both clients report skipped files as a count with a filtering explanation. Neither panel lists their individual paths. [Native row construction](../../crates/neondojo-desktop/src/workspaces/library/mod.rs) · [Native results panel](../../crates/neondojo-desktop/src/workspaces/library/import_panel.rs) · [React results panel](../../web/src/workspaces/library/import/ImportRunPanel.tsx)
+**Result rows at the measured revision.** The native results identified the two XG files as `WC2014.xg` and `xg-rollout.xg`. React included `Finals/` in both labels. GPUI retained the full path in each result and built its display label from `path.file_name()`. This gave files with the same basename indistinguishable labels. Both clients report skipped files as a count with a filtering explanation. Neither panel lists their individual paths. [Native row construction](../../crates/neondojo-desktop/src/workspaces/library/mod.rs) · [Native results panel](../../crates/neondojo-desktop/src/workspaces/library/import_panel.rs) · [React results panel](../../web/src/workspaces/library/import/ImportRunPanel.tsx)
 
 ## Fixture and reproduction
 
@@ -49,3 +49,11 @@ To repeat, build both clients from the specified revision, including `./tools/bu
 React uploads one file at a time. GPUI reads local paths through `BackendFacade::import_match_path`. PostgreSQL enforces uniqueness on the destination collection and source SHA-256. This is why the six renamed copies have predictable outcomes. [React importer](../../web/src/app/useMatchImporter.ts) · [Native facade](../../backend/src/facade/library.rs) · [Match storage](../../backend/src/store/matches.rs)
 
 The manifest, measurements and screenshots from this machine are under `local-data/reviews/desktop-b3-5ea1a297/`. [Evaluation checklist](desktop-client-evaluation.md)
+
+## Folder-label follow-up
+
+**GPUI passed B3 after the folder-label fix.** The native collector now carries the label from the selected folder alongside the path read by the import facade. This also gives duplicate results the same label as the original import. [Folder collector](../../crates/neondojo-desktop/src/ui/drop_zone.rs)
+
+The follow-up used React at `de3be85f` and the packaged GPUI client with the label change applied to that revision. Two distinct fixtures, `tutorial.mat` and `WC2014.mat`, were each named `Game 1.mat`. The English Standard profile was active, with All databases visible and Unsorted as the destination. Each route started in a fresh isolated PostgreSQL database.
+
+The macOS folder picker and Finder drop both displayed `B3 Mixed Matches/Finals/Game 1.mat` and `B3 Mixed Matches/Qualifiers/Game 1.mat`. A headed Chrome folder chooser and a directory drop through Chrome’s drag protocol displayed the same two labels. Each first pass imported both matches. Each repeat showed both labeled rows as duplicates. Source hashes matched the two fixtures and both match IDs survived every repeat. Screenshots and row checks are under `local-data/reviews/desktop-b3-labels-de3be85f/`.

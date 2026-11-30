@@ -1172,18 +1172,12 @@ impl LibraryWorkspace {
 
         TokioBridge::write(cx, move || async move {
             let mut stopped = false;
-            for path in files {
+            for file in files {
                 if cancel_flag.load(Ordering::SeqCst) {
                     stopped = true;
                     break;
                 }
-                let display_name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string());
-                let f = facade.clone();
-                let p = path.clone();
-                let res = f.import_match_path(&p, target_db_id).await;
+                let res = facade.import_match_path(&file.path, target_db_id).await;
 
                 let status = match res {
                     Ok(resp) if resp.duplicate => ImportFileStatus::Duplicate {
@@ -1200,8 +1194,8 @@ impl LibraryWorkspace {
                 if tx
                     .send((
                         Some(ImportFileRow {
-                            path,
-                            display_name,
+                            path: file.path,
+                            display_name: file.display_name,
                             status,
                         }),
                         false,
