@@ -439,3 +439,191 @@ fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn board_import_installs_valid_selection_and_keeps_existing_files(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let installed = tmp.path().join("installed");
+    let good =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
+    let invalid = tmp.path().join("broken.zip");
+    std::fs::write(&invalid, b"not a theme").unwrap();
+    let (window, settings) = open_settings(cx, SettingsCategory::Board);
+    cx.update(|cx| {
+        let mut ctx = cx.global::<DesktopAppContext>().clone();
+        ctx.bootstrap.custom_themes_dir = Some(installed.clone());
+        cx.set_global(ctx);
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("settings-import-themes", cx);
+    })
+    .unwrap();
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.files && options.multiple);
+        Some(vec![invalid, good.clone(), good.clone()])
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, _, cx| {
+        let view = settings.read(cx);
+        assert!(
+            view.bgblitz_themes
+                .iter()
+                .any(|t| t.id == "bgblitz:synthetic-board")
+        );
+        let status = view.theme_file_status.as_ref().unwrap();
+        assert!(
+            status.contains("broken.zip") && status.contains("already installed"),
+            "{status}"
+        );
+    })
+    .unwrap();
+    assert_eq!(std::fs::read_dir(&installed).unwrap().count(), 1);
+    assert_eq!(
+        std::fs::read(installed.join("synthetic-board.zip")).unwrap(),
+        std::fs::read(good).unwrap()
+    );
+    assert_eq!(
+        discover_bgblitz_themes(&installed).unwrap()[0].id,
+        "bgblitz:synthetic-board"
+    );
+}
+
+#[gpui_kit::test]
+async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let installed = tmp.path().join("installed");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
+    let entry = neondojo_board::import_bgblitz_theme(&source, &installed).unwrap();
+    let id = entry.id.clone();
+    let (window, settings) = open_settings(cx, SettingsCategory::Board);
+    cx.update(|cx| {
+        let mut app = cx.global::<DesktopAppContext>().clone();
+        app.bootstrap.custom_themes_dir = Some(installed.clone());
+        app.board_atlas
+            .lock()
+            .unwrap()
+            .install_bgblitz_entry(entry.clone());
+        cx.set_global(app);
+        settings.update(cx, |v, cx| {
+            v.bgblitz_themes.push(entry.clone());
+            v.draft.saved_config.appearance.dice_theme = Some(id.clone());
+            cx.notify();
+        });
+    });
+    let remove = "settings-remove-bgblitz:synthetic-board";
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll(
+            "settings-board-gallery-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1800.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click(remove, cx);
+        assert!(
+            settings
+                .read(cx)
+                .theme_file_status
+                .as_ref()
+                .unwrap()
+                .contains("Apply")
+        );
+        settings.update(cx, |v, cx| {
+            v.draft.saved_config.appearance.dice_theme = None;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.scroll(
+            "settings-board-gallery-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1800.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click(remove, cx);
+    })
+    .unwrap();
+    assert!(
+        cx.pending_prompt()
+            .unwrap()
+            .1
+            .contains("synthetic-board.zip")
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(entry.zip_path.exists());
+    let trash = tmp.path().join("test-trash.zip");
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |v, cx| {
+            v.remove_theme(id.clone(), window, cx, move |path| {
+                std::fs::rename(path, trash)?;
+                Ok(())
+            })
+        });
+    })
+    .unwrap();
+    cx.simulate_prompt_answer("Move to Trash");
+    cx.run_until_parked();
+    assert!(!entry.zip_path.exists());
+    assert!(source.exists());
+    cx.update(|cx| {
+        assert!(settings.read(cx).bgblitz_themes.is_empty());
+        let mut atlas = cx.global::<DesktopAppContext>().board_atlas.lock().unwrap();
+        atlas.merge_bgblitz_entries(vec![entry]);
+        assert!(atlas.bgblitz_entry(&id).is_none());
+        atlas.install_bgblitz_entry(
+            neondojo_board::import_bgblitz_theme(&source, &installed).unwrap(),
+        );
+        assert!(atlas.bgblitz_entry(&id).is_some());
+    });
+}
+
+#[gpui_kit::test]
+async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
+    cx: &mut TestAppContext,
+) {
+    let (window, settings) = open_settings(cx, SettingsCategory::AiProvider);
+    let facade = cx.update(|cx| {
+        TokioBridge::init(cx).unwrap();
+        let handle = TokioBridge::handle(cx);
+        let _guard = handle.enter();
+        let pool = sqlx::PgPool::connect_lazy_with(
+            sqlx::postgres::PgConnectOptions::new().socket("/nonexistent-neondojo-test-socket"),
+        );
+        BackendFacade::new(
+            neondojo::api::AppState::new(pool, neondojo::engine::Engine::new("gnubg".into()))
+                .with_openai_key(""),
+        )
+    });
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |view, cx| {
+            view.facade = Some(facade.clone());
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("assessment-provider-model", cx);
+        window.press("cmd-a", cx);
+        window.input("my-assessment-model", cx);
+        window.click("assessment-provider-key", cx);
+        window.input("test.value", cx);
+        assert_eq!(
+            window.find("assessment-provider-key").role(),
+            Some(Role::PasswordInput)
+        );
+        assert_eq!(window.find("assessment-provider-key").value(), None);
+        window.click("save-assessment-provider", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let saved = facade.state().desktop_assessment_provider().unwrap();
+    assert!(saved.configured());
+    assert_eq!(saved.model(), "my-assessment-model");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("remove-assessment-provider", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(facade.state().desktop_assessment_provider().is_none());
+}

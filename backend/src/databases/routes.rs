@@ -269,31 +269,6 @@ async fn build_zip_archive_off_worker(
     Ok(result)
 }
 
-async fn write_file_atomically(target: &FsPath, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| FsPath::new("."));
-    let temp = parent.join(format!(".neondojo-export-{}.tmp", Uuid::new_v4()));
-    let write_res = async {
-        let mut file = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .await?;
-        tokio::io::AsyncWriteExt::write_all(&mut file, bytes).await?;
-        file.sync_all().await?;
-        drop(file);
-        tokio::fs::rename(&temp, target).await?;
-        Ok(())
-    }
-    .await;
-    if write_res.is_err() {
-        let _ = tokio::fs::remove_file(&temp).await;
-    }
-    write_res
-}
-
 pub(crate) async fn export_to_path_service(
     pool: &PgPool,
     r: ExportRequest,
@@ -308,9 +283,7 @@ pub(crate) async fn export_to_path_service(
     } else {
         destination.to_path_buf()
     };
-    write_file_atomically(&target, &artifact.bytes)
-        .await
-        .map_err(anyhow::Error::from)?;
+    crate::export_file::write(&target, Cursor::new(artifact.bytes), "library export").await?;
     Ok(target)
 }
 
@@ -465,20 +438,5 @@ mod tests {
             "unexpected error body: {:?}",
             err.body
         );
-    }
-
-    #[tokio::test]
-    async fn atomic_export_writes_via_sibling_temp_file_without_leaving_temp() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("matches.zip");
-        write_file_atomically(&target, b"zip-payload")
-            .await
-            .unwrap();
-        assert_eq!(tokio::fs::read(&target).await.unwrap(), b"zip-payload");
-        let entries: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(entries, vec!["matches.zip".to_string()]);
     }
 }

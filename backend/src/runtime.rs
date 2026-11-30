@@ -1,7 +1,9 @@
 //! Start and stop a NeonDojo runtime (headless core or HTTP server) without
 //! installing process-wide handlers.
 
-use crate::{api, database_pool, engine::Engine, facade::BackendFacade, match_assessment::OpenAi};
+use crate::{
+    api, database_pool, engine::Engine, facade::BackendFacade, match_assessment::AssessmentProvider,
+};
 use anyhow::{Context, Result};
 use sqlx::postgres::PgConnectOptions;
 use std::{future::Future, net::SocketAddr, path::PathBuf, pin::Pin};
@@ -16,6 +18,8 @@ use tokio_util::sync::CancellationToken;
 pub struct CoreConfig {
     pub database: PgConnectOptions,
     pub gnubg_binary: String,
+    /// Explicit host-local provider loaded from the desktop credential store.
+    pub desktop_provider: Option<AssessmentProvider>,
     /// Ordered dotenv sources (highest priority first) for desktop assessment settings.
     pub assessment_dotenv_paths: Vec<PathBuf>,
     /// Optional AnkiConnect API key resolved from env or dotenv.
@@ -32,6 +36,7 @@ impl CoreConfig {
         Self {
             database,
             gnubg_binary: "gnubg".into(),
+            desktop_provider: None,
             assessment_dotenv_paths: Vec::new(),
             anki_connect_key: None,
             anki_python: None,
@@ -123,6 +128,7 @@ impl RuntimeConfig {
         let core = CoreConfig {
             database: self.database,
             gnubg_binary: self.gnubg_binary,
+            desktop_provider: None,
             assessment_dotenv_paths: Vec::new(),
             anki_connect_key: None,
             anki_python: None,
@@ -209,13 +215,15 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
             }
         }
     }
-    Ok(api::AppState::new_with_config(
+    let state = api::AppState::new_with_config(
         pool,
         engine,
-        OpenAi::from_env_layers(&dotenv_layers),
+        AssessmentProvider::from_env_layers(&dotenv_layers),
         config.anki_connect_key,
         config.anki_python.map(PathBuf::into_os_string),
-    ))
+    );
+    state.set_desktop_assessment_provider(config.desktop_provider);
+    Ok(state)
 }
 
 fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()> {

@@ -1866,6 +1866,21 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             use neondojo::analysis_statistics::catalog::{
                 CatalogAnalysisSummary, CatalogGameStatistics, MatchAnalysisStatistics,
             };
+            ws.catalog_items.push(AnalysisCatalogEntry {
+                id: "job:2".into(),
+                source: "native".into(),
+                scope: "match".into(),
+                engine: "NeonGammon".into(),
+                depth: Some("4-ply".into()),
+                game_no: None,
+                position_id: None,
+                created_at: Utc::now(),
+                status: "completed".into(),
+                complete: true,
+                checker_count: 1,
+                cube_count: 1,
+                job: None,
+            });
             ws.statistics = Some(MatchAnalysisStatistics {
                 analysis_id: None,
                 needs_cube_rule_reanalysis: false,
@@ -1899,6 +1914,10 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             cx.notify();
         });
         window.render_frame(cx);
+        window.click("stats-compare-pick-a", cx);
+        window.render_frame(cx);
+        assert!(window.find("stats-compare-error-A").visible());
+
         // Seed a 409 conflict draft on Notes and verify banner renders cleanly.
         entity.update(cx, |ws, cx| {
             let key = NoteTargetKey {
@@ -2783,4 +2802,187 @@ fn analysis_job_changed_emits_only_on_status_transitions(cx: &mut TestAppContext
         });
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn move_history_reuses_layout_during_job_updates(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (win, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let mid = Uuid::new_v4();
+    let pos = sample_position(mid, 1, 1);
+    let mut job = sample_job(pos.id, "running", None, None);
+    job.match_uuid = Some(mid);
+    let history = cx
+        .update_window(win, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.welcome_mode = false;
+                ws.match_id = Some(mid);
+                ws.positions.push(pos.clone());
+                ws.select_checker_position(pos.id, window, cx);
+                ws.job_controller
+                    .update(cx, |jobs, cx| jobs.track_match_job(mid, job.clone(), cx));
+            });
+            window.render_frame(cx);
+            window.draw(cx).clear(cx);
+            let history = workspace.read(cx).move_history_view.clone().unwrap();
+            assert!(history.read(cx).renders > 0);
+            window.reset_layout_stats();
+            (history.clone(), history.read(cx).renders)
+        })
+        .unwrap();
+    let jobs = cx.update(|cx| workspace.read(cx).job_controller.clone());
+    for progress in [50, 60, 70] {
+        let initial = job.clone();
+        let batch = cx.update(|cx| {
+            TokioBridge::handle(cx).block_on(async move {
+                let id = initial.id;
+                let events =
+                    futures_util::stream::iter((progress - 9..=progress).map(move |pct| {
+                        neondojo::model::JobEvent {
+                            id: pct,
+                            job_id: id,
+                            event: "progress".into(),
+                            data: serde_json::json!({"progress":pct}),
+                            created_at: Utc::now(),
+                        }
+                    }));
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                super::jobs::forward_job_events(initial, Box::pin(events), tx, || async {
+                    panic!("progress should not fetch a checkpoint")
+                })
+                .await;
+                let (job, poll_eta) = rx.recv().await.unwrap();
+                assert!(!poll_eta && rx.recv().await.is_none());
+                job
+            })
+        });
+        assert_eq!(i64::from(batch.progress), progress);
+        job = batch;
+        cx.update(|cx| {
+            jobs.update(cx, |jc, cx| {
+                jc.apply_job_snapshot(job.clone(), cx);
+                cx.notify();
+            })
+        });
+        cx.update_window(win, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                workspace.read(cx).move_history_view.as_ref(),
+                Some(&history.0)
+            );
+            assert_eq!(history.0.read(cx).renders, history.1);
+        })
+        .unwrap();
+    }
+    cx.update_window(win, |_, window, _| {
+        let stats = window.layout_stats();
+        assert!(stats.frames >= 3 && stats.views_reused > 0, "{stats:?}");
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn job_burst_publishes_the_latest_progress_and_immediate_checkpoint() {
+    use neondojo::model::JobEvent;
+    use tokio::sync::mpsc;
+    let job = sample_job(Uuid::new_v4(), "running", None, None);
+    let (events, rx) = mpsc::unbounded_channel();
+    let stream =
+        futures_util::stream::unfold(rx, |mut rx| async move { Some((rx.recv().await?, rx)) });
+    let (tx, mut snapshots) = mpsc::unbounded_channel();
+    let mut checkpoint = job.clone();
+    checkpoint.completed_games = 1;
+    let id = job.id;
+    let forward = tokio::spawn(super::jobs::forward_job_events(
+        job,
+        Box::pin(stream),
+        tx,
+        move || std::future::ready(Ok(checkpoint.clone())),
+    ));
+    let event = |n, name: &str| JobEvent {
+        id: n,
+        job_id: id,
+        event: name.to_owned(),
+        data: serde_json::json!({"progress":n}),
+        created_at: Utc::now(),
+    };
+    for n in 41..=80 {
+        events.send(event(n, "progress")).unwrap();
+    }
+    let (latest, eta) = snapshots.recv().await.unwrap();
+    assert_eq!(latest.progress, 80);
+    assert!(!eta);
+    events.send(event(81, "game-checkpoint")).unwrap();
+    let (latest, eta) = snapshots.recv().await.unwrap();
+    assert_eq!(latest.completed_games, 1);
+    assert!(eta);
+    drop(events);
+    forward.await.unwrap();
+    assert!(snapshots.recv().await.is_none());
+}
+
+#[gpui_kit::test]
+fn statistics_clear_on_snapshot_changes_and_late_comparisons_do_not_repopulate_them(
+    cx: &mut TestAppContext,
+) {
+    use neondojo::analysis_statistics::catalog::MatchAnalysisStatistics;
+    let stats = |id: &str| MatchAnalysisStatistics {
+        needs_cube_rule_reanalysis: false,
+        analysis_id: Some(id.to_owned()),
+        summary: None,
+        games: vec![],
+        error_breakdown: None,
+    };
+    init_headless_test_env(cx);
+    let (_, ws) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update(|cx| {
+        ws.update(cx, |ws, cx| {
+            let mid = Uuid::new_v4();
+            ws.match_id = Some(mid);
+            ws.statistics = Some(stats("old"));
+            ws.catalog_selected_id = Some("new".into());
+            ws.load_statistics(mid, cx);
+            assert!(ws.statistics.is_none());
+            ws.load_compare_statistics(false, "other".into(), cx);
+            ws.apply_compare_statistics(mid, false, "other", Ok(stats("other")));
+            ws.load_compare_statistics(true, "old".into(), cx);
+            ws.apply_compare_statistics(mid, true, "old", Ok(stats("old")));
+            ws.load_compare_statistics(true, "new".into(), cx);
+            ws.apply_compare_statistics(mid, true, "new", Err("database failure".into()));
+            ws.apply_compare_statistics(mid, true, "old", Ok(stats("old")));
+            ws.apply_compare_statistics(Uuid::new_v4(), true, "new", Ok(stats("new")));
+            assert_eq!(
+                ws.compare_stats[0]
+                    .result
+                    .as_ref()
+                    .unwrap()
+                    .as_ref()
+                    .err()
+                    .map(String::as_str),
+                Some("database failure")
+            );
+            assert_eq!(
+                ws.compare_stats[1]
+                    .result
+                    .as_ref()
+                    .unwrap()
+                    .as_ref()
+                    .ok()
+                    .unwrap()
+                    .analysis_id
+                    .as_deref(),
+                Some("other")
+            );
+        })
+    });
 }

@@ -176,9 +176,6 @@ fn normalize_play(play: &ConfigurationPlay) -> Result<()> {
 
 fn normalize_appearance(appearance: &ConfigurationAppearance) -> Result<()> {
     let options = &*super::OPTIONS;
-    let board_themes = options["board_themes"]
-        .as_array()
-        .expect("embedded board themes");
     for (path, theme) in [
         (
             "appearance.board_theme",
@@ -194,7 +191,7 @@ fn normalize_appearance(appearance: &ConfigurationAppearance) -> Result<()> {
         if let Some(theme) = theme
             && !(path == "appearance.dice_theme"
                 && Some(theme) == options["default_dice_theme"].as_str())
-            && !board_themes.iter().any(|v| v.as_str() == Some(theme))
+            && !neondojo_rules::options::valid_board_theme(theme)
         {
             return Err(ConfigurationError::invalid(path, "Unknown board theme"));
         }

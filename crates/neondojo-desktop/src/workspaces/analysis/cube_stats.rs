@@ -447,10 +447,7 @@ pub struct StatsCallbacks {
 
 pub struct StatsViewProps<'a> {
     pub statistics: Option<&'a MatchAnalysisStatistics>,
-    pub compare_a_stats: Option<&'a MatchAnalysisStatistics>,
-    pub compare_b_stats: Option<&'a MatchAnalysisStatistics>,
-    pub compare_a_id: Option<&'a str>,
-    pub compare_b_id: Option<&'a str>,
+    pub(super) compare: &'a [super::ComparisonStatistics; 2],
     pub catalog_items: &'a [AnalysisCatalogEntry],
     pub players: [SharedString; 2],
     pub inspector_width_px: f32,
@@ -648,10 +645,7 @@ pub fn render_statistics_inspector(props: StatsViewProps<'_>, cx: &App) -> impl 
     // MatchAnalysisComparison (compare 2 catalog entries)
     let comparison_section = render_match_analysis_comparison(
         props.catalog_items,
-        props.compare_a_id,
-        props.compare_b_id,
-        props.compare_a_stats,
-        props.compare_b_stats,
+        props.compare,
         &props.players,
         &props.callbacks,
         p,
@@ -988,10 +982,7 @@ fn render_per_game_table(
 #[allow(clippy::too_many_arguments)]
 fn render_match_analysis_comparison(
     catalog_items: &[AnalysisCatalogEntry],
-    compare_a_id: Option<&str>,
-    compare_b_id: Option<&str>,
-    stats_a: Option<&MatchAnalysisStatistics>,
-    stats_b: Option<&MatchAnalysisStatistics>,
+    compare: &[super::ComparisonStatistics; 2],
     players: &[SharedString; 2],
     callbacks: &StatsCallbacks,
     p: NeonPalette,
@@ -1019,6 +1010,7 @@ fn render_match_analysis_comparison(
             .unwrap_or_else(|| I18n::t(locale, "analysis-catalog", "analysis").to_string())
     };
 
+    let [compare_a_id, compare_b_id] = compare.each_ref().map(|s| s.analysis_id.as_deref());
     let next_a = next_for(compare_a_id);
     let next_b = next_for(compare_b_id);
     let on_a = callbacks.on_select_compare_a.clone();
@@ -1067,10 +1059,22 @@ fn render_match_analysis_comparison(
                 ),
         );
 
-    if let (Some(sa), Some(sb)) = (
-        stats_a.and_then(|s| s.summary.as_ref()),
-        stats_b.and_then(|s| s.summary.as_ref()),
-    ) {
+    for (side, slot) in ["A", "B"].into_iter().zip(compare) {
+        if let Some(Err(message)) = &slot.result {
+            card = card.child(
+                div()
+                    .id(SharedString::from(format!("stats-compare-error-{side}")))
+                    .test_support()
+                    .text_meta()
+                    .text_color(p.danger_text)
+                    .child(format!("{side}: {message}")),
+            );
+        }
+    }
+    if let [Some(sa), Some(sb)] = compare
+        .each_ref()
+        .map(|slot| slot.result.as_ref()?.as_ref().ok()?.summary.as_ref())
+    {
         let chk_label = I18n::t(locale, "review-statistics", "checker");
         let cube_label = I18n::t(locale, "review-statistics", "cube");
         let table = table::summary(

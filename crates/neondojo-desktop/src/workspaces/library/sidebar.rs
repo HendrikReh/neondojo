@@ -7,7 +7,7 @@ use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::state::{
-    can_empty_database, clone_database, database_display_name, database_tooltip,
+    can_empty_database, database_display_name, database_tooltip,
 };
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -30,7 +30,7 @@ impl LibraryWorkspace {
         let active_db = self
             .selected_database_id
             .and_then(|id| self.databases.iter().find(|d| d.id == id))
-            .map(clone_database);
+            .cloned();
         let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
 
         let all_focus = window
@@ -107,7 +107,7 @@ impl LibraryWorkspace {
                     )
             });
 
-        for db in &self.databases {
+        for db in self.databases.iter() {
             let db_id = db.id;
             let selected = self.selected_database_id == Some(db_id);
             let display_name = database_display_name(db, locale);
@@ -232,8 +232,8 @@ impl LibraryWorkspace {
             )
             .child(collections)
             .when_some(active_db, |this, db| {
-                let edit_db = clone_database(&db);
-                let remove_db = clone_database(&db);
+                let edit_db = db.clone();
+                let remove_db = db.clone();
                 let ent_edit = entity.clone();
                 let ent_remove = entity.clone();
                 let show_remove = db.id != PAUSED_MATCHES_DATABASE_ID;
@@ -270,7 +270,7 @@ impl LibraryWorkspace {
                                         .palette(p)
                                         .disabled(self.facade.is_none())
                                         .on_click(move |_, window, cx| {
-                                            let db_clone = clone_database(&edit_db);
+                                            let db_clone = edit_db.clone();
                                             ent_edit.update(cx, |this, cx| {
                                                 this.open_database_form_modal(
                                                     Some(db_clone),
@@ -290,7 +290,7 @@ impl LibraryWorkspace {
                                             .palette(p)
                                             .disabled(remove_disabled)
                                             .on_click(move |_, window, cx| {
-                                                let db_clone = clone_database(&remove_db);
+                                                let db_clone = remove_db.clone();
                                                 ent_remove.update(cx, |this, cx| {
                                                     this.open_confirm_database_modal(
                                                         db_clone, window, cx,

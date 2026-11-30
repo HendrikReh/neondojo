@@ -333,7 +333,8 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
     copy_tables(&mut tx, &mut input.file, input.lengths, layout).await?;
     if matches!(
         layout,
-        ArchiveLayout::BeforeGamesCataloged
+        ArchiveLayout::AssessmentPreview
+            | ArchiveLayout::BeforeGamesCataloged
             | ArchiveLayout::BeforeDuelGameCheckpoints
             | ArchiveLayout::BeforeGameCubeRules
     ) {

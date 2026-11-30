@@ -56,6 +56,7 @@ use state::{
     row_open_event, toggle_search_panel,
 };
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, atomic::Ordering};
 use uuid::Uuid;
 
@@ -88,10 +89,10 @@ pub struct LibraryWorkspace {
     pub(super) facade: Option<BackendFacade>,
 
     // Database sidebar & table data
-    pub(super) databases: Vec<Database>,
+    pub(super) databases: Rc<Vec<Database>>,
     pub(super) selected_database_id: Option<Uuid>,
     pub(super) import_database_id: Option<Uuid>,
-    pub(super) matches: Vec<DatabaseMatch>,
+    pub(super) matches: Rc<[DatabaseMatch]>,
     pub(super) total_matches: Option<i64>,
     pub(super) page: usize,
     pub(super) sort: String,
@@ -352,10 +353,10 @@ impl LibraryWorkspace {
         let mut workspace = Self {
             visible: true,
             facade,
-            databases: Vec::new(),
+            databases: Rc::default(),
             selected_database_id,
             import_database_id: None,
-            matches: Vec::new(),
+            matches: Rc::default(),
             total_matches: None,
             page: 1,
             sort: "created_at".to_string(),
@@ -762,6 +763,7 @@ impl LibraryWorkspace {
     pub(super) fn select_duplicate_copies(&mut self, cx: &mut Context<Self>) {
         self.selection
             .select_duplicate_copies(&self.duplicates.groups);
+        self.sync_match_rows(cx);
         cx.notify();
     }
 
@@ -771,6 +773,7 @@ impl LibraryWorkspace {
         cx: &mut Context<Self>,
     ) {
         let summary = self.selection.retain_failed(response);
+        self.sync_match_rows(cx);
         if !response.results.is_empty() {
             self.last_batch_banner = Some(BatchResult::Actions(summary));
         }
@@ -863,7 +866,8 @@ impl LibraryWorkspace {
                             ws.page = 1;
                             ws.load_matches(cx);
                         }
-                        ws.databases = dbs;
+                        ws.databases = dbs.into();
+                        ws.sync_match_rows(cx);
                         cx.notify();
                     }
                     Ok(Err(err)) => {
@@ -880,6 +884,7 @@ impl LibraryWorkspace {
     fn load_matches(&mut self, cx: &mut Context<Self>) {
         let Some(facade) = self.facade.clone() else {
             self.loading_matches = false;
+            self.sync_match_rows(cx);
             return;
         };
         self.matches_epoch = self.matches_epoch.wrapping_add(1);
@@ -893,6 +898,7 @@ impl LibraryWorkspace {
         let locale = current_locale(cx);
         self.pending_job_refresh = false;
         self.loading_matches = true;
+        self.sync_match_rows(cx);
         self.load_error = None;
         cx.notify();
 
@@ -915,16 +921,16 @@ impl LibraryWorkspace {
                 match result {
                     Ok(page) => {
                         ws.selection.sync_visible_page(&page.items);
-                        ws.matches = page.items;
+                        ws.matches = page.items.into();
                         ws.total_matches = page.total;
                         ws.load_error = None;
                         ws.sync_job_watcher(cx);
-                        ws.match_table_host.update(cx, |_, cx| cx.notify());
                     }
                     Err(err) => {
                         ws.load_error = Some(SharedString::from(format_domain_error(locale, &err)));
                     }
                 }
+                ws.sync_match_rows(cx);
                 if ws.visible && ws.pending_job_refresh {
                     ws.load_matches(cx);
                 }
@@ -1387,12 +1393,18 @@ impl LibraryWorkspace {
     // ── Test-Only Inspection & Seeding Helpers ───────────────────────────────
 
     #[cfg(test)]
-    pub(super) fn seed_test_data(&mut self, databases: Vec<Database>, matches: Vec<DatabaseMatch>) {
-        self.databases = databases;
+    pub(super) fn seed_test_data(
+        &mut self,
+        cx: &mut Context<Self>,
+        databases: Vec<Database>,
+        matches: Vec<DatabaseMatch>,
+    ) {
+        self.databases = databases.into();
         self.total_matches = Some(matches.len() as i64);
-        self.matches = matches;
+        self.matches = matches.into();
         self.loading_matches = false;
         self.load_error = None;
+        self.sync_match_rows(cx);
     }
 }
 

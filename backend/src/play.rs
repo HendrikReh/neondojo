@@ -35,11 +35,11 @@ pub(crate) use review_gate::{
 pub(crate) use routes::{PlayDoc, routes};
 use service::*;
 pub(crate) use service::{
-    act_in_session_service, build_history_snapshots, change_mode_service, compute_checker_turns,
-    create_session_service, export_session_sgf_service, get_session_service,
-    history_snapshots_service, list_sessions_service, named_export, review_session_service,
-    update_feedback_service,
+    act_in_session_service, build_history_snapshots, change_mode_service, create_session_service,
+    export_session_sgf_service, get_session_service, history_snapshots_service,
+    list_sessions_service, named_export, review_session_service, update_feedback_service,
 };
+pub use service::{compute_checker_turns, live_checker_turns};
 
 use crate::json_errors::{Json, Path, Query};
 use crate::{
@@ -93,22 +93,17 @@ pub struct CheckerTurn {
 }
 
 impl CheckerTurn {
-    fn from_path(path: crate::backgammon::CheckerPath, player: i32) -> Self {
-        let absolute = |point| if player == 0 { point } else { 25 - point };
-        let (steps, dice) = path
-            .steps
-            .into_iter()
-            .map(|(from, to, die)| {
-                (
-                    PlayStep {
-                        from: absolute(from as i32),
-                        to: absolute(if to == 0 { -1 } else { to as i32 }),
-                    },
-                    die,
-                )
-            })
-            .unzip();
-        Self { steps, dice }
+    /// Converts a rules path to the absolute step and die representation used by clients.
+    pub fn from_path(path: &crate::backgammon::CheckerPath, player: i32) -> Self {
+        let absolute = crate::backgammon::checker_turn_from_path(path, player);
+        Self {
+            steps: absolute
+                .steps
+                .into_iter()
+                .map(|(from, to)| PlayStep { from, to })
+                .collect(),
+            dice: absolute.dice,
+        }
     }
 }
 

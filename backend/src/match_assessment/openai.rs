@@ -6,19 +6,54 @@ use std::{process::Stdio, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use utoipa::PartialSchema;
 
-const DEFAULT_MODEL: &str = "gpt-6.1-terra";
+pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+pub const DEFAULT_MODEL: &str = "gpt-6.1-terra";
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const HTTP_STATUS_BYTES: usize = 4;
 
-/// The optional AI provider, read from the environment when NeonDojo starts.
+/// An immutable assessment destination and the credential associated with it.
 /// The key has no `Debug` output, so it cannot reach a log.
 #[derive(Clone)]
-pub(crate) struct OpenAi {
+pub struct AssessmentProvider {
+    base_url: String,
     key: Option<String>,
     model: String,
 }
 
-impl OpenAi {
+impl AssessmentProvider {
+    /// Validates the complete credential before it is saved to Keychain or used for requests.
+    pub fn from_settings(base_url: &str, model: &str, key: String) -> Option<Self> {
+        let base = url::Url::parse(base_url.trim()).ok()?;
+        if base.scheme() != "https"
+            || base.host_str().is_none()
+            || !base.username().is_empty()
+            || base.password().is_some()
+            || base.query().is_some()
+            || base.fragment().is_some()
+            || model.trim().is_empty()
+            || model.len() > 256
+            || model.chars().any(char::is_control)
+            || key.is_empty()
+            || key.len() > 8192
+            || !key.bytes().all(|c| c.is_ascii_graphic())
+        {
+            return None;
+        }
+        Some(Self {
+            base_url: base.as_str().trim_end_matches('/').to_owned(),
+            model: model.trim().into(),
+            key: Some(key),
+        })
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    pub fn unavailable() -> Self {
+        Self::new(None, None)
+    }
+
     pub(crate) fn from_env(dotenv: &[u8]) -> Self {
         Self::from_env_layers(&[dotenv])
     }
@@ -60,6 +95,7 @@ impl OpenAi {
 
     fn new(key: Option<String>, model: Option<String>) -> Self {
         Self {
+            base_url: OPENAI_BASE_URL.into(),
             key: key.filter(|value| {
                 !value.is_empty()
                     && value
@@ -76,11 +112,11 @@ impl OpenAi {
         Self::new(Some(key.into()), None)
     }
 
-    pub(super) fn configured(&self) -> bool {
+    pub fn configured(&self) -> bool {
         self.key.is_some()
     }
 
-    pub(super) fn model(&self) -> &str {
+    pub fn model(&self) -> &str {
         &self.model
     }
 
@@ -90,11 +126,11 @@ impl OpenAi {
         input: &Value,
     ) -> Result<Assessment, &'static str> {
         let secret = self.key.as_deref().ok_or("not_configured")?;
-        generate(secret, model, input).await
+        generate(secret, &self.base_url, model, input).await
     }
 }
 
-fn request(model: &str, input: &Value) -> Value {
+fn report_schema() -> Value {
     let string = json!({"type":"string"});
     let object = |properties: Value| {
         let required = properties
@@ -103,6 +139,23 @@ fn request(model: &str, input: &Value) -> Value {
         json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
     };
     let list = |items| json!({"type":"array","items":items});
+    object(json!({
+        "summary": string,
+        "next_match_focus": string,
+        "topics": list(object(json!({
+            "topic": TopicName::schema(), "observation":string,"evidence_refs":list(string.clone())
+        }))),
+        "key_decisions": list(object(json!({
+            "evidence_ref":string,"explanation":string,"next_question":string
+        }))),
+        "training": list(object(json!({
+            "focus":string,"exercise":string,"success_criterion":string,"evidence_refs":list(string.clone())
+        }))),
+        "limitations":list(string.clone())
+    }))
+}
+
+fn request(model: &str, input: &Value) -> Value {
     json!({
         "model": model,
         "reasoning": {"effort":"low"},
@@ -112,41 +165,80 @@ fn request(model: &str, input: &Value) -> Value {
         "input": input.to_string(),
         "text": {"format":{
             "type":"json_schema","name":"neondojo_match_assessment","strict":true,
-            "schema": object(json!({
-                "summary": string,
-                "next_match_focus": string,
-                "topics": list(object(json!({
-                    "topic": TopicName::schema(), "observation":string,"evidence_refs":list(string.clone())
-                }))),
-                "key_decisions": list(object(json!({
-                    "evidence_ref":string,"explanation":string,"next_question":string
-                }))),
-                "training": list(object(json!({
-                    "focus":string,"exercise":string,"success_criterion":string,"evidence_refs":list(string.clone())
-                }))),
-                "limitations":list(string.clone())
-            }))
+            "schema": report_schema()
         }}
     })
 }
 
-async fn generate(secret: &str, model: &str, input: &Value) -> Result<Assessment, &'static str> {
-    let body = serde_json::to_string(&request(model, input)).map_err(|_| "invalid_report")?;
+async fn generate(
+    secret: &str,
+    base_url: &str,
+    model: &str,
+    input: &Value,
+) -> Result<Assessment, &'static str> {
+    let responses = base_url == OPENAI_BASE_URL;
+    let endpoint = format!(
+        "{base_url}/{}",
+        if responses {
+            "responses"
+        } else {
+            "chat/completions"
+        }
+    );
+    let payload = if responses {
+        request(model, input)
+    } else {
+        chat_request(model, input)
+    };
+    let body = serde_json::to_string(&payload).map_err(|_| "invalid_report")?;
     // Pass the header and body via stdin, away from process arguments and logs.
     // Ignore curlrc, enforce TLS, and do not follow redirects to other hosts.
     let config = format!(
-        "header = \"Authorization: Bearer {secret}\"\ndata-binary = {}\n",
+        "header = {}\ndata-binary = {}\n",
+        serde_json::to_string(&format!("Authorization: Bearer {secret}"))
+            .map_err(|_| "not_configured")?,
         serde_json::to_string(&body).map_err(|_| "invalid_report")?
     );
-    tokio::time::timeout(Duration::from_secs(88), send(config))
+    tokio::time::timeout(Duration::from_secs(88), send(config, &endpoint, responses))
         .await
         .map_err(|_| {
-            tracing::warn!("OpenAI assessment exceeded the request deadline");
+            tracing::warn!("AI assessment exceeded the request deadline");
             "provider"
         })?
 }
 
-async fn send(config: String) -> Result<Assessment, &'static str> {
+fn chat_request(model: &str, input: &Value) -> Value {
+    // Some compatible APIs support Chat Completions without the response_format extension.
+    // All providers still pass through the same typed decoder and evidence validation.
+    let instructions = format!(
+        "{}\nReturn one JSON object conforming to this schema, without Markdown fences.\n{}",
+        include_str!("prompt.txt"),
+        report_schema()
+    );
+    json!({
+        "model": model,
+        "messages": [
+            {"role":"system","content":instructions},
+            {"role":"user","content":input.to_string()}
+        ]
+    })
+}
+
+fn parse_chat(body: &[u8]) -> Result<Assessment, &'static str> {
+    let reply: Value = serde_json::from_slice(body).map_err(|_| "provider")?;
+    let choice = &reply["choices"][0];
+    if choice["finish_reason"] != "stop" || !choice["message"]["refusal"].is_null() {
+        return Err("provider");
+    }
+    serde_json::from_str(
+        choice["message"]["content"]
+            .as_str()
+            .ok_or("invalid_report")?,
+    )
+    .map_err(|_| "invalid_report")
+}
+
+async fn send(config: String, endpoint: &str, responses: bool) -> Result<Assessment, &'static str> {
     let mut child = tokio::process::Command::new("/usr/bin/curl")
         .args([
             "-q",
@@ -166,7 +258,9 @@ async fn send(config: String) -> Result<Assessment, &'static str> {
             "-",
             "--write-out",
             "\n%{http_code}",
-            "https://api.openai.com/v1/responses",
+            "--globoff",
+            "--url",
+            endpoint,
         ])
         .env_remove("OPENAI_API_KEY")
         .kill_on_drop(true)
@@ -192,7 +286,7 @@ async fn send(config: String) -> Result<Assessment, &'static str> {
         .await
         .map_err(curl_io_failure)?;
     if raw.len() > output_limit {
-        tracing::warn!("OpenAI assessment response exceeded the size limit");
+        tracing::warn!("AI assessment response exceeded the size limit");
         return Err("provider");
     }
     let exit = child.wait().await.map_err(curl_io_failure)?;
@@ -202,15 +296,19 @@ async fn send(config: String) -> Result<Assessment, &'static str> {
             http_status = status,
             curl_exit = ?exit.code(),
             provider_code = provider_error_code(body),
-            "OpenAI assessment request failed"
+            "AI assessment request failed"
         );
         return Err("provider");
     }
-    parse(body)
+    if responses {
+        parse(body)
+    } else {
+        parse_chat(body)
+    }
 }
 
 fn curl_io_failure(error: std::io::Error) -> &'static str {
-    tracing::warn!(kind = ?error.kind(), "OpenAI assessment transport I/O failed");
+    tracing::warn!(kind = ?error.kind(), "AI assessment transport I/O failed");
     "provider"
 }
 
@@ -293,21 +391,24 @@ mod tests {
     #[test]
     fn desktop_dotenv_configures_assessments_and_respects_exported_settings() {
         let dotenv = b"export OPENAI_API_KEY='sk-test-file' # assessment\nNEONDOJO_ASSESSMENT_MODEL=file-model\n";
-        let file = OpenAi::from_env_values(None, None, dotenv);
+        let file = AssessmentProvider::from_env_values(None, None, dotenv);
         assert!(file.configured());
         assert_eq!(file.model(), "file-model");
 
-        let overrides = OpenAi::from_env_values(
+        let overrides = AssessmentProvider::from_env_values(
             Some("sk-test-process".into()),
             Some("process-model".into()),
             dotenv,
         );
         assert!(overrides.key.as_deref() == Some("sk-test-process"));
         assert_eq!(overrides.model(), "process-model");
-        assert!(!OpenAi::from_env_values(None, None, b"OPENAI_API_KEY='two words'").configured());
+        assert!(
+            !AssessmentProvider::from_env_values(None, None, b"OPENAI_API_KEY='two words'")
+                .configured()
+        );
 
         // Empty or whitespace-only process env vars must fall back to dotenv layers.
-        let fallback = OpenAi::from_env_values_layers(
+        let fallback = AssessmentProvider::from_env_values_layers(
             Some("   ".into()),
             Some(String::new()),
             &[
@@ -322,13 +423,68 @@ mod tests {
 
     #[test]
     fn only_a_plausible_key_counts_as_configured() {
-        assert!(OpenAi::with_key("sk-test_1").configured());
+        assert!(AssessmentProvider::with_key("sk-test_1").configured());
         for key in ["", "two words", "line\nbreak", "quote\"", "schlüssel"] {
-            assert!(!OpenAi::with_key(key).configured(), "{key:?}");
+            assert!(!AssessmentProvider::with_key(key).configured(), "{key:?}");
         }
-        assert!(!OpenAi::new(None, None).configured());
-        assert_eq!(OpenAi::new(None, Some(" ".into())).model(), DEFAULT_MODEL);
-        assert_eq!(OpenAi::new(None, Some("other".into())).model(), "other");
+        assert!(!AssessmentProvider::new(None, None).configured());
+        assert_eq!(
+            AssessmentProvider::new(None, Some(" ".into())).model(),
+            DEFAULT_MODEL
+        );
+        assert_eq!(
+            AssessmentProvider::new(None, Some("other".into())).model(),
+            "other"
+        );
+    }
+
+    #[test]
+    fn saved_provider_binds_a_key_to_a_valid_https_base() {
+        let provider = AssessmentProvider::from_settings(
+            "https://example.org/api/v1/",
+            " custom-model ",
+            "test.token".into(),
+        )
+        .unwrap();
+        assert_eq!(provider.base_url(), "https://example.org/api/v1");
+        assert_eq!(provider.model(), "custom-model");
+        for invalid in [
+            "http://example.org/v1",
+            "https://user:pass@example.org",
+            "file:///tmp/file",
+            "https://example.org/v1?key=secret",
+            "https://example.org/#fragment",
+        ] {
+            assert!(AssessmentProvider::from_settings(invalid, "model", "token".into()).is_none());
+        }
+        assert!(
+            AssessmentProvider::from_settings(OPENAI_BASE_URL, "model", "token\n".into()).is_none()
+        );
+    }
+
+    #[test]
+    fn compatible_chat_assessment_uses_the_report_schema_and_checks_completion() {
+        let input = json!({"output_language":"de"});
+        let responses = request("model", &input);
+        let chat = chat_request("model", &input);
+        assert!(
+            chat["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains(&responses["text"]["format"]["schema"].to_string())
+        );
+        assert_eq!(chat["messages"][1]["content"], input.to_string());
+        let report = json!({"summary":"Summary","next_match_focus":"Focus","topics":[],"key_decisions":[],"training":[],"limitations":[]});
+        let mut reply =
+            json!({"choices":[{"finish_reason":"stop","message":{"content":report.to_string()}}]});
+        assert_eq!(
+            parse_chat(&serde_json::to_vec(&reply).unwrap())
+                .unwrap()
+                .summary,
+            "Summary"
+        );
+        reply["choices"][0]["finish_reason"] = json!("length");
+        assert!(parse_chat(&serde_json::to_vec(&reply).unwrap()).is_err());
     }
 
     #[test]

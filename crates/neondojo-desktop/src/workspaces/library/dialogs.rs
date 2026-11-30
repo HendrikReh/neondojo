@@ -18,8 +18,7 @@ use crate::workspaces::library::destination_picker::{
     MAX_ONE_CLICK_DESTINATIONS, destination_select,
 };
 use crate::workspaces::library::state::{
-    BatchMatch, accepts_library_matches, clone_database, clone_database_match,
-    database_display_name, parse_tag_csv,
+    BatchMatch, accepts_library_matches, clone_database_match, database_display_name, parse_tag_csv,
 };
 use chrono::NaiveDate;
 use gpui_kit::{
@@ -84,7 +83,7 @@ impl DatabaseFormView {
         }
         let description = self.desc_input.read(cx).value().trim().to_string();
         let facade = self.facade.clone();
-        let editing = self.editing.as_ref().map(clone_database);
+        let editing = self.editing.clone();
         let workspace = self.workspace.clone();
         let busy = self.busy.clone();
         busy.set_busy_cx(true, cx);
@@ -255,7 +254,7 @@ impl ConfirmDatabaseView {
             return;
         }
         let facade = self.facade.clone();
-        let db = clone_database(&self.database);
+        let db = self.database.clone();
         let workspace = self.workspace.clone();
         let locale = current_locale(cx);
         self.busy.set_busy_cx(true, cx);
@@ -1734,7 +1733,7 @@ impl LibraryWorkspace {
             .databases
             .iter()
             .filter(|d| accepts_library_matches(d.id))
-            .map(clone_database)
+            .cloned()
             .collect();
         let default_target = target_databases
             .iter()

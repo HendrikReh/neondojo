@@ -925,10 +925,7 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     ensure!(
-        !slug.is_empty()
-            && slug
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+        neondojo_rules::options::valid_bgblitz_slug(&slug),
         "Theme ZIP name must contain only letters, digits, - or _"
     );
 
@@ -994,6 +991,7 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
         "This adapter requires two-image numbers and separate dice/cube images"
     );
 
+    let mut remaining_rgba_bytes = 512_u64 * 1024 * 1024;
     let mut load_img =
         |rel_name: &str, require_png: bool, optional: bool| -> Result<Option<RgbaImage>> {
             validate_archive_rel_path(rel_name)?;
@@ -1034,6 +1032,21 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
                     "Only PNG and JPEG theme artwork is supported"
                 );
             }
+            let reader =
+                image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
+            let (w, h) = reader.into_dimensions()?;
+            ensure!(
+                w > 0 && w <= MAX_IMAGE_DIM && h > 0 && h <= MAX_IMAGE_DIM,
+                "Image dimensions outside 1..=8192"
+            );
+            let pixels = u64::from(w) * u64::from(h);
+            ensure!(
+                !require_png || pixels <= MAX_CHECKER_PIXELS,
+                "Checker artwork has more than 1024 x 1024 pixels"
+            );
+            remaining_rgba_bytes = remaining_rgba_bytes
+                .checked_sub(4 * pixels)
+                .context("Decoded theme artwork exceeds 512 MiB")?;
             let decoded = decode_theme_image(&bytes, actual)?;
             Ok(Some(decoded))
         };
@@ -1070,10 +1083,6 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
         let mut found = Vec::new();
         for name in candidates {
             if let Some(img) = load_img(&name, true, true)? {
-                ensure!(
-                    u64::from(img.width()) * u64::from(img.height()) <= MAX_CHECKER_PIXELS,
-                    "Checker artwork has more than 1024 x 1024 pixels"
-                );
                 found.push(img);
             }
         }
@@ -1187,6 +1196,50 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
         cubes,
         numbers,
     })
+}
+
+/// Validate the exact bytes being installed, then publish without replacing any existing file.
+pub fn import_bgblitz_theme(source: &Path, directory: &Path) -> Result<BgBlitzThemeEntry> {
+    ensure!(
+        source
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip")),
+        "Expected a BGBlitz ZIP file"
+    );
+    let stem = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    ensure!(
+        neondojo_rules::options::valid_bgblitz_slug(&stem),
+        "Invalid BGBlitz ZIP filename"
+    );
+    let file = File::open(source)?;
+    ensure!(file.metadata()?.is_file(), "Expected a regular ZIP file");
+    std::fs::create_dir_all(directory)?;
+    let name = format!("{stem}.zip");
+    for item in std::fs::read_dir(directory)? {
+        ensure!(
+            !item?
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&name),
+            "Theme already installed"
+        );
+    }
+    let staging = tempfile::tempdir_in(directory)?;
+    let staged = staging.path().join(&name);
+    let mut copy = File::create(&staged)?;
+    let size = std::io::copy(&mut file.take(MAX_ARCHIVE_BYTES + 1), &mut copy)?;
+    ensure!(size <= MAX_ARCHIVE_BYTES, "ZIP exceeds 32 MiB");
+    copy.sync_all()?;
+    let theme = load_bgblitz_zip(&staged)?;
+    let destination = directory.join(name);
+    std::fs::hard_link(&staged, &destination)
+        .context("install theme without replacing existing artwork")?;
+    Ok(theme.build_gallery_entry(destination))
 }
 
 /// Scans `dir` for `*.zip` BGBlitz themes (rejecting case-insensitive stem
@@ -1541,6 +1594,8 @@ pub struct ThemeAtlasCache {
     /// Discovered BGBlitz ZIP index (thumbnails + paths).
     bgblitz_catalog: HashMap<String, BgBlitzThemeEntry>,
     bgblitz_catalog_order: Vec<String>,
+    // Disk scans started before a local install or removal can finish afterward.
+    locally_managed: HashSet<String>,
     /// Full-resolution GPU-resident BGBlitz themes + LRU queue.
     bgblitz_gpu: HashMap<String, BgBlitzGpuTheme>,
     bgblitz_lru: VecDeque<String>,
@@ -1568,6 +1623,7 @@ impl ThemeAtlasCache {
             surface_in_flight: HashSet::new(),
             bgblitz_catalog: HashMap::new(),
             bgblitz_catalog_order: Vec::new(),
+            locally_managed: HashSet::new(),
             bgblitz_gpu: HashMap::new(),
             bgblitz_lru: VecDeque::new(),
             bgblitz_in_flight: HashSet::new(),
@@ -1596,19 +1652,60 @@ impl ThemeAtlasCache {
         }
     }
 
+    pub fn merge_bgblitz_entries(&mut self, entries: Vec<BgBlitzThemeEntry>) {
+        for entry in entries {
+            if !self.locally_managed.contains(&entry.id) {
+                self.bgblitz_catalog
+                    .entry(entry.id.clone())
+                    .or_insert(entry);
+            }
+        }
+        self.bgblitz_catalog_order = self.bgblitz_catalog.keys().cloned().collect();
+        self.bgblitz_catalog_order.sort();
+    }
+
+    pub fn install_bgblitz_entry(&mut self, entry: BgBlitzThemeEntry) {
+        self.remove_bgblitz_entry(&entry.id);
+        self.bgblitz_catalog_order.push(entry.id.clone());
+        self.bgblitz_catalog_order.sort();
+        self.bgblitz_catalog.insert(entry.id.clone(), entry);
+    }
+
+    pub fn remove_bgblitz_entry(&mut self, id: &str) {
+        self.locally_managed.insert(id.to_owned());
+        self.bgblitz_catalog_order.retain(|key| key != id);
+        self.bgblitz_lru.retain(|key| key != id);
+        if let Some(entry) = self.bgblitz_catalog.remove(id) {
+            self.pending_drops.extend([
+                entry.thumbnail_bg,
+                entry.thumbnail_white_checker,
+                entry.thumbnail_black_checker,
+            ]);
+        }
+        if let Some(gpu) = self.bgblitz_gpu.remove(id) {
+            self.pending_drops.extend(gpu.all_render_images());
+        }
+    }
+
     pub fn themes_dir(&self) -> Option<&Path> {
         self.themes_dir.as_deref()
     }
 
     /// Registers an already-decoded BGBlitz theme directly (e.g. loaded off the
     /// UI thread via `cx.background_executor()`).
-    pub fn insert_bgblitz_decoded(&mut self, decoded: DecodedBgBlitzTheme, zip_path: PathBuf) {
+    pub fn insert_bgblitz_decoded(
+        &mut self,
+        decoded: DecodedBgBlitzTheme,
+        source: &BgBlitzThemeEntry,
+    ) {
         let id = decoded.id.clone();
-        self.bgblitz_in_flight.remove(&id);
-        if !self.bgblitz_catalog.contains_key(&id) {
-            self.bgblitz_catalog_order.push(id.clone());
-            self.bgblitz_catalog
-                .insert(id.clone(), decoded.build_gallery_entry(zip_path));
+        self.bgblitz_in_flight.remove(&source.id);
+        if !self
+            .bgblitz_catalog
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(&current.thumbnail_bg, &source.thumbnail_bg))
+        {
+            return;
         }
         let gpu = BgBlitzGpuTheme::from_decoded(decoded);
         if let Some(old) = self.bgblitz_gpu.insert(id.clone(), gpu) {
@@ -1629,16 +1726,16 @@ impl ThemeAtlasCache {
 
     /// Claims a background decode job for `id` if it is cataloged, not yet
     /// resident in GPU memory, and not already being decoded off-thread.
-    pub fn take_bgblitz_load_request(&mut self, id: &str) -> Option<PathBuf> {
+    pub fn take_bgblitz_load_request(&mut self, id: &str) -> Option<BgBlitzThemeEntry> {
         if !id.starts_with("bgblitz:")
             || self.bgblitz_gpu.contains_key(id)
             || self.bgblitz_in_flight.contains(id)
         {
             return None;
         }
-        let zip_path = self.bgblitz_catalog.get(id)?.zip_path.clone();
+        let entry = self.bgblitz_catalog.get(id)?.clone();
         self.bgblitz_in_flight.insert(id.to_string());
-        Some(zip_path)
+        Some(entry)
     }
 
     /// Releases an in-flight background decode reservation after an I/O or parse error.
@@ -2183,8 +2280,18 @@ mod tests {
             numbers: HashMap::new(),
         };
 
+        let entry = BgBlitzThemeEntry {
+            id: decoded.id.clone(),
+            name: decoded.name.clone(),
+            zip_path: PathBuf::from("/tmp/test_flip.zip"),
+            metrics: decoded.metrics.clone(),
+            thumbnail_bg: render_image_from_rgba(tiny.clone()),
+            thumbnail_white_checker: render_image_from_rgba(tiny.clone()),
+            thumbnail_black_checker: render_image_from_rgba(tiny.clone()),
+        };
         let mut cache = ThemeAtlasCache::default();
-        cache.insert_bgblitz_decoded(decoded, PathBuf::from("/tmp/test_flip.zip"));
+        cache.set_bgblitz_entries(vec![entry.clone()]);
+        cache.insert_bgblitz_decoded(decoded, &entry);
 
         // `background_raw` is already dropped on GPU upload (no duplicate RGBA buffer).
         let gpu = cache

@@ -5,7 +5,7 @@
 //! Serves HTML card faces and binary media directly from
 //! [`neondojo::facade::BackendFacade`] over the custom `neondojo-anki://`
 //! scheme with strict Content Security Policy enforcement:
-//! - `neondojo-anki://card/{card_id}/{front|back}` → `facade.get_anki_card_face_html(card_id, side)`
+//! - `neondojo-anki://card/{card_id}/{front|back}` → `facade.get_anki_card_face_parts(card_id, side)`
 //! - `neondojo-anki://media/{package}/{name}` → `facade.get_anki_media_blob(package, name)`
 //!
 //! In headless tests (`#[gpui_kit::test]`) or when no live `BackendFacade` or
@@ -19,6 +19,8 @@ use gpui_kit::{
     App, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled,
     TestSupportExt, Window, base::StyledExt, div, px,
 };
+use neondojo::learning::AnkiCardFaceParts;
+pub use neondojo::learning::{Side as AnkiCardSide, anki_flashcards::is_valid_package_hash};
 use neondojo_i18n::I18n;
 use uuid::Uuid;
 
@@ -33,30 +35,6 @@ pub const ANKI_CARD_CSP: &str = "sandbox allow-scripts; default-src 'none'; form
 
 /// Content Security Policy applied to binary Anki media responses.
 pub const ANKI_MEDIA_CSP: &str = "default-src 'none'; sandbox";
-
-/// Front or back side of an imported third-party Anki card.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AnkiCardSide {
-    Front,
-    Back,
-}
-
-impl AnkiCardSide {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Front => "front",
-            Self::Back => "back",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "front" => Some(Self::Front),
-            "back" => Some(Self::Back),
-            _ => None,
-        }
-    }
-}
 
 /// Request identifying an imported Anki card face to render in [`AnkiCardFaceView`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +52,7 @@ impl AnkiCardFaceRequest {
     }
 
     pub fn side_enum(&self) -> Option<AnkiCardSide> {
-        AnkiCardSide::parse(&self.side)
+        AnkiCardSide::parse(&self.side.trim().to_ascii_lowercase())
     }
 
     /// Returns the canonical custom-scheme URL for this card face.
@@ -95,11 +73,6 @@ pub enum AnkiSchemeRoute {
     Card { card_id: Uuid, side: AnkiCardSide },
     /// `neondojo-anki://media/{package}/{name}` where `package` is a 64-char hex SHA-256.
     Media { package: String, name: String },
-}
-
-/// Returns `true` if `value` is a valid 64-character ASCII hexadecimal SHA-256 fingerprint.
-pub fn is_valid_package_hash(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// Decodes RFC-3986 percent-encoded UTF-8 sequences in a single path segment.
@@ -166,10 +139,13 @@ pub fn parse_anki_scheme_url(url: &str) -> Option<AnkiSchemeRoute> {
                 return None;
             }
             let card_id = Uuid::parse_str(id_str).ok()?;
-            let side = AnkiCardSide::parse(side_str)?;
+            let side = AnkiCardSide::parse(&side_str.trim().to_ascii_lowercase())?;
             Some(AnkiSchemeRoute::Card { card_id, side })
         }
         "media" => {
+            // Root-relative HTTP media paths in imported HTML and CSS resolve against
+            // our media base. Route them without rewriting the template itself.
+            let path = path.strip_prefix("api/anki-media/").unwrap_or(path);
             let (package, raw_name) = path.split_once('/')?;
             if raw_name.is_empty() || raw_name.contains('/') {
                 return None;
@@ -190,7 +166,7 @@ pub fn parse_anki_scheme_url(url: &str) -> Option<AnkiSchemeRoute> {
                 return None;
             }
             Some(AnkiSchemeRoute::Media {
-                package: package.to_ascii_lowercase(),
+                package: package.to_owned(),
                 name,
             })
         }
@@ -215,24 +191,20 @@ fn format_css_hex(hex: RgbHex) -> String {
     format!("#{:06x}", hex.0 & 0x00ff_ffff)
 }
 
-/// Rewrites `<base href="/api/anki-media/{package}/" ...>` to the custom
-/// `neondojo-anki://media/{package}/` scheme, enforces the strict CSP `<meta>`
-/// tag, and synchronizes the active [`NeonPalette`] surface/text colors and Anki
-/// `nightMode` styling.
-pub fn build_anki_face_document(raw_html: &str, palette: NeonPalette) -> String {
-    prepare_anki_face(raw_html, palette).html
-}
-
 struct CardFaceDocument {
     html: String,
     policy: String,
 }
 
-fn prepare_anki_face(raw_html: &str, palette: NeonPalette) -> CardFaceDocument {
-    let (mut html, media_base) = rewrite_media_urls(raw_html);
-    let base_uri = match media_base.as_deref() {
-        Some(base) => format!("base-uri {base};"),
-        None => "base-uri 'none';".to_owned(),
+fn prepare_anki_face(parts: &AnkiCardFaceParts, palette: NeonPalette) -> CardFaceDocument {
+    let (base_tag, base_uri) = if is_valid_package_hash(&parts.package) {
+        let base = format!("{ANKI_SCHEME}://media/{}/", parts.package);
+        (
+            format!(r#"<base href="{base}">"#),
+            format!("base-uri {base};"),
+        )
+    } else {
+        (String::new(), "base-uri 'none';".to_owned())
     };
     let policy = format!("{ANKI_CARD_CSP}; {base_uri}");
     let csp_meta = format!(r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#);
@@ -244,109 +216,18 @@ fn prepare_anki_face(raw_html: &str, palette: NeonPalette) -> CardFaceDocument {
         r#"<style data-neondojo-theme="{scheme}">:root{{color-scheme:{scheme};}}html,body{{background:{bg_hex};color:{text_hex};margin:0;padding:12px;}}</style>"#
     );
 
-    if let Some(head_close) = find_ascii_case_insensitive(&html, "</head>") {
-        let injection = format!("{csp_meta}{theme_style}");
-        if let Some(head_open) = find_ascii_case_insensitive(&html, "<head>") {
-            let insert_at = head_open + "<head>".len();
-            // Place CSP first inside <head> (immediately after <head>), and theme defaults before </head>.
-            html.insert_str(head_close, &theme_style);
-            html.insert_str(insert_at, &csp_meta);
-        } else {
-            html.insert_str(head_close, &injection);
-        }
+    let night_classes = if dark_mode {
+        " nightMode night_mode"
     } else {
-        let body_class = if dark_mode {
-            "card mac nightMode night_mode"
-        } else {
-            "card mac"
-        };
-        html = format!(
-            r#"<!doctype html><html><head><meta charset="utf-8">{csp_meta}{theme_style}</head><body class="{body_class}">{html}</body></html>"#
-        );
-        return CardFaceDocument { html, policy };
-    }
-
-    if dark_mode {
-        html = inject_dark_body_classes(&html);
-    }
-
+        ""
+    };
+    let html = format!(
+        r#"<!doctype html><html><head>{csp_meta}<meta charset="utf-8">{base_tag}<style>{}</style>{theme_style}</head><body class="card card{} mac{night_classes}">{}</body></html>"#,
+        parts.style_text(),
+        parts.template_number,
+        parts.content
+    );
     CardFaceDocument { html, policy }
-}
-
-fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
-    haystack
-        .to_ascii_lowercase()
-        .find(&needle.to_ascii_lowercase())
-}
-
-fn rewrite_media_urls(raw_html: &str) -> (String, Option<String>) {
-    let mut out = raw_html.to_string();
-    let mut media_base = None;
-
-    // Rewrite backend's `<base href="/api/anki-media/{package}/" target="_blank">` (or without target)
-    // to `<base href="neondojo-anki://media/{package}/">`. Backend only emits one `<base>`.
-    if let Some(base_start) = find_ascii_case_insensitive(&out, "<base ")
-        && let Some(rel_end) = out[base_start..].find('>')
-    {
-        let base_end = base_start + rel_end + 1;
-        let tag = &out[base_start..base_end];
-        if let Some(pkg) = extract_package_from_base_tag(tag) {
-            let base = format!("{ANKI_SCHEME}://media/{pkg}/");
-            out.replace_range(base_start..base_end, &format!(r#"<base href="{base}">"#));
-            media_base = Some(base);
-        }
-    }
-
-    // Also rewrite any explicit `/api/anki-media/` links inside attributes.
-    out = out.replace(
-        r#"href="/api/anki-media/"#,
-        &format!(r#"href="{ANKI_SCHEME}://media/"#),
-    );
-    out = out.replace(
-        r#"src="/api/anki-media/"#,
-        &format!(r#"src="{ANKI_SCHEME}://media/"#),
-    );
-    out = out.replace(
-        "src='/api/anki-media/",
-        &format!("src='{ANKI_SCHEME}://media/"),
-    );
-
-    (out, media_base)
-}
-
-fn extract_package_from_base_tag(tag: &str) -> Option<String> {
-    let marker = "/api/anki-media/";
-    let start = tag.find(marker)? + marker.len();
-    let rest = &tag[start..];
-    let pkg = rest.split(['/', '"', '\'']).next()?;
-    if is_valid_package_hash(pkg) {
-        Some(pkg.to_ascii_lowercase())
-    } else {
-        None
-    }
-}
-
-fn inject_dark_body_classes(html: &str) -> String {
-    let Some(body_start) = find_ascii_case_insensitive(html, "<body") else {
-        return html.to_string();
-    };
-    let Some(rel_end) = html[body_start..].find('>') else {
-        return html.to_string();
-    };
-    let body_end = body_start + rel_end + 1;
-    let body_tag = &html[body_start..body_end];
-    if body_tag.contains("nightMode") {
-        return html.to_string();
-    }
-
-    let mut result = html.to_string();
-    if let Some(class_idx) = find_ascii_case_insensitive(body_tag, "class=\"") {
-        let insert_pos = body_start + class_idx + "class=\"".len();
-        result.insert_str(insert_pos, "nightMode night_mode ");
-    } else {
-        result.insert_str(body_end - 1, r#" class="nightMode night_mode""#);
-    }
-    result
 }
 
 // ── Native macOS WKWebView + WKURLSchemeHandler implementation ───────────────
@@ -571,13 +452,13 @@ mod macos {
                 tokio_handle.spawn(async move {
                     let outcome = match route {
                         AnkiSchemeRoute::Card { card_id, side } => {
-                            match facade.get_anki_card_face_html(card_id, side.as_str()).await {
-                                Ok(raw_html) => {
+                            match facade.get_anki_card_face_parts(card_id, side).await {
+                                Ok(parts) => {
                                     let active_palette = palette
                                         .lock()
                                         .map(|guard| *guard)
                                         .unwrap_or_else(|err| *err.into_inner());
-                                    let doc = prepare_anki_face(&raw_html, active_palette);
+                                    let doc = prepare_anki_face(&parts, active_palette);
                                     SchemeFetchOutcome::Ok {
                                         status: 200,
                                         content_type: "text/html; charset=utf-8".into(),
@@ -1264,6 +1145,33 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn root_relative_and_package_relative_media_resolve_through_the_same_handler() {
+        use objc2_foundation::{NSString, NSURL};
+
+        let base = NSURL::URLWithString(&NSString::from_str(&format!(
+            "neondojo-anki://media/{VALID_PKG}/"
+        )))
+        .unwrap();
+        for path in [
+            "sample%20image.png".into(),
+            format!("/api/anki-media/{VALID_PKG}/sample%20image.png"),
+        ] {
+            let url = NSURL::URLWithString_relativeToURL(&NSString::from_str(&path), Some(&base))
+                .unwrap()
+                .absoluteString()
+                .unwrap();
+            assert_eq!(
+                parse_anki_scheme_url(&url.to_string()),
+                Some(AnkiSchemeRoute::Media {
+                    package: VALID_PKG.to_owned(),
+                    name: "sample image.png".into(),
+                })
+            );
+        }
+    }
+
     #[test]
     fn rejects_invalid_schemes_uuids_packages_and_path_traversal() {
         let id = Uuid::new_v4();
@@ -1367,15 +1275,20 @@ mod tests {
     }
 
     #[test]
-    fn builds_strict_csp_rewrites_base_href_and_uses_active_palette_hexes() {
+    fn structured_faces_preserve_templates_and_render_the_trusted_shell_in_both_palettes() {
         use crate::theme::{NeonPaletteId, ResolvedMode};
 
-        let raw = format!(
-            r#"<!doctype html><html><head><meta charset="utf-8"><base href="/api/anki-media/{VALID_PKG}/" target="_blank"><style>.card{{color:black;}}</style></head><body class="card card1 mac"><img src="pos.png"><img src="/api/anki-media/{VALID_PKG}/extra.png"></body></html>"#
-        );
+        let parts = AnkiCardFaceParts {
+            package: VALID_PKG.to_string(),
+            css: r#".card::after { content: "<body>"; }"#.to_owned(),
+            template_number: 12,
+            content: format!(
+                r#"<img src="pos.png"><img src="/api/anki-media/{VALID_PKG}/extra.png"><a href='/api/anki-media/{VALID_PKG}/detail.png'>detail</a>"#
+            ),
+        };
 
         let club_light = NeonPalette::resolve(NeonPaletteId::Club, ResolvedMode::Light);
-        let light = prepare_anki_face(&raw, club_light);
+        let light = prepare_anki_face(&parts, club_light);
         let policy = light.policy;
         assert!(policy.contains(&format!("base-uri neondojo-anki://media/{VALID_PKG}/;")));
         assert!(!policy.contains("base-uri 'none'"));
@@ -1386,13 +1299,16 @@ mod tests {
         assert!(light.contains(&format!(
             r#"<base href="neondojo-anki://media/{VALID_PKG}/">"#
         )));
-        assert!(!light.contains("/api/anki-media/"));
+        assert!(light.contains(&parts.content));
+        assert!(light.contains(&parts.css));
+        assert!(light.starts_with("<!doctype html><html><head><meta http-equiv="));
+        assert!(light.contains(r#"<body class="card card12 mac">"#));
         assert!(light.contains("color-scheme:light"));
         assert!(light.contains("background:#fbfdf9;color:#24352e"));
         assert!(!light.contains("nightMode"));
 
         let paper_dark = NeonPalette::resolve(NeonPaletteId::Paper, ResolvedMode::Dark);
-        let dark = build_anki_face_document(&raw, paper_dark);
+        let dark = prepare_anki_face(&parts, paper_dark).html;
         assert!(dark.contains(&format!(
             r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#
         )));
@@ -1401,11 +1317,18 @@ mod tests {
         )));
         assert!(dark.contains("color-scheme:dark"));
         assert!(dark.contains("background:#2b2525;color:#eee5da"));
-        assert!(dark.contains("nightMode night_mode"));
+        assert!(dark.contains(r#"<body class="card card12 mac nightMode night_mode">"#));
+        assert!(dark.contains(&parts.css));
 
-        // Fragment without <head> or media base is wrapped with strict CSP + base-uri 'none'
+        // An invalid stored fingerprint cannot contribute to the base tag or policy.
         let graphite_dark = NeonPalette::resolve(NeonPaletteId::Graphite, ResolvedMode::Dark);
-        let fragment_doc = prepare_anki_face("<p>Hello</p>", graphite_dark);
+        let incomplete = AnkiCardFaceParts {
+            package: "missing".into(),
+            content: "<p>Hello</p>".into(),
+            ..parts
+        };
+        let fragment_doc = prepare_anki_face(&incomplete, graphite_dark);
+        assert!(!fragment_doc.html.contains("<base "));
         assert!(fragment_doc.policy.contains(ANKI_CARD_CSP));
         assert!(fragment_doc.policy.contains("base-uri 'none';"));
         let fragment = fragment_doc.html;

@@ -98,6 +98,7 @@ impl LibraryWorkspace {
             }
         }
         if changed {
+            self.sync_match_rows(cx);
             cx.notify();
         }
     }
