@@ -103,6 +103,111 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+/// Narrow child entity rendering `#play-match-status` so animation frames and
+/// turn state updates never invalidate `PlayWorkspace::render` under `gpui-fast`.
+struct PlayMatchHeaderStatusView {
+    session: Entity<PlaySessionEntity>,
+    animation: Entity<PlayAnimationEntity>,
+    turn: Entity<PlayTurnEntity>,
+    white_name: String,
+    black_name: String,
+    review_active: bool,
+    hint_open: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl PlayMatchHeaderStatusView {
+    fn new(
+        session: Entity<PlaySessionEntity>,
+        animation: Entity<PlayAnimationEntity>,
+        turn: Entity<PlayTurnEntity>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sub_session = cx.observe(&session, |_, _, cx| cx.notify());
+        let sub_anim = cx.observe(&animation, |_, _, cx| cx.notify());
+        let sub_turn = cx.observe(&turn, |_, _, cx| cx.notify());
+        Self {
+            session,
+            animation,
+            turn,
+            white_name: String::new(),
+            black_name: String::new(),
+            review_active: false,
+            hint_open: false,
+            _subscriptions: vec![sub_session, sub_anim, sub_turn],
+        }
+    }
+
+    fn sync(
+        &mut self,
+        white_name: String,
+        black_name: String,
+        review_active: bool,
+        hint_open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.white_name != white_name
+            || self.black_name != black_name
+            || self.review_active != review_active
+            || self.hint_open != hint_open
+        {
+            self.white_name = white_name;
+            self.black_name = black_name;
+            self.review_active = review_active;
+            self.hint_open = hint_open;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for PlayMatchHeaderStatusView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = current_locale(cx);
+        let p = NeonTheme::current_palette(cx);
+        let session_ref = self.session.read(cx);
+        let session = session_ref.session();
+        let busy = session_ref.is_busy();
+        let paused = session.is_some_and(|s| s.paused);
+        let fb = play_feedback_state(session);
+        let visual = self.animation.read(cx).current_visual().cloned();
+        let pending_roll = self.animation.read(cx).pending_roll();
+        let forced_pass = self.turn.read(cx).forced_pass(session.is_some_and(|s| {
+            !paused && matches!(s.phase, PlayPhase::Move) && s.position.player == s.human_player
+        }));
+        let status_text = compute_play_turn_status(
+            locale,
+            &PlayTurnStatusContext {
+                session,
+                review_active: self.review_active,
+                paused,
+                visual: visual.as_ref(),
+                opening_phase: !self.review_active
+                    && session.is_some_and(|s| {
+                        matches!(s.phase, PlayPhase::OpeningRoll | PlayPhase::OpeningResult)
+                    }),
+                pending_roll,
+                busy,
+                hint_open: self.hint_open,
+                awaiting_feedback: fb.awaiting,
+                forced_pass,
+            },
+            |pl| {
+                if pl == 0 {
+                    self.white_name.clone()
+                } else {
+                    self.black_name.clone()
+                }
+            },
+        );
+        div()
+            .id("play-match-status")
+            .test_support()
+            .text_label()
+            .text_color(p.accent)
+            .child(status_text)
+    }
+}
+
 /// Complete native GPUI Live Play workspace.
 pub struct PlayWorkspace {
     visible: bool,
@@ -113,7 +218,9 @@ pub struct PlayWorkspace {
     turn_entity: Entity<PlayTurnEntity>,
     animation_entity: Entity<PlayAnimationEntity>,
     board_stage: Entity<PlayBoardStage>,
+    match_header_status: Entity<PlayMatchHeaderStatusView>,
     preview_board: Entity<BoardView>,
+    sounds_enabled: bool,
 
     // Setup dialog & persistent inputs
     setup_open: bool,
@@ -225,6 +332,15 @@ impl PlayWorkspace {
                 cx,
             )
         });
+        let match_header_status = cx.new(|cx| {
+            PlayMatchHeaderStatusView::new(
+                session_entity.clone(),
+                animation_entity.clone(),
+                turn_entity.clone(),
+                cx,
+            )
+        });
+        let sounds_enabled = local_state.play_sounds;
         let preview_board = cx.new(|cx| {
             let mut bv = BoardView::new("play-candidate-preview-board", atlas);
             crate::app_context::bind_localized_board_labels(&mut bv, cx);
@@ -319,7 +435,9 @@ impl PlayWorkspace {
             turn_entity,
             animation_entity,
             board_stage,
+            match_header_status,
             preview_board,
+            sounds_enabled,
             setup_open: initial_setup_open,
             // CRITICAL: automatic empty-state setup MUST NOT steal focus!
             setup_focus_on_open: false,
@@ -1041,6 +1159,7 @@ impl PlayWorkspace {
     }
 
     fn set_sounds_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.sounds_enabled = enabled;
         self.animation_entity.update(cx, |anim, cx| {
             anim.set_sounds_enabled(enabled, cx);
         });
@@ -1338,6 +1457,13 @@ impl PlayWorkspace {
         let can_continue_coach_pass =
             can_continue_coach && coach_pending.and_then(|d| d.action.as_deref()) == Some("pass");
 
+        let header_white = white_name.clone();
+        let header_black = black_name.clone();
+        let hint_open = self.hint_open;
+        self.match_header_status.update(cx, |status, cx| {
+            status.sync(header_white, header_black, review_active, hint_open, cx);
+        });
+
         let snapshot = PlayStageSnapshot {
             session,
             idle_human: self.setup_choices.human_player().unwrap_or(0) as u8,
@@ -1533,17 +1659,17 @@ impl PlayWorkspace {
     fn render_match_header(
         &self,
         session: &PlaySession,
+        ui_busy: bool,
         p: NeonPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = current_locale(cx);
-        let ui_busy = self.is_ui_busy(cx);
         let paused = session.paused;
         let money_finished = is_money_game_finished(Some(session));
         let interruption = self.active_interruption(cx);
         let review_active = self.review.is_active(Some(session));
         let fb = play_feedback_state(Some(session));
-        let sounds_on = self.animation_entity.read(cx).is_sounds_enabled();
+        let sounds_on = self.sounds_enabled;
 
         let white = self.player_name(Some(session), 0, cx);
         let black = self.player_name(Some(session), 1, cx);
@@ -1595,34 +1721,6 @@ impl PlayWorkspace {
         } else {
             "GNUbg"
         };
-
-        let visual = self.animation_entity.read(cx).current_visual().cloned();
-        let pending_roll = self.animation_entity.read(cx).pending_roll();
-        let forced_pass = self.turn_entity.read(cx).forced_pass(
-            !paused
-                && matches!(session.phase, PlayPhase::Move)
-                && session.position.player == session.human_player,
-        );
-        let status_text = compute_play_turn_status(
-            locale,
-            &PlayTurnStatusContext {
-                session: Some(session),
-                review_active,
-                paused,
-                visual: visual.as_ref(),
-                opening_phase: !review_active
-                    && matches!(
-                        session.phase,
-                        PlayPhase::OpeningRoll | PlayPhase::OpeningResult
-                    ),
-                pending_roll,
-                busy: self.session_entity.read(cx).is_busy(),
-                hint_open: self.hint_open,
-                awaiting_feedback: fb.awaiting,
-                forced_pass,
-            },
-            |pl| self.player_name(Some(session), pl, cx),
-        );
 
         let mode_disabled = ui_busy
             || paused
@@ -1700,14 +1798,7 @@ impl PlayWorkspace {
                                 I18n::t(locale, "play", "botEngine")
                             )))
                             .child("·")
-                            .child(
-                                div()
-                                    .id("play-match-status")
-                                    .test_support()
-                                    .text_label()
-                                    .text_color(p.accent)
-                                    .child(status_text),
-                            ),
+                            .child(self.match_header_status.clone()),
                     ),
             )
             .child(
@@ -1925,7 +2016,7 @@ impl Render for PlayWorkspace {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
         let session = self.session(cx).cloned();
-        let ui_busy = self.is_ui_busy(cx);
+        let ui_busy = self.session_entity.read(cx).is_busy();
         let interruption = self.active_interruption(cx);
 
         let top_error_banner = if !self.setup_open
@@ -2051,7 +2142,7 @@ impl Render for PlayWorkspace {
         });
 
         let header = match session.as_ref() {
-            Some(s) => Some(self.render_match_header(s, p, cx)),
+            Some(s) => Some(self.render_match_header(s, ui_busy, p, cx)),
             None if !self.setup_open => Some(
                 div()
                     .id("play-empty-header")

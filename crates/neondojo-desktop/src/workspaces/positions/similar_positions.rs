@@ -1247,8 +1247,7 @@ impl SimilarPracticeSessionView {
                     }
                 }
                 BoardEvent::SourceHovered(src) => {
-                    if draft.hovered_source != src {
-                        draft.hovered_source = src;
+                    if draft.set_hover(src) {
                         this.sync_board(cx);
                     }
                 }
@@ -1390,7 +1389,7 @@ impl SimilarPracticeSessionView {
         self.error = None;
         let pos_id = hit.position.id;
         let input = CheckerPracticeMove {
-            steps: draft.steps.clone(),
+            steps: draft.play_steps(),
         };
         let req_index = self.index;
         let Some(task) = spawn_facade_write(cx, move || async move {

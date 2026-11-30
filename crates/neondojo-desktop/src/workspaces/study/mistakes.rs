@@ -598,7 +598,7 @@ impl MistakePracticeModalState {
                     .as_ref()
                     .filter(|c| c.is_complete())
                     .map(|c| PracticeAnswer::Checker {
-                        steps: c.chosen_steps.clone(),
+                        steps: c.play_steps(),
                     })
             }
             "cube_offer" => self
@@ -620,6 +620,7 @@ impl MistakePracticeModalState {
         let interaction = if !answered && q.kind == "checker" {
             if let Some(ctrl) = &self.checker {
                 bp.board = ctrl.current_board();
+                bp.dice = ctrl.displayed_dice();
                 Some(ctrl.interaction_state())
             } else {
                 None
@@ -668,6 +669,7 @@ pub fn open_mistake_practice_modal(
     on_check: UiCallback<Entity<MistakePracticeModalState>>,
     on_reveal: UiCallback<Entity<MistakePracticeModalState>>,
     on_next: UiCallback<Entity<MistakePracticeModalState>>,
+    on_close: Option<crate::ui::modal::ModalCloseCallback>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -746,7 +748,7 @@ pub fn open_mistake_practice_modal(
                         let can_undo = st
                             .checker
                             .as_ref()
-                            .is_some_and(|c| !c.chosen_steps.is_empty());
+                            .is_some_and(CheckerExerciseController::has_steps);
                         controls = controls.child(
                             ActionButton::new("mistake-practice-undo")
                                 .icon(ActionIconName::Undo)
@@ -916,6 +918,6 @@ pub fn open_mistake_practice_modal(
                 )
                 .into_any_element()
         }),
-        None,
+        on_close,
     );
 }

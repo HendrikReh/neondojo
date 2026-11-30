@@ -12,7 +12,8 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, Entity, ParentElement, Styled, Window,
+    AnyElement, App, AppContext, ClickEvent, Entity, InteractiveElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window,
     base::StyledExt,
     component::{WindowExt, dialog::DialogEntrance},
     div,
@@ -289,6 +290,9 @@ pub fn open_modal_dialog<B, F>(
             .on_cancel(allow_close)
             .child(
                 div()
+                    .id("modal-dialog-content")
+                    .role(gpui_kit::accesskit::Role::Dialog)
+                    .aria_label(config.title.resolve(cx))
                     .v_flex()
                     .gap(px(16.0))
                     .child(header)

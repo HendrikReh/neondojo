@@ -28,6 +28,8 @@ impl StudyWorkspace {
         self.fsrs.deck_name = deck_name;
         self.fsrs.last_review = None;
         self.fsrs.conflict_notice = None;
+        self.fsrs_action_gen = self.fsrs_action_gen.wrapping_add(1);
+        self.fsrs_action_task = None;
         self.load_next_fsrs_card(cx);
         self.sync_anki_webview_visibility(cx);
         cx.notify();
@@ -42,6 +44,8 @@ impl StudyWorkspace {
         };
         self.fsrs.loading = true;
         self.fsrs.error = None;
+        self.fsrs_next_gen = self.fsrs_next_gen.wrapping_add(1);
+        let seq = self.fsrs_next_gen;
         let locale = current_locale(cx);
         let facade_for_turns = facade.clone();
 
@@ -49,12 +53,12 @@ impl StudyWorkspace {
             cx,
             move || async move { facade.next_fsrs_card(deck_id).await },
         );
-        cx.spawn(async move |this, cx| {
+        self.fsrs_next_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = read.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
-                if !ws.fsrs.active || ws.fsrs.deck_id != Some(deck_id) {
+                if ws.fsrs_next_gen != seq || !ws.fsrs.active || ws.fsrs.deck_id != Some(deck_id) {
                     return;
                 }
                 match res {
@@ -69,8 +73,7 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn handle_fsrs_board_click(&mut self, point: i32, cx: &mut Context<Self>) {
@@ -89,6 +92,9 @@ impl StudyWorkspace {
         if !self.fsrs.active || self.fsrs.busy || self.fsrs.effective_revealed().is_some() {
             return;
         }
+        let Some(deck_id) = self.fsrs.deck_id else {
+            return;
+        };
         let Some(card) = self.fsrs.current_card().cloned() else {
             return;
         };
@@ -97,16 +103,26 @@ impl StudyWorkspace {
         };
         self.fsrs.busy = true;
         self.fsrs.error = None;
+        self.fsrs_action_gen = self.fsrs_action_gen.wrapping_add(1);
+        let seq = self.fsrs_action_gen;
+        let card_id = card.id;
         let locale = current_locale(cx);
 
         let task = TokioBridge::write(cx, move || async move {
             facade.reveal_fsrs_card(card.id, card.version).await
         });
-        cx.spawn(async move |this, cx| {
+        self.fsrs_action_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = task.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.fsrs_action_gen != seq
+                    || !ws.fsrs.active
+                    || ws.fsrs.deck_id != Some(deck_id)
+                    || ws.fsrs.current_card().map(|c| c.id) != Some(card_id)
+                {
+                    return;
+                }
                 match res {
                     Ok(rev) => {
                         ws.fsrs.apply_revealed(rev, cx);
@@ -124,14 +140,16 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn check_fsrs_answer(&mut self, cx: &mut Context<Self>) {
         if !self.fsrs.active || self.fsrs.attempt_busy || self.fsrs.effective_revealed().is_some() {
             return;
         }
+        let Some(deck_id) = self.fsrs.deck_id else {
+            return;
+        };
         let Some(card) = self.fsrs.current_card().cloned() else {
             return;
         };
@@ -147,6 +165,9 @@ impl StudyWorkspace {
             .attempt_request_id(card.id, card.version);
         self.fsrs.attempt_busy = true;
         self.fsrs.error = None;
+        self.fsrs_action_gen = self.fsrs_action_gen.wrapping_add(1);
+        let seq = self.fsrs_action_gen;
+        let card_id = card.id;
         let locale = current_locale(cx);
 
         let task = TokioBridge::write(cx, move || async move {
@@ -162,11 +183,18 @@ impl StudyWorkspace {
                 .await
         });
 
-        cx.spawn(async move |this, cx| {
+        self.fsrs_action_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = task.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.fsrs_action_gen != seq
+                    || !ws.fsrs.active
+                    || ws.fsrs.deck_id != Some(deck_id)
+                    || ws.fsrs.current_card().map(|c| c.id) != Some(card_id)
+                {
+                    return;
+                }
                 match res {
                     Ok(attempted) => {
                         ws.fsrs.apply_attempt(attempted, cx);
@@ -184,14 +212,16 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn submit_fsrs_rating(&mut self, rating: Rating, cx: &mut Context<Self>) {
         if !self.fsrs.can_submit_rating() {
             return;
         }
+        let Some(deck_id) = self.fsrs.deck_id else {
+            return;
+        };
         let Some((card_id, session_id)) = self
             .fsrs
             .effective_revealed()
@@ -205,6 +235,8 @@ impl StudyWorkspace {
         let request_id = self.fsrs.idempotency.grade_request_id(session_id, rating);
         self.fsrs.busy = true;
         self.fsrs.error = None;
+        self.fsrs_action_gen = self.fsrs_action_gen.wrapping_add(1);
+        let seq = self.fsrs_action_gen;
         let locale = current_locale(cx);
 
         let task = TokioBridge::write(cx, move || async move {
@@ -220,11 +252,18 @@ impl StudyWorkspace {
                 .await
         });
 
-        cx.spawn(async move |this, cx| {
+        self.fsrs_action_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = task.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.fsrs_action_gen != seq
+                    || !ws.fsrs.active
+                    || ws.fsrs.deck_id != Some(deck_id)
+                    || ws.fsrs.current_card().map(|c| c.id) != Some(card_id)
+                {
+                    return;
+                }
                 ws.fsrs.busy = false;
                 match res {
                     Ok(result) => {
@@ -245,7 +284,6 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 }

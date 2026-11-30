@@ -53,8 +53,8 @@ use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
     AnyElement, App, AppContext, BorrowAppContext, Context, Entity, EntityId, EventEmitter,
     FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, PathPromptOptions, Render, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, TestSupportExt, WeakEntity, Window,
+    ParentElement, PathPromptOptions, Render, SharedString, StyleRefinement, Styled,
+    TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -428,6 +428,7 @@ pub struct AppShell {
     profile: ProfileHeaderSummary,
     play_defaults: Option<SavedPlayDefaults>,
     engine_status: FooterEngineStatus,
+    active_jobs: usize,
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
     active_settings_view: Option<Entity<SettingsDialogView>>,
@@ -503,6 +504,7 @@ impl AppShell {
             profile: ProfileHeaderSummary::default(),
             play_defaults: None,
             engine_status: FooterEngineStatus::default(),
+            active_jobs: 0,
             open_popover: None,
             settings_modal_busy: ModalBusyLock::new_entity(false, cx),
             active_settings_view: None,
@@ -940,13 +942,23 @@ impl AppShell {
 
     pub fn set_profile_summary(&mut self, profile: ProfileHeaderSummary, cx: &mut Context<Self>) {
         self.profile = profile;
+        self.sync_header_chrome(cx);
         self.sync_menus(cx);
         cx.notify();
     }
 
     pub fn set_engine_status(&mut self, status: FooterEngineStatus, cx: &mut Context<Self>) {
         self.engine_status = status;
+        self.sync_footer_chrome(cx);
         cx.notify();
+    }
+
+    fn set_open_popover(&mut self, popover: Option<HeaderPopover>, cx: &mut Context<Self>) {
+        if self.open_popover != popover {
+            self.open_popover = popover;
+            self.sync_header_chrome(cx);
+            cx.notify();
+        }
     }
 
     pub fn push_notice(&mut self, notice: AppNotice, cx: &mut Context<Self>) {
@@ -1122,9 +1134,16 @@ impl AppShell {
                     });
                 }
             }
-            WorkspaceEvent::LibraryMutated
-            | WorkspaceEvent::AnalysisJobChanged { .. }
-            | WorkspaceEvent::AnnotationSaved { .. } => {
+            WorkspaceEvent::AnalysisJobChanged { active_jobs, .. } => {
+                if self.active_jobs != active_jobs {
+                    self.active_jobs = active_jobs;
+                    self.sync_footer_chrome(cx);
+                }
+                if let Some(library) = self.workspaces.library.clone() {
+                    library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
+                }
+            }
+            WorkspaceEvent::LibraryMutated | WorkspaceEvent::AnnotationSaved { .. } => {
                 if let Some(library) = self.workspaces.library.clone() {
                     library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
                 }
@@ -1184,6 +1203,7 @@ impl AppShell {
         }
         self.open_popover = None;
         self.view = AppView::Home;
+        self.sync_header_chrome(cx);
         self.sync_menus(cx);
         cx.notify();
     }
@@ -1251,7 +1271,7 @@ impl AppShell {
 
         if let AppView::Workspace(prev) = self.view {
             if prev == target {
-                self.open_popover = None;
+                self.set_open_popover(None, cx);
                 self.focus_active_workspace(window, cx);
                 cx.notify();
                 return;
@@ -1264,6 +1284,7 @@ impl AppShell {
 
         self.open_popover = None;
         self.view = AppView::Workspace(target);
+        self.sync_header_chrome(cx);
         if self.active_workspace_focus_handle(cx).is_some() {
             self.focus_active_workspace(window, cx);
         } else if prev_workspace_had_focus && !window.has_active_dialog(cx) {
@@ -1282,9 +1303,12 @@ impl AppShell {
         self.workspaces.clear_all();
         self.play_defaults = None;
         self.has_open_match = false;
+        self.active_jobs = 0;
         self.notices.clear();
         self.open_popover = None;
         self.view = AppView::Home;
+        self.sync_header_chrome(cx);
+        self.sync_footer_chrome(cx);
         if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
             ctx.reset_generation = self.reset_generation;
             cx.set_global(ctx);
@@ -1328,7 +1352,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_popover = None;
+        self.set_open_popover(None, cx);
         if self.settings_modal_busy.is_busy_cx(cx) || window.has_active_dialog(cx) {
             return;
         }
@@ -1537,7 +1561,7 @@ impl AppShell {
 
     /// Opens the `⌘K` Command Palette modal dialog.
     pub fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_popover = None;
+        self.set_open_popover(None, cx);
         if self.settings_modal_busy.is_busy_cx(cx) || window.has_active_dialog(cx) {
             return;
         }
@@ -1689,7 +1713,9 @@ impl AppShell {
         }
     }
 
-    fn sync_cached_chrome(&self, p: NeonPalette, locale: Locale, cx: &mut Context<Self>) {
+    fn sync_header_chrome(&self, cx: &mut Context<Self>) {
+        let locale = current_locale(cx);
+        let p = NeonTheme::current_palette(cx);
         let header_state = ShellHeaderState {
             view: self.view,
             profile: self.profile.clone(),
@@ -1700,16 +1726,14 @@ impl AppShell {
         };
         self.header_view
             .update(cx, |header, cx| header.sync(header_state, cx));
+    }
 
-        let active_jobs = self
-            .workspaces
-            .analysis
-            .as_ref()
-            .map(|a| a.read(cx).active_job_count(cx))
-            .unwrap_or(0);
+    fn sync_footer_chrome(&self, cx: &mut Context<Self>) {
+        let locale = current_locale(cx);
+        let p = NeonTheme::current_palette(cx);
         let footer_state = ShellFooterState {
             engine_status: self.engine_status.clone(),
-            active_jobs,
+            active_jobs: self.active_jobs,
             release: SharedString::from(self.version.release),
             locale,
             palette_id: p.id,
@@ -1758,8 +1782,7 @@ impl AppShell {
                             move |_, _, cx| {
                                 cx.open_url(USER_GUIDE_URL);
                                 shell.update(cx, |s, cx| {
-                                    s.open_popover = None;
-                                    cx.notify();
+                                    s.set_open_popover(None, cx);
                                 });
                             }
                         }),
@@ -1776,8 +1799,7 @@ impl AppShell {
                         .on_click(move |_, _, cx| {
                             cx.open_url(NEONGAMMON_MANUAL_URL);
                             shell.update(cx, |s, cx| {
-                                s.open_popover = None;
-                                cx.notify();
+                                s.set_open_popover(None, cx);
                             });
                         }),
                 ),
@@ -1826,8 +1848,7 @@ impl AppShell {
             .inset_0()
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 shell_backdrop.update(cx, |s, cx| {
-                    s.open_popover = None;
-                    cx.notify();
+                    s.set_open_popover(None, cx);
                 });
             })
             .child(card)
@@ -2107,7 +2128,7 @@ impl ShellHeaderView {
 }
 
 impl Render for ShellHeaderView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = self.state.locale;
         let p = NeonTheme::current_palette(cx);
         let active_ws_id = match self.state.view {
@@ -2154,6 +2175,17 @@ impl Render for ShellHeaderView {
         let shell_for_help = self.shell.clone();
         let shell_for_profile = self.shell.clone();
 
+        let home_focus = window
+            .use_keyed_state("header-brand-home-focus", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let profile_focus = window
+            .use_keyed_state("header-profile-selector-focus", cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+
         div()
             .id("app-header")
             .test_support()
@@ -2174,13 +2206,22 @@ impl Render for ShellHeaderView {
                     .items_center()
                     .gap(px(20.0))
                     .child(
-                        div()
-                            .id("header-brand-home")
-                            .test_support()
+                        gpui_kit::base::Button::new("header-brand-home")
+                            .tab_stop(true)
+                            .track_focus(&home_focus)
+                            .accessibility_label(SharedString::from(format!(
+                                "NeonDojo · {}",
+                                I18n::t(locale, "workspace", "welcomeTitle")
+                            )))
                             .h_flex()
                             .items_center()
                             .gap(px(8.0))
+                            .px(px(4.0))
                             .py(px(4.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .on_click(move |_, window, cx| {
                                 let _ = shell_for_home.update(cx, |shell, cx| {
@@ -2212,20 +2253,24 @@ impl Render for ShellHeaderView {
                             .palette(p)
                             .on_click(move |_, _, cx| {
                                 let _ = shell_for_help.update(cx, |shell, cx| {
-                                    shell.open_popover =
-                                        if shell.open_popover == Some(HeaderPopover::Help) {
-                                            None
-                                        } else {
-                                            Some(HeaderPopover::Help)
-                                        };
-                                    cx.notify();
+                                    let next = if shell.open_popover == Some(HeaderPopover::Help) {
+                                        None
+                                    } else {
+                                        Some(HeaderPopover::Help)
+                                    };
+                                    shell.set_open_popover(next, cx);
                                 });
                             }),
                     )
                     .child(
-                        div()
-                            .id("header-profile-selector")
-                            .test_support()
+                        gpui_kit::base::Button::new("header-profile-selector")
+                            .tab_stop(true)
+                            .selected(profile_open)
+                            .track_focus(&profile_focus)
+                            .accessibility_label(SharedString::from(format!(
+                                "{}: {profile_label}",
+                                I18n::t(locale, "profile", "activeProfile")
+                            )))
                             .h_flex()
                             .items_center()
                             .gap(px(6.0))
@@ -2242,17 +2287,18 @@ impl Render for ShellHeaderView {
                             .bg(if profile_open { p.selected } else { p.surface })
                             .text_label()
                             .text_color(p.text)
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.selected))
                             .on_click(move |_, _, cx| {
                                 let _ = shell_for_profile.update(cx, |shell, cx| {
-                                    shell.open_popover =
-                                        if shell.open_popover == Some(HeaderPopover::Profile) {
-                                            None
-                                        } else {
-                                            Some(HeaderPopover::Profile)
-                                        };
-                                    cx.notify();
+                                    let next = if shell.open_popover == Some(HeaderPopover::Profile)
+                                    {
+                                        None
+                                    } else {
+                                        Some(HeaderPopover::Profile)
+                                    };
+                                    shell.set_open_popover(next, cx);
                                 });
                             })
                             .child(profile_label)
@@ -2335,7 +2381,7 @@ impl ShellFooterView {
 }
 
 impl Render for ShellFooterView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = self.state.locale;
         let p = NeonTheme::current_palette(cx);
         let gnubg_label = FooterEngineStatus::engine_label(
@@ -2354,11 +2400,38 @@ impl Render for ShellFooterView {
             "ui-appearance",
             if p.mode.is_dark() { "dark" } else { "light" },
         );
+        let appearance_label = format!("{palette_label} · {mode_label}");
         let active_jobs = self.state.active_jobs;
+        let jobs_label = format!(
+            "{} · {active_jobs}",
+            I18n::t(locale, "analysis-catalog", "running")
+        );
         let shell_engines_a = self.shell.clone();
         let shell_engines_b = self.shell.clone();
         let shell_appearance = self.shell.clone();
         let shell_jobs = self.shell.clone();
+
+        let gnubg_focus = window
+            .use_keyed_state("footer-gnubg-trigger-focus", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let sage_focus = window
+            .use_keyed_state("footer-neongammon-trigger-focus", cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let jobs_focus = window
+            .use_keyed_state("footer-active-jobs-focus", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let appearance_focus = window
+            .use_keyed_state("footer-appearance-trigger-focus", cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
 
         div()
             .id("app-footer")
@@ -2379,11 +2452,16 @@ impl Render for ShellFooterView {
                     .items_center()
                     .gap(px(10.0))
                     .child(
-                        div()
-                            .id("footer-gnubg-trigger")
+                        gpui_kit::base::Button::new("footer-gnubg-trigger")
+                            .tab_stop(true)
+                            .track_focus(&gnubg_focus)
+                            .accessibility_label(gnubg_label.clone())
                             .px(px(6.0))
                             .py(px(2.0))
                             .rounded(px(4.0))
+                            .border_1()
+                            .border_color(transparent)
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_alt))
                             .on_click(move |_, window, cx| {
@@ -2401,11 +2479,16 @@ impl Render for ShellFooterView {
                             ),
                     )
                     .child(
-                        div()
-                            .id("footer-neongammon-trigger")
+                        gpui_kit::base::Button::new("footer-neongammon-trigger")
+                            .tab_stop(true)
+                            .track_focus(&sage_focus)
+                            .accessibility_label(sage_label.clone())
                             .px(px(6.0))
                             .py(px(2.0))
                             .rounded(px(4.0))
+                            .border_1()
+                            .border_color(transparent)
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_alt))
                             .on_click(move |_, window, cx| {
@@ -2424,16 +2507,20 @@ impl Render for ShellFooterView {
                     )
                     .when(active_jobs > 0, |this| {
                         this.child(
-                            div()
-                                .id("footer-active-jobs")
-                                .test_support()
+                            gpui_kit::base::Button::new("footer-active-jobs")
+                                .tab_stop(true)
+                                .track_focus(&jobs_focus)
+                                .accessibility_label(SharedString::from(jobs_label.clone()))
                                 .px(px(8.0))
                                 .py(px(2.0))
                                 .rounded(px(4.0))
+                                .border_1()
+                                .border_color(transparent)
                                 .bg(p.selected)
                                 .text_micro()
                                 .tabular_nums()
                                 .text_color(p.accent)
+                                .focus_visible(move |s| s.border_2().border_color(p.accent))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.surface_alt))
                                 .on_click(move |_, window, cx| {
@@ -2441,10 +2528,7 @@ impl Render for ShellFooterView {
                                         s.select_workspace(WorkspaceId::Analysis, window, cx);
                                     });
                                 })
-                                .child(format!(
-                                    "{} · {active_jobs}",
-                                    I18n::t(locale, "analysis-catalog", "running")
-                                )),
+                                .child(jobs_label),
                         )
                     }),
             )
@@ -2457,12 +2541,16 @@ impl Render for ShellFooterView {
                     .tabular_nums()
                     .text_color(p.muted)
                     .child(
-                        div()
-                            .id("footer-appearance-trigger")
-                            .test_support()
+                        gpui_kit::base::Button::new("footer-appearance-trigger")
+                            .tab_stop(true)
+                            .track_focus(&appearance_focus)
+                            .accessibility_label(SharedString::from(appearance_label.clone()))
                             .px(px(6.0))
                             .py(px(2.0))
                             .rounded(px(4.0))
+                            .border_1()
+                            .border_color(transparent)
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_alt).text_color(p.text))
                             .on_click(move |_, window, cx| {
@@ -2474,7 +2562,7 @@ impl Render for ShellFooterView {
                                     );
                                 });
                             })
-                            .child(format!("{palette_label} · {mode_label}")),
+                            .child(appearance_label),
                     )
                     .child(format!("NeonDojo {}", self.state.release)),
             )
@@ -2491,7 +2579,6 @@ impl Render for AppShell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
-        self.sync_cached_chrome(p, locale, cx);
         let shell_for_dismiss = cx.entity();
         let shell_for_db_retry = cx.entity();
 
@@ -2765,7 +2852,7 @@ impl Render for AppShell {
             }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" && this.open_popover.is_some() {
-                    this.open_popover = None;
+                    this.set_open_popover(None, cx);
                     cx.notify();
                 }
             }))

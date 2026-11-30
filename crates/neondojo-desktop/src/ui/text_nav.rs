@@ -340,10 +340,23 @@ impl RenderOnce for TextNavBar {
                 let hover_text = p.text;
                 let hover_border = if is_active { p.accent } else { p.border_strong };
                 let focus_accent = p.accent;
+                let focus_border = if is_active { p.text } else { p.accent };
+                let focus_bg = p.selected;
                 tab = tab
+                    .rounded(px(4.0))
                     .track_focus(&item_focus.tab_stop(is_roving_stop))
                     .when(is_roving_stop, |el| el.tab_index(0))
-                    .focus_visible(move |style| style.border_color(focus_accent))
+                    .focus_visible(move |style| {
+                        style.bg(focus_bg).border_color(focus_border).shadow(vec![
+                            gpui_kit::BoxShadow {
+                                color: focus_accent,
+                                offset: gpui_kit::point(px(0.0), px(0.0)),
+                                blur_radius: px(0.0),
+                                spread_radius: px(1.5),
+                                inset: false,
+                            },
+                        ])
+                    })
                     .cursor_pointer()
                     .hover(move |style| style.text_color(hover_text).border_color(hover_border));
 

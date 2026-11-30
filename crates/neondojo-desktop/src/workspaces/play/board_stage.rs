@@ -131,6 +131,7 @@ pub struct PlayBoardStage {
     animation: Entity<PlayAnimationEntity>,
     turn: Entity<PlayTurnEntity>,
     snapshot: PlayStageSnapshot,
+    hovered_source: Option<i32>,
     last_forwarded_batch_seq: u64,
     last_anim_stage_key: AnimationStageKey,
     _subscriptions: Vec<Subscription>,
@@ -180,6 +181,7 @@ impl PlayBoardStage {
         });
 
         let sub_turn = cx.observe(&turn, |this, _turn, cx| {
+            this.hovered_source = None;
             this.sync_board_view(cx);
             cx.notify();
         });
@@ -204,6 +206,7 @@ impl PlayBoardStage {
             animation,
             turn,
             snapshot: PlayStageSnapshot::default(),
+            hovered_source: None,
             last_forwarded_batch_seq: initial_seq,
             last_anim_stage_key: initial_key,
             _subscriptions: vec![sub_anim, sub_turn, sub_theme, sub_board],
@@ -219,6 +222,7 @@ impl PlayBoardStage {
     /// Updates stage props from `PlayWorkspace` on session/mode/review changes.
     pub fn update_snapshot(&mut self, snapshot: PlayStageSnapshot, cx: &mut Context<Self>) {
         self.snapshot = snapshot;
+        self.hovered_source = None;
         self.sync_board_view(cx);
         cx.notify();
     }
@@ -241,7 +245,10 @@ impl PlayBoardStage {
 
         match event {
             BoardEvent::SourceHovered(pt) => {
-                self.turn.update(cx, |t, cx| t.set_hover(pt, cx));
+                if self.hovered_source != pt {
+                    self.hovered_source = pt;
+                    self.sync_board_view(cx);
+                }
             }
             BoardEvent::PointClicked(pt) => {
                 if !self.snapshot.can_move || ui_busy {
@@ -356,8 +363,8 @@ impl PlayBoardStage {
         };
         let draft_dice = turn_ref.dice();
         let sources = turn_ref.sources(self.snapshot.can_move && !animating);
-        let destinations = turn_ref.destinations(self.snapshot.can_move && !animating);
-        let hovered = turn_ref.hovered();
+        let hovered = self.hovered_source;
+        let destinations = turn_ref.destinations_for(self.snapshot.can_move && !animating, hovered);
         let completed = turn_ref.completed_move_index(self.snapshot.can_move);
         let can_swap = turn_ref.can_swap(self.snapshot.can_move, animating);
         let used_dice = turn_ref.used_dice();

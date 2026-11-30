@@ -367,8 +367,7 @@ impl DecisionPracticeDialogView {
                     }
                 }
                 BoardEvent::SourceHovered(src) => {
-                    if draft.hovered_source != src {
-                        draft.hovered_source = src;
+                    if draft.set_hover(src) {
                         this.sync_board(cx);
                     }
                 }
@@ -608,7 +607,7 @@ impl Render for DecisionPracticeDialogView {
                 let steps = self
                     .checker_draft
                     .as_ref()
-                    .map(|d| d.steps.clone())
+                    .map(CheckerPracticeDraft::play_steps)
                     .unwrap_or_default();
                 let ent_u = ent.clone();
                 let ent_c = ent.clone();

@@ -16,9 +16,8 @@ use crate::workspaces::library::state::{
     format_import_warning,
 };
 use gpui_kit::{
-    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt, div,
-    prelude::FluentBuilder, px, uniform_list,
+    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
+    TestSupportExt, Window, base::StyledExt, div, prelude::FluentBuilder, px, uniform_list,
 };
 use neondojo::model::ImportWarning;
 use neondojo_i18n::{I18n, Locale, Param};
@@ -57,10 +56,25 @@ impl LibraryWorkspace {
                 let db_id = db.id;
                 let selected = active_target_id == Some(db_id);
                 let ent = entity.clone();
+                let chip_id = SharedString::from(format!("library-import-dest-{db_id}"));
+                let chip_name = database_display_name(db, locale);
+                let chip_focus = window
+                    .use_keyed_state(
+                        SharedString::from(format!("{chip_id}-focus")),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
+                    .read(cx)
+                    .clone();
                 dest_strip = dest_strip.child(
-                    div()
-                        .id(SharedString::from(format!("library-import-dest-{db_id}")))
-                        .test_support()
+                    gpui_kit::base::Button::new(chip_id)
+                        .tab_stop(true)
+                        .selected(selected)
+                        .track_focus(&chip_focus)
+                        .accessibility_label(SharedString::from(format!(
+                            "{}: {chip_name}",
+                            I18n::t(locale, "library", "importInto")
+                        )))
                         .px(px(8.0))
                         .py(px(3.0))
                         .rounded(px(5.0))
@@ -74,6 +88,7 @@ impl LibraryWorkspace {
                             FontWeight::NORMAL
                         })
                         .text_color(if selected { p.accent } else { p.text })
+                        .focus_visible(move |s| s.border_2().border_color(p.accent))
                         .cursor_pointer()
                         .on_click(move |_, _, cx| {
                             ent.update(cx, |this, cx| {
@@ -81,7 +96,7 @@ impl LibraryWorkspace {
                                 cx.notify();
                             });
                         })
-                        .child(database_display_name(db, locale)),
+                        .child(chip_name),
                 );
             }
         } else {

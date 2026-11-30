@@ -187,7 +187,7 @@ impl FsrsReviewState {
             "checker" => {
                 let ctrl = self.checker.as_ref()?;
                 ctrl.is_complete().then(|| PracticeAnswer::Checker {
-                    steps: ctrl.chosen_steps.clone(),
+                    steps: ctrl.play_steps(),
                 })
             }
             "cube_offer" => self
@@ -324,6 +324,7 @@ impl FsrsReviewState {
         if !is_revealed && card.kind == "checker" {
             if let Some(ctrl) = &self.checker {
                 bp.board = ctrl.current_board();
+                bp.dice = ctrl.displayed_dice();
                 let interaction = ctrl.interaction_state();
                 self.board_view.update(cx, |bv, cx| {
                     bv.set_players(white, black, cx);
@@ -619,7 +620,7 @@ pub fn render_fsrs_review(
                 let can_undo = state
                     .checker
                     .as_ref()
-                    .is_some_and(|c| !c.chosen_steps.is_empty());
+                    .is_some_and(CheckerExerciseController::has_steps);
                 let can_check = state.build_pending_answer().is_some() && !state.attempt_busy;
                 let on_undo = cb.on_undo_checker.clone();
                 let on_check = cb.on_check_answer.clone();
@@ -1077,7 +1078,7 @@ impl PracticeRoundState {
                     .as_ref()
                     .filter(|c| c.is_complete())
                     .map(|c| PracticeAnswer::Checker {
-                        steps: c.chosen_steps.clone(),
+                        steps: c.play_steps(),
                     })
             }
             "cube_offer" => self
@@ -1120,6 +1121,7 @@ impl PracticeRoundState {
             let interaction = if round.result.is_none() && card.kind == "checker" {
                 if let Some(ctrl) = &self.checker {
                     bp.board = ctrl.current_board();
+                    bp.dice = ctrl.displayed_dice();
                     Some(ctrl.interaction_state())
                 } else {
                     None
@@ -1487,12 +1489,7 @@ pub fn render_practice_round(
                         .icon(ActionIconName::Undo)
                         .label(I18n::t(locale, "play", "undo"))
                         .shortcut("Z")
-                        .disabled(
-                            state
-                                .checker
-                                .as_ref()
-                                .is_none_or(|c| c.chosen_steps.is_empty()),
-                        )
+                        .disabled(state.checker.as_ref().is_none_or(|c| !c.has_steps()))
                         .palette(palette)
                         .on_click(move |_, window, cx| on_undo(window, cx)),
                 );
@@ -2134,6 +2131,9 @@ pub struct TimedPreviewModalState {
     pub current_answer: Option<CardAnswer>,
     pub board_view: Entity<BoardView>,
     pub anki_face_view: Entity<AnkiCardFaceView>,
+    pub timer_task: Option<gpui_kit::Task<()>>,
+    pub preview_task: Option<gpui_kit::Task<()>>,
+    pub preview_gen: u64,
 }
 
 impl TimedPreviewModalState {
@@ -2331,6 +2331,8 @@ pub fn open_timed_preview_modal(
         Some(Rc::new(move |_, _, cx| {
             state_close.update(cx, |s, cx| {
                 s.running = false;
+                s.timer_task = None;
+                s.preview_task = None;
                 s.anki_face_view.update(cx, |v, cx| v.set_request(None, cx));
             });
         })),
