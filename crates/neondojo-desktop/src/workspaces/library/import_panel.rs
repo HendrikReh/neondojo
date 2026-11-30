@@ -5,12 +5,10 @@ use crate::events::WorkspaceEvent;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::destination_picker::{Destination, MAX_ONE_CLICK_DESTINATIONS, destination_select};
 use crate::ui::drop_zone::MatchDropZone;
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::LibraryWorkspace;
-use crate::workspaces::library::destination_picker::{
-    MAX_ONE_CLICK_DESTINATIONS, destination_select,
-};
 use crate::workspaces::library::state::{
     ImportFileStatus, ImportRunState, accepts_library_matches, database_display_name,
     format_import_warning,
@@ -111,8 +109,13 @@ impl LibraryWorkspace {
         } else {
             let select = destination_select(
                 "library-import-destination-select",
-                destinations,
-                locale,
+                destinations
+                    .into_iter()
+                    .map(|db| Destination {
+                        id: db.id,
+                        name: database_display_name(db, locale).into(),
+                    })
+                    .collect(),
                 active_target_id,
                 |ws, id| ws.import_database_id = Some(id),
                 window,

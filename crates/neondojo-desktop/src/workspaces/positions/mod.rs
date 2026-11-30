@@ -26,6 +26,7 @@ pub mod columns;
 mod decision_dialogs;
 mod decision_grid;
 pub mod decision_search;
+mod deck_picker;
 pub mod practice_board;
 pub mod practice_chart;
 mod saved_dialogs;

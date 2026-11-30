@@ -12,7 +12,6 @@
 //! - [`import_panel`]: Native macOS file & recursive folder pickers, Finder `MatchDropZone`,
 //!   cooperative cancel, and `ImportWarningList`
 
-mod destination_picker;
 mod dialogs;
 mod import_panel;
 mod job_watch;
