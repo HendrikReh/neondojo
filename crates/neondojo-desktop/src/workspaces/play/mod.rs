@@ -2963,7 +2963,9 @@ pub(crate) mod tests {
             })
             .expect("open play review/animation window");
 
-        let move_session = make_session(PlayPhase::Move, PlayMode::Coach);
+        let mut move_session = make_session(PlayPhase::Move, PlayMode::Coach);
+        move_session.history[0].dice.clear();
+        move_session.history[0].notation = "Double".into();
         let base_board = board_array(&move_session.position.board);
 
         // First flush session acceptance into PlayWorkspace -> TurnEntity.
@@ -3029,10 +3031,44 @@ pub(crate) mod tests {
 
             // Enter history review and return to live board -> uncommitted step survives!
             play.update(cx, |ws, cx| {
+                let session = ws.session(cx).unwrap();
+                ws.review
+                    .set_snapshots(neondojo::play::PlayHistorySnapshots {
+                        session_id: session.id,
+                        version: session.version,
+                        items: vec![neondojo::play::PlayHistorySnapshot {
+                            index: 0,
+                            game_no: 1,
+                            move_no: 1,
+                            kind: "cube".into(),
+                            before: session.position.clone(),
+                            after: session.position.clone(),
+                        }],
+                    });
                 ws.select_history_index(0, window, cx);
             });
             window.render_frame(cx);
             assert!(window.find("play-history-review-toolbar").visible());
+            let modes = "play-history-review-modes";
+            assert_eq!(
+                window
+                    .within(modes)
+                    .find_all_by_role(gpui_kit::Role::RadioButton)
+                    .len(),
+                2
+            );
+            assert_eq!(
+                window.within(modes).find_by_label("Final").checked(),
+                Some(true)
+            );
+            for (index, label) in [(0usize, "Initial"), (1, "Final")] {
+                window.within(modes).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(modes).find_by_label(label).checked(),
+                    Some(true)
+                );
+            }
             play.update(cx, |ws, cx| {
                 ws.exit_history_review(cx);
             });

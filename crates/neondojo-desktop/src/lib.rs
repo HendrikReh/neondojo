@@ -1239,23 +1239,32 @@ mod tests {
         assert_eq!(reloaded.appearance.mode, ThemeMode::Dark);
     }
 
-    struct ReviewShowcase;
+    struct ReviewShowcase {
+        mode: BoardViewMode,
+    }
     impl Render for ReviewShowcase {
         fn render(
             &mut self,
             _window: &mut gpui_kit::Window,
-            _cx: &mut gpui_kit::Context<Self>,
+            cx: &mut gpui_kit::Context<Self>,
         ) -> impl IntoElement {
             let explanation =
                 explain_checker_plays(initial_board(), 0, [3, 1], "8/5 6/5", "13/10 24/23")
                     .expect("explain opening 3-1");
 
+            let view = cx.entity();
             div()
                 .v_flex()
                 .gap(px(12.0))
                 .p(px(16.0))
                 .child(
-                    PreviewBoardControls::new("review-preview-controls", BoardViewMode::Arrows)
+                    PreviewBoardControls::new("review-preview-controls", self.mode)
+                        .on_mode(move |mode, _, cx| {
+                            view.update(cx, |view, cx| {
+                                view.mode = mode;
+                                cx.notify();
+                            });
+                        })
                         .preview_summary("White", "8/5 6/5")
                         .can_reset(true),
                 )
@@ -1314,7 +1323,9 @@ mod tests {
         let (window, _view) = cx
             .update(|cx| {
                 gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                    cx.new(|_| ReviewShowcase)
+                    cx.new(|_| ReviewShowcase {
+                        mode: BoardViewMode::Arrows,
+                    })
                 })
             })
             .expect("open review showcase window");
@@ -1322,6 +1333,48 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("review-preview-controls").visible());
+            let modes = "preview-mode-nav";
+            assert_eq!(
+                window.within(modes).find_by_label("Arrows").checked(),
+                Some(true)
+            );
+            for (index, label) in [(0usize, "Initial"), (2, "Final"), (1, "Arrows")] {
+                window.within(modes).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(modes).find_by_label(label).checked(),
+                    Some(true)
+                );
+                assert!(
+                    window
+                        .find("preview-summary")
+                        .label()
+                        .unwrap()
+                        .contains(label)
+                );
+            }
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(modes).find_by_label("Initial").focused(),
+                Some(true)
+            );
+            for (key, label) in [
+                ("right", "Arrows"),
+                ("right", "Final"),
+                ("right", "Initial"),
+                ("end", "Final"),
+                ("home", "Initial"),
+                ("left", "Final"),
+            ] {
+                window.press(key, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(modes).find_by_label(label).checked(),
+                    Some(true),
+                    "{key} selects {label}"
+                );
+            }
             assert!(window.find("review-row-1").visible());
             assert!(window.find("review-cube-details").visible());
             assert!(window.find("cube-too-good-callout").visible());
