@@ -1647,6 +1647,21 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         .best
         .path = Some("13/7 8/7".into());
     let dist_snap: DiceDistributionSnapshot = distribution.into();
+    let comparison_entry = |run: usize| AnalysisCatalogEntry {
+        id: format!("job:{run}"),
+        source: "native".into(),
+        scope: "match".into(),
+        engine: "NeonGammon".into(),
+        depth: Some("4-ply".into()),
+        game_no: None,
+        position_id: None,
+        created_at: Utc::now(),
+        status: "completed".into(),
+        complete: true,
+        checker_count: 1,
+        cube_count: 1,
+        job: None,
+    };
 
     cx.update_window(window, |_, window, cx| {
         // Initially renders Welcome drop zone.
@@ -2053,21 +2068,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             use neondojo::analysis_statistics::catalog::{
                 CatalogAnalysisSummary, CatalogGameStatistics, MatchAnalysisStatistics,
             };
-            ws.catalog_items.push(AnalysisCatalogEntry {
-                id: "job:2".into(),
-                source: "native".into(),
-                scope: "match".into(),
-                engine: "NeonGammon".into(),
-                depth: Some("4-ply".into()),
-                game_no: None,
-                position_id: None,
-                created_at: Utc::now(),
-                status: "completed".into(),
-                complete: true,
-                checker_count: 1,
-                cube_count: 1,
-                job: None,
-            });
+            ws.catalog_items.push(comparison_entry(2));
             ws.statistics = Some(MatchAnalysisStatistics {
                 analysis_id: None,
                 needs_cube_rule_reanalysis: false,
@@ -2101,10 +2102,43 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             cx.notify();
         });
         window.render_frame(cx);
-        window.click("stats-compare-pick-a", cx);
+        window.within("stats-compare-pick-a").click(1usize, cx);
         window.render_frame(cx);
         assert!(window.find("stats-compare-error-A").visible());
 
+        assert_eq!(
+            entity.read(cx).compare_stats[0].analysis_id.as_deref(),
+            Some("job:2")
+        );
+        entity.update(cx, |ws, cx| {
+            for run in 3..=5 {
+                ws.catalog_items.push(comparison_entry(run));
+            }
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("stats-compare-pick-b", cx);
+        window.input("job:5", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    cx.update_window(window, |_, window, cx| window.press("enter", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(
+            entity.read(cx).compare_stats[0].analysis_id.as_deref(),
+            Some("job:2")
+        );
+        assert_eq!(
+            entity.read(cx).compare_stats[1].analysis_id.as_deref(),
+            Some("job:5")
+        );
+    });
+
+    cx.update_window(window, |_, window, cx| {
         // Seed a 409 conflict draft on Notes and verify banner renders cleanly.
         entity.update(cx, |ws, cx| {
             let key = NoteTargetKey {

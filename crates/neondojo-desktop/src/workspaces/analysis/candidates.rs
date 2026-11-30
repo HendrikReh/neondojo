@@ -18,6 +18,7 @@ use super::state::{
     Action2Cb, ActionCb, CheckerSubTab, ClickCb, CompareEngineSlot, DiceDistributionSnapshot,
     DiceTabState, same_roll,
 };
+use super::{AnalysisWorkspace, comparison_picker::comparison_picker};
 use crate::i18n::current_locale;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
 use crate::theme::{
@@ -68,7 +69,6 @@ pub struct CheckerCallbacks {
     pub on_toggle_opening_book: ClickCb,
     pub on_toggle_compare_sort_delta: ActionCb<CompareEngineSlot>,
     pub on_retry_comparison: ClickCb,
-    pub on_pick_compare_slot: Action2Cb<CompareEngineSlot, Option<String>>,
     pub on_dice_cell_click: Action2Cb<[u8; 2], Option<String>>,
     pub on_dice_manual_retry: ClickCb,
     pub on_dice_recalculate_dialog: ClickCb,
@@ -110,8 +110,8 @@ pub struct CheckerViewProps<'a> {
 /// Renders the Overview / Checker inspector panel with its 4 sub-tabs.
 pub fn render_checker_inspector(
     mut props: CheckerViewProps<'_>,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut gpui_kit::Context<AnalysisWorkspace>,
 ) -> impl IntoElement {
     let p = props.palette;
     let locale = current_locale(cx);
@@ -792,8 +792,8 @@ fn render_opening_book_section(
 
 fn render_compare_subtab(
     props: &CheckerViewProps<'_>,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut gpui_kit::Context<AnalysisWorkspace>,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
@@ -814,33 +814,29 @@ fn render_compare_subtab(
             .map(|(si, slot)| {
                 let matching =
                     comparison_options(props.catalog_items, props.catalog_selected, pos, slot);
-                let active_id = props.compare_slot_ids[si].as_deref();
-                let next_id = if matching.is_empty() {
-                    None
-                } else {
-                    let cur_idx = active_id
-                        .and_then(|id| matching.iter().position(|e| e.id == id))
-                        .unwrap_or(0);
-                    Some(matching[(cur_idx + 1) % matching.len()].id.clone())
-                };
-                let current_desc = active_id
+                let selected = props.compare_slot_ids[si]
+                    .as_deref()
                     .and_then(|id| matching.iter().find(|e| e.id == id))
-                    .or_else(|| matching.first())
-                    .map(|e| {
-                        format!(
-                            "{}: {}",
-                            slot.label(),
-                            e.depth.as_deref().unwrap_or(&e.engine)
-                        )
-                    })
-                    .unwrap_or_else(|| format!("{}: —", slot.label()));
-                let on_pick = props.callbacks.on_pick_compare_slot.clone();
-
-                ActionButton::new(SharedString::from(format!("compare-slot-pick-{si}")))
-                    .label(current_desc)
-                    .disabled(matching.len() <= 1)
-                    .palette(p)
-                    .on_click(move |_, w, cx| on_pick(slot, next_id.clone(), w, cx))
+                    .or_else(|| matching.first());
+                comparison_picker(
+                    [
+                        "compare-slot-pick-0",
+                        "compare-slot-pick-1",
+                        "compare-slot-pick-2",
+                    ][si],
+                    slot.label(),
+                    &matching,
+                    selected.map(|entry| entry.id.as_str()),
+                    move |ws, id, w, cx| {
+                        ws.compare_slot_ids[si] = Some(id);
+                        ws.preview.reset();
+                        ws.sync_board(cx);
+                        ws.load_visible_comparison(w, cx);
+                        cx.notify();
+                    },
+                    window,
+                    cx,
+                )
             }),
     );
 

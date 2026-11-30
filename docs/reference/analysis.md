@@ -102,6 +102,8 @@ NeonGammon replays the stored match once when a job starts or resumes. It indexe
 
 ### Candidate comparison and decision review
 
+**Compare moves** and **Statistics → Compare saved analyses** show up to four eligible analyses as one-click choices per slot. With five or more, open the searchable list. Analyses with the same engine and depth include their scope, date and catalog ID.
+
 Candidate tables share a compact layout for local, imported and opening-book results.
 They identify the best and played moves separately from the current preview, show
 comparable loss to the best result, and show win and loss probabilities for the
