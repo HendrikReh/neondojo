@@ -397,12 +397,12 @@ impl RenderOnce for ActionButton {
                 el = el.on_click(move |event, window, cx| {
                     handler(event, window, cx);
                     // On mouse clicks, if the handler did not intentionally move focus
-                    // (e.g. into a dialog or text input) and no modal is open, hand focus
-                    // back to AppShell so unmounting this button (such as a workspace
-                    // switch) never strands keyboard focus and breaks global shortcuts.
+                    // (e.g. into a dialog or text input) and no modal is open, restore
+                    // focus to the active workspace (or AppShell when the workspace has
+                    // no dedicated shortcut handle) without triggering parent notify().
                     if !event.is_keyboard()
                         && !window.has_active_dialog(cx)
-                        && focus_after_click.is_focused(window)
+                        && (focus_after_click.is_focused(window) || window.focused(cx).is_none())
                         && let Some(root) = window.root::<gpui_kit::base::Root>().flatten()
                         && let Ok(shell) = root
                             .read(cx)
@@ -410,7 +410,13 @@ impl RenderOnce for ActionButton {
                             .clone()
                             .downcast::<crate::shell::AppShell>()
                     {
-                        shell.read(cx).focus_handle(cx).focus(window, cx);
+                        let target = {
+                            let shell_ref = shell.read(cx);
+                            shell_ref
+                                .active_workspace_focus_handle(cx)
+                                .unwrap_or_else(|| shell_ref.focus_handle(cx))
+                        };
+                        window.focus(&target, cx);
                     }
                 });
             }

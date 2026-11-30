@@ -630,6 +630,304 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn switching_workspaces_focuses_workspace_handle_and_respects_empty_play_exception(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::WorkspaceId;
+        use gpui_kit::Focusable;
+        use neondojo::play::{PlayMode, PlayPhase};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+        });
+
+        let (window, shell) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| AppShell::new(None, window, cx))
+                })
+            })
+            .expect("open test window");
+
+        cx.update_window(window, |_, window, cx| {
+            let shell_focus = shell.read(cx).focus_handle(cx);
+
+            // Switching to Analysis focuses AnalysisWorkspace without manual focus().
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Analysis, window, cx);
+            });
+            window.render_frame(cx);
+            let analysis = shell
+                .read(cx)
+                .analysis_workspace()
+                .expect("analysis mounted");
+            let analysis_focus = analysis.read(cx).focus_handle(cx);
+            assert!(
+                analysis_focus.is_focused(window),
+                "switching to Analysis must focus AnalysisWorkspace"
+            );
+            assert!(!shell_focus.is_focused(window));
+
+            // Switching to Study focuses StudyWorkspace without manual focus().
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Study, window, cx);
+            });
+            window.render_frame(cx);
+            let study = shell.read(cx).study_workspace().expect("study mounted");
+            let study_focus = study.read(cx).focus_handle(cx);
+            assert!(
+                study_focus.is_focused(window),
+                "switching to Study must focus StudyWorkspace"
+            );
+            assert!(!analysis_focus.is_focused(window));
+
+            // Empty Play respects the empty-state focus exception (does not focus PlayWorkspace),
+            // and restores AppShell focus instead of stranding focus on unmounted Study.
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Play, window, cx);
+            });
+            window.render_frame(cx);
+            let play = shell.read(cx).play_workspace().expect("play mounted");
+            let play_focus = play.read(cx).focus_handle(cx);
+            assert!(
+                !play_focus.is_focused(window),
+                "empty Play must not steal focus onto PlayWorkspace"
+            );
+            assert!(
+                shell_focus.is_focused(window),
+                "leaving focused Study for empty Play must not strand focus on unmounted Study"
+            );
+
+            // Once Play has an active session, switching back to Play focuses PlayWorkspace.
+            let session = crate::workspaces::play::tests::make_session(
+                PlayPhase::Move,
+                PlayMode::Competition,
+            );
+            let session_entity = play.read(cx).session_entity().clone();
+            session_entity.update(cx, |se, cx| se.set_session_for_test(session, false, cx));
+
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Library, window, cx);
+                s.select_workspace(WorkspaceId::Play, window, cx);
+            });
+            window.render_frame(cx);
+            assert!(
+                play_focus.is_focused(window),
+                "switching to Play with an active session must focus PlayWorkspace"
+            );
+        })
+        .expect("verify workspace focus transitions");
+    }
+
+    #[gpui_kit::test]
+    async fn clicking_action_button_in_workspace_keeps_focus_on_workspace_handle(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::WorkspaceId;
+        use gpui_kit::Focusable;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+        });
+
+        let (window, shell) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| AppShell::new(None, window, cx))
+                })
+            })
+            .expect("open root test window");
+
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Study, window, cx);
+            });
+            window.render_frame(cx);
+
+            let shell_focus = shell.read(cx).focus_handle(cx);
+            let study = shell.read(cx).study_workspace().expect("study mounted");
+            let study_focus = study.read(cx).focus_handle(cx);
+            assert!(study_focus.is_focused(window));
+
+            // Mouse-clicking an ActionButton inside Study must keep focus on StudyWorkspace,
+            // not yank it back up to AppShell.
+            window.click("study-overview-refresh", cx);
+            window.render_frame(cx);
+            assert!(
+                study_focus.is_focused(window),
+                "ActionButton click inside Study must keep focus on StudyWorkspace"
+            );
+            assert!(
+                !shell_focus.is_focused(window),
+                "ActionButton click must not yank focus back to AppShell"
+            );
+        })
+        .expect("verify ActionButton click preserves workspace focus");
+    }
+
+    #[gpui_kit::test]
+    async fn app_shell_forwards_analysis_menu_actions_when_shell_holds_focus(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::keybindings::{AnalyzeGame, CopyPositionId, NextPosition, PrevPosition};
+        use crate::shell::WorkspaceId;
+        use crate::workspaces::analysis::state::ActiveBoardTarget;
+        use gpui_kit::Focusable;
+        use neondojo::model::Position;
+        use neondojo_rules::backgammon::initial_board;
+        use uuid::Uuid;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+        });
+
+        let (window, shell) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| AppShell::new(None, window, cx))
+                })
+            })
+            .expect("open test window");
+
+        let match_id = Uuid::new_v4();
+        let pos1_id = Uuid::new_v4();
+        let pos2_id = Uuid::new_v4();
+
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Analysis, window, cx);
+            });
+            window.render_frame(cx);
+
+            let pos1 = Position {
+                cube_enabled: Some(true),
+                id: pos1_id,
+                match_uuid: match_id,
+                ordinal: 1,
+                game_no: 1,
+                ply: 1,
+                player: 0,
+                dice: vec![3, 1],
+                board: initial_board().to_vec(),
+                position_id: "4HPwATDgc/ABMA".to_string(),
+                gnubg_match_id: "cInlAAAAAAAE".to_string(),
+                notation: "8/5 6/5".to_string(),
+            };
+            let pos2 = Position {
+                cube_enabled: Some(true),
+                id: pos2_id,
+                match_uuid: match_id,
+                ordinal: 2,
+                game_no: 1,
+                ply: 2,
+                player: 1,
+                dice: vec![6, 5],
+                board: initial_board().to_vec(),
+                position_id: "4HPwATDgc/ABMB".to_string(),
+                gnubg_match_id: "cInlAAAAAAAE".to_string(),
+                notation: "24/13".to_string(),
+            };
+
+            let analysis = shell
+                .read(cx)
+                .analysis_workspace()
+                .expect("analysis mounted");
+            analysis.update(cx, |ws, cx| {
+                ws.match_id = Some(match_id);
+                ws.current_game_no = Some(1);
+                ws.positions = vec![pos1, pos2];
+                ws.active_target = Some(ActiveBoardTarget::Checker {
+                    position_id: pos1_id,
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+
+            // Force focus onto AppShell (simulating macOS menu bar dispatch while shell has focus).
+            let shell_focus = shell.read(cx).focus_handle(cx);
+            shell_focus.focus(window, cx);
+            window.render_frame(cx);
+            assert!(shell_focus.is_focused(window));
+
+            // NextPosition advances Analysis from pos1 to pos2 even while AppShell is focused.
+            window.dispatch_action(Box::new(NextPosition), cx);
+        })
+        .expect("dispatch NextPosition while AppShell holds focus");
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            let analysis = shell
+                .read(cx)
+                .analysis_workspace()
+                .expect("analysis mounted");
+            window.render_frame(cx);
+            assert_eq!(
+                analysis.read(cx).active_checker_position_id(),
+                Some(pos2_id),
+                "NextPosition dispatched while AppShell holds focus must advance Analysis"
+            );
+
+            // CopyPositionId copies pos2's position ID even while AppShell is focused.
+            window.dispatch_action(Box::new(CopyPositionId), cx);
+        })
+        .expect("dispatch CopyPositionId while AppShell holds focus");
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            let analysis = shell
+                .read(cx)
+                .analysis_workspace()
+                .expect("analysis mounted");
+            window.render_frame(cx);
+            assert!(
+                analysis.read(cx).copied_feedback,
+                "CopyPositionId dispatched while AppShell holds focus must run on Analysis"
+            );
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("4HPwATDgc/ABMB")
+            );
+
+            // AnalyzeGame forwards cleanly to Analysis without panicking.
+            window.dispatch_action(Box::new(AnalyzeGame), cx);
+        })
+        .expect("dispatch AnalyzeGame while AppShell holds focus");
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            // When another workspace is active, AppShell must NOT forward Analysis actions.
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Library, window, cx);
+            });
+            let shell_focus = shell.read(cx).focus_handle(cx);
+            shell_focus.focus(window, cx);
+            window.render_frame(cx);
+            window.dispatch_action(Box::new(PrevPosition), cx);
+        })
+        .expect("dispatch PrevPosition while Library is active");
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            let analysis = shell
+                .read(cx)
+                .analysis_workspace()
+                .expect("analysis mounted");
+            window.render_frame(cx);
+            assert_eq!(
+                analysis.read(cx).active_checker_position_id(),
+                Some(pos2_id),
+                "Analysis menu actions must not fire while another workspace is active"
+            );
+        })
+        .expect("verify AppShell forwards Analysis menu actions");
+    }
+
+    #[gpui_kit::test]
     async fn settings_dialog_supports_all_categories_scoped_preview_draft_guard_and_live_i18n(
         cx: &mut gpui_kit::TestAppContext,
     ) {

@@ -81,6 +81,7 @@ use gpui_kit::{
     Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::{
+        WindowExt,
         input::{InputEvent, InputState},
         switch::Switch,
     },
@@ -652,8 +653,12 @@ impl PlayWorkspace {
         if pending_coach != coach_id(accepted.previous.as_ref()) {
             self.coach_details_open = false;
             if pending_coach.is_some() {
-                self.focus_handle.focus(window, cx);
+                window.focus(&self.focus_handle, cx);
             }
+        } else if accepted.previous.is_none() && self.visible && !window.has_active_dialog(cx) {
+            // Transitioning from empty Play into an active session enables
+            // Play keyboard shortcuts immediately without requiring a board click.
+            window.focus(&self.focus_handle, cx);
         }
         if !accepted.preserve_steps {
             self.selected_candidate = None;
@@ -2139,7 +2144,7 @@ impl Render for PlayWorkspace {
 mod layout_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::keybindings::{CloseModal, register_keybindings};
     use crate::theme::{NeonPaletteId, ThemeMode};
@@ -2162,7 +2167,7 @@ mod tests {
     use neondojo_rules::backgammon::initial_board;
     use std::time::{Duration, Instant};
 
-    pub(super) fn make_session(phase: PlayPhase, mode: PlayMode) -> PlaySession {
+    pub(crate) fn make_session(phase: PlayPhase, mode: PlayMode) -> PlaySession {
         let id = Uuid::new_v4();
         PlaySession {
             paused: false,
