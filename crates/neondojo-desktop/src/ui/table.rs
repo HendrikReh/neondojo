@@ -93,6 +93,7 @@ pub fn cells<'a>(columns: &'a [(ColumnWidth, &'static str)]) -> impl Fn(usize) -
 pub fn row(id: impl Into<ElementId>, index: usize, p: NeonPalette) -> TableRow {
     TableRow::new(id, index)
         .h_flex()
+        .w_full()
         .items_center()
         .gap(px(6.))
         .px(px(ROW_INSET))

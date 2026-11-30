@@ -4,9 +4,27 @@
 //! triggers window refreshes so switching between English (`en`) and German
 //! (`de`) updates every visible label, menu item, notice, and `AppError` live.
 
-use gpui_kit::{App, Global, SharedString};
+use gpui_kit::{
+    App, AppContext, Entity, Global, SharedString, Window, component::input::InputState,
+};
 use neondojo::domain_error::DomainError;
 use neondojo_i18n::{AppError, I18n, Locale, Param};
+
+/// Creates an input whose placeholder follows live language changes.
+pub(crate) fn localized_input(
+    group: &'static str,
+    key: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<InputState> {
+    cx.new(|cx| {
+        cx.observe_global_in::<LocaleGlobal>(window, move |input: &mut InputState, window, cx| {
+            input.set_placeholder(I18n::t(current_locale(cx), group, key), window, cx);
+        })
+        .detach();
+        InputState::new(window, cx).placeholder(I18n::t(current_locale(cx), group, key))
+    })
+}
 
 /// Text resolved in the current language each time its view renders.
 #[derive(Debug, Clone)]

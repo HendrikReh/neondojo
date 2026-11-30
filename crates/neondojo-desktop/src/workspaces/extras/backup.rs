@@ -715,6 +715,7 @@ impl Render for DatabaseBackupWorkspace {
                                     .v_flex()
                                     .gap(px(4.0))
                                     .flex_1()
+                                    .min_w_0()
                                     .child(div().text_panel().text_color(p.text).child(I18n::t(
                                         locale,
                                         "database-backup",

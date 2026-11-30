@@ -503,7 +503,12 @@ impl LocalDialog {
                         .child(div().flex_1().min_w_0().child(select)),
                 )
                 .when_some(self.boards[i].as_ref(), |cell, board| {
-                    cell.child(div().h(px(143.)).w_full().child(board.clone()))
+                    cell.child(
+                        div()
+                            .h(px(BoardView::MIN_CANVAS_HEIGHT))
+                            .w_full()
+                            .child(board.clone()),
+                    )
                 });
             pair = pair.child(cell);
         }
@@ -573,6 +578,7 @@ impl Render for LocalDialog {
                     div()
                         .h_flex()
                         .items_baseline()
+                        .flex_wrap()
                         .justify_between()
                         .gap(px(4.))
                         .child(label(locale, key))

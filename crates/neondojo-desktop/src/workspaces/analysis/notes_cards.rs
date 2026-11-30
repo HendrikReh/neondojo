@@ -13,7 +13,7 @@ use super::state::{
     NotesDraftCache,
 };
 use crate::app_context::DesktopAppContext;
-use crate::i18n::{LocaleGlobal, UiText, current_locale};
+use crate::i18n::{LocaleGlobal, UiText, current_locale, localized_input};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
@@ -42,21 +42,6 @@ use neondojo_board::{BoardPosition, BoardView};
 use neondojo_i18n::{I18n, format_decimal};
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
-
-pub(super) fn localized_input(
-    group: &'static str,
-    key: &'static str,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<InputState> {
-    cx.new(|cx| {
-        cx.observe_global_in::<LocaleGlobal>(window, move |input: &mut InputState, window, cx| {
-            input.set_placeholder(I18n::t(current_locale(cx), group, key), window, cx);
-        })
-        .detach();
-        InputState::new(window, cx).placeholder(I18n::t(current_locale(cx), group, key))
-    })
-}
 
 pub(super) fn note_comment_input(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {
     cx.new(|cx| {

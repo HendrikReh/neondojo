@@ -409,9 +409,17 @@ impl StudyWorkspace {
     /// Shows or hides the Study workspace, keeping any native `WKWebView` hidden when inactive
     /// and flushing any broadcast updates received while hidden.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        let became_visible = visible && !self.visible;
         self.visible = visible;
         self.sync_anki_webview_visibility(cx);
         if visible {
+            if became_visible && self.initialized_backend {
+                match self.active_tab {
+                    StudyTab::Flashcards => self.load_decks_and_cards(cx),
+                    StudyTab::Overview => self.load_overview(cx),
+                    _ => {}
+                }
+            }
             if std::mem::take(&mut self.assessment_dirty_while_hidden)
                 && self.reports.read(cx).open_report_id.is_some()
             {
@@ -695,11 +703,7 @@ impl StudyWorkspace {
         self.try_init_backend(cx);
         match tab {
             StudyTab::Overview => self.load_overview(cx),
-            StudyTab::Flashcards => {
-                if self.flashcards.read(cx).decks.is_empty() {
-                    self.load_decks_and_cards(cx);
-                }
-            }
+            StudyTab::Flashcards => self.load_decks_and_cards(cx),
             StudyTab::Reports => {
                 if self.reports.read(cx).reports.is_empty() {
                     self.load_reports(false, cx);
@@ -5157,6 +5161,12 @@ mod tests {
             window.render_frame(cx);
 
             let chart = study.read(cx).history.read(cx).similar_chart.clone();
+            let header = window
+                .within("history-similar-table")
+                .find("heading")
+                .bounds();
+            let row = window.find("history-similar-row-0").bounds();
+            assert_eq!(row.size.width, header.size.width);
             let layout = chart.read(cx).layout().unwrap();
             assert_eq!(layout.points.len(), 25);
             assert_eq!(

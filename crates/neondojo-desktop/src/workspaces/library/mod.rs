@@ -26,7 +26,7 @@ mod tests;
 
 use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, localized_input};
 use crate::local_state::LocalUiState;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
@@ -153,7 +153,6 @@ impl LibraryWorkspace {
     /// Creates a new [`LibraryWorkspace`], restoring persisted column & database
     /// preferences from [`LocalUiState`] and initiating the initial backend load when connected.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let locale = current_locale(cx);
         let local_state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
         let facade = cx
             .try_global::<DesktopAppContext>()
@@ -164,13 +163,7 @@ impl LibraryWorkspace {
         let bulk_tracker = BulkAnalysisTracker::from_prefs(&local_state.library);
 
         let inputs = LibraryInputs {
-            q: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(I18n::t(
-                    locale,
-                    "app",
-                    "app.searchPlaceholder",
-                ))
-            }),
+            q: localized_input("app", "app.searchPlaceholder", window, cx),
             player: cx.new(|cx| InputState::new(window, cx)),
             match_name: cx.new(|cx| InputState::new(window, cx)),
             tournament: cx.new(|cx| InputState::new(window, cx)),
@@ -181,27 +174,9 @@ impl LibraryWorkspace {
             comment: cx.new(|cx| InputState::new(window, cx)),
             match_points_min: cx.new(|cx| InputState::new(window, cx)),
             match_points_max: cx.new(|cx| InputState::new(window, cx)),
-            position_id: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(I18n::t(
-                    locale,
-                    "app",
-                    "app.positionPlaceholder",
-                ))
-            }),
-            notes_query: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(I18n::t(
-                    locale,
-                    "annotation",
-                    "queryPlaceholder",
-                ))
-            }),
-            notes_tag: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(I18n::t(
-                    locale,
-                    "annotation",
-                    "tagPlaceholder",
-                ))
-            }),
+            position_id: localized_input("app", "app.positionPlaceholder", window, cx),
+            notes_query: localized_input("annotation", "queryPlaceholder", window, cx),
+            notes_tag: localized_input("annotation", "tagPlaceholder", window, cx),
         };
 
         let match_table = match_grid::MatchGrid::new_table(window, cx);
