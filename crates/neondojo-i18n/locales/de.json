@@ -814,6 +814,7 @@
     "ankiHistoryRetry": "Erneut abgleichen",
     "ankiHistoryRetryCompleted": "Erneuter Abgleich abgeschlossen.",
     "ankiSyncNow": "Jetzt abgleichen",
+    "ankiBackgroundSync": "Hintergrundabgleich",
     "ankiPauseSync": "Pausieren",
     "ankiResumeSync": "Fortsetzen",
     "ankiPausedManually": "Manuell pausiert",

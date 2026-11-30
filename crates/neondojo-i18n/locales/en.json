@@ -814,6 +814,7 @@
     "ankiHistoryRetry": "Retry sync",
     "ankiHistoryRetryCompleted": "Retry completed.",
     "ankiSyncNow": "Sync now",
+    "ankiBackgroundSync": "Background sync",
     "ankiPauseSync": "Pause",
     "ankiResumeSync": "Resume",
     "ankiPausedManually": "Paused manually",

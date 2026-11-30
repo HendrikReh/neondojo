@@ -4795,6 +4795,44 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn anki_deck_sync_switch_reflects_the_selected_decks_profile(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("study-tab-flashcards", cx);
+            let switch = "deck-auto-sync-toggle";
+            assert!(window.try_find(switch).is_none());
+            let deck_id = Uuid::new_v4();
+            for linked in [false, true] {
+                study.update(cx, |ws, cx| {
+                    ws.flashcards.update(cx, |state, _| {
+                        state.selected_deck = deck_id.to_string();
+                        state.deck_auto_sync = Some(neondojo::learning::AutoSyncSettings {
+                            profile: linked.then(|| "Practice".into()),
+                            ..Default::default()
+                        });
+                    });
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                let control = window.find(switch);
+                assert_eq!(control.checked(), Some(linked));
+                assert_eq!(control.label(), Some("Sync reviews automatically"));
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn flashcard_filter_radios_combine_and_clear_independently(cx: &mut gpui_kit::TestAppContext) {
         use neondojo::learning::{CardKind, CardReviewState};
 
