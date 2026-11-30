@@ -17,9 +17,7 @@ use super::columns::{
     effective_sort_direction, toggle_position_selection, toggled_sort_direction,
 };
 use super::practice_board::position_to_board_position;
-use super::{
-    ALL_GAME_PLANS, filter_radios, game_plan_label, spawn_facade_read, spawn_facade_write,
-};
+use super::{ALL_GAME_PLANS, game_plan_label, spawn_facade_read, spawn_facade_write};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::i18n::{current_locale, format_domain_error};
 use crate::local_state::LocalUiState;
@@ -30,6 +28,7 @@ use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
+use crate::ui::filter_radios;
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::modal::{ModalBusyLock, open_library_dialog};
 use crate::ui::pagination::NumberedSearchPagination;

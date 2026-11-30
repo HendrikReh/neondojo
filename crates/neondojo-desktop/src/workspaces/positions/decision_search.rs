@@ -17,8 +17,8 @@
 use super::columns::{DecisionTableColumn, DecisionTableLayout, POSITION_SELECTION_LIMIT};
 use super::practice_board::{CheckerPracticeDraft, position_to_board_position};
 use super::{
-    ALL_GAME_PLANS, ALL_MISTAKE_KINDS, filter_radios, game_plan_label, mistake_kind_label,
-    spawn_facade_read, spawn_facade_write,
+    ALL_GAME_PLANS, ALL_MISTAKE_KINDS, game_plan_label, mistake_kind_label, spawn_facade_read,
+    spawn_facade_write,
 };
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::WorkspaceEvent;
@@ -32,6 +32,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
+use crate::ui::filter_radios;
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,

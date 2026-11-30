@@ -4622,6 +4622,73 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn flashcard_filter_radios_combine_and_clear_independently(cx: &mut gpui_kit::TestAppContext) {
+        use neondojo::learning::{CardKind, CardReviewState};
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-flashcards", cx);
+            window.click("card-filter-advanced-toggle", cx);
+            window.render_frame(cx);
+            let groups = [
+                ("card-kind-group", "All card types", 3usize, "Take / pass"),
+                ("card-status-group", "Any review status", 2, "Due"),
+                ("card-plan-group", "Any", 6, "Anchoring"),
+            ];
+            for (group, initial, index, selected) in groups {
+                assert_eq!(
+                    window.within(group).find_by_label(initial).checked(),
+                    Some(true)
+                );
+                study.update(cx, |ws, _| ws.flashcards.page = 3);
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(group).find_by_label(selected).checked(),
+                    Some(true)
+                );
+                assert_eq!(study.read(cx).flashcards.page, 1);
+            }
+            let cards = &study.read(cx).flashcards;
+            let query = cards.filters.to_query(&cards.selected_deck, cards.page);
+            assert_eq!(query.kind, Some(CardKind::CubeResponse));
+            assert_eq!(query.status, Some(CardReviewState::Due));
+            assert_eq!(query.game_plan, Some(GamePlan::Anchoring));
+
+            window.click("card-filter-advanced-toggle", cx);
+            window.click("filter-chip-remove-status", cx);
+            window.click("card-filter-advanced-toggle", cx);
+            window.render_frame(cx);
+            for (group, checked) in [
+                ("card-kind-group", "Take / pass"),
+                ("card-status-group", "Any review status"),
+                ("card-plan-group", "Anchoring"),
+            ] {
+                assert_eq!(
+                    window.within(group).find_by_label(checked).checked(),
+                    Some(true)
+                );
+            }
+            window.click("filter-chips-clear-all", cx);
+            window.render_frame(cx);
+            for (group, initial, _, _) in groups {
+                assert_eq!(
+                    window.within(group).find_by_label(initial).checked(),
+                    Some(true)
+                );
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn independent_only_checkboxes_share_the_saved_study_filter(cx: &mut gpui_kit::TestAppContext) {
         let (window, study) = cx.update(|cx| {
             gpui_kit::init(cx);
