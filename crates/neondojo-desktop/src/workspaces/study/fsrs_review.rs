@@ -13,8 +13,9 @@
 
 use super::common::{
     ALL_GAME_PLANS, CheckerExerciseController, UiAction, UiCallback, UiCallback2, UiCallback3,
-    card_kind_label, cube_eval_to_view_data, format_interval, game_plan_label,
-    position_to_board_position, preview_for_notation, rating_label, verdict_label,
+    card_kind_label, cube_eval_to_view_data, cube_offer_radios, cube_response_radios,
+    format_interval, game_plan_label, position_to_board_position, preview_for_notation,
+    rating_label, verdict_label,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::current_locale;
@@ -33,7 +34,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
-    component::radio::{Radio, RadioGroup},
+    component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
     px,
@@ -49,8 +50,7 @@ use neondojo::practice::evaluation::{
 };
 use neondojo_board::{BoardView, BoardViewMode};
 use neondojo_i18n::{
-    I18n, Locale, Param, format_datetime_medium_local, format_decimal, format_int,
-    localize_decision,
+    I18n, Param, format_datetime_medium_local, format_decimal, format_int, localize_decision,
 };
 use std::rc::Rc;
 use uuid::Uuid;
@@ -395,49 +395,6 @@ pub struct FsrsReviewCallbacks {
     pub on_reload: UiAction,
 }
 
-fn cube_answer_radio(locale: Locale, decision: &'static str, shortcut: &'static str) -> Radio {
-    let label = localize_decision(locale, decision);
-    let hint = format!("{label} ({shortcut})");
-    Radio::new(decision)
-        .label(hint.clone())
-        .tooltip(hint)
-        .accessibility_label(label)
-}
-
-fn cube_offer_radios(
-    locale: Locale,
-    selected: Option<CubeOfferAction>,
-    on_select: UiCallback<CubeOfferAction>,
-) -> RadioGroup {
-    use CubeOfferAction::{Double, NoDouble};
-    RadioGroup::horizontal("study-cube-offer")
-        .flex_none()
-        .selected_index(selected.map(|action| match action {
-            NoDouble => 0,
-            Double => 1,
-        }))
-        .child(cube_answer_radio(locale, "no double", "N"))
-        .child(cube_answer_radio(locale, "double", "D"))
-        .on_change(move |&index, window, cx| on_select([NoDouble, Double][index], window, cx))
-}
-
-fn cube_response_radios(
-    locale: Locale,
-    selected: Option<CubeResponseAction>,
-    on_select: UiCallback<CubeResponseAction>,
-) -> RadioGroup {
-    use CubeResponseAction::{Drop, Take};
-    RadioGroup::horizontal("study-cube-response")
-        .flex_none()
-        .selected_index(selected.map(|action| match action {
-            Take => 0,
-            Drop => 1,
-        }))
-        .child(cube_answer_radio(locale, "take", "T"))
-        .child(cube_answer_radio(locale, "drop", "P"))
-        .on_change(move |&index, window, cx| on_select([Take, Drop][index], window, cx))
-}
-
 /// Renders the full FSRS review interface (`FsrsReviewView`).
 pub fn render_fsrs_review(
     state: &FsrsReviewState,
@@ -716,6 +673,7 @@ pub fn render_fsrs_review(
                     .child(cube_offer_radios(
                         locale,
                         state.selected_cube_offer,
+                        true,
                         cb.on_select_cube_offer,
                     ))
                     .child(
@@ -736,6 +694,7 @@ pub fn render_fsrs_review(
                     .child(cube_response_radios(
                         locale,
                         state.selected_cube_response,
+                        true,
                         cb.on_select_cube_response,
                     ))
                     .child(
@@ -1526,6 +1485,7 @@ pub fn render_practice_round(
                 right_col = right_col.child(cube_offer_radios(
                     locale,
                     state.selected_cube_offer,
+                    true,
                     cb.on_select_cube_offer,
                 ));
             }
@@ -1533,6 +1493,7 @@ pub fn render_practice_round(
                 right_col = right_col.child(cube_response_radios(
                     locale,
                     state.selected_cube_response,
+                    true,
                     cb.on_select_cube_response,
                 ));
             }
