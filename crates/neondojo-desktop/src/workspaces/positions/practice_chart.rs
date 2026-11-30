@@ -9,16 +9,18 @@
 //! tabular numerals.
 
 use crate::i18n::current_locale;
-use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, tabular_nums_features};
+use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::chart::{
+    paint_axis_label, paint_horizontal_grid, paint_line_series, paint_marker_dot,
+};
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::{
-    App, BorderStyle, Bounds, Context, Corners, FocusHandle, Focusable, Font, FontWeight, Hsla,
-    InteractiveElement, IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, PathBuilder, PathStyle, Pixels, Point, Render, SharedString,
-    StrokeOptions, Styled, TestSupportExt, TextAlign, TextRun, Window, base::StyledExt, canvas,
-    div, point, prelude::FluentBuilder, px, quad, size,
+    App, BorderStyle, Bounds, Context, Corners, FocusHandle, Focusable, FontWeight,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Pixels, Point, Render, SharedString, Styled, TestSupportExt, TextAlign, Window,
+    base::StyledExt, canvas, div, point, prelude::FluentBuilder, px, quad, size,
 };
 use neondojo::similar_positions::SimilarPracticeSummary;
 use neondojo_i18n::{
@@ -670,25 +672,18 @@ fn paint_practice_chart(
         BorderStyle::Solid,
     ));
 
-    // 2. Horizontal gridlines & Y-axis tabular-numeral labels
+    // 2. Horizontal gridlines & Y-axis tabular-numeral labels via `plot::Grid`
+    let y_offsets: Vec<Pixels> = Y_TICK_FRACTIONS
+        .iter()
+        .map(|&fraction| px(((1.0 - fraction) as f32) * f32::from(plot.size.height)))
+        .collect();
+    paint_horizontal_grid(&plot, y_offsets, p.border, window);
+
     for &fraction in &Y_TICK_FRACTIONS {
         let ny = (1.0 - fraction) as f32;
         let y = f32::from(plot.origin.y) + ny * f32::from(plot.size.height);
-        let line_bounds = Bounds {
-            origin: point(plot.origin.x, px(y)),
-            size: size(plot.size.width, px(1.0)),
-        };
-        window.paint_quad(quad(
-            line_bounds,
-            Corners::default(),
-            p.border,
-            px(0.0),
-            Hsla::transparent_black(),
-            BorderStyle::Solid,
-        ));
-
         let label = layout.format_y_tick(snap.locale, fraction);
-        paint_chart_text(
+        paint_axis_label(
             window,
             cx,
             &label,
@@ -700,34 +695,38 @@ fn paint_practice_chart(
         );
     }
 
-    // 3. Initial-round polyline (subtle muted/accent stroke)
+    // 3. Initial-round polyline via `plot::shape::Line`
     if layout.initial_indices.len() > 1 {
         let mut stroke_color = p.accent;
         stroke_color.a = 0.55;
-        let pts: Vec<Point<Pixels>> = layout
+        let plot_w = f32::from(plot.size.width);
+        let plot_h = f32::from(plot.size.height);
+        let pts: Vec<(f32, f32)> = layout
             .initial_indices
             .iter()
             .map(|&idx| {
                 let pt = &layout.points[idx];
-                map_norm_point(plot, pt.norm_x, pt.norm_y)
+                (pt.norm_x * plot_w, pt.norm_y * plot_h)
             })
             .collect();
-        paint_polyline(window, &pts, stroke_color, px(1.75));
+        paint_line_series(&plot, pts, stroke_color, px(1.75), window);
     }
 
-    // 4. Rolling average trend polyline (initial rounds only)
+    // 4. Rolling average trend polyline via `plot::shape::Line`
     if layout.show_trend {
-        let trend_pts: Vec<Point<Pixels>> = layout
+        let plot_w = f32::from(plot.size.width);
+        let plot_h = f32::from(plot.size.height);
+        let trend_pts: Vec<(f32, f32)> = layout
             .initial_indices
             .iter()
             .filter_map(|&idx| {
                 let pt = &layout.points[idx];
                 let avg = pt.rolling_average?;
-                Some(map_norm_point(plot, pt.norm_x, layout.norm_y_for_loss(avg)))
+                Some((pt.norm_x * plot_w, layout.norm_y_for_loss(avg) * plot_h))
             })
             .collect();
         if trend_pts.len() > 1 {
-            paint_polyline(window, &trend_pts, p.success_text, px(2.5));
+            paint_line_series(&plot, trend_pts, p.success_text, px(2.5), window);
         }
     }
 
@@ -738,10 +737,10 @@ fn paint_practice_chart(
         if is_active {
             let mut halo = p.accent;
             halo.a = 0.28;
-            paint_marker_circle(window, center, px(9.5), halo, Some((p.accent, px(1.5))));
+            paint_marker_dot(window, center, px(9.5), halo, Some((p.accent, px(1.5))));
         }
         if pt.is_retry {
-            paint_marker_circle(
+            paint_marker_dot(
                 window,
                 center,
                 px(4.5),
@@ -749,7 +748,7 @@ fn paint_practice_chart(
                 Some((p.warning_text, px(2.0))),
             );
         } else {
-            paint_marker_circle(
+            paint_marker_dot(
                 window,
                 center,
                 px(4.5),
@@ -771,7 +770,7 @@ fn paint_practice_chart(
         } else {
             TextAlign::Right
         };
-        paint_chart_text(
+        paint_axis_label(
             window,
             cx,
             text,
@@ -782,93 +781,4 @@ fn paint_practice_chart(
             align,
         );
     }
-}
-
-fn paint_polyline(window: &mut Window, points: &[Point<Pixels>], color: Hsla, width: Pixels) {
-    if points.len() < 2 {
-        return;
-    }
-    let mut builder = PathBuilder::stroke(width).with_style(PathStyle::Stroke(StrokeOptions {
-        line_width: f32::from(width),
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        miter_limit: 4.0,
-    }));
-    builder.move_to(points[0]);
-    for &pt in &points[1..] {
-        builder.line_to(pt);
-    }
-    if let Ok(path) = builder.build() {
-        window.paint_path(path, color);
-    }
-}
-
-fn paint_marker_circle(
-    window: &mut Window,
-    center: Point<Pixels>,
-    radius: Pixels,
-    fill_color: Hsla,
-    stroke: Option<(Hsla, Pixels)>,
-) {
-    let d = radius * 2.0;
-    let bounds = Bounds {
-        origin: point(center.x - radius, center.y - radius),
-        size: size(d, d),
-    };
-    let (border_color, border_width) = stroke.unwrap_or((Hsla::transparent_black(), px(0.0)));
-    window.paint_quad(quad(
-        bounds,
-        Corners::all(radius),
-        fill_color,
-        border_width,
-        border_color,
-        BorderStyle::Solid,
-    ));
-}
-
-#[allow(clippy::too_many_arguments)]
-fn paint_chart_text(
-    window: &mut Window,
-    cx: &mut App,
-    text: &str,
-    anchor: Point<Pixels>,
-    font_size: Pixels,
-    weight: FontWeight,
-    color: Hsla,
-    align: TextAlign,
-) {
-    if text.is_empty() {
-        return;
-    }
-    let shared: SharedString = text.to_string().into();
-    let font = Font {
-        weight,
-        features: tabular_nums_features(),
-        ..Default::default()
-    };
-    let run = TextRun {
-        len: shared.len(),
-        font,
-        color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let shaped = window
-        .text_system()
-        .shape_line(shared, font_size, &[run], None);
-    let line_h = font_size * 1.25;
-    let x = match align {
-        TextAlign::Left => anchor.x,
-        TextAlign::Center => anchor.x - shaped.width / 2.0,
-        TextAlign::Right => anchor.x - shaped.width,
-    };
-    let _ = shaped.paint(
-        point(x, anchor.y),
-        line_h,
-        TextAlign::Left,
-        None,
-        window,
-        cx,
-    );
 }

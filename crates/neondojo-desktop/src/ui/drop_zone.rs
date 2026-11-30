@@ -10,8 +10,11 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
 use gpui_kit::{
     App, ClickEvent, ElementId, ExternalPaths, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window, base::StyledExt, div, prelude::FluentBuilder, px,
+    ParentElement, RenderOnce, SharedString, Styled, Window,
+    base::{Button as BaseButton, StyledExt},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use neondojo_i18n::I18n;
 use neondojo_rules::options::match_file_extensions;
@@ -271,9 +274,10 @@ impl RenderOnce for MatchDropZone {
         let on_drop = self.on_drop_batch;
         let on_browse = self.on_browse;
 
-        div()
-            .id(self.id)
-            .test_support()
+        BaseButton::new(self.id)
+            .disabled(busy)
+            .tab_stop(on_browse.is_some() && !busy)
+            .accessibility_label(title.clone())
             .v_flex()
             .items_center()
             .justify_center()
@@ -292,8 +296,19 @@ impl RenderOnce for MatchDropZone {
             .when(!busy, |this| {
                 this.when_some(on_drop, |el, handler| {
                     el.on_drop::<ExternalPaths>(move |paths, window, cx| {
-                        let batch = collect_dropped_match_files(paths.paths());
-                        handler(batch, window, cx);
+                        let dropped = paths.paths().to_vec();
+                        let handler = Rc::clone(&handler);
+                        let bg_task = cx
+                            .background_executor()
+                            .spawn(async move { collect_dropped_match_files(&dropped) });
+                        window
+                            .spawn(cx, async move |cx| {
+                                let batch = bg_task.await;
+                                let _ = cx.update(|window, cx| {
+                                    handler(batch, window, cx);
+                                });
+                            })
+                            .detach();
                     })
                 })
                 .when_some(on_browse, |el, handler| {

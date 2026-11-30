@@ -660,7 +660,8 @@
     "previewEngineMove": "{move} mit {engine} ansehen",
     "unavailable": "Dieser Zug kann nicht sicher dargestellt werden. Die gespeicherte Stellung bleibt verfügbar.",
     "pass": "Kein Stein kann ziehen.",
-    "showing": "{view} · {player} · {move}"
+    "showing": "{view} · {player} · {move}",
+    "previewUnavailable": "Vorschau nicht verfügbar: {reason}"
   },
   "candidate": {
     "addToNamedDeck": "Zu „{name}“ hinzufügen",
@@ -1025,7 +1026,8 @@
     "keep": "Karte behalten",
     "delete": "Dublette löschen",
     "deleteHelp": "Diese Kopie mit {count, plural, one {ihrer # Wiederholung} other {ihren # Wiederholungen}} löschen? Ihre Decks übernehmen die ausgewählte Karte mit deren Lernverlauf.",
-    "stale": "Die Karten oder Decks wurden geändert. Lade sie neu und prüfe deine Auswahl."
+    "stale": "Die Karten oder Decks wurden geändert. Lade sie neu und prüfe deine Auswahl.",
+    "selectionLimitReached": "Auswahllimit erreicht (maximal {count} Karten)."
   },
   "deck-management": {
     "rename": "Deck umbenennen",
@@ -1554,7 +1556,9 @@
     "point": "Punkt",
     "bar": "Bar",
     "off": "Auswürfeln",
-    "unknownError": "Die Aktion konnte nicht abgeschlossen werden. Lade vor einem erneuten Versuch den gespeicherten Stand."
+    "unknownError": "Die Aktion konnte nicht abgeschlossen werden. Lade vor einem erneuten Versuch den gespeicherten Stand.",
+    "sgfSaved": "SGF gespeichert unter {path}",
+    "sgfSaveError": "SGF konnte nicht gespeichert werden: {error}"
   },
   "play-mode": {
     "activeMode": "Aktiver Modus",
@@ -1859,7 +1863,9 @@
     "analysis_required": "Analyse erforderlich",
     "not_found": "Nicht mehr vorhanden",
     "outcome": "Ergebnis der Übernahme",
-    "scopePosition": "Position"
+    "scopePosition": "Position",
+    "retained": "Aufbewahrt",
+    "practiceRequiresCheckerRoll": "Für die Übung ist ein Zugwurf erforderlich"
   },
   "profile": {
     "profiles": "Profile",

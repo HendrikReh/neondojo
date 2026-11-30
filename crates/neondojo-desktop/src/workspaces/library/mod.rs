@@ -32,6 +32,7 @@ use crate::local_state::LocalUiState;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
 use crate::ui::drop_zone::{DroppedMatchBatch, collect_dropped_match_files};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
     PathPromptOptions, Render, SharedString, Styled, Subscription, TestSupportExt, Window,
@@ -1402,6 +1403,8 @@ impl Render for LibraryWorkspace {
 
         let p = NeonTheme::current_palette(cx);
         let locale: Locale = current_locale(cx);
+        let import_running = self.import_run.as_ref().is_some_and(|r| r.running);
+        let ent_drop = cx.entity();
 
         div()
             .id("library-workspace")
@@ -1411,6 +1414,23 @@ impl Render for LibraryWorkspace {
             .min_h(px(0.0))
             .bg(p.bg)
             .text_color(p.text)
+            .when(!import_running, |this| {
+                this.on_drop::<gpui_kit::ExternalPaths>(move |paths, window, cx| {
+                    let dropped = paths.paths().to_vec();
+                    let ent = ent_drop.clone();
+                    let bg_task = cx.background_executor().spawn(async move {
+                        crate::ui::drop_zone::collect_dropped_match_files(&dropped)
+                    });
+                    window
+                        .spawn(cx, async move |cx| {
+                            let batch = bg_task.await;
+                            let _ = cx.update(|_window, cx| {
+                                ent.update(cx, |ws, cx| ws.start_import_batch(batch, cx));
+                            });
+                        })
+                        .detach();
+                })
+            })
             .child(self.render_database_sidebar(p, locale, window, cx))
             .child(
                 div()

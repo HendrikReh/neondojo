@@ -1317,7 +1317,10 @@ impl SimilarPracticeSessionView {
         self.submitting_reveal = false;
         self.error = None;
         if let Some(hit) = self.current().map(clone_similar_hit) {
-            self.draft = Some(CheckerPracticeDraft::from_position(&hit.position));
+            self.draft = Some(CheckerPracticeDraft::from_position_in_locale(
+                &hit.position,
+                current_locale(cx),
+            ));
             self.sync_board(cx);
         } else {
             self.draft = None;

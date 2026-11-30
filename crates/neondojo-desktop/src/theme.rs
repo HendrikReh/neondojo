@@ -243,6 +243,9 @@ pub struct NeonPalette {
     pub control_border_hex: RgbHex,
     pub accent_hex: RgbHex,
     pub selected_hex: RgbHex,
+    pub danger_button_hex: RgbHex,
+    pub danger_button_text_hex: RgbHex,
+    pub danger_button_hover_hex: RgbHex,
 
     // Palette-specific tokens
     pub bg: Hsla,
@@ -267,6 +270,7 @@ pub struct NeonPalette {
     pub danger_bg: Hsla,
     pub danger_button: Hsla,
     pub danger_button_text: Hsla,
+    pub danger_button_hover: Hsla,
     pub overlay: Hsla,
     pub shadow: Hsla,
 
@@ -400,8 +404,17 @@ impl NeonPalette {
             ),
         };
 
-        let danger_button_hex = RgbHex(0xa13428);
+        let danger_button_hex = match mode {
+            ResolvedMode::Light => RgbHex(0xa13428),
+            // Raised for dark surfaces so button vs bg/surface >= 3.0:1 (SC 1.4.11)
+            // while white text on danger_button remains >= 4.5:1 (SC 1.4.3).
+            ResolvedMode::Dark => RgbHex(0xd14334),
+        };
         let danger_button_text_hex = RgbHex(0xffffff);
+        let danger_button_hover_hex = match mode {
+            ResolvedMode::Light => danger_button_hex.mix_srgb(0.86, text_hex),
+            ResolvedMode::Dark => danger_button_hex.mix_srgb(0.88, bg_hex),
+        };
 
         let accent_hover_hex = accent_hex.mix_srgb(0.88, text_hex);
         let border_strong_hex = muted_hex.mix_srgb(0.55, border_hex);
@@ -420,6 +433,9 @@ impl NeonPalette {
             control_border_hex,
             accent_hex,
             selected_hex,
+            danger_button_hex,
+            danger_button_text_hex,
+            danger_button_hover_hex,
             bg: bg_hex.to_hsla(),
             surface: surface_hex.to_hsla(),
             surface_alt: surface_alt_hex.to_hsla(),
@@ -440,6 +456,7 @@ impl NeonPalette {
             danger_bg: danger_bg_hex.to_hsla(),
             danger_button: danger_button_hex.to_hsla(),
             danger_button_text: danger_button_text_hex.to_hsla(),
+            danger_button_hover: danger_button_hover_hex.to_hsla(),
             overlay,
             shadow,
             accent_hover: accent_hover_hex.to_hsla(),
@@ -521,8 +538,8 @@ impl NeonPalette {
             c.button_secondary_active = p.selected;
             c.button_danger = p.danger_button;
             c.button_danger_foreground = p.danger_button_text;
-            c.button_danger_hover = p.danger_button;
-            c.button_danger_active = p.danger_button;
+            c.button_danger_hover = p.danger_button_hover;
+            c.button_danger_active = p.danger_button_hover;
             c.button_info = p.accent;
             c.button_info_foreground = p.accent_text;
             c.button_info_hover = p.accent_hover;
@@ -897,6 +914,43 @@ mod tests {
                         "{id:?} {mode:?} focus ring vs {name} contrast {ratio:.2} < 3.0"
                     );
                 }
+
+                // Danger solid button must achieve >= 3.0:1 against bg & surface (SC 1.4.11),
+                // >= 4.5:1 for white button text (SC 1.4.3), and have a distinct hover state.
+                for (name, target) in [("surface", p.surface_hex), ("bg", p.bg_hex)] {
+                    let ratio = p.danger_button_hex.contrast_ratio(target);
+                    assert!(
+                        ratio >= 3.0,
+                        "{id:?} {mode:?} danger_button vs {name} contrast {ratio:.2} < 3.0"
+                    );
+                }
+                let danger_text_ratio =
+                    p.danger_button_text_hex.contrast_ratio(p.danger_button_hex);
+                assert!(
+                    danger_text_ratio >= 4.5,
+                    "{id:?} {mode:?} danger_button white text contrast {danger_text_ratio:.2} < 4.5"
+                );
+                assert_ne!(
+                    p.danger_button_hover_hex, p.danger_button_hex,
+                    "{id:?} {mode:?} danger_button_hover must be distinct from danger_button"
+                );
+
+                // Primary shortcut keycap badge must achieve >= 4.5:1 (SC 1.4.3).
+                let (keycap_bg_hex, keycap_fg_hex) = match mode {
+                    ResolvedMode::Light => (
+                        RgbHex(0x000000).mix_srgb(0.18, p.accent_hex),
+                        RgbHex(0xffffff),
+                    ),
+                    ResolvedMode::Dark => (
+                        RgbHex(0xffffff).mix_srgb(0.16, p.accent_hex),
+                        RgbHex(0x15191f),
+                    ),
+                };
+                let keycap_ratio = keycap_fg_hex.contrast_ratio(keycap_bg_hex);
+                assert!(
+                    keycap_ratio >= 4.5,
+                    "{id:?} {mode:?} primary keycap contrast {keycap_ratio:.2} < 4.5"
+                );
             }
         }
     }

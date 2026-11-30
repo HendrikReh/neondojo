@@ -660,7 +660,8 @@
     "previewEngineMove": "Preview {move} from {engine}",
     "unavailable": "This move cannot be previewed safely. The stored position remains available.",
     "pass": "No checker can move.",
-    "showing": "{view} · {player} · {move}"
+    "showing": "{view} · {player} · {move}",
+    "previewUnavailable": "Preview unavailable: {reason}"
   },
   "candidate": {
     "addToNamedDeck": "Add to “{name}”",
@@ -1025,7 +1026,8 @@
     "keep": "Card to keep",
     "delete": "Delete duplicate",
     "deleteHelp": "Delete this copy and its {count, plural, one {# review} other {# reviews}}? Its decks will use the selected card and that card’s review history.",
-    "stale": "The cards or decks changed. Reload and check your selection."
+    "stale": "The cards or decks changed. Reload and check your selection.",
+    "selectionLimitReached": "Selection limit reached ({count} cards maximum)."
   },
   "deck-management": {
     "rename": "Rename deck",
@@ -1554,7 +1556,9 @@
     "point": "Point",
     "bar": "Bar",
     "off": "Bear off",
-    "unknownError": "The action could not be completed. Reload the saved state before retrying."
+    "unknownError": "The action could not be completed. Reload the saved state before retrying.",
+    "sgfSaved": "Saved SGF to {path}",
+    "sgfSaveError": "Could not write SGF: {error}"
   },
   "play-mode": {
     "activeMode": "Active mode",
@@ -1859,7 +1863,9 @@
     "analysis_required": "Analysis required",
     "not_found": "No longer available",
     "outcome": "Transfer results",
-    "scopePosition": "Position"
+    "scopePosition": "Position",
+    "retained": "Retained",
+    "practiceRequiresCheckerRoll": "Practice requires a checker roll"
   },
   "profile": {
     "profiles": "Profiles",

@@ -7,15 +7,15 @@
 
 use crate::theme::{
     COMPACT_ICON_BUTTON_SIZE, DENSE_BOARD_NAV_BUTTON_SIZE, FONT_MONO_FAMILY, FONT_SIZE_META,
-    NeonPalette, NeonTheme, NeonTypographyExt,
+    NeonPalette, NeonTheme, NeonTypographyExt, ResolvedMode,
 };
 use crate::ui::icons::{ActionIconName, DEFAULT_ACTION_ICON_SIZE, action_icon};
 use gpui_kit::{
     App, ClickEvent, CursorStyle, ElementId, Focusable, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    Window, accesskit,
+    IntoElement, Keystroke, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement,
+    Styled, Window, accesskit,
     base::{Button as BaseButton, StyledExt},
-    component::{WindowExt, tooltip::Tooltip},
+    component::{WindowExt, kbd::Kbd, tooltip::Tooltip},
     div,
     prelude::FluentBuilder,
     px,
@@ -48,6 +48,39 @@ pub enum ActionButtonSize {
     Compact,
     /// Dense `26×26` board navigation control in desktop Analysis.
     DenseNav,
+}
+
+/// Parses a NeonDojo `+`-delimited shortcut string (e.g. `"Cmd+Shift+C"`,
+/// `"Escape"`, `"ArrowLeft"`) into a GPUI [`Keystroke`] for [`Kbd`].
+fn parse_shortcut_keystroke(shortcut: &str) -> Option<Keystroke> {
+    let trimmed = shortcut.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut modifiers = gpui_kit::Modifiers::default();
+    let mut key: Option<String> = None;
+    for part in trimmed.split('+') {
+        let token = part.trim().to_ascii_lowercase();
+        match token.as_str() {
+            "cmd" | "meta" | "super" => modifiers.platform = true,
+            "ctrl" | "control" => modifiers.control = true,
+            "alt" | "option" => modifiers.alt = true,
+            "shift" => modifiers.shift = true,
+            "return" => key = Some("enter".to_owned()),
+            "esc" => key = Some("escape".to_owned()),
+            "arrowleft" => key = Some("left".to_owned()),
+            "arrowright" => key = Some("right".to_owned()),
+            "arrowup" => key = Some("up".to_owned()),
+            "arrowdown" => key = Some("down".to_owned()),
+            "" => {}
+            other => key = Some(other.to_owned()),
+        }
+    }
+    Some(Keystroke {
+        modifiers,
+        key: key?,
+        key_char: None,
+    })
 }
 
 /// Formats a shortcut label into compact macOS-friendly keycap glyphs.
@@ -229,6 +262,17 @@ impl ActionButton {
     }
 }
 
+impl gpui_kit::base::Selectable for ActionButton {
+    fn selected(mut self, selected: bool) -> Self {
+        self.active = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.active
+    }
+}
+
 impl RenderOnce for ActionButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self
@@ -254,7 +298,7 @@ impl RenderOnce for ActionButton {
                         p.text,
                         p.control_border,
                         p.selected,
-                        p.border_strong,
+                        p.control_border,
                     )
                 }
             }
@@ -276,19 +320,25 @@ impl RenderOnce for ActionButton {
                 p.danger_button,
                 p.danger_button_text,
                 p.danger_button,
-                p.danger_button,
-                p.danger_button,
+                p.danger_button_hover,
+                p.danger_button_hover,
             ),
             ActionButtonVariant::Ghost => {
                 if self.active {
-                    (p.selected, p.accent, p.border, p.selected, p.border_strong)
+                    (
+                        p.selected,
+                        p.accent,
+                        p.control_border,
+                        p.selected,
+                        p.control_border,
+                    )
                 } else {
                     (
                         gpui_kit::hsla(0.0, 0.0, 0.0, 0.0),
                         p.muted,
                         gpui_kit::hsla(0.0, 0.0, 0.0, 0.0),
                         p.surface_alt,
-                        p.border,
+                        p.control_border,
                     )
                 }
             }
@@ -457,28 +507,52 @@ impl RenderOnce for ActionButton {
             if let Some(keycap) = keycap_text {
                 let (kbd_bg, kbd_border, kbd_fg) =
                     if matches!(self.variant, ActionButtonVariant::Primary) && !self.disabled {
-                        (
-                            gpui_kit::hsla(0.0, 0.0, 1.0, 0.16),
-                            gpui_kit::hsla(0.0, 0.0, 1.0, 0.30),
-                            p.accent_text,
-                        )
+                        match p.mode {
+                            ResolvedMode::Light => (
+                                // Darkened wash keeps white 11px keycap text >= 4.5:1 (SC 1.4.3).
+                                gpui_kit::hsla(0.0, 0.0, 0.0, 0.18),
+                                gpui_kit::hsla(0.0, 0.0, 1.0, 0.30),
+                                p.accent_text,
+                            ),
+                            ResolvedMode::Dark => (
+                                gpui_kit::hsla(0.0, 0.0, 1.0, 0.16),
+                                gpui_kit::hsla(0.0, 0.0, 0.0, 0.24),
+                                p.accent_text,
+                            ),
+                        }
                     } else {
-                        (p.surface_alt, p.border, p.muted)
+                        (p.surface_alt, p.control_border, p.muted)
                     };
-                el = el.child(
-                    div()
-                        .font_family(FONT_MONO_FAMILY)
-                        .text_size(px(FONT_SIZE_META))
-                        .line_height(px(14.0))
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(4.0))
-                        .border_1()
-                        .border_color(kbd_border)
-                        .bg(kbd_bg)
-                        .text_color(kbd_fg)
-                        .child(keycap),
-                );
+                if let Some(stroke) = self.shortcut.as_deref().and_then(parse_shortcut_keystroke) {
+                    el = el.child(
+                        Kbd::new(stroke)
+                            .font_family(FONT_MONO_FAMILY)
+                            .text_size(px(FONT_SIZE_META))
+                            .line_height(px(14.0))
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(kbd_border)
+                            .bg(kbd_bg)
+                            .text_color(kbd_fg),
+                    );
+                } else {
+                    el = el.child(
+                        div()
+                            .font_family(FONT_MONO_FAMILY)
+                            .text_size(px(FONT_SIZE_META))
+                            .line_height(px(14.0))
+                            .px(px(5.0))
+                            .py(px(1.0))
+                            .rounded(px(4.0))
+                            .border_1()
+                            .border_color(kbd_border)
+                            .bg(kbd_bg)
+                            .text_color(kbd_fg)
+                            .child(keycap),
+                    );
+                }
             }
         }
 

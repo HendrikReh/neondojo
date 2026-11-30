@@ -7,9 +7,18 @@ use crate::ui::icons::{ActionIconName, action_icon};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
-    Window, base::StyledExt, div, prelude::FluentBuilder, px,
+    Window,
+    base::StyledExt,
+    component::empty::{
+        Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant,
+        EmptyTitle,
+    },
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 
 type BannerActionHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -111,6 +120,13 @@ impl RenderOnce for StatusBanner {
             BannerKind::Info => (p.selected, p.text, p.border, ActionIconName::Help),
         };
 
+        let scope = Arc::new(self.id.clone());
+        let dismiss_label = if self.kind == BannerKind::Error {
+            t(cx, "app", "app.closeError")
+        } else {
+            t(cx, "app", "app.closeNotice")
+        };
+
         div()
             .id(self.id)
             .test_support()
@@ -167,22 +183,28 @@ impl RenderOnce for StatusBanner {
                             .retry_label
                             .unwrap_or_else(|| t(cx, "workspace", "retry").into());
                         this.child(
-                            ActionButton::new("banner-retry")
-                                .label(label)
-                                .icon(ActionIconName::Refresh)
-                                .palette(p)
-                                .on_click(move |event, window, cx| handler(event, window, cx)),
+                            ActionButton::new(ElementId::NamedChild(
+                                Arc::clone(&scope),
+                                "banner-retry".into(),
+                            ))
+                            .label(label)
+                            .icon(ActionIconName::Refresh)
+                            .palette(p)
+                            .on_click(move |event, window, cx| handler(event, window, cx)),
                         )
                     })
                     .when_some(self.on_dismiss, |this, handler| {
                         this.child(
-                            ActionButton::new("banner-dismiss")
-                                .icon(ActionIconName::Close)
-                                .tooltip(t(cx, "settings", "done"))
-                                .variant(ActionButtonVariant::Ghost)
-                                .dense_nav()
-                                .palette(p)
-                                .on_click(move |event, window, cx| handler(event, window, cx)),
+                            ActionButton::new(ElementId::NamedChild(
+                                Arc::clone(&scope),
+                                "banner-dismiss".into(),
+                            ))
+                            .icon(ActionIconName::Close)
+                            .tooltip(dismiss_label)
+                            .variant(ActionButtonVariant::Ghost)
+                            .dense_nav()
+                            .palette(p)
+                            .on_click(move |event, window, cx| handler(event, window, cx)),
                         )
                     }),
             )
@@ -238,42 +260,47 @@ impl RenderOnce for EmptyState {
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
 
-        div()
-            .id(self.id)
-            .test_support()
-            .v_flex()
-            .items_center()
-            .justify_center()
+        let mut header = EmptyHeader::new()
+            .max_w(px(480.0))
+            .gap(px(10.0))
+            .title(
+                EmptyTitle::new()
+                    .text_subject()
+                    .text_color(p.text)
+                    .child(self.title),
+            )
+            .description(
+                EmptyDescription::new()
+                    .text_body()
+                    .text_color(p.muted)
+                    .child(self.description),
+            );
+        if let Some(icon) = self.icon {
+            header = header.media(
+                EmptyMedia::new()
+                    .with_variant(EmptyMediaVariant::Icon)
+                    .w(px(44.0))
+                    .h(px(44.0))
+                    .rounded(px(10.0))
+                    .bg(p.surface_alt)
+                    .mb(px(0.0))
+                    .child(action_icon(icon, 20.0, p.muted)),
+            );
+        }
+
+        let mut empty = Empty::new()
             .gap(px(10.0))
             .p(px(32.0))
             .rounded(px(10.0))
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
-            .when_some(self.icon, |this, icon| {
-                this.child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(44.0))
-                        .h(px(44.0))
-                        .rounded(px(10.0))
-                        .bg(p.surface_alt)
-                        .child(action_icon(icon, 20.0, p.muted)),
-                )
-            })
-            .child(div().text_subject().text_color(p.text).child(self.title))
-            .child(
-                div()
-                    .text_body()
-                    .text_color(p.muted)
-                    .max_w(px(480.0))
-                    .child(self.description),
-            )
-            .when_some(self.action, |this, action| {
-                this.child(div().pt(px(6.0)).child(action))
-            })
+            .header(header);
+        if let Some(action) = self.action {
+            empty = empty.content(EmptyContent::new().pt(px(6.0)).child(action));
+        }
+
+        div().id(self.id).test_support().w_full().child(empty)
     }
 }
 
@@ -336,5 +363,67 @@ impl RenderOnce for EngineStatusDot {
             .gap(px(6.0))
             .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot_color))
             .child(div().text_meta().text_color(p.muted).child(self.label))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{AppContext, Render, WindowOptions, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    async fn stacked_banners_have_distinct_retry_and_dismiss_ids(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        struct StackedBanners;
+        impl Render for StackedBanners {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui_kit::Context<Self>,
+            ) -> impl IntoElement {
+                div()
+                    .v_flex()
+                    .gap(px(8.0))
+                    .child(
+                        StatusBanner::new("banner-alpha", BannerKind::Error, "Alpha failed")
+                            .on_retry("Retry A", |_, _, _| {})
+                            .on_dismiss(|_, _, _| {}),
+                    )
+                    .child(
+                        StatusBanner::new("banner-beta", BannerKind::Warning, "Beta warning")
+                            .on_retry("Retry B", |_, _, _| {})
+                            .on_dismiss(|_, _, _| {}),
+                    )
+            }
+        }
+
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| StackedBanners)
+                })
+            })
+            .expect("open banners window");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let alpha_retry =
+                ElementId::NamedChild(Arc::new("banner-alpha".into()), "banner-retry".into());
+            let beta_retry =
+                ElementId::NamedChild(Arc::new("banner-beta".into()), "banner-retry".into());
+            let alpha_dismiss =
+                ElementId::NamedChild(Arc::new("banner-alpha".into()), "banner-dismiss".into());
+            let beta_dismiss =
+                ElementId::NamedChild(Arc::new("banner-beta".into()), "banner-dismiss".into());
+
+            assert!(window.find(alpha_retry).visible());
+            assert!(window.find(beta_retry).visible());
+            assert_eq!(window.find(alpha_dismiss).label(), Some("Dismiss error"));
+            assert_eq!(window.find(beta_dismiss).label(), Some("Dismiss notice"));
+        })
+        .expect("assert stacked banners");
     }
 }

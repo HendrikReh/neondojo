@@ -208,7 +208,7 @@ mod tests {
 
         let en_total: usize = en.values().map(BTreeMap::len).sum();
         let de_total: usize = de.values().map(BTreeMap::len).sum();
-        assert_eq!(en_total, 2307);
+        assert_eq!(en_total, 2317);
         assert_eq!(de_total, en_total);
 
         for (group, en_entries) in en {
@@ -817,5 +817,12 @@ mod tests {
             Some("0.0173")
         );
         assert_eq!(stepped_decimal("abc", 1, 0.01, None, None), None);
+
+        // 320-digit fractional input must not overflow 10^places into Inf / NaN.
+        let long_frac = format!("0.{}1", "0".repeat(319));
+        let stepped = stepped_decimal(&long_frac, 1, 0.01, None, None);
+        assert_eq!(stepped.as_deref(), Some("0.01"));
+        assert_ne!(stepped.as_deref(), Some("NaN"));
+        assert_eq!(stepped_decimal("1e308", 1, 1e308, None, None), None);
     }
 }

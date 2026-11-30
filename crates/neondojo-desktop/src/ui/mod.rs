@@ -2,6 +2,7 @@
 
 pub mod action_button;
 pub mod banners;
+pub mod chart;
 pub(crate) mod checker_color;
 pub mod decimal_input;
 pub mod drop_zone;
@@ -12,6 +13,7 @@ pub(crate) mod match_length;
 pub mod modal;
 pub mod pagination;
 pub(crate) mod play_mode;
+pub mod splitter;
 pub mod table;
 pub mod text_nav;
 

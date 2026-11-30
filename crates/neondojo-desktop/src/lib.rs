@@ -1134,7 +1134,15 @@ mod tests {
             assert!(window.find("settings-draft-guard-body").visible());
             window.click("draft-guard-keep", cx);
             window.render_frame(cx);
-            window.click("modal-close-button", cx);
+            let close_id = gpui_kit::test::TestQueryExt::find_all_by_label(window, "Close")
+                .into_iter()
+                .find(|el| format!("{:?}", el.path().last()).contains("modal-close-button"))
+                .expect("modal header close button")
+                .path()
+                .last()
+                .unwrap()
+                .clone();
+            window.click(close_id, cx);
             window.render_frame(cx);
             assert!(window.find("settings-draft-guard-body").visible());
 

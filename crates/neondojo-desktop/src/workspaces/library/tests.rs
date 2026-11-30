@@ -1945,3 +1945,50 @@ fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn library_disables_dest_chips_while_running_and_accepts_drops_when_drop_zone_hidden(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| LibraryWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+
+    let [unsorted, league] = std::array::from_fn(|_| Uuid::new_v4());
+    let league_chip = SharedString::from(format!("library-import-dest-{league}"));
+
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.seed_test_data(
+                vec![
+                    sample_database(unsorted, "Unsorted", true, true, 0),
+                    sample_database(league, "League", false, false, 0),
+                ],
+                vec![],
+            );
+            ws.show_drop_zone = false;
+            ws.import_run = Some(ImportRunState::start(1, 0, 0, "Unsorted"));
+            cx.notify();
+        });
+        window.render_frame(cx);
+
+        // Destination chips must be disabled while an import is running.
+        assert_eq!(window.find(league_chip.clone()).disabled(), Some(true));
+        assert!(!workspace.read(cx).show_drop_zone);
+
+        // Once idle, chips are re-enabled and LibraryWorkspace root stays mounted as drop target.
+        workspace.update(cx, |ws, cx| {
+            ws.import_run = None;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_ne!(window.find(league_chip).disabled(), Some(true));
+        assert!(window.find("library-workspace").visible());
+    })
+    .unwrap();
+}

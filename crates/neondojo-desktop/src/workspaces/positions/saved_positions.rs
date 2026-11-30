@@ -18,6 +18,7 @@ use super::columns::{
 };
 use super::practice_board::position_to_board_position;
 use super::saved_dialogs::{PositionDeckTransferDialog, SaveSearchDialogView};
+use super::saved_grid::{SavedPositionsGrid, SavedPositionsTableHost};
 use super::{ALL_GAME_PLANS, game_plan_label, spawn_facade_read, spawn_facade_write};
 use crate::app_context::{DesktopAppContext, themed_board};
 use crate::i18n::{current_locale, format_domain_error};
@@ -30,15 +31,13 @@ use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::filter_radios;
-use crate::ui::icons::{ActionIconName, action_icon};
+use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, open_library_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
-use crate::ui::table;
-use crate::ui::table_checkbox;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
-    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     component::{Disableable, checkbox::Checkbox, radio::RadioGroup, switch::Switch},
@@ -57,7 +56,7 @@ use neondojo::position_browser::{
     PositionBrowserSort, PositionFilterDefinition, SavedPositionFilter,
 };
 use neondojo_board::BoardView;
-use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_int, localize_decision};
+use neondojo_i18n::{I18n, Locale, Param, format_decimal, localize_decision};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -477,14 +476,6 @@ impl SelectedPositionMeta {
     }
 }
 
-/// Active mouse drag state for resizing a Saved Positions column.
-#[derive(Debug, Clone, Copy)]
-struct ColumnResizeDrag {
-    column: SavedPositionColumn,
-    start_x: f32,
-    start_width: u32,
-}
-
 /// Text inputs bound to [`SavedFilterDraft`].
 struct SavedFilterInputs {
     q: Entity<InputState>,
@@ -515,7 +506,7 @@ pub struct SavedPositionsView {
     table_focus: gpui_kit::FocusHandle,
 
     // Filters & saved searches
-    definition: PositionFilterDefinition,
+    pub(super) definition: PositionFilterDefinition,
     draft: SavedFilterDraft,
     inputs: SavedFilterInputs,
     filters_expanded: bool,
@@ -526,17 +517,18 @@ pub struct SavedPositionsView {
     // Results & pagination
     pub(super) page: i64,
     total: i64,
-    items: Vec<PositionBrowserHit>,
+    pub(super) items: Vec<PositionBrowserHit>,
     loading: bool,
     load_error: Option<SharedString>,
     preview_id: Option<Uuid>,
     preview_details_expanded: bool,
     preview_board: Entity<BoardView>,
 
-    // 13-column layout & drag resize
-    table_layout: SavedTableLayout,
+    // 13-column layout & DataTable host
+    pub(super) table_layout: SavedTableLayout,
+    pub(super) table_state: Entity<gpui_kit::component::table::TableState<SavedPositionsGrid>>,
+    pub(super) table_host: Entity<SavedPositionsTableHost>,
     column_picker_open: bool,
-    resizing: Option<ColumnResizeDrag>,
 
     // Cross-page selection (max 200), batch remove + Undo
     selected_ids: Vec<Uuid>,
@@ -685,7 +677,23 @@ impl SavedPositionsView {
             comment,
         };
 
-        Self {
+        let table_state = cx.new(|cx| {
+            gpui_kit::component::table::TableState::new(
+                SavedPositionsGrid::new(weak.clone(), locale),
+                window,
+                cx,
+            )
+            .col_resizable(true)
+            .col_movable(false)
+            .sortable(false)
+        });
+        let table_host = cx.new(|cx| SavedPositionsTableHost::new(table_state.clone(), cx));
+        subscriptions.push(cx.subscribe(&table_state, Self::on_table_event));
+        subscriptions.push(cx.observe_global::<crate::i18n::LocaleGlobal>(|this, cx| {
+            this.sync_table(cx);
+        }));
+
+        let view = Self {
             facade,
             persist_path,
             visible: false,
@@ -707,8 +715,9 @@ impl SavedPositionsView {
             preview_details_expanded: false,
             preview_board,
             table_layout,
+            table_state,
+            table_host,
             column_picker_open: false,
-            resizing: None,
             selected_ids: Vec::new(),
             selected_cache: HashMap::new(),
             removing: false,
@@ -719,7 +728,9 @@ impl SavedPositionsView {
             search_task: None,
             meta_task: None,
             _subscriptions: subscriptions,
-        }
+        };
+        view.sync_table(cx);
+        view
     }
 
     /// Focuses the primary saved-positions search input (`⌘F`).
@@ -819,8 +830,36 @@ impl SavedPositionsView {
     pub fn set_items_for_test(&mut self, items: Vec<PositionBrowserHit>, cx: &mut Context<Self>) {
         self.total = items.len() as i64;
         self.items = items;
+        self.sync_table(cx);
         self.sync_preview_board(cx);
         cx.notify();
+    }
+
+    pub(super) fn active_preview_id(&self) -> Option<Uuid> {
+        self.active_preview().map(|h| h.position.id)
+    }
+
+    pub(super) fn select_preview_row(
+        &mut self,
+        hit_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.table_focus.focus(window, cx);
+        self.preview_id = Some(hit_id);
+        self.table_host.update(cx, |_, cx| cx.notify());
+        self.sync_preview_board(cx);
+        cx.notify();
+    }
+
+    pub(super) fn emit_open_position_for_grid(
+        &self,
+        match_id: Uuid,
+        game_no: i32,
+        position_id: Uuid,
+        cx: &mut Context<Self>,
+    ) {
+        self.emit_open_position(match_id, game_no, position_id, cx);
     }
 
     pub fn set_filters_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
@@ -836,6 +875,7 @@ impl SavedPositionsView {
     ) {
         if self.table_layout.toggle_column(col, visible) {
             self.persist_table_prefs(cx);
+            self.sync_table(cx);
             cx.notify();
         }
     }
@@ -844,6 +884,7 @@ impl SavedPositionsView {
         if self.table_layout.show_played != show {
             self.table_layout.show_played = show;
             self.persist_table_prefs(cx);
+            self.sync_table(cx);
             self.sync_preview_board(cx);
             cx.notify();
         }
@@ -857,12 +898,14 @@ impl SavedPositionsView {
     ) {
         self.table_layout.set_width(col, width);
         self.persist_table_prefs(cx);
+        self.sync_table(cx);
         cx.notify();
     }
 
     pub fn reset_column_widths(&mut self, cx: &mut Context<Self>) {
         self.table_layout.reset_widths();
         self.persist_table_prefs(cx);
+        self.sync_table(cx);
         cx.notify();
     }
 
@@ -875,16 +918,18 @@ impl SavedPositionsView {
             toggle_position_selection(&self.selected_ids, ids, checked, POSITION_SELECTION_LIMIT);
         let active: std::collections::HashSet<Uuid> = self.selected_ids.iter().copied().collect();
         self.selected_cache.retain(|id, _| active.contains(id));
+        self.table_host.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selected_ids.clear();
         self.selected_cache.clear();
+        self.table_host.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
-    fn persist_table_prefs(&self, cx: &mut App) {
+    pub(super) fn persist_table_prefs(&self, cx: &mut App) {
         let mut state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
         let _ = self
             .table_layout
@@ -964,6 +1009,7 @@ impl SavedPositionsView {
         self.draft.direction = Some(next_dir);
         self.definition.sort = clicked;
         self.definition.direction = Some(next_dir);
+        self.sync_table(cx);
         self.load_page(1, cx);
         cx.notify();
     }
@@ -1087,6 +1133,7 @@ impl SavedPositionsView {
                         {
                             view.preview_id = view.items.first().map(|h| h.position.id);
                         }
+                        view.sync_table(cx);
                         view.sync_preview_board(cx);
                     }
                     Err(err) => {
@@ -1429,33 +1476,6 @@ impl SavedPositionsView {
             );
         } else if let Some(meta) = self.selected_cache.get(&id) {
             self.emit_open_position(meta.match_id, meta.game_no, meta.position_id, cx);
-        }
-    }
-
-    fn handle_table_mouse_move(
-        &mut self,
-        event: &MouseMoveEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(drag) = self.resizing else {
-            return;
-        };
-        let delta = (f32::from(event.position.x) - drag.start_x).round() as i32;
-        let next = (i64::from(drag.start_width) + i64::from(delta)).max(0) as u32;
-        self.table_layout.set_width(drag.column, next);
-        cx.notify();
-    }
-
-    fn handle_table_mouse_up(
-        &mut self,
-        _event: &MouseUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.resizing.take().is_some() {
-            self.persist_table_prefs(cx);
-            cx.notify();
         }
     }
 
@@ -1995,16 +2015,8 @@ impl SavedPositionsView {
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
         let lib = |k: &'static str| I18n::t(locale, "library", k);
 
-        let page_ids: Vec<Uuid> = self.items.iter().map(|h| h.position.id).collect();
-        let selected_on_page = page_ids
-            .iter()
-            .filter(|id| self.selected_ids.contains(id))
-            .count();
-        let all_on_page_selected = !page_ids.is_empty() && selected_on_page == page_ids.len();
-        let at_limit = self.selected_ids.len() >= POSITION_SELECTION_LIMIT;
         let sel_count = self.selected_ids.len();
         let sort_dir = effective_sort_direction(self.definition.sort, self.definition.direction);
-        let active_cols = self.table_layout.active_columns();
 
         // Toolbar above table
         let loading = self.loading
@@ -2211,6 +2223,7 @@ impl SavedPositionsView {
                         ent_all.update(cx, |v, cx| {
                             v.table_layout.show_all_columns();
                             v.persist_table_prefs(cx);
+                            v.sync_table(cx);
                             cx.notify();
                         });
                     })
@@ -2225,330 +2238,12 @@ impl SavedPositionsView {
                         ent_def.update(cx, |v, cx| {
                             v.table_layout.reset_visible_columns();
                             v.persist_table_prefs(cx);
+                            v.sync_table(cx);
                             cx.notify();
                         });
                     })
             })
         });
-
-        // Header row
-        let mut header_row = table::header("saved-positions-head", p)
-            .gap_0()
-            .px_0()
-            .py(px(6.0));
-
-        for (column_index, &col) in active_cols.iter().enumerate() {
-            let w = px(self.table_layout.width_for(col) as f32);
-            let mut cell = table::head(column_index + 1)
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .w(w)
-                .flex_shrink_0()
-                .px(px(6.0))
-                .text_table_heading()
-                .text_color(p.muted);
-
-            if col == SavedPositionColumn::Select {
-                let ids_for_page = page_ids.clone();
-                cell = cell.px_0().justify_center().child(
-                    table_checkbox("saved-select-page-checkbox")
-                        .accessibility_label(pb("selectPage"))
-                        .checked(all_on_page_selected)
-                        .indeterminate(selected_on_page > 0 && !all_on_page_selected)
-                        .disabled(page_ids.is_empty() || (at_limit && !all_on_page_selected))
-                        .on_change(cx.listener(move |view, &checked, _, cx| {
-                            view.toggle_selection(&ids_for_page, checked, cx);
-                        })),
-                );
-            } else if col == SavedPositionColumn::Actions {
-                cell = cell.aria_label(lib("actions"));
-            } else {
-                let mut sort_buttons = div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .flex_1()
-                    .min_w(px(0.0));
-                for (i, &sort_key) in col.sort_keys().iter().enumerate() {
-                    if i > 0 {
-                        sort_buttons = sort_buttons.child(div().text_color(p.muted).child("/"));
-                    }
-                    let is_active_sort = self.definition.sort == sort_key;
-                    let ent_sort = ent.clone();
-                    sort_buttons = sort_buttons.child(
-                        div()
-                            .id(SharedString::from(format!("saved-sort-{sort_key:?}")))
-                            .test_support()
-                            .role(gpui_kit::Role::Button)
-                            .aria_label(sort_field_label(locale, sort_key))
-                            .h_flex()
-                            .items_center()
-                            .gap(px(3.0))
-                            .cursor_pointer()
-                            .text_color(if is_active_sort { p.accent } else { p.muted })
-                            .on_click(move |_, _, cx| {
-                                ent_sort.update(cx, |v, cx| v.apply_sort(sort_key, cx));
-                            })
-                            .child(sort_field_label(locale, sort_key))
-                            .when(is_active_sort, |this| {
-                                let icon = match sort_dir {
-                                    PositionBrowserDirection::Asc => ActionIconName::SortUp,
-                                    PositionBrowserDirection::Desc => ActionIconName::SortDown,
-                                };
-                                this.child(action_icon(icon, 12.0, p.accent))
-                            }),
-                    );
-                }
-
-                // Mouse-drag resize handle on column right border
-                let ent_drag = ent.clone();
-                let start_w = self.table_layout.width_for(col);
-                let resize_handle = div()
-                    .id(SharedString::from(format!("saved-resize-{}", col.id())))
-                    .test_support()
-                    .w(px(6.0))
-                    .h(px(18.0))
-                    .flex_shrink_0()
-                    .cursor(gpui_kit::CursorStyle::ResizeLeftRight)
-                    .hover(move |s| s.bg(p.accent))
-                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                        ent_drag.update(cx, |v, _| {
-                            v.resizing = Some(ColumnResizeDrag {
-                                column: col,
-                                start_x: f32::from(event.position.x),
-                                start_width: start_w,
-                            });
-                        });
-                    });
-
-                cell = cell.child(sort_buttons).child(resize_handle);
-            }
-
-            header_row = header_row.child(cell);
-        }
-
-        // Data rows
-        let active_preview_id = self.active_preview().map(|h| h.position.id);
-        let content_width: f32 = active_cols
-            .iter()
-            .map(|&col| self.table_layout.width_for(col) as f32)
-            .sum();
-        let mut results = table::root("saved-positions-table", p)
-            .accessibility_label(pb("title"))
-            .row_count(self.items.len() + 1)
-            .column_count(active_cols.len())
-            .min_w(px(content_width + 2.0))
-            .child(header_row);
-        for (row_index, hit) in self.items.iter().enumerate() {
-            let hit_id = hit.position.id;
-            let player = if hit.position.player == 0 {
-                &hit.match_info.white
-            } else {
-                &hit.match_info.black
-            };
-            let is_selected = self.selected_ids.contains(&hit_id);
-            let is_preview = active_preview_id == Some(hit_id);
-            let ent_prev = ent.clone();
-
-            let mut row = table::row(
-                SharedString::from(format!("saved-row-{hit_id}")),
-                row_index + 2,
-                p,
-            )
-            .gap_0()
-            .px_0()
-            .min_h(px(34.0))
-            .py(px(4.0))
-            .aria_selected(is_selected)
-            .bg(if is_preview { p.selected } else { p.surface })
-            .cursor_pointer()
-            .hover(move |s| {
-                s.bg(if is_preview {
-                    p.selected
-                } else {
-                    p.surface_alt
-                })
-            })
-            .on_click(move |_, window, cx| {
-                ent_prev.update(cx, |v, cx| {
-                    v.table_focus.focus(window, cx);
-                    v.preview_id = Some(hit_id);
-                    v.sync_preview_board(cx);
-                    cx.notify();
-                });
-            });
-
-            for (column_index, &col) in active_cols.iter().enumerate() {
-                let w = px(self.table_layout.width_for(col) as f32);
-                let mut cell = table::cell(column_index + 1)
-                    .w(w)
-                    .flex_shrink_0()
-                    .px(px(6.0))
-                    .text_table()
-                    .text_color(p.text)
-                    .truncate();
-                if col.is_numeric() {
-                    cell = cell.tabular_nums();
-                }
-
-                match col {
-                    SavedPositionColumn::Select => {
-                        let checkbox =
-                            table_checkbox(SharedString::from(format!("saved-chk-{hit_id}")))
-                                .accessibility_label(I18n::format(
-                                    locale,
-                                    "position-browser",
-                                    "selectRow",
-                                    &[
-                                        ("game", Param::from(i64::from(hit.position.game_no))),
-                                        ("ply", Param::from(i64::from(hit.position.ply))),
-                                        ("player", Param::from(player.as_str())),
-                                    ],
-                                ))
-                                .checked(is_selected)
-                                .disabled(at_limit && !is_selected)
-                                .on_change(cx.listener(move |view, &checked, _, cx| {
-                                    view.toggle_selection(&[hit_id], checked, cx);
-                                }));
-                        // Disabled checkboxes also bubble clicks to the preview row.
-                        cell = cell.px_0().child(
-                            div()
-                                .id("select-cell")
-                                .h_flex()
-                                .justify_center()
-                                .on_click(|_, _, cx| cx.stop_propagation())
-                                .child(checkbox),
-                        );
-                    }
-                    SavedPositionColumn::Origin => {
-                        let label = format!("#{} · {}", hit.match_no, hit.display_name);
-                        cell = cell.aria_label(label.clone()).child(label);
-                    }
-                    SavedPositionColumn::Database => {
-                        cell = cell.child(hit.database_name.clone());
-                    }
-                    SavedPositionColumn::Game => {
-                        cell = cell.child(format_int(locale, i64::from(hit.position.game_no)));
-                    }
-                    SavedPositionColumn::Ply => {
-                        cell = cell.child(format_int(locale, i64::from(hit.position.ply)));
-                    }
-                    SavedPositionColumn::Player => {
-                        cell = cell.child(player.clone());
-                    }
-                    SavedPositionColumn::Opponent => {
-                        let name = if hit.position.player == 0 {
-                            &hit.match_info.black
-                        } else {
-                            &hit.match_info.white
-                        };
-                        cell = cell.child(name.clone());
-                    }
-                    SavedPositionColumn::Dice => {
-                        let dice_str = if hit.position.dice.len() >= 2 {
-                            format!("{}-{}", hit.position.dice[0], hit.position.dice[1])
-                        } else {
-                            "—".into()
-                        };
-                        cell = cell.child(dice_str);
-                    }
-                    SavedPositionColumn::Score => {
-                        let score = match (hit.white_score, hit.black_score) {
-                            (Some(w), Some(b)) => format!(
-                                "{w}–{b}{}",
-                                if hit.crawford == Some(true) { " C" } else { "" }
-                            ),
-                            _ => "—".into(),
-                        };
-                        cell = cell.child(score);
-                    }
-                    SavedPositionColumn::Cube => {
-                        let cube = hit
-                            .cube_value
-                            .map(|v| format_int(locale, i64::from(v)))
-                            .unwrap_or_else(|| "—".into());
-                        cell = cell.child(cube);
-                    }
-                    SavedPositionColumn::PlayedMove => {
-                        let mv = if hit.position.notation.trim().is_empty() {
-                            "—".into()
-                        } else {
-                            localize_decision(locale, &hit.position.notation)
-                        };
-                        cell = cell.child(mv);
-                    }
-                    SavedPositionColumn::Loss => {
-                        if let Some(ne) = &hit.native_error {
-                            let sev = SeverityStyle::resolve(ne.severity, &p);
-                            cell = cell.h_flex().items_center().gap(px(4.0)).child(
-                                div()
-                                    .px(px(5.0))
-                                    .py(px(1.0))
-                                    .rounded(px(4.0))
-                                    .bg(sev.bg)
-                                    .text_color(sev.fg)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(format_decimal(locale, ne.equity_loss, 3, 3)),
-                            );
-                        } else {
-                            cell = cell.text_color(p.muted).child(pb("nativeUnknown"));
-                        }
-                    }
-                    SavedPositionColumn::Decks => {
-                        let txt = if hit.decks.is_empty() {
-                            "—".into()
-                        } else {
-                            hit.decks
-                                .iter()
-                                .map(|d| d.name.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        };
-                        cell = cell.aria_label(txt.clone()).child(txt);
-                    }
-                    SavedPositionColumn::Notes => {
-                        let mut parts = Vec::new();
-                        if !hit.tags.is_empty() {
-                            parts.push(hit.tags.join(", "));
-                        }
-                        if let Some(note) = hit
-                            .notes
-                            .iter()
-                            .find(|n| !n.comment_excerpt.trim().is_empty())
-                        {
-                            parts.push(note.comment_excerpt.clone());
-                        }
-                        let txt = if parts.is_empty() {
-                            "—".into()
-                        } else {
-                            parts.join(" · ")
-                        };
-                        cell = cell.aria_label(txt.clone()).child(txt);
-                    }
-                    SavedPositionColumn::Actions => {
-                        let ent_open = ent.clone();
-                        let match_id = hit.position.match_uuid;
-                        let game_no = hit.position.game_no;
-                        cell = cell.h_flex().gap(px(4.0)).child(
-                            ActionButton::new(SharedString::from(format!("saved-open-{hit_id}")))
-                                .icon(ActionIconName::Analysis)
-                                .tooltip(pb("openAnalysis"))
-                                .dense_nav()
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    ent_open.update(cx, |v, cx| {
-                                        v.emit_open_position(match_id, game_no, hit_id, cx);
-                                    });
-                                }),
-                        );
-                    }
-                }
-                row = row.child(cell);
-            }
-            results = results.child(row);
-        }
 
         let last_page = ((self.total.max(0) as usize).div_ceil(SAVED_PAGE_SIZE as usize)).max(1);
         let ent_page = ent.clone();
@@ -2558,8 +2253,6 @@ impl SavedPositionsView {
             .gap(px(8.0))
             .flex_1()
             .min_w(px(0.0))
-            .on_mouse_move(cx.listener(Self::handle_table_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_table_mouse_up))
             .child(toolbar)
             .when_some(picker_drawer, |this, drawer| this.child(drawer));
 
@@ -2730,7 +2423,7 @@ impl SavedPositionsView {
                         .tab_index(0)
                         .focus_visible(move |s| s.border_2().border_color(p.accent))
                         .on_key_down(cx.listener(Self::handle_table_key_down))
-                        .child(table::scroll("saved-positions-table-scroll", results)),
+                        .child(self.table_host.clone()),
                 )
                 .child(
                     div()
@@ -2862,7 +2555,7 @@ impl SavedPositionsView {
                                 .text_meta()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.warning_text)
-                                .child("Retained"),
+                                .child(pb("retained")),
                         )
                     }),
             )
@@ -3140,7 +2833,7 @@ fn data_column_label(locale: Locale, col: SavedDataColumn) -> String {
     }
 }
 
-fn sort_field_label(locale: Locale, sort: PositionBrowserSort) -> &'static str {
+pub(super) fn sort_field_label(locale: Locale, sort: PositionBrowserSort) -> &'static str {
     let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
     let lib = |k: &'static str| I18n::t(locale, "library", k);
     match sort {

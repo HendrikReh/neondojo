@@ -16,6 +16,7 @@
 
 use super::columns::{DecisionTableColumn, DecisionTableLayout, POSITION_SELECTION_LIMIT};
 use super::decision_dialogs::{DecisionDeckDialogView, DecisionPracticeDialogView};
+use super::decision_grid::{DecisionGrid, DecisionSearchTableHost};
 use super::practice_board::position_to_board_position;
 use super::{
     ALL_GAME_PLANS, ALL_MISTAKE_KINDS, game_plan_label, mistake_kind_label, spawn_facade_read,
@@ -32,18 +33,16 @@ use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::filter_radios;
-use crate::ui::icons::{ActionIconName, action_icon};
+use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
 };
 use crate::ui::pagination::NumberedSearchPagination;
-use crate::ui::table;
 use crate::workspaces::scope_picker::{PlayerPicker, database_scope_picker};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
     component::{Disableable, checkbox::Checkbox, radio::RadioGroup},
@@ -236,13 +235,6 @@ impl DecisionFilterDraft {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct DecisionResizeDrag {
-    column: DecisionTableColumn,
-    start_x: f32,
-    start_width: u32,
-}
-
 /// Complete GPUI All Analyzed Decisions sub-view.
 pub struct DecisionSearchView {
     facade: Option<BackendFacade>,
@@ -269,7 +261,7 @@ pub struct DecisionSearchView {
 
     // Applied query & results
     applied_query: Option<DecisionFilterDraft>,
-    direction: LossDirection,
+    pub(super) direction: LossDirection,
     page: usize,
     total: usize,
     items: Vec<DecisionHitRow>,
@@ -281,10 +273,11 @@ pub struct DecisionSearchView {
     bookmark_busy: bool,
     bookmark_read: Option<gpui_kit::Task<()>>,
 
-    // Table layout & resize
-    table_layout: DecisionTableLayout,
+    // Table layout & DataTable host
+    pub(super) table_layout: DecisionTableLayout,
+    pub(super) table_state: Entity<gpui_kit::component::table::TableState<DecisionGrid>>,
+    pub(super) table_host: Entity<DecisionSearchTableHost>,
     column_picker_open: bool,
-    resizing: Option<DecisionResizeDrag>,
 
     // Last add-to-deck outcome banner
     pub(super) deck_outcome_banner: Option<SharedString>,
@@ -377,7 +370,23 @@ impl DecisionSearchView {
             },
         ));
 
-        Self {
+        let table_state = cx.new(|cx| {
+            gpui_kit::component::table::TableState::new(
+                DecisionGrid::new(weak.clone(), locale),
+                window,
+                cx,
+            )
+            .col_resizable(true)
+            .col_movable(false)
+            .sortable(true)
+        });
+        let table_host = cx.new(|cx| DecisionSearchTableHost::new(table_state.clone(), cx));
+        subscriptions.push(cx.subscribe(&table_state, Self::on_table_event));
+        subscriptions.push(cx.observe_global::<crate::i18n::LocaleGlobal>(|this, cx| {
+            this.sync_table(cx);
+        }));
+
+        let view = Self {
             facade,
             visible: false,
             initialized: false,
@@ -412,12 +421,15 @@ impl DecisionSearchView {
             bookmark_busy: false,
             bookmark_read: None,
             table_layout: DecisionTableLayout::default(),
+            table_state,
+            table_host,
             column_picker_open: false,
-            resizing: None,
             deck_outcome_banner: None,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
-        }
+        };
+        view.sync_table(cx);
+        view
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -440,6 +452,32 @@ impl DecisionSearchView {
         self.total = items.len();
         self.selected_key = items.first().map(DecisionHitRow::ref_key);
         self.items = items;
+        self.sync_table(cx);
+        self.sync_preview_board(cx);
+        cx.notify();
+    }
+
+    pub(super) fn error_thresholds(&self) -> ErrorThresholds {
+        self.error_thresholds
+    }
+
+    pub(super) fn active_preview_ref_key(&self) -> Option<String> {
+        self.active_preview().map(DecisionHitRow::ref_key)
+    }
+
+    pub(super) fn select_row_by_key(
+        &mut self,
+        key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        self.select_row_key_only(key, cx);
+    }
+
+    pub(super) fn select_row_key_only(&mut self, key: String, cx: &mut Context<Self>) {
+        self.selected_key = Some(key);
+        self.table_host.update(cx, |_, cx| cx.notify());
         self.sync_preview_board(cx);
         cx.notify();
     }
@@ -683,6 +721,7 @@ impl DecisionSearchView {
             LossDirection::Asc => LossDirection::Desc,
         };
         self.page = 1;
+        self.sync_table(cx);
         if self.applied_query.is_some() {
             self.execute_search(cx);
         }
@@ -783,6 +822,7 @@ impl DecisionSearchView {
                 self.error = Some(error);
             }
         }
+        self.sync_table(cx);
         self.sync_preview_board(cx);
     }
 
@@ -859,6 +899,9 @@ impl DecisionSearchView {
             "up" => {
                 let next = current.saturating_sub(1);
                 self.selected_key = Some(self.items[next].ref_key());
+                self.table_state
+                    .update(cx, |t, cx| t.set_selected_row(next, cx));
+                self.table_host.update(cx, |_, cx| cx.notify());
                 self.sync_preview_board(cx);
                 cx.stop_propagation();
                 cx.notify();
@@ -866,18 +909,28 @@ impl DecisionSearchView {
             "down" => {
                 let next = (current + 1).min(self.items.len() - 1);
                 self.selected_key = Some(self.items[next].ref_key());
+                self.table_state
+                    .update(cx, |t, cx| t.set_selected_row(next, cx));
+                self.table_host.update(cx, |_, cx| cx.notify());
                 self.sync_preview_board(cx);
                 cx.stop_propagation();
                 cx.notify();
             }
             "home" => {
                 self.selected_key = Some(self.items[0].ref_key());
+                self.table_state
+                    .update(cx, |t, cx| t.set_selected_row(0, cx));
+                self.table_host.update(cx, |_, cx| cx.notify());
                 self.sync_preview_board(cx);
                 cx.stop_propagation();
                 cx.notify();
             }
             "end" => {
-                self.selected_key = Some(self.items[self.items.len() - 1].ref_key());
+                let last = self.items.len() - 1;
+                self.selected_key = Some(self.items[last].ref_key());
+                self.table_state
+                    .update(cx, |t, cx| t.set_selected_row(last, cx));
+                self.table_host.update(cx, |_, cx| cx.notify());
                 self.sync_preview_board(cx);
                 cx.stop_propagation();
                 cx.notify();
@@ -889,32 +942,6 @@ impl DecisionSearchView {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn handle_resize_move(
-        &mut self,
-        event: &MouseMoveEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(drag) = self.resizing else {
-            return;
-        };
-        let delta = (f32::from(event.position.x) - drag.start_x).round() as i32;
-        let next = (i64::from(drag.start_width) + i64::from(delta)).max(0) as u32;
-        self.table_layout.set_width(drag.column, next);
-        cx.notify();
-    }
-
-    fn handle_resize_up(
-        &mut self,
-        _event: &MouseUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.resizing.take().is_some() {
-            cx.notify();
         }
     }
 
@@ -1301,6 +1328,7 @@ impl DecisionSearchView {
                             .on_click(move |_, _, cx| {
                                 ent_rw.update(cx, |v, cx| {
                                     v.table_layout.reset_widths();
+                                    v.sync_table(cx);
                                     cx.notify();
                                 });
                             })
@@ -1326,6 +1354,7 @@ impl DecisionSearchView {
                         .disabled(shown && self.table_layout.visible_columns.len() == 1)
                         .on_change(cx.listener(move |view, &visible, _, cx| {
                             if view.table_layout.toggle_column(col, visible) {
+                                view.sync_table(cx);
                                 cx.notify();
                             }
                         })),
@@ -1340,213 +1369,12 @@ impl DecisionSearchView {
                     .on_click(move |_, _, cx| {
                         ent_all.update(cx, |v, cx| {
                             v.table_layout.show_all();
+                            v.sync_table(cx);
                             cx.notify();
                         });
                     })
             })
         });
-
-        let mut header_row = table::header("decision-search-head", p)
-            .gap_0()
-            .px_0()
-            .py(px(6.0));
-
-        for (column_index, &col) in self.table_layout.visible_columns.iter().enumerate() {
-            let w = px(self.table_layout.width_for(col) as f32);
-            let ent_drag = ent.clone();
-            let start_w = self.table_layout.width_for(col);
-            let label_el = if col == DecisionTableColumn::Loss {
-                let ent_sort = ent.clone();
-                let icon = match self.direction {
-                    LossDirection::Asc => ActionIconName::SortUp,
-                    LossDirection::Desc => ActionIconName::SortDown,
-                };
-                div()
-                    .id("ds-sort-loss")
-                    .test_support()
-                    .role(gpui_kit::Role::Button)
-                    .aria_label(ds("loss"))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .cursor_pointer()
-                    .text_color(p.accent)
-                    .on_click(move |_, _, cx| ent_sort.update(cx, |v, cx| v.toggle_loss_sort(cx)))
-                    .child(ds("loss"))
-                    .child(action_icon(icon, 12.0, p.accent))
-                    .into_any_element()
-            } else {
-                div().truncate().child(ds(col.id())).into_any_element()
-            };
-
-            let handle = div()
-                .id(SharedString::from(format!("ds-resize-{}", col.id())))
-                .w(px(6.0))
-                .h(px(18.0))
-                .flex_shrink_0()
-                .cursor(gpui_kit::CursorStyle::ResizeLeftRight)
-                .hover(move |s| s.bg(p.accent))
-                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                    ent_drag.update(cx, |v, _| {
-                        v.resizing = Some(DecisionResizeDrag {
-                            column: col,
-                            start_x: f32::from(event.position.x),
-                            start_width: start_w,
-                        });
-                    });
-                });
-
-            header_row = header_row.child(
-                table::head(column_index + 1)
-                    .aria_label(ds(col.id()))
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .w(w)
-                    .flex_shrink_0()
-                    .px(px(6.0))
-                    .text_table_heading()
-                    .text_color(p.muted)
-                    .child(label_el)
-                    .child(handle),
-            );
-        }
-
-        let active_key = self.active_preview().map(DecisionHitRow::ref_key);
-        let content_width: f32 = self
-            .table_layout
-            .visible_columns
-            .iter()
-            .map(|&col| self.table_layout.width_for(col) as f32)
-            .sum();
-        let mut results = table::root("decision-search-table", p)
-            .accessibility_label(ds("title"))
-            .row_count(self.items.len() + 1)
-            .column_count(self.table_layout.visible_columns.len())
-            .min_w(px(content_width + 2.0))
-            .child(header_row);
-        for (row_index, hit) in self.items.iter().enumerate() {
-            let key = hit.ref_key();
-            let is_active = active_key.as_deref() == Some(key.as_str());
-            let ent_sel = ent.clone();
-            let key_click = key.clone();
-
-            let mut row = table::row(
-                SharedString::from(format!("ds-row-{key}")),
-                row_index + 2,
-                p,
-            )
-            .gap_0()
-            .px_0()
-            .min_h(px(34.0))
-            .py(px(4.0))
-            .aria_selected(is_active)
-            .bg(if is_active { p.selected } else { p.surface })
-            .cursor_pointer()
-            .hover(move |s| s.bg(if is_active { p.selected } else { p.surface_alt }))
-            .on_click(move |_, window, cx| {
-                ent_sel.update(cx, |v, cx| {
-                    window.focus(&v.focus_handle, cx);
-                    v.selected_key = Some(key_click.clone());
-                    v.sync_preview_board(cx);
-                    cx.notify();
-                });
-            });
-
-            for (column_index, &col) in self.table_layout.visible_columns.iter().enumerate() {
-                let w = px(self.table_layout.width_for(col) as f32);
-                let mut cell = table::cell(column_index + 1)
-                    .w(w)
-                    .flex_shrink_0()
-                    .px(px(6.0))
-                    .text_table()
-                    .text_color(p.text)
-                    .truncate();
-                if col.is_numeric() {
-                    cell = cell.tabular_nums();
-                }
-
-                match col {
-                    DecisionTableColumn::Match => {
-                        cell = cell.child(format!("{} – {}", hit.players[0], hit.players[1]));
-                    }
-                    DecisionTableColumn::Move => {
-                        cell = cell.child(format!(
-                            "{}.{}",
-                            hit.reference.game_no, hit.reference.decision_no
-                        ));
-                    }
-                    DecisionTableColumn::Kind => {
-                        let lbl = match hit.mistake_kind {
-                            Some(mk) => mistake_kind_label(locale, mk),
-                            None => decision_kind_label(locale, &hit.kind),
-                        };
-                        cell = cell.child(lbl);
-                    }
-                    DecisionTableColumn::Score => {
-                        let base = match hit.away {
-                            Some([own, opp]) => I18n::format(
-                                locale,
-                                "decision-search",
-                                "scoreAway",
-                                &[
-                                    ("own", Param::from(i64::from(own))),
-                                    ("opponent", Param::from(i64::from(opp))),
-                                ],
-                            ),
-                            None => "—".into(),
-                        };
-                        cell = cell.child(if hit.crawford {
-                            format!("{base} · Crawford")
-                        } else {
-                            base
-                        });
-                    }
-                    DecisionTableColumn::Cube => {
-                        let owner = hit
-                            .cube_owner
-                            .and_then(|o| hit.players.get(o as usize))
-                            .map(|name| format!(" · {name}"))
-                            .unwrap_or_default();
-                        cell = cell.child(format!(
-                            "{}{owner}",
-                            format_int(locale, i64::from(hit.cube_value))
-                        ));
-                    }
-                    DecisionTableColumn::Played => {
-                        cell = cell.child(localize_decision(locale, &hit.played));
-                    }
-                    DecisionTableColumn::Best => {
-                        cell = cell.child(localize_decision(locale, &hit.best));
-                    }
-                    DecisionTableColumn::Loss => {
-                        let sev = SeverityStyle::resolve(
-                            self.error_thresholds.classify(hit.equity_loss),
-                            &p,
-                        );
-                        cell = cell.child(
-                            div()
-                                .px(px(5.0))
-                                .py(px(1.0))
-                                .rounded(px(4.0))
-                                .bg(sev.bg)
-                                .text_color(sev.fg)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format_decimal(locale, hit.equity_loss, 3, 3)),
-                        );
-                    }
-                    DecisionTableColumn::Source => {
-                        let txt = match &hit.depth {
-                            Some(d) if !d.is_empty() => format!("{} · {d}", hit.engine),
-                            _ => hit.engine.clone(),
-                        };
-                        cell = cell.text_color(p.muted).child(txt);
-                    }
-                }
-                row = row.child(cell);
-            }
-            results = results.child(row);
-        }
 
         let last_page = self.total.div_ceil(DECISION_PAGE_SIZE).max(1);
         let ent_pg = ent.clone();
@@ -1566,8 +1394,6 @@ impl DecisionSearchView {
             .tab_index(0)
             .focus_visible(move |s| s.border_2().border_color(p.accent))
             .on_key_down(cx.listener(Self::handle_table_key_down))
-            .on_mouse_move(cx.listener(Self::handle_resize_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_resize_up))
             .child(toolbar)
             .when_some(col_picker, |this, picker| this.child(picker));
 
@@ -1638,22 +1464,20 @@ impl DecisionSearchView {
                     .palette(p),
             );
         } else {
-            container = container
-                .child(table::scroll("decision-search-table-scroll", results))
-                .child(
-                    div().h_flex().justify_end().child(
-                        NumberedSearchPagination::new(
-                            "decision-search-pagination",
-                            self.page,
-                            last_page,
-                        )
-                        .disabled(self.loading)
-                        .palette(p)
-                        .on_select(move |target, _, cx| {
-                            ent_pg.update(cx, |v, cx| v.go_to_page(target, cx));
-                        }),
-                    ),
-                );
+            container = container.child(self.table_host.clone()).child(
+                div().h_flex().justify_end().child(
+                    NumberedSearchPagination::new(
+                        "decision-search-pagination",
+                        self.page,
+                        last_page,
+                    )
+                    .disabled(self.loading)
+                    .palette(p)
+                    .on_select(move |target, _, cx| {
+                        ent_pg.update(cx, |v, cx| v.go_to_page(target, cx));
+                    }),
+                ),
+            );
         }
 
         container
@@ -1923,7 +1747,7 @@ impl Render for DecisionSearchView {
     }
 }
 
-fn decision_kind_label(locale: Locale, kind: &str) -> &'static str {
+pub(super) fn decision_kind_label(locale: Locale, kind: &str) -> &'static str {
     let key = match kind {
         "cube_offer" => "cube_offer",
         "cube_response" => "cube_response",

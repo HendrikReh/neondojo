@@ -405,7 +405,10 @@ impl DecisionPracticeDialogView {
         self.error = None;
         if let Some(q) = self.current().cloned() {
             if q.kind == "checker" {
-                self.checker_draft = Some(CheckerPracticeDraft::from_position(&q.position));
+                self.checker_draft = Some(CheckerPracticeDraft::from_position_in_locale(
+                    &q.position,
+                    current_locale(cx),
+                ));
             } else {
                 self.checker_draft = None;
             }

@@ -151,7 +151,7 @@ pub fn render_checker_inspector(
     let body = match props.active_subtab {
         CheckerSubTab::Candidates => {
             let card_action = props.card_action.take();
-            render_candidates_subtab(&props, card_action, cx).into_any_element()
+            render_candidates_subtab(&props, card_action, window, cx).into_any_element()
         }
         CheckerSubTab::Compare => render_compare_subtab(&props, window, cx).into_any_element(),
         CheckerSubTab::Dice => render_dice_subtab(&props, cx).into_any_element(),
@@ -197,6 +197,7 @@ fn checker_rollout_button(
 fn render_candidates_subtab(
     props: &CheckerViewProps<'_>,
     card_action: Option<gpui_kit::AnyElement>,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
@@ -318,15 +319,23 @@ fn render_candidates_subtab(
             "LG",
             "LBG",
         ];
+        // Continuous desktop scaling per docs/typography.md:40-44 (12..=14px headings, 13..=16px cells).
+        let viewport_w = f32::from(window.viewport_size().width);
+        let type_scale = ((viewport_w - 1440.0) / 1560.0).clamp(0.0, 1.0);
+        let heading_font_px = 12.0 + 2.0 * type_scale;
+        let cell_font_px = 13.0 + 3.0 * type_scale;
+
         let mut container = table::sized("analysis-candidate-table", p, widths, 4.).child(
-            table::header("headings", p).gap(px(4.)).children(
-                headings.into_iter().enumerate().map(|(i, label)| {
+            table::header("headings", p)
+                .gap(px(4.))
+                .text_size(px(heading_font_px))
+                .children(headings.into_iter().enumerate().map(|(i, label)| {
                     widths[i]
                         .apply(table::head(i + 1))
+                        .text_size(px(heading_font_px))
                         .when(i > 2, |cell| cell.text_right())
                         .child(label)
-                }),
-            ),
+                })),
         );
 
         for (ix, cand) in candidates.iter().enumerate() {
@@ -363,6 +372,7 @@ fn render_candidates_subtab(
                 })
                 .cursor_pointer()
                 .text_table()
+                .text_size(px(cell_font_px))
                 .tabular_nums()
                 .on_click(move |_, w, cx| on_preview(notation_click.clone(), w, cx))
                 .child(

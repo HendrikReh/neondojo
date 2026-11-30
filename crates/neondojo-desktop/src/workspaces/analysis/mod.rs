@@ -52,10 +52,10 @@ use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
 use crate::i18n::UiText;
 use crate::keybindings::{
-    AnalyzeGame, AnalyzeMatch, CTX_ANALYSIS, CTX_BOARD_REVIEW, CTX_SPLITTER, CopyPositionId,
-    NextError, NextPosition, PrevError, PrevPosition, ResetPaneWidths, ShowFinalBoard,
-    ShowInitialBoard, SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset,
-    SplitterShrink, SplitterShrinkFast, ToggleDiceEquity,
+    AnalyzeGame, AnalyzeMatch, CTX_ANALYSIS, CTX_BOARD_REVIEW, CopyPositionId, NextError,
+    NextPosition, PrevError, PrevPosition, ResetPaneWidths, ShowFinalBoard, ShowInitialBoard,
+    SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset, SplitterShrink,
+    SplitterShrinkFast, ToggleDiceEquity,
 };
 use crate::local_state::{LocalUiState, WorkspaceSelection};
 use crate::review::preview_controls::step_preview_mode;
@@ -65,8 +65,8 @@ use crate::tokio_bridge::TokioBridge;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::drop_zone::MatchDropZone;
 use gpui_kit::{
-    App, AppContext, BorrowAppContext, ClipboardItem, Context, CursorStyle, Entity, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyContext, KeyDownEvent, MouseButton,
+    App, AppContext, BorrowAppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement, IntoElement, KeyContext, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, UniformListScrollHandle,
     Window,
@@ -777,13 +777,19 @@ impl AnalysisWorkspace {
         self.job_controller.read(cx).options.engine
     }
 
-    pub(crate) fn player_names(&self) -> [SharedString; 2] {
+    pub(crate) fn player_names(&self, cx: &App) -> [SharedString; 2] {
         match &self.match_summary {
             Some(m) => [
                 SharedString::from(m.white.clone()),
                 SharedString::from(m.black.clone()),
             ],
-            None => [SharedString::from("White"), SharedString::from("Black")],
+            None => {
+                let locale = crate::i18n::current_locale(cx);
+                [
+                    SharedString::from(neondojo_i18n::I18n::t(locale, "app", "common.white")),
+                    SharedString::from(neondojo_i18n::I18n::t(locale, "app", "common.black")),
+                ]
+            }
         }
     }
 
@@ -898,7 +904,7 @@ impl AnalysisWorkspace {
     }
 
     fn sync_board(&self, cx: &mut App) {
-        let players = self.player_names();
+        let players = self.player_names(cx);
         sync_board_view(
             &self.board_view,
             self.active_position(),
@@ -2279,7 +2285,7 @@ impl AnalysisWorkspace {
                     .try_global::<DesktopAppContext>()
                     .map(|ctx| ctx.board_atlas.clone())
                     .unwrap_or_default();
-                let players = ws.player_names();
+                let players = ws.player_names(cx);
                 ws.suggestion_boards.clear();
                 ws.selected_suggestions.clear();
 
@@ -2832,7 +2838,7 @@ impl AnalysisWorkspace {
         let Some(game_no) = self.current_game_no else {
             return;
         };
-        let players = self.player_names();
+        let players = self.player_names(cx);
         open_move_notes_dialog(
             self.notes_drafts.clone(),
             game_no,
@@ -3191,7 +3197,7 @@ impl Render for AnalysisWorkspace {
             .effective_width(self.active_tab, viewport_w);
         let inspector_width =
             (viewport_w - MOVE_LIST_PANE_WIDTH - board_width - BOARD_SPLITTER_WIDTH).max(300.0);
-        let players = self.player_names();
+        let players = self.player_names(cx);
         let source_available = self
             .match_summary
             .as_ref()
@@ -3559,59 +3565,53 @@ impl Render for AnalysisWorkspace {
         )
         .into_any_element();
 
-        // 4. Focusable keyboard + pointer resizable splitter (`CTX_SPLITTER`)
+        // 4. Focusable keyboard + pointer resizable splitter (`CTX_SPLITTER`, `gpui-kit` `resize_handle`)
         let splitter = div()
-            .id("analysis-board-splitter")
-            .test_support()
-            .role(gpui_kit::accesskit::Role::Splitter)
-            .aria_orientation(gpui_kit::accesskit::Orientation::Vertical)
-            .aria_label(neondojo_i18n::I18n::t(
-                locale,
-                "card-search",
-                "resizePreview",
-            ))
-            .key_context(CTX_SPLITTER)
-            .track_focus(&self.splitter_focus.clone().tab_stop(true))
-            .tab_index(0)
             .w(px(BOARD_SPLITTER_WIDTH))
             .h_full()
             .flex_shrink_0()
-            .cursor(CursorStyle::ResizeLeftRight)
-            .bg(if self.dragging_splitter {
-                p.accent
-            } else {
-                p.border
-            })
-            .focus_visible(move |s| s.bg(p.accent).border_2().border_color(p.text))
-            .hover(move |s| s.bg(p.accent))
-            .on_action(cx.listener(Self::on_splitter_shrink))
-            .on_action(cx.listener(Self::on_splitter_grow))
-            .on_action(cx.listener(Self::on_splitter_shrink_fast))
-            .on_action(cx.listener(Self::on_splitter_grow_fast))
-            .on_action(cx.listener(Self::on_splitter_min))
-            .on_action(cx.listener(Self::on_splitter_max))
-            .on_action(cx.listener(Self::on_splitter_reset))
-            .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _w, cx| {
-                if ev.keystroke.key == "escape" && ws.board_widths.cancel_edit(ws.active_tab) {
-                    ws.dragging_splitter = false;
-                    ws.persist_board_widths(cx);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
-                    ws.splitter_focus.focus(window, cx);
-                    if ev.click_count >= 2 {
-                        ws.on_splitter_reset(&SplitterReset, window, cx);
-                        return;
+            .relative()
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .child(
+                crate::ui::splitter::vertical_splitter(
+                    "analysis-board-splitter",
+                    &self.splitter_focus,
+                    neondojo_i18n::I18n::t(locale, "card-search", "resizePreview"),
+                    BOARD_SPLITTER_WIDTH,
+                    self.dragging_splitter,
+                    p,
+                )
+                .on_action(cx.listener(Self::on_splitter_shrink))
+                .on_action(cx.listener(Self::on_splitter_grow))
+                .on_action(cx.listener(Self::on_splitter_shrink_fast))
+                .on_action(cx.listener(Self::on_splitter_grow_fast))
+                .on_action(cx.listener(Self::on_splitter_min))
+                .on_action(cx.listener(Self::on_splitter_max))
+                .on_action(cx.listener(Self::on_splitter_reset))
+                .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _w, cx| {
+                    if ev.keystroke.key == "escape" && ws.board_widths.cancel_edit(ws.active_tab) {
+                        ws.dragging_splitter = false;
+                        ws.persist_board_widths(cx);
+                        cx.notify();
                     }
-                    ws.board_widths.begin_edit(ws.active_tab);
-                    ws.dragging_splitter = true;
-                    ws.drag_start_x = f32::from(ev.position.x);
-                    ws.drag_start_width = board_width;
-                    cx.notify();
-                }),
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
+                        ws.splitter_focus.focus(window, cx);
+                        if ev.click_count >= 2 {
+                            ws.on_splitter_reset(&SplitterReset, window, cx);
+                            return;
+                        }
+                        ws.board_widths.begin_edit(ws.active_tab);
+                        ws.dragging_splitter = true;
+                        ws.drag_start_x = f32::from(ev.position.x);
+                        ws.drag_start_width = board_width;
+                        cx.notify();
+                    }),
+                ),
             );
 
         // 5. Right pane: Active Inspector sub-view

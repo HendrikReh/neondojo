@@ -24,10 +24,12 @@
 
 pub mod columns;
 mod decision_dialogs;
+mod decision_grid;
 pub mod decision_search;
 pub mod practice_board;
 pub mod practice_chart;
 mod saved_dialogs;
+mod saved_grid;
 pub mod saved_positions;
 pub mod similar_positions;
 
@@ -1153,11 +1155,11 @@ mod tests {
             assert!(window.find("saved-filter-group-notes").visible());
             assert!(window.find("saved-retained-badge").visible());
 
-            assert_result_table(
-                window,
-                "saved-positions-table",
-                "saved-positions-head",
-                format!("saved-row-{pos_id}"),
+            assert!(window.find("saved-positions-table-scroll").visible());
+            assert!(
+                window
+                    .find(SharedString::from(format!("saved-row-{pos_id}")))
+                    .visible()
             );
 
             // 2. Switch to All Analyzed Decisions via TextNavBar click
@@ -1171,15 +1173,17 @@ mod tests {
 
             let checker_row = format!("ds-row-{}", checker_decision.ref_key());
             let cube_row = SharedString::from(format!("ds-row-{}", cube_decision.ref_key()));
-            assert_result_table(
-                window,
-                "decision-search-table",
-                "decision-search-head",
-                checker_row.clone(),
+            assert!(window.find("decision-search-table-scroll").visible());
+            assert!(
+                window
+                    .find(SharedString::from(checker_row.clone()))
+                    .visible()
             );
             window.click_at(SharedString::from(checker_row), point(px(12.), px(12.)), cx);
+            window.render_frame(cx);
             window.press("enter", cx);
             window.press("down", cx);
+            window.render_frame(cx);
             assert_eq!(window.find(cube_row).selected(), Some(true));
             window.press("enter", cx);
 
@@ -1514,10 +1518,26 @@ mod tests {
                     .contains(&SavedDataColumn::Decks)
             );
 
-            // Resize by dragging the existing handle, then scroll to the action column.
+            // Resize Origin column via DataTable's native column resize handle.
             window.click("saved-column-picker-btn", cx);
-            let handle = window.find("saved-resize-origin").bounds().center();
+            window.render_frame(cx);
+            let header = window.find(("col-header", 1usize)).bounds();
+            let handle = point(header.right() - px(1.), header.center().y);
             window.drag(handle, point(handle.x + px(180.), handle.y), cx);
+            window.render_frame(cx);
+            let width = SavedPositionColumn::Origin.spec().default_width + 180;
+            assert_eq!(
+                ws.read(cx)
+                    .saved_view()
+                    .read(cx)
+                    .table_state
+                    .read(cx)
+                    .col_width(1),
+                Some(px(width as f32))
+            );
+        })
+        .expect("drag saved column resize");
+        cx.update_window(window, |_, window, cx| {
             let width = SavedPositionColumn::Origin.spec().default_width + 180;
             assert_eq!(
                 ws.read(cx)
@@ -1527,25 +1547,14 @@ mod tests {
                     .width_for(SavedPositionColumn::Origin),
                 width
             );
-            let saved_row = SharedString::from(format!("saved-row-{pos_id}"));
-            assert_eq!(
-                window
-                    .within(saved_row)
-                    .find(("cell", 2_usize))
-                    .bounds()
-                    .size
-                    .width,
-                px(width as f32)
-            );
-            let viewport = window.find("saved-positions-table-scroll").bounds();
             let action = SharedString::from(format!("saved-open-{pos_id}"));
-            assert!(window.find(action.clone()).bounds().right() > viewport.right());
             window.scroll(
                 "saved-positions-table-scroll",
                 gpui_kit::ScrollDelta::Pixels(point(px(-2000.), px(0.))),
                 cx,
             );
-            assert!(window.find(action).bounds().right() <= viewport.right());
+            window.render_frame(cx);
+            assert!(window.find(action).visible());
 
             // Surface a 409 conflict banner on Saved Searches
             let sv = ws.read(cx).saved_view().clone();
@@ -1587,7 +1596,10 @@ mod tests {
                 assert_eq!(
                     window
                         .within("saved-search-notice-banner")
-                        .find("banner-retry")
+                        .find(gpui_kit::ElementId::NamedChild(
+                            std::sync::Arc::new("saved-search-notice-banner".into()),
+                            "banner-retry".into(),
+                        ))
                         .label(),
                     Some(undo)
                 );
@@ -1753,5 +1765,41 @@ mod tests {
                 PositionsSubView::SavedPositions
             )
         });
+    }
+
+    #[gpui_kit::test]
+    async fn positions_sort_headers_are_visible_and_clickable(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+        let (window, ws) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(LocalUiState::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PositionsWorkspace::new(window, cx))
+                })
+            })
+            .expect("open positions window");
+
+        let pos_id = Uuid::new_v4();
+        cx.update_window(window, |_, window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.saved_view().update(cx, |saved, cx| {
+                    saved.set_items_for_test(
+                        vec![sample_saved_hit(pos_id, Uuid::new_v4(), true)],
+                        cx,
+                    );
+                });
+            });
+            window.render_frame(cx);
+            assert!(window.find("saved-sort-Game").visible());
+            window.click("saved-sort-Game", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                ws.read(cx).saved_view().read(cx).definition.sort,
+                neondojo::position_browser::PositionBrowserSort::Game
+            );
+        })
+        .expect("positions sort header test");
     }
 }

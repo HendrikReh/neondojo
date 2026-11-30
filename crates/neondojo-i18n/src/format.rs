@@ -673,15 +673,23 @@ pub fn stepped_decimal(
         parsed
     };
     let step_str = format!("{step}");
-    let places = decimal_places(&step_str).max(decimal_places(trimmed));
+    let places = decimal_places(&step_str)
+        .max(decimal_places(trimmed))
+        .min(12);
     let delta = if direction > 0 { step } else { -step };
     let factor = 10_f64.powi(places as i32);
     let mut next = ((current + delta) * factor).round() / factor;
+    if !next.is_finite() {
+        return None;
+    }
     if let Some(low) = min {
         next = next.max(low);
     }
     if let Some(high) = max {
         next = next.min(high);
+    }
+    if !next.is_finite() {
+        return None;
     }
     Some(format_canonical_number(next, places))
 }
