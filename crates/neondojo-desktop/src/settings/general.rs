@@ -7,9 +7,8 @@
 use crate::i18n::current_locale;
 use crate::settings::draft_guard::{SettingsDraft, config_locale_to_locale};
 use crate::theme::{NeonPalette, NeonTypographyExt};
-use crate::ui::action_button::ActionButton;
 use gpui_kit::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{
@@ -51,37 +50,27 @@ pub fn render_general_section(
         .on_change(move |&index, window, cx| on_locale(languages[index], window, cx));
 
     let profile_label = I18n::t(locale, "virtual-player", "myProfile");
-    let mut my_profile_row = div()
+    let profile_ids: Vec<_> = std::iter::once(None)
+        .chain(virtual_profiles.iter().map(|profile| Some(profile.id)))
+        .collect();
+    let my_profile_row = div()
         .id("settings-my-profile")
         .test_support()
         .role(gpui_kit::accesskit::Role::Group)
         .aria_label(profile_label)
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap(px(6.0))
-        .child({
-            let on_pick = on_my_profile.clone();
-            ActionButton::new("settings-my-profile-none")
-                .label(I18n::t(locale, "virtual-player", "myProfileNone"))
-                .active(draft.draft_my_player_profile.is_none())
+        .child(
+            RadioGroup::horizontal("settings-my-profile-group")
+                .flex_none()
+                .selected_index(
+                    profile_ids
+                        .iter()
+                        .position(|&id| id == draft.draft_my_player_profile),
+                )
+                .child(I18n::t(locale, "virtual-player", "myProfileNone"))
+                .children(virtual_profiles.iter().map(|profile| profile.name.clone()))
                 .disabled(disabled)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_pick(None, window, cx))
-        });
-
-    for vp in virtual_profiles {
-        let vp_id = vp.id;
-        let on_pick = on_my_profile.clone();
-        my_profile_row = my_profile_row.child(
-            ActionButton::new(SharedString::from(format!("settings-my-profile-{vp_id}")))
-                .label(vp.name.clone())
-                .active(draft.draft_my_player_profile == Some(vp_id))
-                .disabled(disabled)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_pick(Some(vp_id), window, cx)),
+                .on_change(move |&index, window, cx| on_my_profile(profile_ids[index], window, cx)),
         );
-    }
 
     div()
         .id("settings-section-general")
