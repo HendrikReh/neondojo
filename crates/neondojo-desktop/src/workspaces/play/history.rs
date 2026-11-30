@@ -10,11 +10,10 @@
 
 use crate::i18n::current_locale;
 use crate::review::move_history_row::{AssessmentSource, MoveAssessmentBadge, MoveHistoryRow};
-use crate::review::preview_controls::{parse_view_mode, view_mode_id, view_mode_label};
+use crate::review::preview_controls::board_view_radios;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
-use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use crate::workspaces::play::dialogs::{GameResultSummaryView, PlayArgCallback, PlayVoidCallback};
 use crate::workspaces::play::interruption::parse_play_severity;
 use gpui_kit::{
@@ -520,38 +519,13 @@ pub fn render_play_history_review_toolbar(
     }
 
     let mode_strip = entry.map(|snap| {
-        let mut items = vec![
-            TextNavItem::new("before", view_mode_label(locale, BoardViewMode::Before))
-                .element_id("play-review-mode-before")
-                .tooltip(format!(
-                    "{} (←)",
-                    view_mode_label(locale, BoardViewMode::Before)
-                )),
-        ];
-        if snap.kind == "checker" {
-            items.push(
-                TextNavItem::new("arrows", view_mode_label(locale, BoardViewMode::Arrows))
-                    .element_id("play-review-mode-arrows"),
-            );
-        }
-        items.push(
-            TextNavItem::new("after", view_mode_label(locale, BoardViewMode::After))
-                .element_id("play-review-mode-after")
-                .tooltip(format!(
-                    "{} (→)",
-                    view_mode_label(locale, BoardViewMode::After)
-                )),
-        );
-        let on_mode = on_mode.clone();
-        TextNavBar::new("play-history-review-modes", items)
-            .active(Some(view_mode_id(view)))
-            .density(TextNavDensity::Compact)
-            .palette(p)
-            .on_select(move |id, window, cx| {
-                if let Some(next) = parse_view_mode(id) {
-                    on_mode(next, window, cx);
-                }
-            })
+        board_view_radios(
+            "play-history-review-modes",
+            locale,
+            view,
+            snap.kind == "checker",
+            Some(on_mode),
+        )
     });
 
     Some(
