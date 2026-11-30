@@ -13,7 +13,15 @@ struct Release {
     presets: bool,
     rollouts: bool,
     fingerprint: Option<&'static str>,
+    #[serde(default)]
+    additional_fingerprints: Vec<&'static str>,
     revision: Option<&'static str>,
+}
+
+impl Release {
+    fn matches_fingerprint(&self, fingerprint: &str) -> bool {
+        self.fingerprint == Some(fingerprint) || self.additional_fingerprints.contains(&fingerprint)
+    }
 }
 
 static RELEASES: std::sync::LazyLock<std::collections::BTreeMap<&str, Release>> =
@@ -91,7 +99,7 @@ impl SageSnapshot {
         RELEASES
             .get(self.package_version.as_str())
             .is_some_and(|release| {
-                release.rollouts && release.fingerprint == Some(self.artifact_fingerprint.as_str())
+                release.rollouts && release.matches_fingerprint(&self.artifact_fingerprint)
             })
     }
 
@@ -99,7 +107,7 @@ impl SageSnapshot {
         // Identify the documented releases by their full runtime fingerprints.
         let revision = RELEASES
             .values()
-            .find(|release| release.fingerprint == Some(self.artifact_fingerprint.as_str()))?
+            .find(|release| release.matches_fingerprint(&self.artifact_fingerprint))?
             .revision?;
         Some(EngineFork {
             repository: "HendrikReh/neongammon",
@@ -881,11 +889,16 @@ mod tests {
         assert_eq!(fork.repository, "HendrikReh/neongammon");
         assert_eq!(fork.revision, "4553ed8727feb5f45a992a6c416da03d26e9ffe9");
 
-        let fork = snapshot("d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682")
-            .known_fork()
-            .expect("release v3.2.2 is recognized");
-        assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "81aec61a20131185269cdb2d2deedd243596b007");
+        for fingerprint in [
+            "d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682",
+            "428177ea8f2745ef49ed9b739796b09a4a515fbe22b55308353a55d9e97cba41",
+        ] {
+            let fork = snapshot(fingerprint)
+                .known_fork()
+                .expect("release v3.2.2 is recognized");
+            assert_eq!(fork.repository, "HendrikReh/neongammon");
+            assert_eq!(fork.revision, "81aec61a20131185269cdb2d2deedd243596b007");
+        }
 
         let fork = snapshot("ed317baac01ab5920e45fdb7b46e7d504a3219d05a2a7f0214500ff06ab7196a")
             .known_fork()

@@ -35,13 +35,14 @@ fn native_notation(endpoints: &[i32]) -> String {
 
 pub(super) fn checker_analysis(record: &[u8], index: usize) -> Result<Option<Value>> {
     let count = i32_at(record, 120)?;
-    ensure!(
-        (0..=32).contains(&count),
-        "XG: invalid analysis candidate count"
-    );
-    if count == 0 {
+    // Some XG transcripts store NMoveEval = -1 alongside the unanalysed ErrMove sentinel.
+    if count == 0 || (count == -1 && f64_at(record, 2312)? == -1000.0) {
         return Ok(None);
     }
+    ensure!(
+        (1..=32).contains(&count),
+        "XG: invalid analysis candidate count"
+    );
     let mut candidates = Vec::new();
     for i in 0..count as usize {
         let code = i16::from_le_bytes(record[1280 + i * 4..1282 + i * 4].try_into()?) as i32;

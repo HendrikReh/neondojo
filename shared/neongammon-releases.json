@@ -59,6 +59,7 @@
     "checker_batch": true,
     "shared_models": true,
     "fingerprint": "d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682",
+    "additional_fingerprints": ["428177ea8f2745ef49ed9b739796b09a4a515fbe22b55308353a55d9e97cba41"],
     "revision": "81aec61a20131185269cdb2d2deedd243596b007",
     "deep_checker_batch": true
   },

@@ -89,10 +89,12 @@ async fn upgrading_neongammon_preserves_queued_jobs_and_paused_sessions(pool: Pg
         )
         .await;
         assert_eq!(status, 200, "{result}");
-        assert_eq!(result["snapshot"]["package_version"], package);
+        let snapshot: neondojo::engines::SageSnapshot =
+            serde_json::from_value(result["snapshot"].clone()).unwrap();
+        assert_eq!(snapshot.package_version, package);
         assert_eq!(
-            result["snapshot"]["artifact_fingerprint"],
-            releases[package]["fingerprint"]
+            snapshot.known_fork().unwrap().revision,
+            releases[package]["revision"]
         );
     };
     let start_session = async || {
