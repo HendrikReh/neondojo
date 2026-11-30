@@ -4621,6 +4621,119 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn practice_round_confidence_and_diagnosis_are_optional(cx: &mut gpui_kit::TestAppContext) {
+        use super::fsrs_review::RoundDiagnosis;
+        use neondojo::learning::{PracticeRound, RoundResult, RoundSummary};
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-flashcards", cx);
+            study.update(cx, |ws, cx| {
+                ws.practice_round.round = Some(PracticeRound {
+                    id: Uuid::new_v4(),
+                    version: 1,
+                    pass: 1,
+                    index: 0,
+                    total: 1,
+                    transfer: false,
+                    missing: false,
+                    marked: false,
+                    card: Some(CardQuestion {
+                        id: Uuid::new_v4(),
+                        version: 1,
+                        kind: "cube_offer".into(),
+                        position: None,
+                        players: Default::default(),
+                        prompt: String::new(),
+                        source: None,
+                        due_at: Utc::now(),
+                        review_count: 0,
+                        tags_version: 1,
+                    }),
+                    result: None,
+                    summary: RoundSummary {
+                        errors: 0,
+                        correct: 0,
+                        revealed: 0,
+                        skipped: 0,
+                        retry_count: 0,
+                    },
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+            for (index, label) in ["Sure", "Unsure"].into_iter().enumerate() {
+                assert_eq!(
+                    window
+                        .within("round-confidence")
+                        .find_by_label(label)
+                        .checked(),
+                    Some(false)
+                );
+                window.within("round-confidence").click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window
+                        .within("round-confidence")
+                        .find_by_label(label)
+                        .checked(),
+                    Some(true)
+                );
+                assert_eq!(study.read(cx).practice_round.confidence, Some(index == 0));
+            }
+            study.update(cx, |ws, cx| {
+                let round = ws.practice_round.round.as_mut().unwrap();
+                assert!(round.result.is_none());
+                round.result = Some(RoundResult {
+                    answer: CardAnswer {
+                        solution: None,
+                        notes: String::new(),
+                        tags: vec![],
+                        played: String::new(),
+                    },
+                    evaluation: None,
+                    submitted: None,
+                    confidence: ws.practice_round.confidence,
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .within("round-diagnosis")
+                    .find_by_label("No diagnosis")
+                    .checked(),
+                Some(true)
+            );
+            for (index, label, diagnosis) in [
+                (1usize, "Missed pattern", Some(RoundDiagnosis::Pattern)),
+                (2, "Unclear principle", Some(RoundDiagnosis::Principle)),
+                (3, "Calculation", Some(RoundDiagnosis::Calculation)),
+                (0, "No diagnosis", None),
+            ] {
+                window.within("round-diagnosis").click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window
+                        .within("round-diagnosis")
+                        .find_by_label(label)
+                        .checked(),
+                    Some(true)
+                );
+                assert_eq!(study.read(cx).practice_round.diagnosis, diagnosis);
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn transfer_radios_set_up_a_round_without_starting_it(cx: &mut gpui_kit::TestAppContext) {
         use neondojo::learning::CardKind;
 

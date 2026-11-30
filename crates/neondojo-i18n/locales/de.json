@@ -702,6 +702,7 @@
     "sure": "Sicher",
     "unsure": "Unsicher",
     "diagnosis": "Was war schwierig?",
+    "noDiagnosis": "Keine Angabe",
     "pattern": "Muster übersehen",
     "principle": "Prinzip unklar",
     "calculation": "Verrechnet",
