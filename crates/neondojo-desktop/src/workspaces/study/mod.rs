@@ -4736,6 +4736,113 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn recurring_mistake_cube_radios_keep_the_answer_pending(cx: &mut gpui_kit::TestAppContext) {
+        use neondojo::recurring_mistakes::{MistakePracticeQuestion, MistakeReference};
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-mistakes", cx);
+            let modal = study.update(cx, |ws, cx| {
+                ws.launch_mistake_practice(
+                    GamePlan::Opening,
+                    MistakeKind::MissedDouble,
+                    window,
+                    cx,
+                );
+                ws.active_mistake_modal.clone().unwrap()
+            });
+            for (kind, group, labels) in [
+                ("cube_offer", "study-cube-offer", ["No double", "Double"]),
+                ("cube_response", "study-cube-response", ["Take", "Pass"]),
+            ] {
+                modal.update(cx, |s, cx| {
+                    s.items = vec![MistakePracticeQuestion {
+                        reference: MistakeReference {
+                            job_id: Some(Uuid::new_v4()),
+                            imported_analysis_id: None,
+                            game_no: 1,
+                            decision_no: 1,
+                        },
+                        kind: kind.into(),
+                        position: Position {
+                            cube_enabled: Some(true),
+                            id: Uuid::new_v4(),
+                            match_uuid: Uuid::new_v4(),
+                            ordinal: 1,
+                            game_no: 1,
+                            ply: 1,
+                            player: 0,
+                            dice: vec![],
+                            board: initial_board().to_vec(),
+                            position_id: "4HPwATDgc/ABMA".into(),
+                            gnubg_match_id: "cAgAAAAAAAAA".into(),
+                            notation: String::new(),
+                        },
+                        players: ["White".into(), "Black".into()],
+                        engine: "gnubg".into(),
+                        plies: Some(2),
+                        depth: None,
+                        method: None,
+                        source: None,
+                    }];
+                    s.load_current_question(None, cx);
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert!(modal.read(cx).build_pending_answer().is_none());
+                for label in labels {
+                    assert_eq!(
+                        window.within(group).find_by_label(label).checked(),
+                        Some(false)
+                    );
+                }
+                for (index, label) in labels.into_iter().enumerate() {
+                    window.within(group).click(index, cx);
+                    window.render_frame(cx);
+                    assert_eq!(
+                        window.within(group).find_by_label(label).checked(),
+                        Some(true)
+                    );
+                    let state = modal.read(cx);
+                    assert!(matches!(
+                        (label, state.build_pending_answer()),
+                        (
+                            "No double",
+                            Some(PracticeAnswer::CubeOffer {
+                                action: CubeOfferAction::NoDouble
+                            })
+                        ) | (
+                            "Double",
+                            Some(PracticeAnswer::CubeOffer {
+                                action: CubeOfferAction::Double
+                            })
+                        ) | (
+                            "Take",
+                            Some(PracticeAnswer::CubeResponse {
+                                action: CubeResponseAction::Take
+                            })
+                        ) | (
+                            "Pass",
+                            Some(PracticeAnswer::CubeResponse {
+                                action: CubeResponseAction::Drop
+                            })
+                        )
+                    ));
+                    assert!(state.attempt.is_none() && state.revealed.is_none());
+                }
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn cube_answer_radios_follow_clicks_and_shortcuts_in_both_reviews(
         cx: &mut gpui_kit::TestAppContext,
     ) {

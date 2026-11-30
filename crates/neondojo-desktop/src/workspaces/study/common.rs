@@ -3,7 +3,13 @@
 
 use crate::local_state::LocalUiState;
 use crate::review::cube_details::{CubeEquityUnit, CubeEvaluationData};
-use gpui_kit::{App, BorrowAppContext, Window, component::checkbox::Checkbox};
+use gpui_kit::{
+    App, BorrowAppContext, Styled, Window,
+    component::{
+        checkbox::Checkbox,
+        radio::{Radio, RadioGroup},
+    },
+};
 use std::collections::btree_map::Entry;
 use std::rc::Rc;
 
@@ -26,15 +32,83 @@ use neondojo::match_analysis::{CubeEquityUnit as BackendCubeUnit, CubeEvaluation
 use neondojo::match_assessment::TopicName;
 use neondojo::model::Position;
 use neondojo::play::{CheckerTurn, PlayMode, PlayStep};
-use neondojo::practice::evaluation::PracticeVerdict;
+use neondojo::practice::evaluation::{CubeOfferAction, CubeResponseAction, PracticeVerdict};
 use neondojo::recurring_mistakes::MistakeKind;
 use neondojo_board::{
     BoardDiceInteraction, BoardInteractionState, BoardPosition, DieUsage, MovePreview,
     apply_absolute_steps, project_move,
 };
-use neondojo_i18n::{I18n, Locale, Param, format_int};
+use neondojo_i18n::{I18n, Locale, Param, format_int, localize_decision};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
+
+fn cube_answer_radio(
+    locale: Locale,
+    decision: &'static str,
+    shortcut: Option<&'static str>,
+) -> Radio {
+    let label = localize_decision(locale, decision);
+    let Some(shortcut) = shortcut else {
+        return Radio::new(decision).label(label);
+    };
+    let hint = format!("{label} ({shortcut})");
+    Radio::new(decision)
+        .label(hint.clone())
+        .tooltip(hint)
+        .accessibility_label(label)
+}
+
+pub(super) fn cube_offer_radios(
+    locale: Locale,
+    selected: Option<CubeOfferAction>,
+    show_shortcuts: bool,
+    on_select: UiCallback<CubeOfferAction>,
+) -> RadioGroup {
+    use CubeOfferAction::{Double, NoDouble};
+    RadioGroup::horizontal("study-cube-offer")
+        .flex_none()
+        .selected_index(selected.map(|action| match action {
+            NoDouble => 0,
+            Double => 1,
+        }))
+        .child(cube_answer_radio(
+            locale,
+            "no double",
+            show_shortcuts.then_some("N"),
+        ))
+        .child(cube_answer_radio(
+            locale,
+            "double",
+            show_shortcuts.then_some("D"),
+        ))
+        .on_change(move |&index, window, cx| on_select([NoDouble, Double][index], window, cx))
+}
+
+pub(super) fn cube_response_radios(
+    locale: Locale,
+    selected: Option<CubeResponseAction>,
+    show_shortcuts: bool,
+    on_select: UiCallback<CubeResponseAction>,
+) -> RadioGroup {
+    use CubeResponseAction::{Drop, Take};
+    RadioGroup::horizontal("study-cube-response")
+        .flex_none()
+        .selected_index(selected.map(|action| match action {
+            Take => 0,
+            Drop => 1,
+        }))
+        .child(cube_answer_radio(
+            locale,
+            "take",
+            show_shortcuts.then_some("T"),
+        ))
+        .child(cube_answer_radio(
+            locale,
+            "drop",
+            show_shortcuts.then_some("P"),
+        ))
+        .on_change(move |&index, window, cx| on_select([Take, Drop][index], window, cx))
+}
 
 pub(super) fn independent_only_checkbox(
     id: &'static str,
