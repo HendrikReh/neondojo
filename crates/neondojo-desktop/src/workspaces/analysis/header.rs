@@ -591,7 +591,8 @@ fn render_catalog_selector(
                 div()
                     .id("analysis-catalog-menu")
                     .test_support()
-                    .max_w(px(520.))
+                    .w(px(520.))
+                    .max_w_full()
                     .max_h(px(360.))
                     .overflow_y_scroll()
                     .v_flex()
@@ -660,6 +661,7 @@ fn render_catalog_selector(
                                     "catalog-pick-{eid}"
                                 )))
                                 .label(label)
+                                .wrap_label()
                                 .active(is_sel)
                                 .palette(p)
                                 .on_click(move |_, w, cx| on_pick(Some(eid.clone()), w, cx)),

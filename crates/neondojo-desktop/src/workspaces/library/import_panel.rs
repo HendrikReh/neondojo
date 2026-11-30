@@ -89,6 +89,11 @@ impl LibraryWorkspace {
             dest_strip = dest_strip.child(
                 div().w(px(220.)).max_w_full().h_8().child(
                     select
+                        .search_placeholder(I18n::t(
+                            locale,
+                            "recurring-mistakes",
+                            "searchDatabases",
+                        ))
                         .accessibility_label(I18n::t(locale, "library", "importIntoName"))
                         .disabled(running),
                 ),

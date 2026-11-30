@@ -118,6 +118,7 @@ pub(super) fn comparison_picker(
                 I18n::t(locale, "analysis-catalog", "compare")
             ))
             .placeholder(I18n::t(locale, "analysis-catalog", "analysis"))
+            .search_placeholder(I18n::t(locale, "analysis-catalog", "searchAnalyses"))
             .w(px(208.))
             .menu_width(px(440.)),
         );

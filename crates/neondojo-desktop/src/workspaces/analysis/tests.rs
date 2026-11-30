@@ -1074,6 +1074,47 @@ async fn history_steps_through_unreviewed_double_and_take_in_both_directions(
 }
 
 #[gpui_kit::test]
+fn long_imported_analysis_captions_wrap_in_the_catalog(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(Uuid::new_v4());
+            ws.catalog_items.push(AnalysisCatalogEntry {
+                id: "xg".into(),
+                source: "imported".into(),
+                scope: "match".into(),
+                engine: "eXtreme Gammon".into(),
+                depth: Some("2-ply, 3-ply, 4-ply, Opening Book V2, XGRoller+, XGRoller++".into()),
+                game_no: None,
+                position_id: None,
+                created_at: Utc::now(),
+                status: "completed".into(),
+                complete: true,
+                checker_count: 460,
+                cube_count: 27,
+                job: None,
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("catalog-dropdown-trigger", cx);
+        window.render_frame(cx);
+        let menu = window.find("analysis-catalog-menu").bounds();
+        let option = window.find("catalog-pick-xg").bounds();
+        assert!(option.left() >= menu.left() && option.right() <= menu.right());
+        assert!(option.size.height > window.find("catalog-opt-auto").bounds().size.height);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn header_game_picker_searches_and_steps_through_match_order(cx: &mut TestAppContext) {
     init_headless_test_env(cx);
     let (window, workspace) = cx.update(|cx| {

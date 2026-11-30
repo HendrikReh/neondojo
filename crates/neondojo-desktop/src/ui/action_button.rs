@@ -138,6 +138,7 @@ pub fn compose_action_tooltip(
 pub struct ActionButton {
     id: ElementId,
     label: Option<SharedString>,
+    wrap_label: bool,
     icon: Option<ActionIconName>,
     tooltip: Option<SharedString>,
     shortcut: Option<SharedString>,
@@ -155,6 +156,7 @@ impl ActionButton {
         Self {
             id: id.into(),
             label: None,
+            wrap_label: false,
             icon: None,
             tooltip: None,
             shortcut: None,
@@ -185,6 +187,11 @@ impl ActionButton {
 
     pub fn icon(mut self, icon: ActionIconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn wrap_label(mut self) -> Self {
+        self.wrap_label = true;
         self
     }
 
@@ -425,7 +432,8 @@ impl RenderOnce for ActionButton {
             .text_color(effective_fg)
             .text_control()
             .font_weight(FontWeight::MEDIUM)
-            .flex_shrink_0();
+            .flex_shrink_0()
+            .when(self.wrap_label, |el| el.flex_1().min_w_0());
 
         el = match self.size {
             ActionButtonSize::Regular => el.min_h(px(32.0)).px(px(10.0)).py(px(5.0)),
@@ -502,7 +510,11 @@ impl RenderOnce for ActionButton {
 
         if !is_icon_only {
             if let Some(label) = self.label {
-                el = el.child(label);
+                el = if self.wrap_label {
+                    el.child(div().flex_1().min_w_0().whitespace_normal().child(label))
+                } else {
+                    el.child(label)
+                };
             }
             if let Some(keycap) = keycap_text {
                 let (kbd_bg, kbd_border, kbd_fg) =

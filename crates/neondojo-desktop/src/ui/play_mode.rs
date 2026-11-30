@@ -55,7 +55,9 @@ pub(crate) fn play_mode_radios(
             .aria_description(I18n::t(locale, "play-mode", help_key));
         match descriptions {
             ModeDescriptions::LabelsOnly | ModeDescriptions::Selected => radio,
-            ModeDescriptions::All => radio.w_full().child(help(help_key)),
+            // Kit gives the label column the full row width. Reserve the indicator and gap
+            // so long descriptions wrap inside the clickable row.
+            ModeDescriptions::All => radio.w_full().child(help(help_key).mr_6()),
         }
     }))
     .disabled(disabled)
