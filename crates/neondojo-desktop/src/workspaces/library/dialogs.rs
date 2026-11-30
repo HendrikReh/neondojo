@@ -6,11 +6,13 @@ use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
-use crate::ui::destination_picker::{Destination, MAX_ONE_CLICK_DESTINATIONS, destination_select};
+use crate::ui::destination_picker::{
+    Destination, MAX_ONE_CLICK_DESTINATIONS, destination_radios, destination_select,
+};
 use crate::ui::engine_choices::{
     EnginePurpose, analysis_engine, depth_radios, engine_radios, supported_depth_or_first,
 };
-use crate::ui::icons::ActionIconName;
+use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
 };
@@ -25,7 +27,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
-    component::radio::RadioGroup,
+    component::radio::{Radio, RadioGroup},
     div,
     prelude::FluentBuilder,
     px, uniform_list,
@@ -853,32 +855,33 @@ impl Render for BatchActionModalView {
                     .disabled(busy)
                     .into_any_element()
                 } else {
-                    let mut db_row = div().h_flex().flex_wrap().gap(px(6.0));
-                    for db in &self.target_databases {
-                        let db_id = db.id;
-                        let ent_pick = ent.clone();
-                        db_row = db_row.child(
-                            ActionButton::new(SharedString::from(format!(
-                                "library-batch-target-{db_id}"
-                            )))
-                            .icon(if db.is_system {
+                    destination_radios(
+                        "library-batch-destination-radios",
+                        self.target_databases.iter().map(|db| {
+                            let name = database_display_name(db, locale);
+                            let icon = if db.is_system {
                                 ActionIconName::SystemDatabase
                             } else {
                                 ActionIconName::Database
-                            })
-                            .label(database_display_name(db, locale))
-                            .active(self.selected_target_db == Some(db_id))
-                            .disabled(busy)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_pick.update(cx, |view, cx| {
-                                    view.selected_target_db = Some(db_id);
-                                    cx.notify();
-                                });
-                            }),
-                        );
-                    }
-                    db_row.into_any_element()
+                            };
+                            let radio = Radio::new(SharedString::from(name.clone()))
+                                .accessibility_label(name.clone())
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child(action_icon(icon, 14., p.muted))
+                                        .child(name),
+                                );
+                            (db.id, radio)
+                        }),
+                        self.selected_target_db,
+                        |view, id, _, _| view.selected_target_db = Some(id),
+                        cx,
+                    )
+                    .disabled(busy)
+                    .into_any_element()
                 };
                 div()
                     .v_flex()

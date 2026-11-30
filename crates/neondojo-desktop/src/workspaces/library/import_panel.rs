@@ -5,7 +5,9 @@ use crate::events::WorkspaceEvent;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
-use crate::ui::destination_picker::{Destination, MAX_ONE_CLICK_DESTINATIONS, destination_select};
+use crate::ui::destination_picker::{
+    Destination, MAX_ONE_CLICK_DESTINATIONS, destination_radios, destination_select,
+};
 use crate::ui::drop_zone::MatchDropZone;
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::workspaces::library::LibraryWorkspace;
@@ -15,7 +17,8 @@ use crate::workspaces::library::state::{
 };
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    TestSupportExt, Window, base::StyledExt, div, prelude::FluentBuilder, px, uniform_list,
+    TestSupportExt, Window, base::StyledExt, component::radio::Radio, div, prelude::FluentBuilder,
+    px, uniform_list,
 };
 use neondojo::model::ImportWarning;
 use neondojo_i18n::{I18n, Locale, Param};
@@ -50,62 +53,24 @@ impl LibraryWorkspace {
             )));
 
         if destinations.len() <= MAX_ONE_CLICK_DESTINATIONS {
-            for db in destinations {
-                let db_id = db.id;
-                let selected = active_target_id == Some(db_id);
-                let ent = entity.clone();
-                let chip_id = SharedString::from(format!("library-import-dest-{db_id}"));
-                let chip_name = database_display_name(db, locale);
-                let chip_focus = window
-                    .use_keyed_state(
-                        SharedString::from(format!("{chip_id}-focus")),
-                        cx,
-                        |_, cx| cx.focus_handle(),
-                    )
-                    .read(cx)
-                    .clone();
-                dest_strip = dest_strip.child(
-                    gpui_kit::base::Button::new(chip_id)
-                        .disabled(running)
-                        .tab_stop(!running)
-                        .selected(selected)
-                        .track_focus(&chip_focus)
-                        .accessibility_label(SharedString::from(format!(
-                            "{}: {chip_name}",
-                            I18n::t(locale, "library", "importInto")
-                        )))
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded(px(5.0))
-                        .border_1()
-                        .border_color(if selected { p.accent } else { p.control_border })
-                        .bg(if selected { p.selected } else { p.surface })
-                        .text_meta()
-                        .font_weight(if selected {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if running {
-                            p.muted
-                        } else if selected {
-                            p.accent
-                        } else {
-                            p.text
-                        })
-                        .when(running, |el| el.opacity(0.62))
-                        .focus_visible(move |s| s.border_2().border_color(p.accent))
-                        .when(!running, |el| {
-                            el.cursor_pointer().on_click(move |_, _, cx| {
-                                ent.update(cx, |this, cx| {
-                                    this.import_database_id = Some(db_id);
-                                    cx.notify();
-                                });
-                            })
-                        })
-                        .child(chip_name),
-                );
-            }
+            let label = I18n::t(locale, "library", "importIntoName");
+            dest_strip = dest_strip.child(
+                destination_radios(
+                    "library-import-destination-radios",
+                    destinations.into_iter().map(|db| {
+                        let name = database_display_name(db, locale);
+                        (
+                            db.id,
+                            Radio::from(name.clone())
+                                .accessibility_label(format!("{label}: {name}")),
+                        )
+                    }),
+                    active_target_id,
+                    |ws, id, _, _| ws.import_database_id = Some(id),
+                    cx,
+                )
+                .disabled(running),
+            );
         } else {
             let select = destination_select(
                 "library-import-destination-select",
