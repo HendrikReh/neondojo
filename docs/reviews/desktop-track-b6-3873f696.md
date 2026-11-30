@@ -27,3 +27,15 @@ The native report renders ordinary GPUI text, with a click handler on the table 
 The focused GPUI tests for workspace search focus and headless Anki face switching both passed on the baseline. The latter exercises switching between faces. Verifying that their HTML actually painted required the packaged app.
 
 Prioritize the invisible HTML card because it prevents answering. Report selection and Find affect routine study. Window restoration and independent comparison windows are separate follow-ups. The gitignored evidence directory `local-data/reviews/desktop-b6/` contains the captures, build logs, clipboard comparisons, and window measurements. [Evaluation checklist](desktop-client-evaluation.md)
+
+## Native fixes verified on 30 November 2026
+
+The follow-up used the packaged app built from `d5a60942` plus the fixes, the same isolated B6 report and card, and the Chrome results above as the reference.
+
+| Workflow | Native follow-up |
+| --- | --- |
+| Report reading | Drag and ⌘C copied exactly `4.5` and `Compare the cube before the next roll.`. ⌘F stayed in Reports. Searching for “before” found both paragraphs and the next and previous controls moved the counter from 1/2 to 2/2 and back. |
+| HTML card | A definite viewport height follows the browser’s sizing rule. The question and answer painted. With the short question focused, Settings opened, Appearance was clickable and closing Settings returned to review. Both faces of a synthetic 60-paragraph card scrolled from their first to their last marker. The test restored the original card content. |
+| Window bounds | AppKit converted the saved outer frame to the content size used for window creation. Across two quits and relaunches the outer frame remained 1290 × 928 at (210, 164). |
+
+Independent side-by-side windows remain a product decision. File → New Window activates the existing primary window or reopens it after closing.

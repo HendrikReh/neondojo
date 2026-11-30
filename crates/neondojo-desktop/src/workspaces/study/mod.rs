@@ -64,6 +64,7 @@ use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{RovingStep, TextNavBar, TextNavDensity, TextNavItem, next_roving_index};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString,
@@ -117,6 +118,11 @@ pub struct StudyWorkspace {
     fsrs: FsrsReviewState,
     practice_round: PracticeRoundState,
     reports: StudyReportsState,
+    report_find_input: Entity<gpui_kit::component::input::InputState>,
+    report_find_open: bool,
+    report_find_query: Option<regex::Regex>,
+    report_find_current: usize,
+    report_find_count: usize,
     mistakes: RecurringMistakesState,
     history: PracticeHistoryState,
 
@@ -223,6 +229,33 @@ impl StudyWorkspace {
         let mistakes = RecurringMistakesState::new(window, cx);
         let history = PracticeHistoryState::new(cx);
 
+        use gpui_kit::component::input::{InputEvent, InputState};
+        let report_find_input = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(
+            &report_find_input,
+            window,
+            |this, input, event: &InputEvent, _, cx| {
+                match event {
+                    InputEvent::Change => {
+                        let query = input.read(cx).value();
+                        this.report_find_query = if query.is_empty() {
+                            None
+                        } else {
+                            regex::RegexBuilder::new(&regex::escape(&query))
+                                .case_insensitive(true)
+                                .build()
+                                .ok()
+                        };
+                        this.report_find_current = 0;
+                    }
+                    InputEvent::PressEnter { shift, .. } => this.step_report_find(*shift),
+                    _ => return,
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+
         let mut ws = Self {
             visible: true,
             active_tab: StudyTab::Overview,
@@ -239,6 +272,11 @@ impl StudyWorkspace {
             fsrs,
             practice_round,
             reports,
+            report_find_input,
+            report_find_open: false,
+            report_find_query: None,
+            report_find_current: 0,
+            report_find_count: 0,
             mistakes,
             history,
             anki_sync_modal: None,
@@ -312,9 +350,72 @@ impl StudyWorkspace {
         self.visible
     }
 
-    /// Focuses the flashcard search input (`⌘F`), switching to the Flashcards tab
-    /// when not in the middle of an active FSRS or practice session.
+    fn render_report_find(
+        &self,
+        palette: crate::theme::NeonPalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let locale = current_locale(cx);
+        let mut bar = div()
+            .h_flex()
+            .items_center()
+            .gap(px(8.))
+            .child(I18n::t(locale, "study", "findInReport"))
+            .child(div().w(px(240.)).child(
+                gpui_kit::component::input::Input::new(&self.report_find_input).id("report-find"),
+            ));
+        if self.report_find_query.is_some() {
+            bar = bar.child(format!(
+                "{} / {}",
+                if self.report_find_count == 0 {
+                    0
+                } else {
+                    self.report_find_current + 1
+                },
+                self.report_find_count
+            ));
+        }
+        for (id, previous) in [("previousMatch", true), ("nextMatch", false)] {
+            bar = bar.child(
+                ActionButton::new(id)
+                    .label(I18n::t(locale, "study", id))
+                    .disabled(self.report_find_count == 0)
+                    .palette(palette)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.step_report_find(previous);
+                        cx.notify();
+                    })),
+            );
+        }
+        bar.child(
+            ActionButton::new("close-report-find")
+                .label(I18n::t(locale, "study", "closeFind"))
+                .palette(palette)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.report_find_open = false;
+                    this.focus_handle.focus(window, cx);
+                    cx.notify();
+                })),
+        )
+    }
+
+    fn step_report_find(&mut self, backwards: bool) {
+        let count = self.report_find_count;
+        if count > 0 {
+            let step = if backwards { count - 1 } else { 1 };
+            self.report_find_current = (self.report_find_current + step) % count;
+        }
+    }
+
+    /// Search the current report or focus the flashcard catalog search.
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_tab == StudyTab::Reports {
+            self.report_find_open = true;
+            self.report_find_input
+                .update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
+            return;
+        }
         if self.active_tab != StudyTab::Flashcards && !self.fsrs.active {
             self.select_tab(StudyTab::Flashcards, window, cx);
         }
@@ -3125,9 +3226,19 @@ impl StudyWorkspace {
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.active_tab == StudyTab::Reports
+            && self.report_find_open
+            && event.keystroke.key == "escape"
+        {
+            self.report_find_open = false;
+            self.focus_handle.focus(window, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.active_tab == StudyTab::Reports && self.reports.open_report_id.is_some() {
             match event.keystroke.key.as_str() {
                 "escape" => {
@@ -4141,7 +4252,23 @@ impl Render for StudyWorkspace {
                         }
                     }),
                 };
-                render_study_reports(&self.reports, palette, cb, cx).into_any_element()
+                let mut text = reports::ReportText {
+                    query: self
+                        .report_find_query
+                        .as_ref()
+                        .filter(|_| self.report_find_open),
+                    current: self.report_find_current,
+                    count: 0,
+                    palette,
+                };
+                let report = render_study_reports(&self.reports, palette, cb, &mut text, cx)
+                    .into_any_element();
+                self.report_find_count = text.count;
+                if self.report_find_current >= text.count && self.report_find_current != 0 {
+                    self.report_find_current = 0;
+                    cx.notify();
+                }
+                report
             }
             StudyTab::Mistakes => {
                 let cb = MistakesCallbacks {
@@ -4426,6 +4553,10 @@ impl Render for StudyWorkspace {
                 )),
             ))
             .child(tab_bar)
+            .when(
+                self.active_tab == StudyTab::Reports && self.report_find_open,
+                |root| root.child(self.render_report_find(palette, cx)),
+            )
             .child(
                 div()
                     .id("study-workspace-scroll-body")
@@ -5683,6 +5814,19 @@ mod tests {
             assert!(window.find("assessment-key-decisions").visible());
             assert!(window.find("assessment-training").visible());
             assert!(window.find("assessment-limitations").visible());
+
+            // Find must stay in the archived assessment, including matches in later sections.
+            study.update(cx, |ws, cx| {
+                ws.focus_search(window, cx);
+                ws.report_find_input
+                    .update(cx, |input, cx| input.set_value("5-point", window, cx));
+            });
+            window.render_frame(cx);
+            assert_eq!(study.read(cx).active_tab(), StudyTab::Reports);
+            assert!(study.read(cx).report_find_open);
+            assert!(window.find("close-report-find").visible());
+            window.click("close-report-find", cx);
+            window.render_frame(cx);
 
             // Click `2.14` ref chip -> opens preview + click `Open in Analysis` emits event
             window.click("assessment-topic-ref-0-0", cx);

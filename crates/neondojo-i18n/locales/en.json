@@ -2265,6 +2265,10 @@
     "invalidResponse": "The backend returned incomplete settings."
   },
   "study": {
+    "previousMatch": "Previous match",
+    "nextMatch": "Next match",
+    "findInReport": "Find in report",
+    "closeFind": "Close search",
     "refreshHistory": "Refresh history",
     "moneySession": "Money-game session",
     "totalScore": "Total score",
