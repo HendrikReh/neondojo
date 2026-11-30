@@ -19,14 +19,14 @@ use crate::command_palette::{CommandPaletteView, PaletteCommand, open_command_pa
 use crate::events::WorkspaceEvent;
 use crate::i18n::{LocaleGlobal, current_locale};
 use crate::keybindings::{
-    AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, FocusSearch, GoHome,
-    ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState, NewPlayMatch, NextError,
-    NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup, OpenNeonGammonManual,
-    OpenSettings, OpenUserGuide, PrevError, PrevPosition, Quit, ResetPaneWidths, RolloutChecker,
-    RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras, SelectWorkspaceLibrary,
-    SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions, SelectWorkspaceStudy,
-    SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub, SetPaletteGraphite, SetPalettePaper,
-    ShowProfileChanges, ToggleDiceEquity, install_app_menus,
+    AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, ExportCurrentMatch,
+    FocusSearch, GoHome, ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState,
+    NewPlayMatch, NextError, NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup,
+    OpenNeonGammonManual, OpenSettings, OpenUserGuide, PrevError, PrevPosition, Quit,
+    ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
+    SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions,
+    SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub,
+    SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -1170,6 +1170,10 @@ impl AppShell {
                     });
                 }
             }
+            WorkspaceEvent::AnalysisMatchChanged => {
+                self.sync_menus(cx);
+                cx.notify();
+            }
             WorkspaceEvent::AnalysisJobChanged { active_jobs, .. } => {
                 if self.active_jobs != active_jobs {
                     self.active_jobs = active_jobs;
@@ -1527,6 +1531,56 @@ impl AppShell {
         );
     }
 
+    fn current_export_match<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> Option<&'a neondojo::model::MatchSummary> {
+        if self.view != AppView::Workspace(WorkspaceId::Analysis) {
+            return None;
+        }
+        self.workspaces
+            .analysis
+            .as_ref()?
+            .read(cx)
+            .exportable_match()
+    }
+
+    fn export_current_match(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let Some(m) = self.current_export_match(cx) else {
+            return;
+        };
+        let matches = vec![(m.id, m.filename.clone())];
+        let Some(facade) = cx
+            .try_global::<DesktopAppContext>()
+            .and_then(|ctx| ctx.facade())
+        else {
+            return;
+        };
+        let shell = cx.entity();
+        crate::ui::match_export::open_match_export(matches, facade, window, cx, move |path, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.push_notice(
+                    AppNotice {
+                        id: "current-match-export".into(),
+                        kind: BannerKind::Success,
+                        title: None,
+                        message: SharedString::from(format!(
+                            "{}: {}",
+                            I18n::t(current_locale(cx), "library", "export"),
+                            path.display()
+                        ))
+                        .into(),
+                        dismissible: true,
+                    },
+                    cx,
+                )
+            });
+        });
+    }
+
     fn menu_state(&self, cx: &App) -> MenuState {
         let theme = cx.try_global::<NeonTheme>().copied();
         MenuState {
@@ -1540,6 +1594,7 @@ impl AppShell {
                 AppView::Workspace(id) => Some(id.index()),
             },
             has_open_match: self.has_open_match,
+            can_export_current_match: self.current_export_match(cx).is_some(),
         }
     }
 
@@ -2800,6 +2855,11 @@ impl Render for AppShell {
                     this.prompt_import_paths(false, window, cx);
                 }
             }))
+            .when(self.current_export_match(cx).is_some(), |el| {
+                el.on_action(cx.listener(|this, _: &ExportCurrentMatch, window, cx| {
+                    this.export_current_match(window, cx)
+                }))
+            })
             .on_action(cx.listener(|this, _: &ImportMatchFolder, window, cx| {
                 if !window.has_active_dialog(cx) {
                     this.prompt_import_paths(true, window, cx);

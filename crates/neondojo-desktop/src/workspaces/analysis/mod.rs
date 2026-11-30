@@ -503,6 +503,12 @@ impl AnalysisWorkspace {
         cx.notify();
     }
 
+    pub(crate) fn exportable_match(&self) -> Option<&MatchSummary> {
+        self.match_summary
+            .as_ref()
+            .filter(|m| !self.welcome_mode && m.source_available)
+    }
+
     /// Opens a match (and optional game, position, or cube decision) in Analysis.
     pub fn open_match(
         &mut self,
@@ -517,6 +523,7 @@ impl AnalysisWorkspace {
         if position_id.is_some() && self.active_tab == AnalysisDetailTab::Cube {
             self.active_tab = AnalysisDetailTab::Overview;
         }
+        let leaving_welcome = self.welcome_mode;
         self.welcome_mode = false;
         self.game_menu_open = false;
         self.catalog_menu_open = false;
@@ -597,6 +604,9 @@ impl AnalysisWorkspace {
             }
         }
 
+        if !same_match || leaving_welcome {
+            cx.emit(WorkspaceEvent::AnalysisMatchChanged);
+        }
         // Persist after the requested target resolves. A pending open must not
         // replace the last confirmed move or cube decision on disk.
         cx.notify();
@@ -649,6 +659,7 @@ impl AnalysisWorkspace {
         self.statistics = None;
         self.notes_drafts.as_mut(cx).retain_unsaved();
         self.welcome_mode = true;
+        cx.emit(WorkspaceEvent::AnalysisMatchChanged);
 
         if cx.has_global::<LocalUiState>() {
             cx.update_global::<LocalUiState, _>(|state, _| {
@@ -666,6 +677,7 @@ impl AnalysisWorkspace {
     /// Switches to the Welcome drop zone to import a match directly into Analysis.
     pub fn open_welcome_drop(&mut self, cx: &mut Context<Self>) {
         self.welcome_mode = true;
+        cx.emit(WorkspaceEvent::AnalysisMatchChanged);
         self.game_menu_open = false;
         self.catalog_menu_open = false;
         self.options_popover_open = false;
@@ -1005,6 +1017,7 @@ impl AnalysisWorkspace {
                 }
                 let retained = !summary.source_available;
                 ws.match_summary = Some(summary);
+                cx.emit(WorkspaceEvent::AnalysisMatchChanged);
                 if retained && !ws.active_tab.available_when_retained() {
                     ws.active_tab = AnalysisDetailTab::Overview;
                 }

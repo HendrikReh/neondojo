@@ -39,6 +39,28 @@ fn sample_database(
     }
 }
 
+#[test]
+fn german_seed_labels_respect_database_identity_and_custom_names() {
+    let id = Uuid::from_u128(1);
+    for (db, expected) in [
+        (
+            sample_database(id, "My matches", false, false, 1),
+            "Meine Matches",
+        ),
+        (sample_database(id, "Club", false, false, 1), "Club"),
+        (
+            sample_database(Uuid::new_v4(), "My matches", false, false, 1),
+            "My matches",
+        ),
+        (
+            sample_database(Uuid::new_v4(), "Unsorted", true, true, 1),
+            "Unsortiert",
+        ),
+    ] {
+        assert_eq!(database_display_name(&db, Locale::De), expected);
+    }
+}
+
 fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
     DatabaseMatch {
         occurrence: None,
@@ -1356,32 +1378,6 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
         })
         .unwrap();
     }
-}
-
-#[test]
-fn original_export_suggests_the_imported_filename_and_multiple_matches_get_a_zip() {
-    use neondojo::databases::ExportFormat;
-    let db = Uuid::new_v4();
-    let mut selection = LibrarySelectionState::default();
-    let mut first = sample_match(Uuid::new_v4(), 1, db);
-    let name = format!("Club finals – {}.xg", "A".repeat(190));
-    first.filename = format!("archive/{name}");
-    selection.set_many(&[first], true);
-    let single = selection.batch_matches(&[], Locale::En);
-    assert_eq!(
-        dialogs::suggested_export_name(&single, ExportFormat::Original),
-        name
-    );
-    assert_eq!(
-        dialogs::suggested_export_name(&single, ExportFormat::Sgf),
-        "match.sgf"
-    );
-    selection.set_many(&[sample_match(Uuid::new_v4(), 2, db)], true);
-    let multiple = selection.batch_matches(&[], Locale::En);
-    assert_eq!(
-        dialogs::suggested_export_name(&multiple, ExportFormat::Original),
-        "neondojo-matches.zip"
-    );
 }
 
 #[gpui_kit::test]

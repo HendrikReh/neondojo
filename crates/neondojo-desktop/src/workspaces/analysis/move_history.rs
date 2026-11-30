@@ -157,15 +157,14 @@ pub fn render_move_history_pane(
 
     let header_title = current_game
         .map(|g| {
-            format!(
-                "{} · {total_rows} {}",
-                I18n::format(
-                    locale,
-                    "analysis-catalog",
-                    "game",
-                    &[("number", Param::from(g.game_no))]
-                ),
-                I18n::t(locale, "library", "move")
+            I18n::format(
+                locale,
+                "app",
+                "moveHistory.gameCount",
+                &[
+                    ("game", Param::from(g.game_no)),
+                    ("moves", Param::from(total_rows as i64)),
+                ],
             )
         })
         .unwrap_or_else(|| {

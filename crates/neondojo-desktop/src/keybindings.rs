@@ -40,6 +40,7 @@ actions!(
         // File & Library
         ImportMatchFiles,
         ImportMatchFolder,
+        ExportCurrentMatch,
         NewPlayMatch,
         OpenDatabaseBackup,
         // Standard macOS Edit actions
@@ -207,6 +208,7 @@ pub struct MenuState {
     pub mode: ThemeMode,
     pub active_workspace_index: Option<usize>,
     pub has_open_match: bool,
+    pub can_export_current_match: bool,
 }
 
 impl Default for MenuState {
@@ -219,6 +221,7 @@ impl Default for MenuState {
             mode: ThemeMode::System,
             active_workspace_index: None,
             has_open_match: false,
+            can_export_current_match: false,
         }
     }
 }
@@ -275,6 +278,8 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                     ImportMatchFiles,
                 ),
                 MenuItem::action(menu("menu.importFolder"), ImportMatchFolder),
+                MenuItem::action(menu("menu.exportMatch"), ExportCurrentMatch)
+                    .disabled(!state.can_export_current_match),
                 MenuItem::separator(),
                 MenuItem::action(
                     format!("{}…", I18n::t(l, "workspace", "playComputer")),
@@ -500,6 +505,27 @@ mod tests {
                 assert!(win_menu.items.iter().any(
                     |item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == label)
                 ));
+            }
+        }
+    }
+
+    #[test]
+    fn file_menu_reflects_current_match_export_availability_in_both_languages() {
+        for (locale, title) in [
+            (Locale::De, "Aktuelles Match exportieren…"),
+            (Locale::En, "Export Current Match…"),
+        ] {
+            for available in [false, true] {
+                let menus = build_app_menus(&MenuState {
+                    locale,
+                    can_export_current_match: available,
+                    ..Default::default()
+                });
+                let file = menus
+                    .iter()
+                    .find(|menu| menu.name.as_ref() == I18n::t(locale, "app", "menu.file"))
+                    .unwrap();
+                assert!(file.items.iter().any(|item| matches!(item, MenuItem::Action {name, disabled, ..} if name.as_ref() == title && *disabled != available)));
             }
         }
     }

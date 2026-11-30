@@ -944,12 +944,14 @@ impl PlayersWorkspace {
                                 .text_meta()
                                 .tabular_nums()
                                 .text_color(p.muted)
-                                .child(format!(
-                                    "{} {} · {} {}",
-                                    format_int(locale, hit.profile.match_count),
-                                    I18n::t(locale, "player-directory", "matches"),
-                                    format_int(locale, hit.profile.game_count),
-                                    I18n::t(locale, "player-directory", "games"),
+                                .child(I18n::format(
+                                    locale,
+                                    "player-directory",
+                                    "counts",
+                                    &[
+                                        ("matches", Param::from(hit.profile.match_count)),
+                                        ("games", Param::from(hit.profile.game_count)),
+                                    ],
                                 )),
                         )
                         .when_some(sub_meta, |this, meta| {

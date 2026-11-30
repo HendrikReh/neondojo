@@ -7,7 +7,7 @@
 //! - [`table`]: Dense Library table (15 toggleable / reorderable / resizable columns persisted in
 //!   `LocalUiState::library` + 3 dynamic Position-ID occurrence columns, PR warnings, hidden-sort badge,
 //!   numbered pagination, paused/unfinished-Competition routing to Play)
-//! - [`dialogs`]: Database CRUD, match metadata editor, batch Copy/Move/Tags/Delete/Export, and
+//! - [`dialogs`]: Database CRUD, match metadata editor, batch Copy/Move/Tags/Delete, and
 //!   Bulk Match Analysis dialogs
 //! - [`import_panel`]: Native macOS file & recursive folder pickers, Finder `MatchDropZone`,
 //!   cooperative cancel, and `ImportWarningList`
@@ -1184,7 +1184,7 @@ impl LibraryWorkspace {
         let dest_name = target_db_id
             .and_then(|id| self.databases.iter().find(|d| d.id == id))
             .map(|db| database_display_name(db, locale))
-            .unwrap_or_else(|| "Unsorted".to_string());
+            .unwrap_or_else(|| I18n::t(locale, "library", "unsorted").to_string());
 
         if batch.accepted.is_empty() {
             let mut run = ImportRunState::start(
