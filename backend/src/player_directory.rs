@@ -603,16 +603,17 @@ async fn merge(
     Ok(Json(merge_players_service(&state.pool, id, body).await?))
 }
 
+/// Source identifiers accepted when adding an alias. An empty identifier covers other sources.
+pub const PLAYER_ALIAS_PLATFORMS: &[&str] =
+    &["", "backgammongalaxy.com", "opengammon.com", "neondojo"];
+
 pub(crate) async fn add_player_alias_service(
     pool: &PgPool,
     id: Uuid,
     body: PlayerAliasWrite,
 ) -> Result<PlayerDetails, DomainError> {
     let name = clean_name(&body.name, 1024)?;
-    if name.is_empty()
-        || !["", "backgammongalaxy.com", "opengammon.com", "neondojo"]
-            .contains(&body.platform.as_str())
-    {
+    if name.is_empty() || !PLAYER_ALIAS_PLATFORMS.contains(&body.platform.as_str()) {
         return Err(DomainError::invalid("Invalid player alias"));
     }
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;

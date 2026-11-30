@@ -18,7 +18,7 @@ use super::common::{
     rating_label, verdict_label,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
-use crate::i18n::current_locale;
+use crate::i18n::{current_locale, localized_input};
 use crate::keybindings::CTX_STUDY_EXERCISE;
 use crate::review::cube_details::CubeDecisionDetailsView;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
@@ -1011,13 +1011,7 @@ pub struct PracticeRoundState {
 
 impl PracticeRoundState {
     pub fn new(board_view: Entity<BoardView>, window: &mut Window, cx: &mut App) -> Self {
-        let lesson_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(
-                current_locale(cx),
-                "card-practice",
-                "lesson",
-            ))
-        });
+        let lesson_input = localized_input("card-practice", "lesson", window, cx);
         let anki_face_view = cx.new(|cx| AnkiCardFaceView::new(None, cx));
         Self {
             round: None,

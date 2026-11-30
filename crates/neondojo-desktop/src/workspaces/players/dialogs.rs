@@ -28,23 +28,11 @@ use gpui_kit::{
 };
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::player_directory::{
-    PlayerAliasWrite, PlayerDetails, PlayerMerge, PlayerNameWrite, PlayerQuery, PlayerSearchHit,
-    PlayerSort, PlayerSortDirection, VirtualPlayerDetails,
+    PLAYER_ALIAS_PLATFORMS, PlayerAliasWrite, PlayerDetails, PlayerMerge, PlayerNameWrite,
+    PlayerQuery, PlayerSearchHit, PlayerSort, PlayerSortDirection, VirtualPlayerDetails,
 };
 use neondojo_i18n::{I18n, Param, format_int};
 use uuid::Uuid;
-
-const ALIAS_PLATFORMS: &[(&str, &str)] = &[
-    ("local", "Local"),
-    ("backgammongalaxy", "Backgammon Galaxy"),
-    ("backgammonstudio", "Backgammon Studio"),
-    ("xg", "eXtreme Gammon"),
-    ("gnubg", "GNUbg"),
-    ("dailygammon", "DailyGammon"),
-    ("opengammon", "Opengammon"),
-    ("gridgammon", "GridGammon"),
-    ("fibs", "FIBS"),
-];
 
 pub fn is_revision_conflict(err: &DomainError) -> bool {
     matches!(err.kind, ErrorKind::Conflict | ErrorKind::NotFound)
@@ -111,7 +99,7 @@ impl PlayerEditDialogView {
             details,
             first_input,
             last_input,
-            alias_platform: "local",
+            alias_platform: "",
             alias_name_input,
             confirm_discard: false,
             conflict: None,
@@ -327,14 +315,18 @@ impl Render for PlayerEditDialogView {
         let platform_bar = RadioGroup::horizontal("player-alias-platform")
             .flex_none()
             .selected_index(
-                ALIAS_PLATFORMS
+                PLAYER_ALIAS_PLATFORMS
                     .iter()
-                    .position(|&(id, _)| id == self.alias_platform),
+                    .position(|&id| id == self.alias_platform),
             )
-            .children(ALIAS_PLATFORMS.iter().map(|&(_, label)| label))
+            .children(
+                PLAYER_ALIAS_PLATFORMS
+                    .iter()
+                    .map(|id| super::alias_platform_label(locale, id)),
+            )
             .disabled(is_busy)
             .on_change(cx.listener(|dlg, &index: &usize, _, cx| {
-                dlg.alias_platform = ALIAS_PLATFORMS[index].0;
+                dlg.alias_platform = PLAYER_ALIAS_PLATFORMS[index];
                 cx.notify();
             }));
 
@@ -354,11 +346,10 @@ impl Render for PlayerEditDialogView {
                     .bg(p.surface_alt)
                     .text_meta()
                     .child(div().text_color(p.text).child(alias.name.clone()))
-                    .child(
-                        div()
-                            .text_color(p.muted)
-                            .child(format!("({})", alias.platform)),
-                    ),
+                    .child(div().text_color(p.muted).child(format!(
+                        "({})",
+                        super::alias_platform_label(locale, &alias.platform)
+                    ))),
             );
         }
 
@@ -470,6 +461,7 @@ impl Render for PlayerEditDialogView {
                 this.child(
                     div()
                         .h_flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .gap(px(8.0))
@@ -1251,6 +1243,7 @@ impl Render for VirtualProfileNameDialogView {
                 this.child(
                     div()
                         .h_flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
                         .gap(px(8.0))

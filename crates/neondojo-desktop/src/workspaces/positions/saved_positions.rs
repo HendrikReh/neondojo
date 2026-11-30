@@ -21,7 +21,7 @@ use super::saved_dialogs::{PositionDeckTransferDialog, SaveSearchDialogView};
 use super::saved_grid::{SavedPositionsGrid, SavedPositionsTableHost};
 use super::{ALL_GAME_PLANS, game_plan_label, spawn_facade_read, spawn_facade_write};
 use crate::app_context::{DesktopAppContext, themed_board};
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, localized_input};
 use crate::local_state::LocalUiState;
 use crate::review::severity::SeverityStyle;
 use crate::shell::AppNotice;
@@ -567,21 +567,21 @@ impl SavedPositionsView {
             };
 
         let p = |k: &'static str| I18n::t(locale, "position-browser", k);
-        let q = make_input(p("q"), window, cx);
-        let player = make_input(p("player"), window, cx);
-        let match_name = make_input(p("matchName"), window, cx);
-        let tournament = make_input(p("tournament"), window, cx);
-        let round = make_input(p("round"), window, cx);
-        let match_points_min = make_input(p("minPoints"), window, cx);
-        let match_points_max = make_input(p("maxPoints"), window, cx);
+        let q = localized_input("position-browser", "q", window, cx);
+        let player = localized_input("position-browser", "player", window, cx);
+        let match_name = localized_input("position-browser", "matchName", window, cx);
+        let tournament = localized_input("position-browser", "tournament", window, cx);
+        let round = localized_input("position-browser", "round", window, cx);
+        let match_points_min = localized_input("position-browser", "minPoints", window, cx);
+        let match_points_max = localized_input("position-browser", "maxPoints", window, cx);
         let die1 = make_input("1–6", window, cx);
         let die2 = make_input("1–6", window, cx);
-        let white_score = make_input(p("whiteScore"), window, cx);
-        let black_score = make_input(p("blackScore"), window, cx);
+        let white_score = localized_input("position-browser", "whiteScore", window, cx);
+        let black_score = localized_input("position-browser", "blackScore", window, cx);
         let cube_value = make_input("1, 2, 4…", window, cx);
         let position_id = make_input("14 chars", window, cx);
-        let tag = make_input(p("tag"), window, cx);
-        let comment = make_input(p("comment"), window, cx);
+        let tag = localized_input("position-browser", "tag", window, cx);
+        let comment = localized_input("position-browser", "comment", window, cx);
 
         let weak = cx.weak_entity();
         let min_loss = cx.new(|cx| {
@@ -795,6 +795,7 @@ impl SavedPositionsView {
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        let became_visible = visible && !self.visible;
         self.visible = visible;
         if visible {
             if self.facade.is_none() {
@@ -802,10 +803,12 @@ impl SavedPositionsView {
                     .try_global::<DesktopAppContext>()
                     .and_then(|c| c.facade());
             }
-            if !self.loaded_once && self.facade.is_some() {
-                self.loaded_once = true;
-                self.load_metadata(cx);
-                self.load_page(1, cx);
+            if self.facade.is_some() && (became_visible || !self.loaded_once) {
+                if !self.loaded_once {
+                    self.loaded_once = true;
+                    self.load_metadata(cx);
+                }
+                self.load_page(self.page, cx);
             }
         }
         cx.notify();

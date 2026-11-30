@@ -263,7 +263,7 @@ pub(super) async fn prepare_game_plans(pool: &PgPool, query: &CardQuery) -> ApiR
     let classifier = crate::game_plan::CLASSIFIER;
     for batch in 0..=8 {
         let rows: Vec<(Uuid, serde_json::Value)> = sqlx::query_as(
-            "SELECT c.id,c.payload->'position' FROM learning_cards c
+            "SELECT c.id,COALESCE(c.payload->'position', 'null'::jsonb) FROM learning_cards c
              WHERE NOT EXISTS(SELECT 1 FROM learning_card_game_plans g WHERE g.card_id=c.id AND g.classifier=$1)
              ORDER BY c.id LIMIT $2",
         ).bind(classifier).bind(if batch == 8 { 1_i64 } else { 512 }).fetch_all(pool).await.map_err(anyhow::Error::from)?;

@@ -17,7 +17,7 @@ pub mod summary;
 
 use super::scope_picker::database_scope_choices;
 use crate::events::WorkspaceEvent;
-use crate::i18n::{current_locale, format_domain_error};
+use crate::i18n::{current_locale, format_domain_error, localized_input};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 pub(crate) use crate::tokio_bridge::{spawn_facade_read, spawn_facade_write};
 use crate::ui::action_button::ActionButton;
@@ -55,6 +55,14 @@ use summary::{
     filter_unrated_analyzable_match_ids, rating_histories_by_profile, resolve_match_perspective,
 };
 use uuid::Uuid;
+
+fn alias_platform_label(locale: Locale, platform: &str) -> &str {
+    match platform {
+        "" => I18n::t(locale, "player-directory", "local"),
+        "neondojo" => "NeonDojo",
+        source => source,
+    }
+}
 
 const PLAYERS_PAGE_SIZE: i64 = 50;
 const MATCHES_PAGE_SIZE: i64 = 25;
@@ -114,14 +122,7 @@ pub struct PlayersWorkspace {
 
 impl PlayersWorkspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let locale = current_locale(cx);
-        let search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(
-                locale,
-                "player-directory",
-                "searchHint",
-            ))
-        });
+        let search_input = localized_input("player-directory", "searchHint", window, cx);
 
         let sub = cx.subscribe(&search_input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -888,10 +889,16 @@ impl PlayersWorkspace {
                         "{}: {} ({})",
                         I18n::t(locale, "player-directory", "matchedAlias"),
                         alias.name,
-                        alias.platform
+                        alias_platform_label(locale, &alias.platform)
                     ))
                 } else if !hit.name_platforms.is_empty() {
-                    Some(hit.name_platforms.join(", "))
+                    Some(
+                        hit.name_platforms
+                            .iter()
+                            .map(|platform| alias_platform_label(locale, platform))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    )
                 } else {
                     None
                 };
@@ -1249,7 +1256,11 @@ impl PlayersWorkspace {
                             .bg(p.surface_alt)
                             .text_meta()
                             .text_color(p.text)
-                            .child(format!("{} · {}", alias.name, alias.platform)),
+                            .child(format!(
+                                "{} · {}",
+                                alias.name,
+                                alias_platform_label(locale, &alias.platform)
+                            )),
                     );
                 }
                 strip.into_any_element()
@@ -2039,19 +2050,17 @@ mod tests {
             window.render_frame(cx);
             let platforms = "player-alias-platform";
             assert_eq!(
-                window.within(platforms).find_by_label("Local").checked(),
+                window
+                    .within(platforms)
+                    .find_by_label("Other sources")
+                    .checked(),
                 Some(true)
             );
             let labels = [
-                "Local",
-                "Backgammon Galaxy",
-                "Backgammon Studio",
-                "eXtreme Gammon",
-                "GNUbg",
-                "DailyGammon",
-                "Opengammon",
-                "GridGammon",
-                "FIBS",
+                "Other sources",
+                "backgammongalaxy.com",
+                "opengammon.com",
+                "NeonDojo",
             ];
             for (index, label) in labels.iter().enumerate().skip(1) {
                 window.within(platforms).click(index, cx);
@@ -2074,7 +2083,10 @@ mod tests {
             window.click("player-action-edit", cx);
             window.render_frame(cx);
             assert_eq!(
-                window.within(platforms).find_by_label("Local").checked(),
+                window
+                    .within(platforms)
+                    .find_by_label("Other sources")
+                    .checked(),
                 Some(true)
             );
             window.click("player-edit-close", cx);

@@ -40,8 +40,7 @@ use self::jobs::{AnalysisJobEvent, MatchAnalysisJobEntity};
 use self::move_history::{AnalysisMoveHistoryView, MoveHistoryInputs};
 use self::notes_cards::{
     CardsCallbacks, CardsViewProps, NoteEditorBinding, NotesCallbacks, NotesViewProps,
-    localized_input, note_comment_input, open_move_notes_dialog, render_cards_inspector,
-    render_notes_inspector,
+    note_comment_input, open_move_notes_dialog, render_cards_inspector, render_notes_inspector,
 };
 use self::state::{
     ActiveBoardTarget, AnalysisDetailTab, BOARD_SPLITTER_WIDTH, BoardWidthController,
@@ -51,7 +50,7 @@ use self::state::{
 };
 use crate::app_context::DesktopAppContext;
 use crate::events::WorkspaceEvent;
-use crate::i18n::UiText;
+use crate::i18n::{UiText, localized_input};
 use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_ANALYSIS, CTX_BOARD_REVIEW, CopyPositionId, NextError,
     NextPosition, PrevError, PrevPosition, ResetPaneWidths, ShowFinalBoard, ShowInitialBoard,

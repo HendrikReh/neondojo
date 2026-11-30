@@ -318,6 +318,9 @@ pub struct BoardView {
 impl EventEmitter<BoardEvent> for BoardView {}
 
 impl BoardView {
+    /// Minimum canvas height, excluding the optional player bars.
+    pub const MIN_CANVAS_HEIGHT: f32 = 160.0;
+
     pub fn new(id: impl Into<ElementId>, atlas: Arc<Mutex<ThemeAtlasCache>>) -> Self {
         Self {
             id: id.into(),
@@ -1347,7 +1350,7 @@ impl Render for BoardView {
             .relative()
             .flex_1()
             .w_full()
-            .min_h(px(160.0))
+            .min_h(px(Self::MIN_CANVAS_HEIGHT))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))

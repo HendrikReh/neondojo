@@ -19,7 +19,7 @@ use super::common::{
     position_to_board_position, preview_for_notation,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
-use crate::i18n::current_locale;
+use crate::i18n::{current_locale, localized_input};
 use crate::keybindings::CTX_SPLITTER;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
@@ -303,36 +303,16 @@ impl FlashcardsState {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let locale = current_locale(cx);
-        let deck_filter_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "learning", "filterDecks"))
-        });
-        let new_deck_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "learning", "deckName"))
-        });
-        let q_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "card-search", "search"))
-        });
-        let player_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "learning", "player"))
-        });
-        let tag_input = cx
-            .new(|cx| InputState::new(window, cx).placeholder(I18n::t(locale, "learning", "tags")));
-        let topics_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "card-practice", "topicFilter"))
-        });
-        let comment_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "learning", "notes"))
-        });
-        let position_id_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "app", "app.positionId"))
-        });
-        let topic_name_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "card-practice", "topicName"))
-        });
-        let edit_tag_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(I18n::t(locale, "card-practice", "addTag"))
-        });
+        let deck_filter_input = localized_input("learning", "filterDecks", window, cx);
+        let new_deck_input = localized_input("learning", "deckName", window, cx);
+        let q_input = localized_input("card-search", "search", window, cx);
+        let player_input = localized_input("learning", "player", window, cx);
+        let tag_input = localized_input("learning", "tags", window, cx);
+        let topics_input = localized_input("card-practice", "topicFilter", window, cx);
+        let comment_input = localized_input("learning", "notes", window, cx);
+        let position_id_input = localized_input("app", "app.positionId", window, cx);
+        let topic_name_input = localized_input("card-practice", "topicName", window, cx);
+        let edit_tag_input = localized_input("card-practice", "addTag", window, cx);
         let preview_anki_view = cx.new(|cx| AnkiCardFaceView::new(None, cx));
 
         Self {

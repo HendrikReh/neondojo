@@ -838,6 +838,13 @@ async fn card_game_plan_filter_is_applied_before_practice_selection(pool: PgPool
         .execute(&pool)
         .await
         .unwrap();
+    // Imported Anki cards can omit the position field entirely.
+    sqlx::query("INSERT INTO learning_cards(id,signature,payload) VALUES($1,'anki:no-board',$2)")
+        .bind(Uuid::new_v4())
+        .bind(json!({"kind":"anki", "prompt":"What is a prime?"}))
+        .execute(&pool)
+        .await
+        .unwrap();
     let (status, result) = call(
         app.clone(),
         "GET",
