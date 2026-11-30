@@ -1,7 +1,9 @@
 //! Start and stop a NeonDojo runtime (headless core or HTTP server) without
 //! installing process-wide handlers.
 
-use crate::{api, database_pool, engine::Engine, facade::BackendFacade, match_assessment::OpenAi};
+use crate::{
+    api, database_pool, engine::Engine, facade::BackendFacade, match_assessment::AssessmentProvider,
+};
 use anyhow::{Context, Result};
 use sqlx::postgres::PgConnectOptions;
 use std::{future::Future, net::SocketAddr, path::PathBuf, pin::Pin};
@@ -16,6 +18,8 @@ use tokio_util::sync::CancellationToken;
 pub struct CoreConfig {
     pub database: PgConnectOptions,
     pub gnubg_binary: String,
+    /// Explicit host-local provider loaded from the desktop credential store.
+    pub desktop_provider: Option<AssessmentProvider>,
     /// Optional dotenv source for desktop assessment settings.
     pub assessment_dotenv: Option<PathBuf>,
     /// Optional safety pin for an isolated test database.
@@ -28,6 +32,7 @@ impl CoreConfig {
         Self {
             database,
             gnubg_binary: "gnubg".into(),
+            desktop_provider: None,
             assessment_dotenv: None,
             expected_test_database: None,
             max_connections: database_pool::DEFAULT_MAX_CONNECTIONS,
@@ -117,6 +122,7 @@ impl RuntimeConfig {
         let core = CoreConfig {
             database: self.database,
             gnubg_binary: self.gnubg_binary,
+            desktop_provider: None,
             assessment_dotenv: None,
             expected_test_database: self.expected_test_database,
             max_connections: self.max_connections,
@@ -201,11 +207,9 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
         },
         None => Vec::new(),
     };
-    Ok(api::AppState::new_with_openai(
-        pool,
-        engine,
-        OpenAi::from_env(&dotenv),
-    ))
+    let state = api::AppState::new_with_openai(pool, engine, AssessmentProvider::from_env(&dotenv));
+    state.set_desktop_assessment_provider(config.desktop_provider);
+    Ok(state)
 }
 
 fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()> {

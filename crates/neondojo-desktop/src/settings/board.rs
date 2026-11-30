@@ -40,6 +40,9 @@ pub enum BoardArtworkPicker {
 /// Callbacks mutating independent board artwork slots and dropdown state.
 #[derive(Clone)]
 pub struct BoardSectionCallbacks {
+    pub on_import: super::engines::EngineActionHandler,
+    pub import_status: Option<String>,
+    pub importing: bool,
     pub on_board_theme: BoardThemeHandler,
     pub on_checker_theme: OptionalThemeHandler,
     pub on_cube_theme: OptionalThemeHandler,
@@ -393,6 +396,11 @@ pub fn render_board_section(
         );
     }
 
+    let import = crate::ui::action_button::ActionButton::new("settings-import-themes")
+        .label(I18n::t(locale, "settings", "importThemes"))
+        .palette(palette)
+        .disabled(disabled || cb.importing)
+        .on_click(move |_, window, cx| (cb.on_import)(window, cx));
     let left_gallery = div()
         .v_flex()
         .w(px(282.0))
@@ -406,6 +414,10 @@ pub fn render_board_section(
                 .text_color(palette.muted)
                 .child(I18n::t(locale, "settings", "gallery")),
         )
+        .child(import)
+        .when_some(cb.import_status, |view, message| {
+            view.child(div().text_meta().child(message))
+        })
         .child(
             div()
                 .id("settings-board-gallery-scroll")
@@ -586,4 +598,69 @@ pub fn render_board_section(
                 .child(left_gallery)
                 .child(right_preview),
         )
+}
+
+impl super::SettingsDialogView {
+    pub(super) fn import_themes(&mut self, cx: &mut gpui_kit::Context<Self>) {
+        let Some(app) = cx.try_global::<crate::app_context::DesktopAppContext>() else {
+            return;
+        };
+        let Some(directory) = app.bootstrap.custom_themes_dir.clone() else {
+            return;
+        };
+        let atlas = app.board_atlas.clone();
+        let locale = current_locale(cx);
+        let prompt = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(I18n::t(locale, "settings", "importThemes").into()),
+        });
+        self.importing_themes = true;
+        self.theme_import_status = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let selection = prompt.await;
+            let mut message = None;
+            if let Ok(Ok(Some(paths))) = selection {
+                let (entries, failures) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut entries = Vec::new();
+                        let mut failures = Vec::new();
+                        for path in paths {
+                            match neondojo_board::import_bgblitz_theme(&path, &directory) {
+                                Ok(entry) => entries.push(entry),
+                                Err(err) => failures.push(format!(
+                                    "{} ({err})",
+                                    path.file_name().unwrap_or_default().to_string_lossy()
+                                )),
+                            }
+                        }
+                        (entries, failures)
+                    })
+                    .await;
+                message = Some(format!(
+                    "{} {}. {}",
+                    I18n::t(locale, "settings", "themesImported"),
+                    entries.len(),
+                    failures.join(", ")
+                ));
+                if let Ok(mut atlas) = atlas.lock() {
+                    atlas.merge_bgblitz_entries(entries);
+                }
+            } else if !matches!(selection, Ok(Ok(None))) {
+                message = Some(I18n::t(locale, "settings", "themePickerFailed").into());
+            }
+            let _ = this.update(cx, |view, cx| {
+                view.importing_themes = false;
+                view.theme_import_status = message;
+                if let Ok(atlas) = atlas.lock() {
+                    view.bgblitz_themes = atlas.bgblitz_entries().into_iter().cloned().collect();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }

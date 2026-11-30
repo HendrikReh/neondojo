@@ -669,6 +669,26 @@ mod tests {
         );
     }
     #[test]
+    fn imported_board_and_piece_ids_survive_profile_normalization() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/configuration-normalization.json"
+        ))
+        .unwrap();
+        let mut config = fixture["base"].clone();
+        for field in ["board_theme", "checker_theme", "cube_theme", "dice_theme"] {
+            config["appearance"][field] = serde_json::json!("bgblitz:synthetic-board");
+        }
+        let normalized =
+            validation::normalize(serde_json::from_value(config.clone()).unwrap()).unwrap();
+        for field in ["board_theme", "checker_theme", "cube_theme", "dice_theme"] {
+            assert_eq!(
+                serde_json::to_value(&normalized).unwrap()["appearance"][field],
+                config["appearance"][field]
+            );
+        }
+    }
+
+    #[test]
     fn unknown_piece_themes_report_the_affected_setting() {
         let fixture: Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/configuration-normalization.json"

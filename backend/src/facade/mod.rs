@@ -106,7 +106,8 @@ impl BackendFacade {
         self.state.subscribe_engine_match_updates()
     }
 
-    pub fn subscribe_assessment_updates(&self) -> broadcast::Receiver<Uuid> {
+    /// A report ID signals a job update. `None` refreshes provider availability for all reports.
+    pub fn subscribe_assessment_updates(&self) -> broadcast::Receiver<Option<Uuid>> {
         self.state.subscribe_assessment_updates()
     }
 
@@ -259,7 +260,9 @@ mod tests {
 
         assert_eq!(bench_rx.recv().await.unwrap(), id);
         assert_eq!(duel_rx.recv().await.unwrap(), id);
-        assert_eq!(assess_rx.recv().await.unwrap(), id);
+        assert_eq!(assess_rx.recv().await.unwrap(), Some(id));
+        facade.state().set_desktop_assessment_provider(None);
+        assert_eq!(assess_rx.recv().await.unwrap(), None);
         assert_eq!(anki_rx.recv().await.unwrap(), Some(id));
         assert_eq!(anki_rx.recv().await.unwrap(), None);
     }

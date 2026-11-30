@@ -30,7 +30,7 @@ use neondojo_i18n::{I18n, Locale, canonical_decimal};
 use std::rc::Rc;
 use uuid::Uuid;
 
-/// The 7 vertical sidebar categories in Settings (`SettingsDialog.tsx`).
+/// The vertical sidebar categories in Settings (`SettingsDialog.tsx`).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsCategory {
     #[default]
@@ -40,6 +40,7 @@ pub enum SettingsCategory {
     Play,
     Board,
     Engines,
+    AiProvider,
     Profiles,
 }
 
@@ -51,6 +52,7 @@ impl SettingsCategory {
         Self::Play,
         Self::Board,
         Self::Engines,
+        Self::AiProvider,
         Self::Profiles,
     ];
 
@@ -62,6 +64,7 @@ impl SettingsCategory {
             Self::Play => "play",
             Self::Board => "board",
             Self::Engines => "engines",
+            Self::AiProvider => "aiProvider",
             Self::Profiles => "profiles",
         }
     }
@@ -226,9 +229,7 @@ pub fn default_profile_configuration(
                 ThemeMode::Dark => ConfigurationMode::Dark,
                 ThemeMode::System => ConfigurationMode::System,
             },
-            board_theme: if neondojo_rules::options::board_themes()
-                .contains(&local.board_theme.as_str())
-            {
+            board_theme: if neondojo_rules::options::valid_board_theme(&local.board_theme) {
                 local.board_theme.clone()
             } else {
                 "forest".into()

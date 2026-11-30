@@ -51,7 +51,7 @@ Build and launch the [native macOS app](#native-macos-desktop-app-gpui) with Car
 - Docker Compose for the bundled PostgreSQL 17 database, or an existing PostgreSQL server
 - A local GNUbg installation with its neural network weights. Playing also requires GNUbg's embedded Python module. Analysis and playing were tested with GNUbg 1.08.003 on macOS. Earlier analysis checks used 1.05.002.
 - Optional: NeonGammon 4.0.0 as a second engine, running in a locked native ARM64 Python 3.12 environment on macOS 14 or later (3.2.2, 3.2.1, 3.2.0 and 3.1.0 through 3.1.2 also support named difficulty presets; 3.0.0 remains supported for analysis and ordinary play without presets). See [Local NeonGammon setup](docs/open-sage-local.md).
-- Optional board artwork: copy licensed BGBlitz ZIPs into `themes/` before packaging. The native app includes built-in themes. [Board artwork](docs/reference/settings.md#board-artwork)
+- The native app includes nine built-in boards. Add your own BGBlitz ZIPs using **Settings → Board → Import BGBlitz ZIPs…**. [Board artwork](docs/reference/settings.md#board-artwork)
 
 ### Supported desktop resolutions
 
@@ -81,7 +81,7 @@ open -R target/local-desktop/NeonDojo.app
 
 With PostgreSQL running, double-click **NeonDojo.app**. For a custom database, set `database_url` in `~/Library/Application Support/NeonDojo/bootstrap.json` before launching. The native app runs its Rust backend in-process. Press **⌘O** to import a match. The included `backend/tests/fixtures/WC2014.xg` opens in Analysis and contains 10 games and 460 positions. For development, use `cargo run -p neondojo-desktop`.
 
-For AI assessments, the local app bundle reads `OPENAI_API_KEY` and the optional `NEONDOJO_ASSESSMENT_MODEL` from the packaging checkout’s `.env` at startup, including when opened from Finder or copied to Applications. Exported values take precedence. Quit and reopen the app after editing `.env`. If you move the checkout, rebuild the bundle to record the new path.
+For AI assessments, open **Settings → AI provider** to save the provider URL, model ID, and API key to macOS Keychain. Changes take effect immediately. Use the default URL for OpenAI or enter an HTTPS base URL for a provider that implements Chat Completions. With no saved provider, the local app bundle reads `OPENAI_API_KEY` and the optional `NEONDOJO_ASSESSMENT_MODEL` from the packaging checkout’s `.env` at startup, including when opened from Finder or copied to Applications. Exported values take precedence. Quit and reopen the app after editing `.env`. If you move the checkout, rebuild the bundle to record the new path.
 
 ### Environment variables
 

@@ -385,32 +385,24 @@ impl StudyWorkspace {
         let mut assess_rx = facade.subscribe_assessment_updates();
         let assess_task = cx.spawn(async move |this, cx| {
             loop {
-                match assess_rx.recv().await {
-                    Ok(report_id) => {
-                        if this
-                            .update(cx, |ws, cx| {
-                                if ws.visible && ws.reports.open_report_id == Some(report_id) {
-                                    ws.load_assessment_for_open_report(cx);
-                                }
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        if this
-                            .update(cx, |ws, cx| {
-                                if ws.visible && ws.reports.open_report_id.is_some() {
-                                    ws.load_assessment_for_open_report(cx);
-                                }
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
+                let changed_report = match assess_rx.recv().await {
+                    Ok(report) => report,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
+                if this
+                    .update(cx, |ws, cx| {
+                        if ws.visible
+                            && ws.reports.open_report_id.is_some_and(|id| {
+                                changed_report.is_none_or(|changed| id == changed)
+                            })
+                        {
+                            ws.load_assessment_for_open_report(cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
                 }
             }
         });

@@ -24,8 +24,8 @@ pub use geometry::{
 pub use themes::{
     BgBlitzGpuTheme, BgBlitzThemeEntry, BoardThemeConfig, BuiltInBoardPalette, BuiltInThemeId,
     DecodedBgBlitzTheme, MATCH_BOARD_DICE, ThemeAtlasCache, discover_bgblitz_themes,
-    load_bgblitz_zip, mean_opaque_luminance, quantize_surface_dim, rasterize_surface_svg,
-    rgba_to_bgra,
+    import_bgblitz_theme, load_bgblitz_zip, mean_opaque_luminance, quantize_surface_dim,
+    rasterize_surface_svg, rgba_to_bgra,
 };
 pub use view::{
     BoardDiceInteraction, BoardEvent, BoardGalleryTile, BoardInteractionState, BoardLabels,

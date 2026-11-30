@@ -1,7 +1,7 @@
 //! Complete NeonDojo Settings & Profiles dialog (`SettingsDialog.tsx`).
 //!
-//! Hosts all 7 categories (`General`, `Appearance`, `Analysis`, `Playing`,
-//! `Board`, `Engines`, `Profiles`) in a 164px vertical `TextNavBar` sidebar
+//! Hosts the categories (`General`, `Appearance`, `Analysis`, `Playing`,
+//! `Board`, `Engines`, `AI provider`, `Profiles`) in a 164px vertical `TextNavBar` sidebar
 //! with a sticky footer, 3-destination dirty tracking, `SettingsDraftGuardDialog`,
 //! live `BackendFacade` async persistence via `TokioBridge`, and offline/test fallback.
 
@@ -13,6 +13,7 @@ pub mod engines;
 pub mod general;
 pub mod playing;
 pub mod profiles;
+pub(crate) mod provider;
 #[cfg(test)]
 mod tests;
 
@@ -145,11 +146,15 @@ pub struct SettingsDialogView {
     profile_differences: Vec<ConfigurationDifference>,
     bgblitz_themes: Vec<BgBlitzThemeEntry>,
 
+    theme_import_status: Option<String>,
+    importing_themes: bool,
+
     // Persistent GPUI inputs & board preview
     player_name_input: Entity<InputState>,
     gnubg_path_input: Entity<InputState>,
     sage_path_input: Entity<InputState>,
     profile_name_input: Entity<InputState>,
+    provider: provider::ProviderInputs,
     threshold_inputs: ThresholdInputEntities,
     tutor_threshold_input: Entity<DecimalInput>,
     preview_board: Entity<BoardView>,
@@ -217,6 +222,7 @@ impl SettingsDialogView {
         let profile_name_input = cx
             .new(|cx| InputState::new(window, cx).placeholder(I18n::t(locale, "profile", "name")));
 
+        let provider = provider::ProviderInputs::new(facade.as_ref(), window, cx);
         let this_weak = cx.weak_entity();
         let make_threshold_input = |id: &str,
                                     initial: String,
@@ -326,7 +332,7 @@ impl SettingsDialogView {
             && let Ok(entries) = discover_bgblitz_themes(dir)
         {
             if let Ok(mut guard) = atlas.lock() {
-                guard.set_bgblitz_entries(entries.clone());
+                guard.merge_bgblitz_entries(entries.clone());
             }
             bgblitz_themes = entries;
         }
@@ -364,10 +370,13 @@ impl SettingsDialogView {
                     return;
                 };
                 if let Ok(mut guard) = atlas_for_scan.lock() {
-                    guard.set_bgblitz_entries(entries.clone());
+                    guard.merge_bgblitz_entries(entries.clone());
                 }
                 let _ = this.update_in(cx, |view, _, cx| {
-                    view.bgblitz_themes = entries;
+                    view.bgblitz_themes = atlas_for_scan
+                        .lock()
+                        .map(|atlas| atlas.bgblitz_entries().into_iter().cloned().collect())
+                        .unwrap_or(entries);
                     let cfg = appearance_to_board_config(&view.draft.draft_config.appearance);
                     view.preview_board
                         .update(cx, |b, cx| b.set_theme_config(cfg, cx));
@@ -422,10 +431,13 @@ impl SettingsDialogView {
             active_profile_revision: 1,
             profile_differences: Vec::new(),
             bgblitz_themes,
+            theme_import_status: None,
+            importing_themes: false,
             player_name_input,
             gnubg_path_input,
             sage_path_input,
             profile_name_input,
+            provider,
             threshold_inputs,
             tutor_threshold_input,
             preview_board,
@@ -1115,7 +1127,7 @@ impl Render for SettingsDialogView {
         let system_dark = ResolvedMode::from_window_appearance(window.appearance()).is_dark();
         let pane_height = (f32::from(window.viewport_size().height) - 240.0).clamp(180.0, 620.0);
         let apply_label = I18n::t(locale, "profile", "apply");
-        let disabled = self.saving || self.verifying_sage;
+        let disabled = self.saving || self.verifying_sage || self.provider.busy;
         let entity = cx.entity();
 
         let nav_items: Vec<TextNavItem> = SettingsCategory::ALL
@@ -1380,6 +1392,12 @@ impl Render for SettingsDialogView {
                 disabled,
                 p,
                 BoardSectionCallbacks {
+                    import_status: self.theme_import_status.clone(),
+                    importing: self.importing_themes,
+                    on_import: Rc::new({
+                        let ent = entity.clone();
+                        move |_, cx| ent.update(cx, |view, cx| view.import_themes(cx))
+                    }),
                     on_board_theme: Rc::new({
                         let ent = entity.clone();
                         move |theme, _, cx| {
@@ -1496,6 +1514,10 @@ impl Render for SettingsDialogView {
                 cx,
             )
             .into_any_element(),
+
+            SettingsCategory::AiProvider => {
+                self.provider_section(disabled, p, cx).into_any_element()
+            }
 
             SettingsCategory::Profiles => render_profiles_section(
                 &self.profiles,
