@@ -182,7 +182,7 @@ pub(crate) async fn sync_deck_service(
 ) -> Result<SyncResult, crate::domain_error::DomainError> {
     let _permit = connect::reserve(state)?;
     let cards = deck_cards(&state.pool, id).await?;
-    let client = Client::local();
+    let client = Client::from_state(state);
     let collection = Collection::open(&client).await?;
     Ok(sync_deck(&state.pool, id, &client, &collection, &cards, None).await?)
 }

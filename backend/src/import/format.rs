@@ -141,6 +141,23 @@ impl MatchFormat {
         }
     }
 
+    /// Persisted rollout rules derived from the original match bytes.
+    /// Returns `(beaver_enabled, max_cube_value)`.
+    pub(crate) fn extract_rollout_rules(
+        self,
+        original: &[u8],
+    ) -> Result<(Option<bool>, Option<i32>)> {
+        match self {
+            Self::Xg => {
+                let (beaver, max_cube) = super::xg_rollout_rules(original)?;
+                Ok((Some(beaver), Some(max_cube)))
+            }
+            Self::Ogxm => Ok((Some(false), Some(super::ogxm::cube_limit(original)?))),
+            Self::Sgf | Self::Bgf => Ok((Some(false), Some(32768))),
+            Self::Mat => Ok((None, Some(32768))),
+        }
+    }
+
     /// Whether an imported evaluation of this kind counts as a decision of the
     /// match: its equities and units are known for this format.
     pub(crate) fn supplies_decisions(self, kind: &str) -> bool {

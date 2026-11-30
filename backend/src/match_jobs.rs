@@ -113,7 +113,7 @@ pub(crate) async fn execute(
                     job,
                     token,
                     started,
-                    std::time::Duration::from_secs(1),
+                    std::time::Duration::from_secs(2),
                 );
                 tokio::select! {
                     result = work => result,

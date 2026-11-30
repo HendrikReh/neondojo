@@ -46,6 +46,7 @@ pub struct AppState {
     pub engine: Engine,
     pub wake: Arc<Notify>,
     pub(crate) browse_wake: Arc<Notify>,
+    pub(crate) browse_dirty: Arc<crate::browse_indexes::DirtyBrowseQueue>,
     pub(crate) assessment_wake: Arc<Notify>,
     pub(crate) duel_wake: Arc<Notify>,
     job_notifications: Arc<crate::job_events::JobNotifications>,
@@ -64,6 +65,8 @@ pub struct AppState {
     pub(crate) backup: Arc<crate::database_backup::Access>,
     pub(crate) anki_limits: crate::learning::OperationLimits,
     pub(crate) anki_connection: Arc<crate::learning::AnkiConnection>,
+    pub(crate) anki_connect_key: Option<String>,
+    pub(crate) anki_python: Option<std::ffi::OsString>,
     /// How often a running analysis job renews its lease.
     pub(crate) job_heartbeat: Duration,
     pub(crate) running_jobs: Arc<crate::jobs::RunningJobs>,
@@ -77,11 +80,22 @@ impl AppState {
     }
 
     pub(crate) fn new_with_openai(pool: PgPool, engine: Engine, openai: OpenAi) -> Self {
+        Self::new_with_config(pool, engine, openai, None, None)
+    }
+
+    pub(crate) fn new_with_config(
+        pool: PgPool,
+        engine: Engine,
+        openai: OpenAi,
+        anki_connect_key: Option<String>,
+        anki_python: Option<std::ffi::OsString>,
+    ) -> Self {
         Self {
             pool,
             engine,
             wake: Arc::new(Notify::new()),
             browse_wake: Arc::default(),
+            browse_dirty: Arc::default(),
             assessment_wake: Arc::new(Notify::new()),
             duel_wake: Arc::new(Notify::new()),
             job_notifications: Arc::default(),
@@ -99,6 +113,8 @@ impl AppState {
             backup: Arc::default(),
             anki_limits: Default::default(),
             anki_connection: Arc::default(),
+            anki_connect_key: anki_connect_key.filter(|key| !key.trim().is_empty()),
+            anki_python: anki_python.filter(|path| !path.is_empty()),
             job_heartbeat: crate::jobs::DEFAULT_HEARTBEAT,
             running_jobs: Arc::default(),
             openai: Arc::new(openai),
@@ -106,9 +122,31 @@ impl AppState {
         }
     }
 
-    pub(crate) fn subscribe_job_updates(&self) -> broadcast::Receiver<Option<Uuid>> {
+    pub(crate) fn subscribe_job_updates(
+        &self,
+    ) -> broadcast::Receiver<Option<crate::job_events::JobNotification>> {
         self.job_notifications
             .subscribe(&self.pool, &self.shutdown, &self.background_tasks)
+    }
+
+    pub(crate) fn wake_browse_match(&self, match_id: Uuid) {
+        self.browse_dirty.mark_match(match_id);
+        self.browse_wake.notify_one();
+    }
+
+    pub(crate) fn wake_browse_matches(&self, match_ids: impl IntoIterator<Item = Uuid>) {
+        self.browse_dirty.mark_matches(match_ids);
+        self.browse_wake.notify_one();
+    }
+
+    pub(crate) fn wake_browse_saved_positions(&self) {
+        self.browse_dirty.mark_saved_positions();
+        self.browse_wake.notify_one();
+    }
+
+    pub(crate) fn wake_browse_full(&self) {
+        self.browse_dirty.request_full_reconcile();
+        self.browse_wake.notify_one();
     }
 
     pub fn subscribe_benchmark_updates(&self) -> broadcast::Receiver<Uuid> {

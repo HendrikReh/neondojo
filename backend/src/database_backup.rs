@@ -25,7 +25,6 @@ use std::{
 };
 use tokio::{
     fs::File,
-    io::AsyncWriteExt,
     sync::{OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore, watch},
 };
 use utoipa::{
@@ -50,9 +49,9 @@ const DERIVED_TABLES: &[&str] = &[
 ];
 // These migrations leave the backed-up table layout and format compatible
 // with earlier archives. They only affect derived data, notifications,
-// indexes, views, how long job progress events are kept (0094) or legacy
-// catalog labels (0097).
-const ARCHIVE_COMPATIBLE_MIGRATIONS: &[i64] = &[89, 90, 91, 92, 93, 94, 96, 97, 98];
+// indexes, views, triggers, how long job progress events are kept (0094) or
+// legacy catalog labels (0097).
+const ARCHIVE_COMPATIBLE_MIGRATIONS: &[i64] = &[89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102, 105];
 
 // Parent tables precede their children so foreign keys remain enforced. Host
 // installations and the benchmark machine identity belong to the destination.
@@ -372,6 +371,8 @@ struct Sequence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArchiveLayout {
     Current,
+    BeforeRolloutRules,
+    BeforeGamesCataloged,
     BeforeDuelGameCheckpoints,
     BeforeGameCubeRules,
 }
@@ -379,7 +380,7 @@ enum ArchiveLayout {
 impl ArchiveLayout {
     fn tables(self) -> &'static [&'static str] {
         match self {
-            Self::Current => TABLES,
+            Self::Current | Self::BeforeRolloutRules | Self::BeforeGamesCataloged => TABLES,
             Self::BeforeDuelGameCheckpoints | Self::BeforeGameCubeRules => {
                 TABLES_BEFORE_DUEL_GAME_CHECKPOINTS
             }
@@ -391,6 +392,8 @@ impl ArchiveLayout {
 struct ArchiveSchema {
     current: String,
     current_layout: ArchiveLayout,
+    before_rollout_rules: Option<String>,
+    before_games_cataloged: Option<String>,
     before_rollouts: Option<String>,
     before_duel_game_checkpoints: Option<String>,
     before_game_cube_rules: Option<String>,
@@ -400,9 +403,14 @@ impl ArchiveSchema {
     fn layout(&self, fingerprint: &str) -> Option<ArchiveLayout> {
         if fingerprint == self.current {
             Some(self.current_layout)
-        } else if self.before_rollouts.as_deref() == Some(fingerprint) {
-            // Identical COPY layout. Older applications cannot accept the new job kind.
-            Some(ArchiveLayout::Current)
+        } else if self.before_rollout_rules.as_deref() == Some(fingerprint) {
+            Some(ArchiveLayout::BeforeRolloutRules)
+        } else if self.before_games_cataloged.as_deref() == Some(fingerprint)
+            || self.before_rollouts.as_deref() == Some(fingerprint)
+        {
+            // Migration 0100 kept the pre-0103 COPY layout. Older applications
+            // cannot accept the new rollout job kind.
+            Some(ArchiveLayout::BeforeGamesCataloged)
         } else if self.before_duel_game_checkpoints.as_deref() == Some(fingerprint) {
             Some(ArchiveLayout::BeforeDuelGameCheckpoints)
         } else if self.before_game_cube_rules.as_deref() == Some(fingerprint) {
@@ -421,6 +429,8 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
     .await?;
     let mut digest = Sha256::new();
     let mut current_layout = ArchiveLayout::BeforeGameCubeRules;
+    let mut before_rollout_rules = None;
+    let mut before_games_cataloged = None;
     let mut before_rollouts = None;
     let mut before_game_cube_rules = None;
     let mut before_duel_game_checkpoints = None;
@@ -439,12 +449,22 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
             }
             (99, true) => {
                 before_duel_game_checkpoints = Some(format!("{:x}", digest.clone().finalize()));
-                current_layout = ArchiveLayout::Current;
+                current_layout = ArchiveLayout::BeforeGamesCataloged;
             }
             (100, true) => {
                 before_rollouts = Some(format!("{:x}", digest.clone().finalize()));
             }
+            (103, true) => {
+                before_games_cataloged = Some(format!("{:x}", digest.clone().finalize()));
+                current_layout = ArchiveLayout::BeforeRolloutRules;
+            }
+            (104, true) => {
+                before_rollout_rules = Some(format!("{:x}", digest.clone().finalize()));
+                current_layout = ArchiveLayout::Current;
+            }
             _ => {
+                before_rollout_rules = None;
+                before_games_cataloged = None;
                 before_rollouts = None;
                 before_game_cube_rules = None;
                 before_duel_game_checkpoints = None;
@@ -456,6 +476,8 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
     Ok(ArchiveSchema {
         current: format!("{:x}", digest.finalize()),
         current_layout,
+        before_rollout_rules,
+        before_games_cataloged,
         before_rollouts,
         before_duel_game_checkpoints,
         before_game_cube_rules,
@@ -484,10 +506,23 @@ async fn columns(
     .fetch_all(connection)
     .await?;
     anyhow::ensure!(!columns.is_empty(), "Backup table has no columns");
-    let legacy_games = layout == ArchiveLayout::BeforeGameCubeRules && table == "match_games";
+    let omit_cube_enabled = layout == ArchiveLayout::BeforeGameCubeRules && table == "match_games";
+    let omit_games_cataloged = table == "matches"
+        && matches!(
+            layout,
+            ArchiveLayout::BeforeGamesCataloged
+                | ArchiveLayout::BeforeDuelGameCheckpoints
+                | ArchiveLayout::BeforeGameCubeRules
+        );
+    let omit_rollout_rules = table == "matches" && layout != ArchiveLayout::Current;
     Ok(columns
         .iter()
-        .filter(|name| !legacy_games || name.as_str() != "cube_enabled")
+        .filter(|name| {
+            let name = name.as_str();
+            !(omit_cube_enabled && name == "cube_enabled")
+                && !(omit_games_cataloged && name == "games_cataloged")
+                && !(omit_rollout_rules && matches!(name, "beaver_enabled" | "max_cube_value"))
+        })
         .map(|name| identifier(name))
         .collect::<Vec<_>>()
         .join(","))
@@ -788,7 +823,7 @@ async fn restore_backup_file(
     drop(maintenance);
     drop(admission);
     drop(drain);
-    state.browse_wake.notify_one();
+    state.wake_browse_full();
     Ok(())
 }
 
@@ -816,17 +851,39 @@ pub(crate) async fn export_to_path(
     } else {
         destination.to_path_buf()
     };
-    let mut output = File::create(&target)
-        .await
-        .context("Creating destination backup file")?;
-    tokio::io::copy(&mut file, &mut output)
-        .await
-        .context("Writing destination backup file")?;
-    output
-        .flush()
-        .await
-        .context("Flushing destination backup file")?;
+    write_backup_file_atomically(&mut file, &target).await?;
     Ok(target)
+}
+
+async fn write_backup_file_atomically(
+    source: &mut File,
+    target: &FsPath,
+) -> Result<(), DomainError> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| FsPath::new("."));
+    let temp = parent.join(format!(".neondojo-backup-{}.tmp", uuid::Uuid::new_v4()));
+    let write_res: std::io::Result<()> = async {
+        let mut output = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .await?;
+        tokio::io::copy(source, &mut output).await?;
+        output.sync_all().await?;
+        drop(output);
+        tokio::fs::rename(&temp, target).await?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = write_res {
+        let _ = tokio::fs::remove_file(&temp).await;
+        return Err(DomainError::invalid(format!(
+            "Cannot write backup file: {error}"
+        )));
+    }
+    Ok(())
 }
 
 pub(crate) async fn check_path(
@@ -1092,12 +1149,18 @@ mod tests {
     fn archive_layout_tables_are_explicit_and_exact() {
         use super::{ArchiveLayout, TABLES, TABLES_BEFORE_DUEL_GAME_CHECKPOINTS};
 
-        assert_eq!(ArchiveLayout::Current.tables(), TABLES);
-        assert!(
-            ArchiveLayout::Current
-                .tables()
-                .contains(&"engine_match_game_checkpoints")
-        );
+        for current_tables_layout in [
+            ArchiveLayout::Current,
+            ArchiveLayout::BeforeRolloutRules,
+            ArchiveLayout::BeforeGamesCataloged,
+        ] {
+            assert_eq!(current_tables_layout.tables(), TABLES);
+            assert!(
+                current_tables_layout
+                    .tables()
+                    .contains(&"engine_match_game_checkpoints")
+            );
+        }
 
         for legacy in [
             ArchiveLayout::BeforeDuelGameCheckpoints,
@@ -1130,5 +1193,43 @@ mod tests {
         // Subscribers created after a restore do not see prior notifications as pending.
         let later = access.subscribe_restore();
         assert!(!later.has_changed().unwrap());
+    }
+
+    #[tokio::test]
+    async fn atomic_backup_write_replaces_target_and_maps_unwritable_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let src_path = dir.path().join("source.bin");
+        tokio::fs::write(&src_path, b"backup-payload")
+            .await
+            .unwrap();
+        let mut src = tokio::fs::File::open(&src_path).await.unwrap();
+        let dest = dir.path().join("out.neondojo-backup");
+        tokio::fs::write(&dest, b"stale").await.unwrap();
+
+        super::write_backup_file_atomically(&mut src, &dest)
+            .await
+            .unwrap();
+        assert_eq!(tokio::fs::read(&dest).await.unwrap(), b"backup-payload");
+
+        // No leftover temp files in destination directory.
+        let mut entries = tokio::fs::read_dir(dir.path()).await.unwrap();
+        while let Some(entry) = entries.next_entry().await.unwrap() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            assert!(!name.ends_with(".tmp"), "leftover temp file {name}");
+        }
+
+        // Missing parent directory maps to DomainError::Invalid.
+        let mut src2 = tokio::fs::File::open(&src_path).await.unwrap();
+        let bad_dest = dir
+            .path()
+            .join("nonexistent-dir")
+            .join("out.neondojo-backup");
+        let err = super::write_backup_file_atomically(&mut src2, &bad_dest)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.kind,
+            crate::domain_error::ErrorKind::UnprocessableEntity
+        );
     }
 }

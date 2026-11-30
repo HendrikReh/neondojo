@@ -1101,7 +1101,9 @@ impl Render for AnkiCardFaceView {
             .test_support()
             .relative()
             .w_full()
-            .min_h(px(220.0))
+            // Match the browser card viewport. WebKit scrolls longer documents inside it.
+            .h((window.viewport_size().height * 0.65).clamp(px(384.), px(832.)))
+            .flex_shrink_0()
             .rounded(px(8.0))
             .border_1()
             .border_color(p.border)

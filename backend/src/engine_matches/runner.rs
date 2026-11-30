@@ -36,7 +36,10 @@ pub async fn worker(state: AppState) {
                 )
                 .await
             } => match result {
-                Ok(true) => { state.browse_wake.notify_one(); continue; },
+                Ok(true) => {
+                    state.wake_browse_full();
+                    continue;
+                }
                 Ok(false) => {}
                 Err(error) => tracing::error!(%error, "Engine match worker error"),
             },

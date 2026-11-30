@@ -355,12 +355,20 @@ pub(crate) async fn has_live_run(pool: &PgPool) -> anyhow::Result<bool> {
     .await?)
 }
 
+async fn has_active_run<'e, E: sqlx::PgExecutor<'e>>(executor: E) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='queued' OR (status='running' AND lease_until>now()))",
+    )
+    .fetch_one(executor)
+    .await?)
+}
+
 async fn enqueue(
     state: &AppState,
     engine_id: &str,
     workload: Workload,
 ) -> ApiResult<Vec<BenchmarkRun>> {
-    if has_live_run(&state.pool).await? {
+    if has_active_run(&state.pool).await? {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "A benchmark is already running; wait for it to finish".into(),
@@ -437,6 +445,15 @@ async fn enqueue(
     }
     let machine = machine::snapshot(&state.pool).await?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
+    crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::BENCHMARK_CLAIM)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if has_active_run(&mut *tx).await? {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "A benchmark is already running; wait for it to finish".into(),
+        ));
+    }
     let mut runs = Vec::new();
     for (plies, analysis, play, version, path, saved_snapshot) in prepared {
         let run: BenchmarkRun = sqlx::query_as("INSERT INTO benchmark_runs(id,machine,engine_id,engine_name,engine_version,engine_path,plies,reference,protocol,reference_sgf,play_reference,engine_snapshot) VALUES($1,$2,$10,$11,$3,$4,$5,$6,$7,$8,$9,$12) RETURNING *")

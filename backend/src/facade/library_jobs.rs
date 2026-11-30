@@ -4,10 +4,17 @@ use crate::{
     database_pool::begin_read_snapshot,
     databases::{self, LibraryBulkJobStatus},
     domain_error::DomainError,
+    job_events::{JobEventKind, JobNotification},
 };
 use std::{future::Future, pin::Pin, time::Duration};
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
+
+const COALESCE_WINDOW: Duration = Duration::from_millis(150);
+
+fn is_relevant_hint(scope: &LibraryJobScope, note: JobNotification) -> bool {
+    note.kind != JobEventKind::Progress || scope.bulk.contains(&note.job_id)
+}
 
 #[derive(PartialEq, Eq)]
 pub struct LibraryJobScope {
@@ -94,18 +101,94 @@ impl BackendFacade {
                     }
                     Err(err) => tracing::warn!(%err, "Could not read Library job status"),
                 }
-                let hint = tokio::select! {
-                    _ = safety_read.tick(), if retry || scope.pending || !scope.bulk.is_empty() => Ok(None),
-                    _ = tx.closed() => return,
-                    hint = hints.recv() => hint,
-                };
-                changed_job = match hint {
-                    Ok(_) if retry => None,
-                    Ok(job) => job,
-                    Err(broadcast::error::RecvError::Lagged(_)) => None,
-                    Err(broadcast::error::RecvError::Closed) => return,
-                };
+                let mut pending_change: Option<Option<Uuid>> = None;
+                let mut should_coalesce = false;
+                while pending_change.is_none() {
+                    let hint = tokio::select! {
+                        _ = safety_read.tick(), if retry || scope.pending || !scope.bulk.is_empty() => {
+                            pending_change = Some(None);
+                            break;
+                        }
+                        _ = tx.closed() => return,
+                        hint = hints.recv() => hint,
+                    };
+                    match hint {
+                        Ok(Some(note)) if !is_relevant_hint(scope, note) => continue,
+                        Ok(_) if retry => {
+                            pending_change = Some(None);
+                            should_coalesce = true;
+                        }
+                        Ok(Some(note)) => {
+                            pending_change = Some(Some(note.job_id));
+                            should_coalesce = true;
+                        }
+                        Ok(None) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                            pending_change = Some(None);
+                            should_coalesce = true;
+                        }
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+                changed_job = pending_change.flatten();
+                if should_coalesce {
+                    let deadline = tokio::time::Instant::now() + COALESCE_WINDOW;
+                    loop {
+                        tokio::select! {
+                            _ = tokio::time::sleep_until(deadline) => break,
+                            _ = tx.closed() => return,
+                            next = hints.recv() => match next {
+                                Ok(Some(note)) if !is_relevant_hint(scope, note) => {}
+                                Ok(Some(note)) => {
+                                    if changed_job != Some(note.job_id) {
+                                        changed_job = None;
+                                    }
+                                }
+                                Ok(None) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                                    changed_job = None;
+                                }
+                                Err(broadcast::error::RecvError::Closed) => return,
+                            },
+                        }
+                    }
+                }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_events_outside_bulk_scope_are_ignored() {
+        let bulk_id = Uuid::new_v4();
+        let other_id = Uuid::new_v4();
+        let scope = LibraryJobScope {
+            rows: vec![Uuid::new_v4()],
+            bulk: vec![bulk_id],
+            pending: true,
+        };
+        assert!(!is_relevant_hint(
+            &scope,
+            JobNotification {
+                job_id: other_id,
+                kind: JobEventKind::Progress,
+            }
+        ));
+        assert!(is_relevant_hint(
+            &scope,
+            JobNotification {
+                job_id: bulk_id,
+                kind: JobEventKind::Progress,
+            }
+        ));
+        assert!(is_relevant_hint(
+            &scope,
+            JobNotification {
+                job_id: other_id,
+                kind: JobEventKind::Status,
+            }
+        ));
     }
 }

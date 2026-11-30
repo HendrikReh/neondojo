@@ -83,7 +83,9 @@ pub(super) async fn persist_session_with_report(
         }
     }
     tx.commit().await.map_err(anyhow::Error::from)?;
-    state.browse_wake.notify_one();
+    if let Some(match_id) = linked {
+        state.wake_browse_match(match_id);
+    }
     present_with_results(current, sgf.to_owned()).await
 }
 
@@ -138,6 +140,8 @@ pub(super) async fn insert_saved_session(
         .await
         .map_err(anyhow::Error::from)?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    state.browse_wake.notify_one();
+    if let Some(match_id) = session.library_match_id {
+        state.wake_browse_match(match_id);
+    }
     Ok(())
 }

@@ -119,13 +119,40 @@ fn initial_window_bounds(usable: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::centered_at(usable.center(), preferred.min(&usable.size))
 }
 
+/// GPUI reports outer frames but creates titled macOS windows with content sizes.
+fn saved_window_content_size(saved: WindowBoundsPref) -> gpui_kit::Size<Pixels> {
+    #[cfg(target_os = "macos")]
+    if let Some(main_thread) = objc2::MainThreadMarker::new() {
+        use objc2_app_kit::{NSWindow, NSWindowStyleMask};
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+        let frame = NSRect::new(
+            NSPoint::ZERO,
+            NSSize::new(saved.width.into(), saved.height.into()),
+        );
+        let content = NSWindow::contentRectForFrameRect_styleMask(
+            frame,
+            NSWindowStyleMask::Titled
+                | NSWindowStyleMask::Closable
+                | NSWindowStyleMask::Resizable
+                | NSWindowStyleMask::Miniaturizable,
+            main_thread,
+        );
+        return size(
+            px(content.size.width as f32),
+            px(content.size.height as f32),
+        );
+    }
+    size(px(saved.width), px(saved.height))
+}
+
 /// Resolves the initial [`WindowBounds`] from persisted [`LocalUiState::window_bounds`],
 /// using the primary display’s usable area for a first launch.
 pub fn resolve_initial_window_bounds(state: &LocalUiState, cx: &App) -> WindowBounds {
     if let Some(saved) = state.window_bounds.and_then(WindowBoundsPref::sanitized) {
         let rect = Bounds::new(
             point(px(saved.x), px(saved.y)),
-            size(px(saved.width), px(saved.height)),
+            saved_window_content_size(saved),
         );
         if saved.maximized {
             WindowBounds::Maximized(rect)

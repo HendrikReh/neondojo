@@ -15,7 +15,7 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 /// Bump when the stored columns or the hit format change.
-const INDEX_VERSION: &str = "2";
+const INDEX_VERSION: &str = "3";
 /// Bound both fingerprint checks on a warm library and costly projections
 /// when a new classifier or restored backup leaves the whole index stale.
 const SCAN_SIZE: usize = 128;
@@ -51,7 +51,8 @@ const CANDIDATES: &str = concat!(
                           coalesce(sel.job_id::text,''), m.source_revision::text,
                           lower(btrim(m.white)), lower(btrim(m.black)),
                           m.imported_analysis_loaded::text, m.moves_cataloged::text,
-                          live.blocked::text, coalesce(n.revision,'0:0'), nullif(i.revision,'')) AS fingerprint,
+                          live.blocked::text, gr.cube_rules,
+                          coalesce(n.revision,'0:0'), nullif(i.revision,'')) AS fingerprint,
                 coalesce(m.played_on, m.created_at::date) AS played,
                 m.white, m.black,
                 n.job_id AS native_revision_job, i.match_id AS imported_revision_match,
@@ -72,6 +73,20 @@ const CANDIDATES: &str = concat!(
     crate::play::review_blocked_sql!("m.id"),
     " AS blocked
          ) live
+         LEFT JOIN LATERAL (
+             SELECT coalesce(
+                 string_agg(
+                     CASE WHEN g.cube_enabled IS TRUE THEN '1'
+                          WHEN g.cube_enabled IS FALSE THEN '0'
+                          ELSE '?' END,
+                     '' ORDER BY g.game_no
+                 ),
+                 ''
+             ) AS cube_rules
+             FROM match_games g
+             WHERE g.match_uuid=m.id
+             OFFSET 0
+         ) gr ON true
          LEFT JOIN decision_index_matches x ON x.match_id=m.id
          WHERE NOT m.collection_only"
 );
@@ -204,6 +219,11 @@ async fn read_for_index(
     let saved = source::read_saved_decisions(&mut tx, None, Some(id), None).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(Some((candidate, saved)))
+}
+
+/// Re-index one match if its fingerprint is stale.
+pub async fn refresh_match(pool: &PgPool, id: Uuid) -> ApiResult<()> {
+    publish(pool, id).await
 }
 
 /// Re-index one match until the stored entry matches its saved decisions.
