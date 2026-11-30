@@ -347,8 +347,9 @@ background when the linked Anki profile is open. The deck shows the linked
 profile and the last successful sync. Enable it again after restoring a backup.
 Open **Anki sync** above the card filters to see each linked deck's last
 successful sync, transfers in both directions, and pause or error reasons.
-**Sync now** runs once with the linked profile. **Pause** stops future
-background runs, and **Resume** returns the deck to the next background check.
+**Sync now** runs once with the linked profile. In the native app, turn
+**Background sync** off to pause future runs or on to resume at the next check.
+The web client labels these actions **Pause** and **Resume**.
 Open **History** in a deck row to see the last 100 attempts with their time,
 sent and received reviews, and any error details.
 Use **Failed runs only** for all failures and **Open errors only** for unresolved

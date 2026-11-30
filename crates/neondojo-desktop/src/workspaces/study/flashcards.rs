@@ -41,10 +41,11 @@ use gpui_kit::{
     base::StyledExt,
     component::input::{Input, InputState},
     component::{
-        Sizable, WindowExt,
+        Disableable, Sizable, WindowExt,
         button::Button,
         checkbox::Checkbox,
         menu::{DropdownMenu, PopupMenuItem},
+        switch::Switch,
     },
     div,
     prelude::FluentBuilder,
@@ -888,36 +889,31 @@ pub fn render_flashcards_browser(
     if let (Some(id), Some(auto)) = (deck_uuid, &state.deck_auto_sync) {
         let enabled = auto.profile.is_some();
         let on_toggle_auto = cb.on_toggle_auto_sync.clone();
-        deck_sidebar = deck_sidebar.child(
-            div()
-                .v_flex()
-                .gap(px(4.0))
-                .pt(px(8.0))
-                .mt(px(4.0))
-                .border_t_1()
-                .border_color(palette.border)
-                .child(
-                    ActionButton::new("deck-auto-sync-toggle")
-                        .icon(ActionIconName::Link)
-                        .label(I18n::t(locale, "card-practice", "ankiAutoSync"))
-                        .active(enabled)
-                        .palette(palette)
-                        .on_click(move |_, window, cx| on_toggle_auto(id, !enabled, window, cx)),
-                )
-                .when_some(auto.profile.clone(), |this, prof| {
-                    this.child(
-                        div()
-                            .text_micro()
-                            .text_color(palette.muted)
-                            .child(I18n::format(
+        let sync_switch = Switch::new("deck-auto-sync-toggle")
+            .label(I18n::t(locale, "card-practice", "ankiAutoSync"))
+            .checked(enabled)
+            .on_change(move |&checked, window, cx| on_toggle_auto(id, checked, window, cx));
+        deck_sidebar =
+            deck_sidebar.child(
+                div()
+                    .v_flex()
+                    .gap(px(4.0))
+                    .pt(px(8.0))
+                    .mt(px(4.0))
+                    .border_t_1()
+                    .border_color(palette.border)
+                    .child(sync_switch)
+                    .when_some(auto.profile.as_deref(), |this, profile| {
+                        this.child(div().text_micro().text_color(palette.muted).child(
+                            I18n::format(
                                 locale,
                                 "card-practice",
                                 "ankiAutoProfile",
-                                &[("profile", Param::from(prof.as_str()))],
-                            )),
-                    )
-                }),
-        );
+                                &[("profile", Param::from(profile))],
+                            ),
+                        ))
+                    }),
+            );
     }
 
     // ── Center Column: 9-Filter Bar + Topics + Batch Selection Bar + Paginated Table
@@ -2234,6 +2230,23 @@ pub struct AnkiSyncOverviewCallbacks {
     pub on_refresh: UiAction,
 }
 
+fn background_sync_switch(
+    deck_id: Uuid,
+    deck_name: &str,
+    paused: bool,
+    busy: bool,
+    locale: Locale,
+    on_pause_resume: UiCallback2<Uuid, bool>,
+) -> Switch {
+    let label = I18n::t(locale, "card-practice", "ankiBackgroundSync");
+    Switch::new(SharedString::from(format!("anki-pause-{deck_id}")))
+        .label(label)
+        .accessibility_label(format!("{label} · {deck_name}"))
+        .checked(!paused)
+        .disabled(busy)
+        .on_change(move |&enabled, window, cx| on_pause_resume(deck_id, !enabled, window, cx))
+}
+
 pub fn open_anki_sync_overview_modal(
     state: Entity<AnkiSyncOverviewModalState>,
     cb: AnkiSyncOverviewCallbacks,
@@ -2365,7 +2378,6 @@ pub fn open_anki_sync_overview_modal(
             } else {
                 for deck in visible_decks {
                     let did = deck.deck_id;
-                    let paused = deck.paused;
                     let expanded = st.expanded_history_deck == Some(did);
                     let on_sync = cb.on_sync_now.clone();
                     let on_pause = cb.on_pause_resume.clone();
@@ -2433,25 +2445,14 @@ pub fn open_anki_sync_overview_modal(
                                                 on_sync(did, window, cx)
                                             }),
                                         )
-                                        .child(
-                                            ActionButton::new(SharedString::from(format!(
-                                                "anki-pause-{did}"
-                                            )))
-                                            .label(I18n::t(
-                                                locale,
-                                                "card-practice",
-                                                if paused {
-                                                    "ankiResumeSync"
-                                                } else {
-                                                    "ankiPauseSync"
-                                                },
-                                            ))
-                                            .disabled(st.busy)
-                                            .palette(p)
-                                            .on_click(move |_, window, cx| {
-                                                on_pause(did, !paused, window, cx)
-                                            }),
-                                        )
+                                        .child(background_sync_switch(
+                                            did,
+                                            &deck.deck_name,
+                                            deck.paused,
+                                            st.busy,
+                                            locale,
+                                            on_pause,
+                                        ))
                                         .child(
                                             ActionButton::new(SharedString::from(format!(
                                                 "anki-hist-{did}"
@@ -2609,4 +2610,64 @@ pub fn open_anki_sync_overview_modal(
         }),
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{TestAppContext, WindowOptions, test::TestWindowExt};
+    use std::{cell::Cell, rc::Rc};
+
+    #[gpui_kit::test]
+    fn anki_background_sync_switch_routes_pause_and_resume_to_its_deck(cx: &mut TestAppContext) {
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| gpui_kit::Empty)
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            let requested = Rc::new(Cell::new(None));
+            let record = requested.clone();
+            let callback: UiCallback2<Uuid, bool> =
+                Rc::new(move |id, paused, _, _| record.set(Some((id, paused))));
+            let decks = [
+                (Uuid::new_v4(), "Race", false, false),
+                (Uuid::new_v4(), "Blitz", true, false),
+                (Uuid::new_v4(), "Prime", false, true),
+            ];
+            window.open_dialog(cx, move |dialog, _, _| {
+                dialog.child(
+                    div()
+                        .v_flex()
+                        .children(decks.map(|(id, name, paused, busy)| {
+                            background_sync_switch(
+                                id,
+                                name,
+                                paused,
+                                busy,
+                                Locale::En,
+                                callback.clone(),
+                            )
+                        })),
+                )
+            });
+            window.render_frame(cx);
+            for (id, name, paused, busy) in decks {
+                let key = SharedString::from(format!("anki-pause-{id}"));
+                let switch = window.find(key.clone());
+                assert_eq!(switch.checked(), Some(!paused));
+                assert_eq!(
+                    switch.label(),
+                    Some(format!("Background sync · {name}").as_str())
+                );
+                requested.set(None);
+                window.click(key, cx);
+                assert_eq!(requested.get(), (!busy).then_some((id, !paused)));
+            }
+        })
+        .unwrap();
+    }
 }
