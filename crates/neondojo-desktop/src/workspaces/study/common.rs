@@ -478,7 +478,7 @@ impl CheckerExerciseController {
     /// Builds [`BoardInteractionState`] for rendering clickable points, hover
     /// destinations, dice swap, and used-die indicators on [`neondojo_board::BoardView`].
     pub fn interaction_state(&self) -> BoardInteractionState {
-        self.turn.interaction_state(true, self.is_complete())
+        self.turn.interaction_state(true)
     }
 }
 

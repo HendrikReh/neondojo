@@ -7,9 +7,9 @@
 //! the same point, second-die-only checkers, and White/Black symmetry all behave
 //! identically across workspaces.
 
-use neondojo::play::{CheckerTurn, LiveCheckerTurn, PlayStep};
+pub use neondojo::play::compute_checker_turns;
+use neondojo::play::{CheckerTurn, PlayStep};
 use neondojo_board::{BoardDiceInteraction, BoardInteractionState, DieUsage};
-use neondojo_rules::backgammon::{CheckerPath, checker_paths, checker_turn_from_path};
 use std::collections::BTreeMap;
 
 /// A single local checker step along with the die face it consumed.
@@ -18,36 +18,6 @@ pub struct CheckerStepWithDie {
     pub from: i32,
     pub to: i32,
     pub die: u8,
-}
-
-/// Converts a mover-relative [`CheckerPath`] from `neondojo_rules` into a
-/// backend [`CheckerTurn`] in absolute board coordinates.
-pub fn checker_turn_from_rules_path(path: &CheckerPath, player: i32) -> CheckerTurn {
-    let abs = checker_turn_from_path(path, player);
-    let steps = abs
-        .steps
-        .into_iter()
-        .map(|(from, to)| PlayStep { from, to })
-        .collect();
-    CheckerTurn {
-        steps,
-        dice: abs.dice,
-    }
-}
-
-/// Computes all legal complete checker turns synchronously using `neondojo_rules`.
-///
-/// An empty `Ok(vec![])` indicates a legal forced pass ("Cannot move").
-pub fn compute_checker_turns(
-    board: &[i32; 26],
-    player: i32,
-    dice: [i32; 2],
-) -> Result<Vec<CheckerTurn>, String> {
-    let paths = checker_paths(board, player, dice).map_err(|e| e.to_string())?;
-    Ok(paths
-        .iter()
-        .map(|path| checker_turn_from_rules_path(path, player))
-        .collect())
 }
 
 /// Returns `true` when `turn` starts with every `(from, to, die)` in `prefix`.
@@ -60,17 +30,6 @@ pub fn turn_matches_prefix(turn: &CheckerTurn, prefix: &[CheckerStepWithDie]) ->
             && turn.steps[idx].to == step.to
             && turn.dice[idx] == i32::from(step.die)
     })
-}
-
-/// Filters `turns` to those matching every step and die in `prefix`.
-pub fn matching_checker_turns<'a>(
-    turns: &'a [LiveCheckerTurn],
-    prefix: &[CheckerStepWithDie],
-) -> Vec<&'a LiveCheckerTurn> {
-    turns
-        .iter()
-        .filter(|live| turn_matches_prefix(&live.turn, prefix))
-        .collect()
 }
 
 /// Computes the next clickable source → step map at step `index`, prioritizing
@@ -105,15 +64,6 @@ pub fn next_checker_steps_iter<'a>(
     choices
 }
 
-/// Convenience wrapper for `&[&LiveCheckerTurn]`.
-pub fn next_checker_steps(
-    turns: &[&LiveCheckerTurn],
-    index: usize,
-    preferred_die: Option<u8>,
-) -> BTreeMap<i32, CheckerStepWithDie> {
-    next_checker_steps_iter(turns.iter().map(|t| &t.turn), index, preferred_die)
-}
-
 /// Reusable interactive click/swap/undo/die-usage state machine for checker turns.
 #[derive(Debug, Clone, Default)]
 pub struct InteractiveCheckerTurn {
@@ -132,6 +82,21 @@ impl InteractiveCheckerTurn {
             steps: Vec::new(),
             hovered: None,
             swapped: false,
+        }
+    }
+
+    /// Refreshes legal paths and dice after the backend accepts a session update.
+    /// A hint or mode change keeps the currently staged turn.
+    pub fn replace_catalog(
+        &mut self,
+        dice: Vec<u8>,
+        turns: Vec<CheckerTurn>,
+        preserve_steps: bool,
+    ) {
+        self.saved_dice = dice;
+        self.turns = turns;
+        if !preserve_steps {
+            self.reset();
         }
     }
 
@@ -246,12 +211,14 @@ impl InteractiveCheckerTurn {
 
     /// True when the current prefix forms a complete legal turn (or forced pass).
     pub fn is_complete(&self) -> bool {
-        if self.is_forced_pass() {
-            return true;
-        }
-        self.matching_turns()
-            .iter()
-            .any(|turn| turn.steps.len() == self.steps.len())
+        self.is_forced_pass() || self.completed_path_index().is_some()
+    }
+
+    /// Index in the original catalog of the first full path matching the staged dice and steps.
+    pub fn completed_path_index(&self) -> Option<usize> {
+        self.turns.iter().position(|turn| {
+            turn.steps.len() == self.steps.len() && turn_matches_prefix(turn, &self.steps)
+        })
     }
 
     /// Executes a single-click checker step from `point`.
@@ -290,38 +257,34 @@ impl InteractiveCheckerTurn {
         true
     }
 
-    /// Builds a [`BoardInteractionState`] for practice/study boards.
-    pub fn interaction_state(&self, interactive: bool, can_confirm: bool) -> BoardInteractionState {
-        let sources = if interactive {
-            self.sources()
+    pub fn interaction_state(&self, interactive: bool) -> BoardInteractionState {
+        self.interaction_state_at(interactive, self.hovered)
+    }
+
+    pub fn interaction_state_at(
+        &self,
+        interactive: bool,
+        hover: Option<i32>,
+    ) -> BoardInteractionState {
+        let choices = if interactive {
+            self.choices()
         } else {
-            Vec::new()
+            BTreeMap::new()
         };
-        let destinations = if interactive {
-            match self.hovered {
-                Some(src) if sources.contains(&src) => self.destinations_for(src),
-                _ => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
+        let checker_moves: BTreeMap<_, _> = choices
+            .into_iter()
+            .map(|(src, step)| (src, step.to))
+            .collect();
+        let hovered_source = hover.filter(|src| checker_moves.contains_key(src));
         BoardInteractionState {
-            enabled_points: sources.clone(),
-            source_points: sources,
-            destination_points: destinations,
-            hovered_source: if interactive { self.hovered } else { None },
+            checker_moves,
+            hovered_source,
             dice: Some(BoardDiceInteraction {
                 can_swap: self.can_swap(interactive),
-                can_confirm,
-                can_roll: false,
-                can_pass: self.is_forced_pass(),
                 used: self.used_dice(),
-                previous_roll: None,
-                opening: None,
-                rolling: false,
+                ..Default::default()
             }),
-            can_double: false,
-            cube_interactive: false,
+            ..Default::default()
         }
     }
 }

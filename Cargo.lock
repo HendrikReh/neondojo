@@ -4890,6 +4890,7 @@ dependencies = [
  "anyhow",
  "gpui-kit",
  "image",
+ "neondojo-i18n",
  "neondojo-rules",
  "quick-xml",
  "resvg 0.46.0",
