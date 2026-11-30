@@ -75,7 +75,6 @@ use crate::workspaces::play::setup_dialog::{
     PlaySetupCallbacks, PlaySetupChoices, render_play_setup_form,
 };
 use crate::workspaces::play::turn::PlayTurnEntity;
-use gpui_kit::component::Disableable as _;
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyContext, ParentElement, Render, SharedString, Styled,
@@ -1916,63 +1915,78 @@ impl PlayWorkspace {
                         )
                     })
                     .child(
-                        gpui_kit::component::button::Toggle::new("play-header-more")
-                            .icon(ActionIconName::More)
-                            .tooltip(I18n::t(locale, "play", "moreActions"))
-                            .checked(self.more_menu_open)
-                            .disabled(ui_busy)
-                            .on_click(cx.listener(|this, &open, _window, cx| {
-                                this.more_menu_open = open;
+                        gpui_kit::component::popover::Popover::new("play-more-popover")
+                            .anchor(gpui_kit::Anchor::TopRight)
+                            .open(self.more_menu_open)
+                            .on_open_change(cx.listener(move |this, &open, _, cx| {
+                                this.more_menu_open = open && !ui_busy;
                                 cx.notify();
-                            })),
-                    )
-                    .when(self.more_menu_open, |this| {
-                        this.child(
-                            div()
-                                .id("play-more-menu")
-                                .test_support()
-                                .h_flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .px(px(8.0))
-                                .py(px(4.0))
-                                .rounded(px(6.0))
-                                .border_1()
-                                .border_color(p.border_strong)
-                                .bg(p.surface_alt)
-                                .when(can_forfeit && interruption.is_none(), |m| {
-                                    m.child(
-                                        ActionButton::new("play-menu-forfeit")
-                                            .icon(ActionIconName::Resign)
-                                            .label(I18n::t(locale, "play-resign", "forfeitMatch"))
-                                            .danger()
-                                            .disabled(ui_busy || review_active)
-                                            .palette(p)
-                                            .on_click(cx.listener(
-                                                |this, _: &ClickEvent, _window, cx| {
-                                                    this.more_menu_open = false;
-                                                    this.forfeit_open = true;
-                                                    cx.notify();
-                                                },
-                                            )),
-                                    )
-                                })
-                                .when(interruption != Some(PlayInterruption::MatchOver), |m| {
-                                    m.child(
-                                        ActionButton::new("play-menu-new-match")
-                                            .icon(ActionIconName::NewGame)
-                                            .label(I18n::t(locale, "play", "newMatch"))
-                                            .disabled(ui_busy)
-                                            .palette(p)
-                                            .on_click(cx.listener(
-                                                |this, _: &ClickEvent, window, cx| {
-                                                    this.open_new_match_setup(window, cx);
-                                                },
-                                            )),
-                                    )
-                                }),
-                        )
-                    }),
+                            }))
+                            .trigger(
+                                ActionButton::new("play-header-more")
+                                    .icon(ActionIconName::More)
+                                    .tooltip(I18n::t(locale, "play", "moreActions"))
+                                    .compact()
+                                    .disabled(ui_busy)
+                                    .palette(p),
+                            )
+                            .appearance(false)
+                            .when(self.more_menu_open, |popover| {
+                                popover.child(
+                                    div()
+                                        .id("play-more-menu")
+                                        .test_support()
+                                        .v_flex()
+                                        .gap(px(6.0))
+                                        .px(px(8.0))
+                                        .py(px(4.0))
+                                        .rounded(px(6.0))
+                                        .border_1()
+                                        .border_color(p.border_strong)
+                                        .bg(p.surface_alt)
+                                        .when(can_forfeit && interruption.is_none(), |m| {
+                                            m.child(
+                                                ActionButton::new("play-menu-forfeit")
+                                                    .icon(ActionIconName::Resign)
+                                                    .label(I18n::t(
+                                                        locale,
+                                                        "play-resign",
+                                                        "forfeitMatch",
+                                                    ))
+                                                    .danger()
+                                                    .disabled(ui_busy || review_active)
+                                                    .palette(p)
+                                                    .on_click(cx.listener(
+                                                        |this, _: &ClickEvent, _window, cx| {
+                                                            this.more_menu_open = false;
+                                                            this.forfeit_open = true;
+                                                            cx.notify();
+                                                        },
+                                                    )),
+                                            )
+                                        })
+                                        .when(
+                                            interruption != Some(PlayInterruption::MatchOver),
+                                            |m| {
+                                                m.child(
+                                                    ActionButton::new("play-menu-new-match")
+                                                        .icon(ActionIconName::NewGame)
+                                                        .label(I18n::t(locale, "play", "newMatch"))
+                                                        .disabled(ui_busy)
+                                                        .palette(p)
+                                                        .on_click(cx.listener(
+                                                            |this, _: &ClickEvent, window, cx| {
+                                                                this.open_new_match_setup(
+                                                                    window, cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                )
+                                            },
+                                        ),
+                                )
+                            }),
+                    ),
             )
             .into_any_element()
     }
