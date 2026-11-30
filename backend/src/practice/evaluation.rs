@@ -557,13 +557,20 @@ pub(crate) async fn evaluate_with_snapshot(
     .await
 }
 
+async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
+    crate::store::evaluation_cube_rule(&state.pool, position)
+        .await?
+        .native_cube_enabled()
+        .map_err(|error| ApiError::invalid(error.to_string()))
+}
+
 async fn evaluate_fresh(
     state: &AppState,
     position: &Position,
     checked: CheckedAnswer,
     snapshot: Option<(i32, crate::settings::EngineSnapshot)>,
 ) -> ApiResult<PracticeEvaluation> {
-    let cube_enabled = crate::store::game_cube_enabled(&state.pool, position).await?;
+    let cube_enabled = practice_cube_enabled(state, position).await?;
     if matches!(checked, CheckedAnswer::Cube { .. }) && !cube_enabled {
         return Err(ApiError::invalid(
             "The game was played without the doubling cube",
@@ -585,7 +592,7 @@ async fn evaluate_fresh(
 }
 
 pub(crate) async fn require_cube_game(state: &AppState, position: &Position) -> ApiResult<()> {
-    if crate::store::game_cube_enabled(&state.pool, position).await? {
+    if practice_cube_enabled(state, position).await? {
         Ok(())
     } else {
         Err(ApiError::invalid(

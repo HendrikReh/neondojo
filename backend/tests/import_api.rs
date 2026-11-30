@@ -23,6 +23,54 @@ fn upload(filename: &str, bytes: &[u8]) -> Request<Body> {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn bgf_import_persists_cube_rules_and_gates_standard_evaluation(pool: PgPool) {
+    let state = AppState::new(pool.clone(), Engine::new("unused".into()));
+    let app = api::router(state.clone());
+    let (header, payload) = include_str!("fixtures/tutorial.bgf")
+        .split_once('\n')
+        .unwrap();
+    for (enabled, limit, saved_limit) in [(true, 2, 2), (false, -1, 32768)] {
+        let mut game: serde_json::Value = serde_json::from_str(payload).unwrap();
+        game["useCube"] = enabled.into();
+        game["cubeLimit"] = limit.into();
+        if !enabled {
+            game["games"][0]["moves"]
+                .as_array_mut()
+                .unwrap()
+                .truncate(2);
+        }
+        let bytes = format!("{header}\n{game}");
+        let resp = app
+            .clone()
+            .oneshot(upload("rules.bgf", bytes.as_bytes()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 201);
+        let imported: ImportResponse =
+            serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        let id = imported.r#match.id;
+        let rules: (bool, i32) = sqlx::query_as("SELECT g.cube_enabled,m.max_cube_value FROM matches m JOIN match_games g ON g.match_uuid=m.id WHERE m.id=$1")
+            .bind(id).fetch_one(&pool).await.unwrap();
+        assert_eq!(rules, (enabled, saved_limit));
+        if enabled {
+            // The score is 0–0 to seven, so a cap of two matters to both players.
+            let position = store::positions(&pool, Some(id), None, None, 1)
+                .await
+                .unwrap()
+                .items
+                .remove(0);
+            let job = store::create_job(&pool, position.id, "analysis", 1)
+                .await
+                .unwrap();
+            assert!(jobs::run_one(&state).await.unwrap());
+            let finished = store::get_job(&pool, job.id).await.unwrap().unwrap();
+            assert_eq!(finished.status, "failed");
+            assert!(finished.error.unwrap().contains("capped at 2"));
+        }
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn import_uses_unsorted_unless_a_database_is_selected(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let original = b"(;GM[6]PW[Alice]PB[Bob]MI[length:7];W[31hefe])";

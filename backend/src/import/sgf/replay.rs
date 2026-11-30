@@ -97,6 +97,21 @@ pub(crate) struct GameContext {
     pub decision_ids: Vec<(String, String)>,
 }
 
+impl GameContext {
+    pub(crate) fn evaluation_cube_rule(
+        &self,
+        cap: Option<i32>,
+    ) -> crate::import::EvaluationCubeRule {
+        crate::import::EvaluationCubeRule::for_game(
+            self.cube_enabled,
+            cap,
+            self.crawford,
+            self.length,
+            self.scores,
+        )
+    }
+}
+
 /// An actual played source event and its state before the action. Checker ply
 /// links the catalog to the existing canonical position occurrence.
 #[derive(Debug)]
@@ -195,6 +210,7 @@ pub(crate) fn replay_trees(
     let mut result = ImportedMatch {
         players: ["White".into(), "Black".into()],
         match_length: 0,
+        max_cube_value: None,
         positions: Vec::new(),
         games: Vec::new(),
     };
@@ -202,7 +218,7 @@ pub(crate) fn replay_trees(
     for (game_index, nodes) in trees.iter().enumerate() {
         let root = &nodes[0];
         let context = parse_game_header(root, game_index, &mut result, previous_scores)?;
-        let mut replay = GameReplay::new(context);
+        let mut replay = GameReplay::new(context, result.max_cube_value.unwrap_or(32768));
         for (node_index, node) in nodes.iter().enumerate() {
             replay.apply_node_setup(node_index, node, native_setup_turn)?;
             let Some((player, value)) = node_action(node)? else {
@@ -266,9 +282,19 @@ fn parse_game_header(
             }
         }
     }
+    let max_cube_value = one(root, "BTMAXCUBE")?
+        .map(|value| {
+            super::super::validate_cube_limit(value.parse().context("SGF: invalid cube limit")?)
+        })
+        .transpose()?;
     if game_index == 0 {
         result.match_length = length;
+        result.max_cube_value = max_cube_value;
     }
+    ensure!(
+        max_cube_value == result.max_cube_value,
+        "SGF collection changes the cube limit between games"
+    );
     ensure!(
         length == result.match_length,
         "SGF collection contains different match lengths"
@@ -312,7 +338,7 @@ fn parse_game_header(
         scores,
         crawford,
         jacoby,
-        cube_enabled: !no_cube,
+        cube_enabled: !no_cube && max_cube_value != Some(1),
         decision_ids: Vec::new(),
     })
 }
@@ -335,6 +361,7 @@ struct MoveSnapshot {
 }
 
 struct GameReplay {
+    max_cube_value: i32,
     context: GameContext,
     board: [i32; 26],
     cube: i32,
@@ -350,8 +377,9 @@ struct GameReplay {
 }
 
 impl GameReplay {
-    fn new(context: GameContext) -> Self {
+    fn new(context: GameContext, max_cube_value: i32) -> Self {
         Self {
+            max_cube_value,
             context,
             board: initial_board(),
             cube: 1,
@@ -388,7 +416,7 @@ impl GameReplay {
     ) -> Result<()> {
         ensure!(
             node_index == 0
-                || !["GM", "MI", "RU", "PW", "PB"]
+                || !["GM", "MI", "RU", "PW", "PB", "BTMAXCUBE"]
                     .iter()
                     .any(|key| node.contains_key(*key)),
             "SGF game metadata outside the root node is not supported"
@@ -397,8 +425,10 @@ impl GameReplay {
         if let Some(cv) = one(node, "CV")? {
             self.cube = cv.parse().context("SGF: invalid cube value")?;
             ensure!(
-                self.cube > 0 && self.cube <= 32768 && (self.cube as u32).is_power_of_two(),
-                "SGF: cube must be a power of two"
+                self.cube > 0
+                    && self.cube <= self.max_cube_value
+                    && (self.cube as u32).is_power_of_two(),
+                "SGF: cube must be a power of two within the cube limit"
             );
         }
         let cp = one(node, "CP")?.filter(|v| matches!(*v, "c" | "w" | "b"));
@@ -474,7 +504,10 @@ impl GameReplay {
                     self.expected_turn.is_none_or(|turn| turn == player),
                     "SGF: wrong player doubles"
                 );
-                ensure!(self.cube < 32768, "SGF: cube exceeds GNUbg ID range");
+                ensure!(
+                    self.cube < self.max_cube_value,
+                    "SGF: double exceeds cube limit"
+                );
                 self.pending = Some(player);
             }
             "take" | "drop" => {

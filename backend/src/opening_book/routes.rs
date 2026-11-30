@@ -191,6 +191,12 @@ pub(crate) async fn lookup_position_book(
         .await?
         .ok_or_else(DomainError::missing)?;
     let config = load(&state.pool).await?;
+    let rule = crate::store::evaluation_cube_rule(&state.pool, &position).await?;
+    if rule != crate::import::EvaluationCubeRule::Standard {
+        let mut result = BookLookup::miss("The opening book does not cover this game's cube rules");
+        result.provider = config.provider;
+        return Ok(result);
+    }
     let beaver = state
         .opening_books
         .source_beaver_rule(&state.pool, &position)

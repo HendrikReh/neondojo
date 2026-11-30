@@ -39,7 +39,7 @@ impl SageEngine {
         self.check_depth(plies)?;
         let game = replay.game(game_no)?;
         let cubeless_engine;
-        let evaluator = if game.cube_enabled {
+        let evaluator = if game.cube_rule.native_cube_enabled()? {
             ensure!(
                 !self.snapshot.cubeless,
                 "Cubeless profile cannot analyze a cube-enabled game"
@@ -74,6 +74,7 @@ impl SageEngine {
         mut batch: Option<&mut super::process::VerifiedBatch<'_>>,
     ) -> Result<AnalyzedGame> {
         use super::{CheckerScope, CubeScope, SageCubeEvaluation, context, cube_request};
+        let cube_enabled = game.cube_rule.native_cube_enabled()?;
         // Record the SGF decision order while collecting independent engine rows.
         let mut order = Vec::new();
         let mut checkers = Vec::new();
@@ -87,7 +88,7 @@ impl SageEngine {
             let needs_cube = if checker {
                 requires_cube_analysis(game.position(event)?)?
             } else {
-                ensure!(game.cube_enabled, "Unexpected cube action in cubeless game");
+                ensure!(cube_enabled, "Unexpected cube action in cubeless game");
                 true
             };
             if needs_cube {
@@ -194,7 +195,7 @@ impl SageEngine {
             decision.decision_no = i32::try_from(index + 1)?;
         }
         Ok(AnalyzedGame {
-            cube_enabled: game.cube_enabled,
+            cube_enabled,
             engine: self.version.clone(),
             game_no: game.game_no,
             decisions,

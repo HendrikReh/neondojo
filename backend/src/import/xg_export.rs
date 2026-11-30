@@ -207,11 +207,12 @@ fn xg_moves(event: &SourceMove) -> Result<[i32; 8]> {
 
 /// The rules a session declares in the SGF roots.
 struct SessionRules {
+    max_cube: Option<i32>,
     crawford: bool,
     cube_in_use: bool,
 }
 
-fn session_rules(trees: &[Vec<sgf::Node>], length: i32) -> SessionRules {
+fn session_rules(trees: &[Vec<sgf::Node>], length: i32, max_cube: Option<i32>) -> SessionRules {
     let tokens: Vec<&str> = trees
         .iter()
         .filter_map(|nodes| nodes.first()?.get("RU")?.first())
@@ -221,6 +222,7 @@ fn session_rules(trees: &[Vec<sgf::Node>], length: i32) -> SessionRules {
         .iter()
         .any(|nodes| nodes.first().is_some_and(|root| root.contains_key("RU")));
     SessionRules {
+        max_cube,
         // Sources without any RU property (BGF, OGXM, MAT conversions) play
         // point matches under the standard Crawford rule.
         crawford: length > 0
@@ -319,7 +321,10 @@ fn move_record(turn: &Turn, event: &SourceMove, edited: bool) -> Result<Record> 
 /// opponent-owned cube, or when a doubled game cannot win the player more
 /// than the points they still need.
 fn can_double(turn: &Turn, rules: &SessionRules, opening: bool) -> bool {
-    rules.cube_in_use && !opening && turn.match_id.can_double(turn.player)
+    rules.cube_in_use
+        && !opening
+        && rules.max_cube.is_none_or(|cap| turn.cube < cap)
+        && turn.match_id.can_double(turn.player)
 }
 
 /// XG termination codes: 0 drop, 1–3 single/gammon/backgammon, +100 resign.
@@ -511,12 +516,17 @@ pub fn sgf_to_xg(sgf: &str, meta: &XgExportMetadata) -> Result<Vec<u8>> {
         length < MONEY_SESSION,
         "XG export: match length {length} is outside XG's range"
     );
-    let rules = session_rules(&trees, length);
+    let rules = session_rules(&trees, length, imported.max_cube_value);
     let jacoby = contexts.iter().any(|context| context.jacoby);
     // CubeLimit is an exponent; XG's default allows cubes up to 1024.
     let mut cube_limit = 10;
     for event in &events {
         cube_limit = cube_limit.max(cube_before(event)?.1.trailing_zeros() as i32 + 1);
+    }
+
+    if let Some(cap) = imported.max_cube_value {
+        ensure!(cap >= 2, "XG export cannot represent a cube limit of one");
+        cube_limit = cap.ilog2() as i32;
     }
 
     let mut records = vec![match_header(

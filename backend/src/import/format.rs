@@ -153,7 +153,14 @@ impl MatchFormat {
                 Ok((Some(beaver), Some(max_cube)))
             }
             Self::Ogxm => Ok((Some(false), Some(super::ogxm::cube_limit(original)?))),
-            Self::Sgf | Self::Bgf => Ok((Some(false), Some(32768))),
+            Self::Bgf => Ok((Some(false), Some(super::bgf::read_cube_limit(original)?))),
+            Self::Sgf => {
+                let sgf = std::str::from_utf8(original).context("SGF must be UTF-8")?;
+                Ok((
+                    Some(false),
+                    Some(super::parse_sgf(sgf)?.max_cube_value.unwrap_or(32768)),
+                ))
+            }
             Self::Mat => Ok((None, Some(32768))),
         }
     }

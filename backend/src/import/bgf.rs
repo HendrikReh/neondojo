@@ -198,6 +198,13 @@ fn decode(input: &[u8]) -> Result<MatchData> {
     }
 }
 
+pub(super) fn read_cube_limit(input: &[u8]) -> Result<i32> {
+    match decode(input)?.cube_limit {
+        -1 => Ok(32768),
+        cap => super::validate_cube_limit(cap),
+    }
+}
+
 pub(super) fn read_match_context(input: &[u8]) -> Result<MatchContext> {
     Ok(decode(input)?.match_context())
 }
@@ -216,16 +223,8 @@ fn validate_match_header(data: &MatchData) -> Result<[&str; 2]> {
         "BGF: match length exceeds GNUbg range"
     );
     ensure!(
-        data.use_cube || data.matchlen == 1,
-        "BGF: cubeless sessions are not supported"
-    );
-    ensure!(
-        !(data.use_beaver && data.matchlen == 0),
+        !(data.use_cube && data.use_beaver && data.matchlen == 0),
         "BGF: beaver money sessions are not supported"
-    );
-    ensure!(
-        data.cube_limit == -1,
-        "BGF: capped cube limit is not supported"
     );
     ensure!(
         !data.games.is_empty() && data.games.len() <= 10000 && data.count == data.games.len(),
@@ -422,6 +421,9 @@ fn convert_game(
         "BGF: score exceeds GNUbg range"
     );
     let mut rules = Vec::new();
+    if !data.use_cube || data.cube_limit == 1 {
+        rules.push("NoCube");
+    }
     if data.use_crawford {
         rules.push("Crawford");
     }
@@ -439,6 +441,9 @@ fn convert_game(
         scores[0],
         scores[1]
     ));
+    if data.cube_limit != -1 {
+        out.push_str(&format!("BTMAXCUBE[{}]", data.cube_limit));
+    }
     if game_index == 0 {
         context.write_sgf(out);
     }
@@ -870,14 +875,66 @@ mod tests {
     }
 
     #[test]
-    fn capped_cube_rules_are_not_silently_analyzed_as_unlimited() {
+    fn capped_cube_allows_a_take_at_the_limit_and_rejects_a_further_offer() {
         let mut value = fixture();
         value["cubeLimit"] = json!(2);
+        let bytes = package(&value, true, true);
+        let sgf = bgf_to_sgf(&bytes).unwrap();
+        assert_eq!(
+            crate::import::parse_sgf(&sgf).unwrap().max_cube_value,
+            Some(2)
+        );
+        for (format, source) in [
+            (crate::import::MatchFormat::Bgf, bytes.as_slice()),
+            (crate::import::MatchFormat::Sgf, sgf.as_bytes()),
+        ] {
+            assert_eq!(
+                format.extract_rollout_rules(source).unwrap(),
+                (Some(false), Some(2))
+            );
+        }
+        let moves = value["games"][0]["moves"].as_array_mut().unwrap();
+        moves.truncate(5);
+        moves.extend([special(1, 1), special(-1, 3)]);
+        let error = bgf_to_sgf(&package(&value, true, true)).unwrap_err();
+        assert!(format!("{error:#}").contains("cube limit"));
+    }
+
+    #[test]
+    fn bgf_rejects_malformed_cube_limits() {
+        let mut value = fixture();
+        for cap in [-2, 0, 3, 65536] {
+            value["cubeLimit"] = json!(cap);
+            let error = bgf_to_sgf(&package(&value, false, false)).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("cube limit"),
+                "{cap}: {error:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn cubeless_bgf_preserves_rules_and_rejects_cube_actions() {
+        let mut value = fixture();
+        value["useCube"] = json!(false);
+        for length in [0, 7] {
+            value["matchlen"] = json!(length);
+            value["games"][0]["matchlen"] = json!(length);
+            let error = bgf_to_sgf(&package(&value, false, false)).unwrap_err();
+            assert!(format!("{error:#}").contains("without the cube"));
+        }
+        value["games"][0]["moves"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(2);
+        let sgf = bgf_to_sgf(&package(&value, true, true)).unwrap();
+        let parsed = crate::import::parse_sgf(&sgf).unwrap();
+        assert_eq!(parsed.games[0].cube_enabled, Some(false));
         assert!(
-            bgf_to_sgf(&package(&value, true, true))
-                .unwrap_err()
-                .to_string()
-                .contains("cube limit")
+            parsed
+                .positions
+                .iter()
+                .all(|position| !position.cube_enabled)
         );
     }
 

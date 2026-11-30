@@ -128,6 +128,7 @@ impl<'a> MatchImport<'a> {
         let hash = format!("{:x}", Sha256::digest(bytes));
         let metadata = crate::databases::source_metadata(sgf);
         let analysis_source = sgf.to_owned();
+        let declared_cap = imported.max_cube_value.unwrap_or(32768);
         let parsed_format = crate::import::MatchFormat::from_extension(format);
         let original_for_rules = if matches!(
             parsed_format,
@@ -142,6 +143,7 @@ impl<'a> MatchImport<'a> {
                 let (moves, analysis) =
                     crate::imported_analysis::extract_with_moves(&analysis_source)?;
                 let rules = match parsed_format {
+                    Some(crate::import::MatchFormat::Sgf | crate::import::MatchFormat::Bgf) => (Some(false), Some(declared_cap)),
                     Some(fmt) => match fmt.extract_rollout_rules(&original_for_rules) {
                         Ok(rules) => rules,
                         Err(error) => {
@@ -437,25 +439,48 @@ pub async fn matches(pool: &PgPool, q: &str, after: Option<Uuid>, limit: i64) ->
 
 /// Positions embedded in independent cards can have no local match. For a
 /// local match, use the game's source rule (including pre-catalog imports).
-pub(crate) async fn game_cube_enabled(pool: &PgPool, position: &Position) -> Result<bool> {
-    let rule: Option<Option<bool>> = sqlx::query_scalar(
-        "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 AND game_no=$2",
+pub(crate) async fn evaluation_cube_rule(
+    pool: &PgPool,
+    position: &Position,
+) -> Result<crate::import::EvaluationCubeRule> {
+    use crate::backgammon::ids::{Field, MatchId};
+    use crate::import::EvaluationCubeRule;
+    let row: Option<(Option<bool>, Option<i32>)> = sqlx::query_as(
+        "SELECT g.cube_enabled, CASE WHEN m.format IN ('bgf','sgf') THEN m.max_cube_value END
+         FROM matches m LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=$2 WHERE m.id=$1",
     )
     .bind(position.match_uuid)
     .bind(position.game_no)
     .fetch_optional(pool)
     .await?;
-    if let Some(rule) = rule {
-        return rule.context("The source game's cube rule is unavailable");
-    }
-    let Some(games) = game_catalog(pool, position.match_uuid).await? else {
-        return Ok(position.cube_enabled.unwrap_or(true));
+    let (enabled, cap) = match row {
+        None => (position.cube_enabled.unwrap_or(true), None),
+        Some((Some(enabled), cap)) => (enabled, cap),
+        Some((None, cap)) => {
+            let enabled = game_catalog(pool, position.match_uuid)
+                .await?
+                .unwrap_or_default()
+                .iter()
+                .find(|g| g.game_no == position.game_no)
+                .and_then(|g| g.cube_enabled)
+                .context("The source game's cube rule is unavailable")?;
+            (enabled, cap)
+        }
     };
-    games
-        .iter()
-        .find(|game| game.game_no == position.game_no)
-        .and_then(|game| game.cube_enabled)
-        .context("The source game's cube rule is unavailable")
+    if !enabled {
+        return Ok(EvaluationCubeRule::Cubeless);
+    }
+    if cap.is_none_or(|value| value == 32768) {
+        return Ok(EvaluationCubeRule::Standard);
+    }
+    let id = MatchId::decode(&position.gnubg_match_id).context("Invalid source Match ID")?;
+    Ok(EvaluationCubeRule::for_game(
+        enabled,
+        cap,
+        id.get(Field::CRAWFORD) == 1,
+        id.get(Field::LENGTH),
+        [id.get(Field::SCORE_0), id.get(Field::SCORE_1)],
+    ))
 }
 
 pub async fn get_position(pool: &PgPool, id: Uuid) -> Result<Option<Position>> {

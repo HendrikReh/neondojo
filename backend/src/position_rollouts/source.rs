@@ -106,13 +106,9 @@ impl Source {
                 BeaverRule::InOriginal(_) | BeaverRule::Unknown => None,
             })
         };
-        let persisted_max_cube = self.max_cube_value.or(
-            if matches!(self.format, MatchFormat::Xg | MatchFormat::Ogxm) {
-                None
-            } else {
-                Some(32768)
-            },
-        );
+        let persisted_max_cube = self
+            .max_cube_value
+            .or((self.format == MatchFormat::Mat).then_some(32768));
         if let (Some(beaver), Some(max_cube)) = (persisted_beaver, persisted_max_cube) {
             return Ok((beaver, max_cube));
         }
@@ -125,26 +121,24 @@ impl Source {
         .map_err(anyhow::Error::from)?;
         if let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) {
             let format = self.format;
-            let (orig_beaver, orig_max_cube) = tokio::task::spawn_blocking(move || match format {
-                MatchFormat::Xg => crate::import::xg_rollout_rules(&bytes),
-                MatchFormat::Ogxm => Ok((false, crate::import::ogxm::cube_limit(&bytes)?)),
-                _ => match format.beaver_rule() {
-                    BeaverRule::InOriginal(read) => Ok((read(&bytes)?, 32768)),
-                    BeaverRule::Off => Ok((false, 32768)),
-                    BeaverRule::Unknown => {
-                        anyhow::bail!("The money transcript does not record its beaver rule")
-                    }
-                },
-            })
-            .await
-            .map_err(anyhow::Error::from)?
-            .map_err(invalid)?;
+            let (beaver, cap) =
+                tokio::task::spawn_blocking(move || format.extract_rollout_rules(&bytes))
+                    .await
+                    .map_err(anyhow::Error::from)?
+                    .map_err(invalid)?;
             return Ok((
-                persisted_beaver.unwrap_or(orig_beaver),
-                persisted_max_cube.unwrap_or(orig_max_cube),
+                persisted_beaver
+                    .or(beaver)
+                    .context("Original beaver rule is unavailable")
+                    .map_err(invalid)?,
+                persisted_max_cube
+                    .or(cap)
+                    .context("Original cube limit is unavailable")
+                    .map_err(invalid)?,
             ));
         }
-        if !money {
+        // Previously retained SGF and BGF sources could only have the default cap.
+        if !money || matches!(self.format, MatchFormat::Sgf | MatchFormat::Bgf) {
             return Ok((false, persisted_max_cube.unwrap_or(32768)));
         }
         Err(DomainError::invalid(
@@ -218,7 +212,8 @@ impl Source {
             .cube_enabled
             .context("Source cube rules have not been cataloged")?;
         ensure!(
-            (2..=32768).contains(&max_cube_value)
+            (1..=32768).contains(&max_cube_value)
+                && (max_cube_value > 1 || !cube_enabled)
                 && (max_cube_value as u32).is_power_of_two()
                 && context.cube_value <= max_cube_value,
             "Unsupported cube limit"

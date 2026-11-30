@@ -202,7 +202,7 @@ fn foreign(m: &SourceMove, kind: &str, value: Value) -> Result<ImportedAnalysisD
     record.raw = value;
     Ok(record)
 }
-fn bgf_analysis(m: &SourceMove, value: Value) -> Vec<ImportedAnalysisData> {
+fn bgf_analysis(m: &SourceMove, cube_available: bool, value: Value) -> Vec<ImportedAnalysisData> {
     let has_checker = value["moveAnalysis"]
         .as_array()
         .is_some_and(|a| !a.is_empty())
@@ -261,7 +261,11 @@ fn bgf_analysis(m: &SourceMove, value: Value) -> Vec<ImportedAnalysisData> {
     }
     record.raw = value.clone();
     result.push(record);
-    if has_cube && m.kind == "checker" && value["equity"]["cubeDecision"].is_object() {
+    if cube_available
+        && has_cube
+        && m.kind == "checker"
+        && value["equity"]["cubeDecision"].is_object()
+    {
         let mut cube = base(m, "cube", engine, None);
         cube.depth = result[0].depth.clone();
         cube.depth_plies = result[0].depth_plies;
@@ -325,8 +329,18 @@ pub(crate) fn extract_with_moves(
                 }
             }
             if let Some(v) = text(node, "BGA") {
+                let below_cap = match imported.max_cube_value {
+                    Some(cap) => {
+                        use crate::backgammon::ids::{Field, MatchId};
+                        let mid =
+                            MatchId::decode(&m.match_id).context("Invalid source Match ID")?;
+                        (1 << mid.get(Field::CUBE_LOG2)) < cap
+                    }
+                    None => true,
+                };
                 result.extend(bgf_analysis(
                     m,
+                    game.cube_enabled && below_cap,
                     crate::import::sgf::decode_retained_analysis(&v)
                         .context("Invalid retained BGF analysis")?,
                 ));
@@ -828,6 +842,7 @@ mod tests {
         let (_, moves) = parse_sgf_source_moves("(;FF[4]GM[6];W[31hefe])").unwrap();
         let records = bgf_analysis(
             &moves[0],
+            true,
             json!({"ply":2,"moveAnalysis":[{"move":{"from":[8,6,-1,-1],"to":[5,5,-1,-1]},"eq":{"useMatchEquity":true,"equity":"0.00270277","matchEquity":"0.50011218","myWins":"0.49812975","myGammon":"0.10"}}]}),
         );
         assert_eq!(records[0].candidates[0].equity, Some(0.50011218));
@@ -862,6 +877,7 @@ mod tests {
         let (_, moves) = parse_sgf_source_moves("(;FF[4]GM[6];W[31hefe])").unwrap();
         let records = bgf_analysis(
             &moves[0],
+            true,
             json!({"ply":2,"moveAnalysis":[{"ply":4,"move":{"from":[8,6,-1,-1],"to":[5,5,-1,-1]},"eq":{"useMatchEquity":true,"equity":0.123456789012345,"matchEquity":0.543210987654321,"myWins":0.55}}]}),
         );
         assert_eq!(records[0].candidates[0].depth_plies, Some(4));
