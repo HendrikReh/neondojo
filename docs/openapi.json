@@ -855,7 +855,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/Side"
             }
           }
         ],
@@ -6725,6 +6725,55 @@
           "Databases"
         ],
         "operationId": "update_metadata",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetadataWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseMatch"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Databases"
+        ],
+        "operationId": "patch_metadata",
         "parameters": [
           {
             "name": "id",
@@ -24586,6 +24635,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "Side": {
+        "type": "string",
+        "enum": [
+          "front",
+          "back"
+        ]
       },
       "SideCostSummary": {
         "type": "object",

@@ -360,11 +360,6 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
             .await
             .context("Marking restored games for cube-rule replay")?;
     }
-    crate::schema_migrations::resolve_game_cube_rules(&mut tx).await?;
-    sqlx::query("SELECT repair_legacy_retained_checker_labels(NULL)")
-        .execute(&mut *tx)
-        .await
-        .context("Correcting restored NeonGammon checker labels")?;
 
     let default: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM public.databases WHERE is_default")
@@ -423,6 +418,24 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
         .await
         .context("Signalling restored database")?;
     tx.commit().await.context("Committing restored database")?;
+
+    // Replay legacy game cube rules and retained checker labels immediately
+    // post-commit so SGF parsing never runs under the ACCESS EXCLUSIVE restore
+    // lock.
+    let mut post_tx = state
+        .pool
+        .begin()
+        .await
+        .context("Starting post-restore legacy cube-rule backfill")?;
+    crate::schema_migrations::resolve_game_cube_rules(&mut post_tx).await?;
+    sqlx::query("SELECT repair_legacy_retained_checker_labels(NULL)")
+        .execute(&mut *post_tx)
+        .await
+        .context("Correcting restored NeonGammon checker labels")?;
+    post_tx
+        .commit()
+        .await
+        .context("Committing post-restore legacy cube-rule backfill")?;
     Ok(())
 }
 

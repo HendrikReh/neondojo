@@ -286,7 +286,7 @@ fn inspect_archive_within(path: &FilePath, limit: u64) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Front,
@@ -390,7 +390,7 @@ fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-#[utoipa::path(get, path="/api/cards/{id}/anki/{side}", params(("id"=Uuid,Path),("side"=String,Path)),
+#[utoipa::path(get, path="/api/cards/{id}/anki/{side}", params(("id"=Uuid,Path),("side"=Side,Path)),
     responses((status=200, content_type="text/html", body=String), (status=404, body=ErrorBody)), tag="Learning")]
 pub(in crate::learning) async fn face(
     State(state): State<AppState>,
