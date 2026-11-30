@@ -25,7 +25,7 @@ pub use history::{MistakePracticeDay, MistakePracticeHistory};
 mod imported;
 pub(crate) mod imported_projection;
 mod index;
-pub use index::backfill_batch;
+pub use index::{backfill_batch, refresh_match};
 #[doc(hidden)]
 pub mod query_plans;
 mod search;

@@ -25,6 +25,8 @@ pub(super) struct Source {
     dice: Vec<i32>,
     gnubg_match_id: String,
     cube_enabled: Option<bool>,
+    beaver_enabled: Option<bool>,
+    max_cube_value: Option<i32>,
 }
 
 pub(super) async fn resolve(
@@ -34,11 +36,11 @@ pub(super) async fn resolve(
     let (id, sql) = match (query.position_id, query.move_id) {
         (Some(id), None) => (
             id,
-            "SELECT p.id AS occurrence_id,p.match_uuid,m.source_revision,m.format,p.game_no,'checker' AS kind,p.notation,p.player,p.board,p.dice,p.gnubg_match_id,g.cube_enabled FROM positions p JOIN matches m ON m.id=p.match_uuid LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=p.game_no WHERE p.id=$1 FOR SHARE OF m",
+            "SELECT p.id AS occurrence_id,p.match_uuid,m.source_revision,m.format,p.game_no,'checker' AS kind,p.notation,p.player,p.board,p.dice,p.gnubg_match_id,g.cube_enabled,m.beaver_enabled,m.max_cube_value FROM positions p JOIN matches m ON m.id=p.match_uuid LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=p.game_no WHERE p.id=$1 FOR SHARE OF m",
         ),
         (None, Some(id)) => (
             id,
-            "SELECT coalesce(e.position_uuid,e.id) AS occurrence_id,e.match_uuid,m.source_revision,m.format,e.game_no,e.kind,e.notation,e.player,e.board,e.dice,e.gnubg_match_id,g.cube_enabled FROM match_moves e JOIN matches m ON m.id=e.match_uuid LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=e.game_no WHERE e.id=$1 FOR SHARE OF m",
+            "SELECT coalesce(e.position_uuid,e.id) AS occurrence_id,e.match_uuid,m.source_revision,m.format,e.game_no,e.kind,e.notation,e.player,e.board,e.dice,e.gnubg_match_id,g.cube_enabled,m.beaver_enabled,m.max_cube_value FROM match_moves e JOIN matches m ON m.id=e.match_uuid LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=e.game_no WHERE e.id=$1 FOR SHARE OF m",
         ),
         _ => {
             return Err(DomainError::invalid(
@@ -96,10 +98,23 @@ impl Source {
                 "The money transcript does not record its beaver rule",
             ));
         }
-        let needs_original =
-            matches!(beaver_rule, BeaverRule::InOriginal(_)) || self.format == MatchFormat::Ogxm;
-        if !needs_original {
-            return Ok((false, 32768));
+        let persisted_beaver = if !money {
+            Some(false)
+        } else {
+            self.beaver_enabled.or(match beaver_rule {
+                BeaverRule::Off => Some(false),
+                BeaverRule::InOriginal(_) | BeaverRule::Unknown => None,
+            })
+        };
+        let persisted_max_cube = self.max_cube_value.or(
+            if matches!(self.format, MatchFormat::Xg | MatchFormat::Ogxm) {
+                None
+            } else {
+                Some(32768)
+            },
+        );
+        if let (Some(beaver), Some(max_cube)) = (persisted_beaver, persisted_max_cube) {
+            return Ok((beaver, max_cube));
         }
         let bytes: Option<Vec<u8>> = sqlx::query_scalar(
             "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=33554432",
@@ -108,24 +123,33 @@ impl Source {
         .fetch_optional(&mut **tx)
         .await
         .map_err(anyhow::Error::from)?;
-        let bytes = bytes
-            .filter(|bytes| !bytes.is_empty())
-            .ok_or_else(|| DomainError::invalid("Original source rules are unavailable"))?;
-        let format = self.format;
-        tokio::task::spawn_blocking(move || match format {
-            MatchFormat::Xg => crate::import::xg_rollout_rules(&bytes),
-            MatchFormat::Ogxm => Ok((false, crate::import::ogxm::cube_limit(&bytes)?)),
-            _ => match format.beaver_rule() {
-                BeaverRule::InOriginal(read) => Ok((read(&bytes)?, 32768)),
-                BeaverRule::Off => Ok((false, 32768)),
-                BeaverRule::Unknown => {
-                    anyhow::bail!("The money transcript does not record its beaver rule")
-                }
-            },
-        })
-        .await
-        .map_err(anyhow::Error::from)?
-        .map_err(invalid)
+        if let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) {
+            let format = self.format;
+            let (orig_beaver, orig_max_cube) = tokio::task::spawn_blocking(move || match format {
+                MatchFormat::Xg => crate::import::xg_rollout_rules(&bytes),
+                MatchFormat::Ogxm => Ok((false, crate::import::ogxm::cube_limit(&bytes)?)),
+                _ => match format.beaver_rule() {
+                    BeaverRule::InOriginal(read) => Ok((read(&bytes)?, 32768)),
+                    BeaverRule::Off => Ok((false, 32768)),
+                    BeaverRule::Unknown => {
+                        anyhow::bail!("The money transcript does not record its beaver rule")
+                    }
+                },
+            })
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(invalid)?;
+            return Ok((
+                persisted_beaver.unwrap_or(orig_beaver),
+                persisted_max_cube.unwrap_or(orig_max_cube),
+            ));
+        }
+        if !money {
+            return Ok((false, persisted_max_cube.unwrap_or(32768)));
+        }
+        Err(DomainError::invalid(
+            "Original source rules are unavailable",
+        ))
     }
 
     pub(super) fn choices(&self) -> Result<Vec<RolloutChoice>> {
@@ -326,6 +350,8 @@ mod tests {
             dice: vec![3, 1],
             gnubg_match_id: ids::match_id(7, [2, 4], 1, 3, false, false, player, [3, 1]),
             cube_enabled: Some(true),
+            beaver_enabled: None,
+            max_cube_value: None,
         }
     }
 
@@ -511,5 +537,130 @@ mod tests {
             "hitting alternative should retain '*' marker: {}",
             hitting.notation
         );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn retained_xg_point_and_money_saved_positions_preserve_rollout_rules(
+        pool: sqlx::PgPool,
+    ) {
+        // 1. Real XG point match: import, save position, delete source match, resolve rules.
+        let point_bytes = include_bytes!("../../tests/fixtures/WC2014.xg");
+        let point_sgf = crate::import::xg_to_sgf(point_bytes).unwrap();
+        let point_parsed = crate::import::parse_sgf(&point_sgf).unwrap();
+        let point_expected = crate::import::xg_rollout_rules(point_bytes).unwrap();
+        let point_match = crate::store::import_match(
+            &pool,
+            "WC2014.xg",
+            "xg",
+            point_bytes,
+            &point_sgf,
+            &point_parsed,
+        )
+        .await
+        .unwrap()
+        .r#match
+        .id;
+        let point_pos: Uuid = sqlx::query_scalar(
+            "SELECT id FROM positions WHERE match_uuid=$1 ORDER BY ordinal LIMIT 1",
+        )
+        .bind(point_match)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1)")
+            .bind(point_pos)
+            .execute(&pool)
+            .await
+            .unwrap();
+        {
+            let mut tx = pool.begin().await.unwrap();
+            crate::position_retention::preserve(&mut tx, point_match)
+                .await
+                .unwrap();
+            sqlx::query("DELETE FROM matches WHERE id=$1")
+                .bind(point_match)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        {
+            let mut tx = pool.begin().await.unwrap();
+            let src = resolve(
+                &mut tx,
+                RolloutTargetQuery {
+                    position_id: Some(point_pos),
+                    move_id: None,
+                    subject: None,
+                },
+            )
+            .await
+            .unwrap();
+            let rules = src.rules(&mut tx).await.unwrap();
+            assert_eq!(rules, (false, point_expected.1));
+        }
+
+        // 2. Real XG money match (also simulate pre-0104 NULL columns before preserve).
+        let money_bytes = include_bytes!("../../tests/fixtures/xg-rollout.xg");
+        let money_sgf = crate::import::xg_to_sgf(money_bytes).unwrap();
+        let money_parsed = crate::import::parse_sgf(&money_sgf).unwrap();
+        let money_expected = crate::import::xg_rollout_rules(money_bytes).unwrap();
+        let money_match = crate::store::import_match(
+            &pool,
+            "xg-rollout.xg",
+            "xg",
+            money_bytes,
+            &money_sgf,
+            &money_parsed,
+        )
+        .await
+        .unwrap()
+        .r#match
+        .id;
+        // Clear persisted columns to verify preserve() derives them from original before dropping it.
+        sqlx::query("UPDATE matches SET beaver_enabled=NULL, max_cube_value=NULL WHERE id=$1")
+            .bind(money_match)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let money_pos: Uuid = sqlx::query_scalar(
+            "SELECT id FROM positions WHERE match_uuid=$1 ORDER BY ordinal LIMIT 1",
+        )
+        .bind(money_match)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1)")
+            .bind(money_pos)
+            .execute(&pool)
+            .await
+            .unwrap();
+        {
+            let mut tx = pool.begin().await.unwrap();
+            crate::position_retention::preserve(&mut tx, money_match)
+                .await
+                .unwrap();
+            sqlx::query("DELETE FROM matches WHERE id=$1")
+                .bind(money_match)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        {
+            let mut tx = pool.begin().await.unwrap();
+            let src = resolve(
+                &mut tx,
+                RolloutTargetQuery {
+                    position_id: Some(money_pos),
+                    move_id: None,
+                    subject: None,
+                },
+            )
+            .await
+            .unwrap();
+            let rules = src.rules(&mut tx).await.unwrap();
+            assert_eq!(rules, money_expected);
+        }
     }
 }

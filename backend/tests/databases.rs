@@ -1634,3 +1634,80 @@ async fn copying_a_stale_import_selection_does_not_promote_its_revision(pool: Pg
         "a stale selection must remain stale on the copied source"
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn engine_duels_pr_exclusion_holds_on_move_and_copy(pool: PgPool) {
+    let engine_duels = Uuid::from_u128(5);
+    let destination = database(&pool, "Human library").await;
+    let id = target(&pool, "Duel Guard").await;
+
+    let before_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM player_match_sides WHERE match_id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        before_count, 2,
+        "imported match should catalog both players"
+    );
+
+    // Moving or copying into Engine Duels via the API is rejected.
+    for action in ["move", "copy"] {
+        let (status, _) = request(
+            &pool,
+            "POST",
+            "/api/library/actions",
+            Some(json!({"action":action,"match_ids":[id],"target_database_id":engine_duels})),
+        )
+        .await;
+        assert_eq!(status, 409, "{action} into Engine Duels must be rejected");
+    }
+
+    // Moving a match directly into Engine Duels at the DB level fires
+    // catalog_match_players and removes it from match_players / player_match_sides.
+    sqlx::query("UPDATE matches SET database_id=$1 WHERE id=$2")
+        .bind(engine_duels)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let in_duels_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM player_match_sides WHERE match_id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        in_duels_count, 0,
+        "Engine Duels match must be excluded from player_match_sides"
+    );
+
+    // Moving or copying out of Engine Duels via the API is rejected per item.
+    for action in ["move", "copy"] {
+        let (status, response) = request(
+            &pool,
+            "POST",
+            "/api/library/actions",
+            Some(json!({"action":action,"match_ids":[id],"target_database_id":destination})),
+        )
+        .await;
+        assert_eq!(status, 200, "{response}");
+        assert_eq!(response["results"][0]["status"], "invalid", "{response}");
+    }
+
+    // Moving back out at the DB level re-catalogs players via the trigger.
+    sqlx::query("UPDATE matches SET database_id=$1 WHERE id=$2")
+        .bind(destination)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let restored_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM player_match_sides WHERE match_id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(restored_count, 2);
+}

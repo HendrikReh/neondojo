@@ -283,7 +283,7 @@ pub(crate) async fn delete_session_service(state: &AppState, id: Uuid) -> Result
     if deleted.rows_affected() == 0 {
         return Err(DomainError::missing());
     }
-    state.browse_wake.notify_one();
+    state.wake_browse_full();
     Ok(())
 }
 

@@ -103,7 +103,7 @@ async fn import_match_bytes(
     // the same file reports them too.
     result.warnings = warnings;
     if !result.duplicate {
-        state.browse_wake.notify_one();
+        state.wake_browse_match(result.r#match.id);
     }
     Ok(result)
 }

@@ -337,7 +337,7 @@ pub(crate) async fn delete_analysis_entry(
         .await
         .map_err(anyhow::Error::from)?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    state.browse_wake.notify_one();
+    state.wake_browse_match(id);
     Ok(())
 }
 
@@ -382,7 +382,7 @@ pub(crate) async fn select_analysis(
             .map_err(anyhow::Error::from)?;
     }
     tx.commit().await.map_err(anyhow::Error::from)?;
-    state.browse_wake.notify_one();
+    state.wake_browse_match(id);
     Ok(AnalysisSelection {
         match_id: id,
         analysis_id: request.analysis_id,

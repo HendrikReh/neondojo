@@ -139,6 +139,18 @@ pub(super) async fn resolve_game_cube_rules(connection: &mut sqlx::PgConnection)
                 .bind(id)
                 .execute(&mut *connection)
                 .await?;
+            sqlx::query("DELETE FROM decision_index_matches WHERE match_id=$1")
+                .bind(id)
+                .execute(&mut *connection)
+                .await?;
+            sqlx::query(
+                "DELETE FROM imported_analysis_projections p \
+                 USING imported_analyses ia \
+                 WHERE p.imported_analysis_id=ia.id AND ia.match_uuid=$1",
+            )
+            .bind(id)
+            .execute(&mut *connection)
+            .await?;
         }
     }
     Ok(())
