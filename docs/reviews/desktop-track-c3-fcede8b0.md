@@ -19,4 +19,15 @@ The three-point match included two declined doubles and a final single in the Cr
 
 ## Confidence interval
 
-Both result views showed one complete pair and omitted the 95% confidence interval. The persisted statistics supplied no interval for either series. Display and numerical accuracy at or above 20 complete pairs remain unverified by this run. [Engine-duel interval definitions](../reference/extras.md#engine-duels)
+Both result views showed one complete pair and omitted the 95% confidence interval. The persisted statistics supplied no interval for either series. [Engine-duel interval definitions](../reference/extras.md#engine-duels)
+
+### Threshold verification on the M4 Pro
+
+Two further series on the same builds used GNUbg as engine A and NeonGammon as engine B, both at 1-ply. The point series played three-point matches. Each cubeless money block played two games. Each series stopped after 38 archived legs so both clients could display the same 19-pair checkpoint, then resumed with the original seed and configuration for the final pair.
+
+| Engine A metric | At 19 complete pairs | Mean at 20 pairs | Independent 95% interval | GPUI and browser display |
+| --- | --- | ---: | --- | --- |
+| Point-match win rate | Hidden in both clients, absent from API | 50.0% | 39.263013% to 60.736987% | 39.3% to 60.7% |
+| Net points per cubeless game | Hidden in both clients, absent from API | +0.150 | −0.226561 to +0.526561 | −0.227 to +0.527 |
+
+The independent calculation read the 40 archived legs per series from PostgreSQL, checked each pair’s shared seed and computed one observation per pair. For point play the observation was A’s share of the two match wins. For money play it was A’s net points divided by the four games in the block pair. The calculation used the sample standard deviation of the 20 observations and obtained the two-sided Student t critical value by numerical integration (19 degrees of freedom, 2.0930240544). The largest absolute difference from an API bound was below 0.00000006 in the metric’s native units. Both clients showed the independently calculated bounds at their displayed precision.
