@@ -32,24 +32,26 @@ pub(crate) fn destination_select<V: 'static>(
     id: &'static str,
     destinations: Vec<Destination>,
     selected: Option<Uuid>,
-    on_select: fn(&mut V, Uuid),
+    on_select: fn(&mut V, Uuid, &mut Window, &mut Context<V>),
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> Select<SearchableVec<Destination>> {
     // Keep the search across renders, and refresh options when IDs, names or order change.
     let mut hasher = DefaultHasher::new();
+    cx.entity_id().hash(&mut hasher);
     destinations.hash(&mut hasher);
     let owner = cx.weak_entity();
     let state = window.use_keyed_state((id, hasher.finish()), cx, |window, cx| {
-        cx.subscribe_self(move |_, event, cx| {
-            if let SelectEvent::Confirm(Some(id)) = event {
-                let _ = owner.update(cx, |view, cx| {
-                    on_select(view, *id);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        window
+            .subscribe(&cx.entity(), cx, move |_, event, window, cx| {
+                if let SelectEvent::Confirm(Some(id)) = event {
+                    let _ = owner.update(cx, |view, cx| {
+                        on_select(view, *id, window, cx);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
         SelectState::new(SearchableVec::new(destinations), None, window, cx).searchable(true)
     });
     if state.read(cx).selected_value().copied() != selected {

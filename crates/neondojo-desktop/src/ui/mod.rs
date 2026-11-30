@@ -5,6 +5,7 @@ pub mod banners;
 pub mod chart;
 pub(crate) mod checker_color;
 pub mod decimal_input;
+pub(crate) mod deck_picker;
 pub(crate) mod destination_picker;
 pub mod drop_zone;
 pub(crate) mod engine_choices;

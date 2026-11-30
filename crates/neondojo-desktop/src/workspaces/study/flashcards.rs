@@ -24,6 +24,7 @@ use crate::keybindings::CTX_SPLITTER;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
+use crate::ui::deck_picker::deck_picker;
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
@@ -34,8 +35,9 @@ use crate::ui::table::{
     ColumnWidth::{Fill, Fixed},
 };
 use gpui_kit::{
-    App, AppContext, CursorStyle, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    App, AppContext, Context, CursorStyle, Entity, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputState},
     component::{
@@ -1793,6 +1795,40 @@ pub fn render_flashcards_browser(
 
 // ── Deck Library Dialogs (Deck CRUD, Batch Operations, Duplicates) ───────────
 
+pub(super) struct BatchDeckPicker {
+    decks: Vec<Deck>,
+    selected_id: Option<Uuid>,
+}
+
+impl BatchDeckPicker {
+    pub(super) fn new(decks: Vec<Deck>) -> Self {
+        Self {
+            selected_id: decks.first().map(|deck| deck.id),
+            decks,
+        }
+    }
+
+    pub(super) fn selected_deck(&self) -> Option<&Deck> {
+        self.decks
+            .iter()
+            .find(|deck| Some(deck.id) == self.selected_id)
+    }
+}
+
+impl Render for BatchDeckPicker {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        deck_picker(
+            "batch-deck-picker",
+            &self.decks,
+            self.selected_id,
+            false,
+            |picker, id, _, _| picker.selected_id = Some(id),
+            window,
+            cx,
+        )
+    }
+}
+
 /// State entity for Deck Management dialog (rename / delete with 409 refresh).
 pub struct DeckManageModalState {
     pub decks: Vec<Deck>,
@@ -1821,53 +1857,41 @@ pub fn open_deck_management_dialog(
         window,
         cx,
         config,
-        move |_, cx| {
+        move |window, cx| {
             let p = NeonTheme::current_palette(cx);
             let locale = current_locale(cx);
+            let picker = st_body.update(cx, |st, cx| {
+                deck_picker(
+                    "manage-deck-picker",
+                    &st.decks,
+                    st.selected_id,
+                    false,
+                    |st, id, window, cx| {
+                        if let Some(deck) = st.decks.iter().find(|deck| deck.id == id) {
+                            st.selected_id = Some(id);
+                            st.confirm_delete = false;
+                            st.error = None;
+                            st.rename_input.update(cx, |input, cx| {
+                                input.set_value(deck.name.clone(), window, cx);
+                            });
+                        }
+                    },
+                    window,
+                    cx,
+                )
+            });
             let st = st_body.read(cx);
             let selected = st
                 .selected_id
                 .and_then(|id| st.decks.iter().find(|d| d.id == id))
                 .cloned();
 
-            let mut list = div().v_flex().gap(px(4.0));
-            for deck in &st.decks {
-                let is_sel = st.selected_id == Some(deck.id);
-                let did = deck.id;
-                let dname = deck.name.clone();
-                let st_click = st_body.clone();
-                list = list.child(
-                    ActionButton::new(SharedString::from(format!("manage-deck-{did}")))
-                        .label(I18n::format(
-                            locale,
-                            "deck-management",
-                            "details",
-                            &[
-                                ("name", Param::from(deck.name.as_str())),
-                                ("count", Param::from(deck.card_count)),
-                            ],
-                        ))
-                        .active(is_sel)
-                        .palette(p)
-                        .on_click(move |_, window, cx| {
-                            st_click.update(cx, |s, cx| {
-                                s.selected_id = Some(did);
-                                s.confirm_delete = false;
-                                s.error = None;
-                                s.rename_input
-                                    .update(cx, |inp, cx| inp.set_value(dname.clone(), window, cx));
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
-
             let mut body = div()
                 .id("deck-management-modal")
                 .test_support()
                 .v_flex()
                 .gap(px(12.0))
-                .child(list);
+                .child(picker);
 
             if let Some(notice) = &st.notice {
                 body = body.child(

@@ -9,12 +9,12 @@ use neondojo::learning::Deck;
 use neondojo_i18n::{I18n, Param};
 use uuid::Uuid;
 
-pub(super) fn deck_picker<V: 'static>(
+pub(crate) fn deck_picker<V: 'static>(
     id: &'static str,
     decks: &[Deck],
     selected: Option<Uuid>,
     disabled: bool,
-    on_select: fn(&mut V, Uuid),
+    on_select: fn(&mut V, Uuid, &mut Window, &mut Context<V>),
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> impl IntoElement + use<V> {
@@ -53,9 +53,9 @@ pub(super) fn deck_picker<V: 'static>(
                     .position(|choice| Some(choice.id) == selected),
             )
             .children(choices.iter().map(|choice| choice.name.clone()))
-            .on_change(move |&index, _, cx| {
+            .on_change(move |&index, window, cx| {
                 let _ = owner.update(cx, |view, cx| {
-                    on_select(view, choices[index].id);
+                    on_select(view, choices[index].id, window, cx);
                     cx.notify();
                 });
             })

@@ -3,7 +3,6 @@
 //! - [`DecisionPracticeDialogView`]: Interactive up-to-20-errors practice modal.
 
 use super::decision_search::{DecisionHitRow, DecisionSearchView};
-use super::deck_picker::deck_picker;
 use super::practice_board::{CheckerPracticeDraft, position_to_board_position};
 use super::{spawn_facade_read, spawn_facade_write};
 use crate::app_context::themed_board;
@@ -12,6 +11,7 @@ use crate::review::cube_details::{CubeDecisionDetailsView, CubeEquityUnit, CubeE
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::deck_picker::deck_picker;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::ModalBusyLock;
 use gpui_kit::{
@@ -213,7 +213,7 @@ impl Render for DecisionDeckDialogView {
             &self.decks,
             self.selected_deck_id,
             disabled,
-            |view, id| view.selected_deck_id = Some(id),
+            |view, id, _, _| view.selected_deck_id = Some(id),
             window,
             cx,
         );

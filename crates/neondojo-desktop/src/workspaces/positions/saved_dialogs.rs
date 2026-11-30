@@ -3,13 +3,13 @@
 //! - [`PositionDeckTransferDialog`]: Analysis readiness pre-check + deck transfer
 //!   with inline Create Deck and per-position outcome reporting.
 
-use super::deck_picker::deck_picker;
 use super::saved_positions::{SavedPositionsView, clone_saved_filter};
 use super::{spawn_facade_read, spawn_facade_write};
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::deck_picker::deck_picker;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::ModalBusyLock;
 use gpui_kit::{
@@ -491,7 +491,7 @@ impl Render for PositionDeckTransferDialog {
                 &self.decks,
                 self.selected_deck_id,
                 disabled,
-                |view, id| view.selected_deck_id = Some(id),
+                |view, id, _, _| view.selected_deck_id = Some(id),
                 window,
                 cx,
             );

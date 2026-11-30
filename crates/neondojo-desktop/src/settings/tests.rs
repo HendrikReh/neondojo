@@ -27,6 +27,93 @@ fn open_settings(
 }
 
 #[gpui_kit::test]
+fn my_profile_radios_apply_the_selected_library_id(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::General);
+    cx.update_window(window, |_, window, cx| {
+        let group = "settings-my-profile-group";
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("None").checked(),
+            Some(true)
+        );
+
+        let alex = Uuid::new_v4();
+        let sam = Uuid::new_v4();
+        settings.update(cx, |view, cx| {
+            view.virtual_profiles = [(alex, "Alex"), (sam, "Sam")]
+                .map(|(id, name)| VirtualPlayerProfile {
+                    id,
+                    name: name.into(),
+                    is_me: id == sam,
+                    version: 1,
+                    member_count: 0,
+                    match_count: 0,
+                    rateable_match_count: 0,
+                    game_count: 0,
+                })
+                .to_vec();
+            view.draft.saved_my_player_profile = Some(sam);
+            view.draft.draft_my_player_profile = Some(sam);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Sam").checked(),
+            Some(true)
+        );
+        window.within(group).click(1usize, cx);
+        let draft = &settings.read(cx).draft;
+        assert_eq!(draft.draft_my_player_profile, Some(alex));
+        assert_eq!(draft.saved_my_player_profile, Some(sam));
+        window.click("settings-modal-apply", cx);
+        assert_eq!(settings.read(cx).draft.saved_my_player_profile, Some(alex));
+        window.within(group).click(0usize, cx);
+        window.click("settings-modal-apply", cx);
+        assert_eq!(settings.read(cx).draft.saved_my_player_profile, None);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn opening_book_provider_radios_keep_changes_local_until_save(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Analysis);
+    cx.update_window(window, |_, window, cx| {
+        let group = "book-provider-group";
+        settings.update(cx, |view, cx| {
+            let mut profile = view.draft.saved_config.clone();
+            profile.opening_book.provider = ConfigurationBookProvider::Xg;
+            view.draft.rebase_profile(profile, 2);
+            view.continue_to(GuardedDestination::OpeningBook, window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("XG").checked(),
+            Some(true)
+        );
+        for (index, label) in ["Automatic", "BackgammonDB", "XG", "Off"]
+            .into_iter()
+            .enumerate()
+        {
+            window.within(group).click(index, cx);
+            assert_eq!(
+                window.within(group).find_by_label(label).checked(),
+                Some(true)
+            );
+        }
+        window.click("book-dialog-cancel", cx);
+        settings.update(cx, |view, cx| {
+            view.continue_to(GuardedDestination::OpeningBook, window, cx)
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("XG").checked(),
+            Some(true)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppContext) {
     let (window, settings) = open_settings(cx, SettingsCategory::Engines);
     cx.update_window(window, |_, window, cx| {

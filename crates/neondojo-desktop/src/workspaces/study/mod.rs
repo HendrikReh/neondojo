@@ -25,9 +25,10 @@ use self::common::{
     update_local_ui_state,
 };
 use self::flashcards::{
-    AnkiSyncOverviewCallbacks, AnkiSyncOverviewModalState, BatchCardAction, DeckManageModalState,
-    DuplicateCardsModalState, FlashcardsCallbacks, FlashcardsState, open_anki_sync_overview_modal,
-    open_deck_management_dialog, open_duplicate_cards_dialog, render_flashcards_browser,
+    AnkiSyncOverviewCallbacks, AnkiSyncOverviewModalState, BatchCardAction, BatchDeckPicker,
+    DeckManageModalState, DuplicateCardsModalState, FlashcardsCallbacks, FlashcardsState,
+    open_anki_sync_overview_modal, open_deck_management_dialog, open_duplicate_cards_dialog,
+    render_flashcards_browser,
 };
 use self::fsrs_review::{
     FsrsReviewCallbacks, FsrsReviewState, PipPracticeModalState, PracticeRoundCallbacks,
@@ -2308,22 +2309,25 @@ impl StudyWorkspace {
             BatchCardAction::DeletePermanently => I18n::t(locale, "deck-library", "deleteCards"),
         };
         let source_deck = self.flashcards.read(cx).selected_deck_record().cloned();
-        let decks: Vec<neondojo::learning::Deck> = self
-            .flashcards
-            .read(cx)
-            .decks
-            .iter()
-            .filter(|d| {
-                action != BatchCardAction::MoveToDeck
-                    || Some(d.id) != source_deck.as_ref().map(|s| s.id)
-            })
-            .cloned()
-            .collect();
-        let target_id = cx.new(|_| decks.first().map(|d| d.id));
-        let target_body = target_id.clone();
-        let target_footer = target_id;
-        let decks_body = decks.clone();
-        let decks_footer = decks;
+        let target_picker = matches!(
+            action,
+            BatchCardAction::AddToDeck | BatchCardAction::MoveToDeck
+        )
+        .then(|| {
+            let decks = self
+                .flashcards
+                .read(cx)
+                .decks
+                .iter()
+                .filter(|deck| {
+                    action != BatchCardAction::MoveToDeck
+                        || Some(deck.id) != source_deck.as_ref().map(|source| source.id)
+                })
+                .cloned()
+                .collect();
+            cx.new(|_| BatchDeckPicker::new(decks))
+        });
+        let picker_body = target_picker.clone();
         let ws_entity = cx.entity();
         let source_name = source_deck
             .as_ref()
@@ -2337,7 +2341,6 @@ impl StudyWorkspace {
             move |_, cx| {
                 let p = NeonTheme::current_palette(cx);
                 let locale = current_locale(cx);
-                let current_target = *target_body.read(cx);
                 let help = match action {
                     BatchCardAction::AddToDeck => I18n::format(
                         locale,
@@ -2371,44 +2374,20 @@ impl StudyWorkspace {
                     ),
                 };
 
-                let mut body = div()
+                div()
                     .id("batch-card-action-modal")
                     .test_support()
                     .v_flex()
                     .gap(px(10.0))
-                    .child(div().text_body().text_color(p.text).child(help));
-
-                if matches!(
-                    action,
-                    BatchCardAction::AddToDeck | BatchCardAction::MoveToDeck
-                ) {
-                    let mut picker = div().h_flex().flex_wrap().gap(px(6.0));
-                    for deck in &decks_body {
-                        let did = deck.id;
-                        let tb = target_body.clone();
-                        picker = picker.child(
-                            ActionButton::new(SharedString::from(format!("batch-target-{did}")))
-                                .label(deck.name.clone())
-                                .active(current_target == Some(did))
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
-                                    tb.update(cx, |slot, cx| {
-                                        *slot = Some(did);
-                                        cx.notify();
-                                    });
-                                }),
-                        );
-                    }
-                    body = body.child(picker);
-                }
-                body.into_any_element()
+                    .child(div().text_body().text_color(p.text).child(help))
+                    .children(picker_body.clone())
+                    .into_any_element()
             },
             Some(move |_: &mut Window, cx: &mut App| {
                 let p = NeonTheme::current_palette(cx);
                 let locale = current_locale(cx);
                 let ws_run = ws_entity.clone();
-                let tf = target_footer.clone();
-                let df = decks_footer.clone();
+                let picker = target_picker.clone();
                 let src = source_deck.clone();
                 div()
                     .h_flex()
@@ -2421,6 +2400,11 @@ impl StudyWorkspace {
                     )
                     .child(
                         ActionButton::new("batch-confirm")
+                            .disabled(
+                                picker
+                                    .as_ref()
+                                    .is_some_and(|view| view.read(cx).selected_deck().is_none()),
+                            )
                             .label(title)
                             .variant(if action == BatchCardAction::DeletePermanently {
                                 crate::ui::action_button::ActionButtonVariant::DangerSolid
@@ -2429,8 +2413,9 @@ impl StudyWorkspace {
                             })
                             .palette(p)
                             .on_click(move |_, window, cx| {
-                                let target_deck = (*tf.read(cx))
-                                    .and_then(|id| df.iter().find(|d| d.id == id).cloned());
+                                let target_deck = picker
+                                    .as_ref()
+                                    .and_then(|view| view.read(cx).selected_deck().cloned());
                                 window.close_dialog(cx);
                                 ws_run.update(cx, |ws, cx| {
                                     ws.execute_batch_card_action(
@@ -4608,6 +4593,148 @@ mod tests {
                 );
                 assert_eq!(study.read(cx).practice_round.read(cx).diagnosis, diagnosis);
             }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    async fn manage_deck_picker_updates_rename_and_disarms_delete(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let picker = "manage-deck-picker";
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            study.update(cx, |ws, cx| {
+                ws.flashcards.as_mut(cx).decks = ["Blitz", "Holding", "Race", "Opening", "Bearoff"]
+                    .map(|name| Deck {
+                        id: Uuid::new_v4(),
+                        name: name.into(),
+                        version: 1,
+                        card_count: 1,
+                        due_count: 0,
+                        created_at: Utc::now(),
+                    })
+                    .into();
+                ws.open_deck_management(window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find("deck-rename-input").value(), Some("Blitz"));
+            window.click("deck-delete-arm", cx);
+            assert!(window.find("deck-delete-confirm").visible());
+            window.click(picker, cx);
+            window.input("bear", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(150));
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(picker).value(),
+                Some("Bearoff (1 card in deck)")
+            );
+            assert_eq!(window.find("deck-rename-input").value(), Some("Bearoff"));
+            assert!(window.try_find("deck-delete-confirm").is_none());
+            assert!(window.find("deck-delete-arm").visible());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    async fn batch_deck_picker_uses_eligible_destinations(cx: &mut gpui_kit::TestAppContext) {
+        let picker = "batch-deck-picker";
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-flashcards", cx);
+            study.read(cx).flashcards.clone().update(cx, |cards, cx| {
+                cards.decks = ["Source", "Holding", "Race", "Opening", "Bearoff"]
+                    .map(|name| Deck {
+                        id: Uuid::new_v4(),
+                        name: name.into(),
+                        version: 1,
+                        card_count: 1,
+                        due_count: 0,
+                        created_at: Utc::now(),
+                    })
+                    .into();
+                let source = cards.decks[0].id;
+                cards.selected_deck = source.to_string();
+                cards.selection.toggle(common::SelectedCardMeta {
+                    id: Uuid::new_v4(),
+                    version: 1,
+                    tags_version: 1,
+                    deck_ids: vec![source],
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.click("cards-batch-move", cx);
+            let radios = window
+                .within(picker)
+                .find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), 4);
+            assert!(
+                radios
+                    .iter()
+                    .all(|radio| radio.label() != Some("Source (1 card in deck)"))
+            );
+            assert_eq!(
+                window
+                    .within(picker)
+                    .find_by_label("Holding (1 card in deck)")
+                    .checked(),
+                Some(true)
+            );
+            window.within(picker).click(3usize, cx);
+            assert_eq!(
+                window
+                    .within(picker)
+                    .find_by_label("Bearoff (1 card in deck)")
+                    .checked(),
+                Some(true)
+            );
+            window.click("batch-cancel", cx);
+            window.click("cards-batch-add", cx);
+            assert_eq!(window.find(picker).value(), Some("Source (1 card in deck)"));
+            window.click(picker, cx);
+            window.input("race", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(150));
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(picker).value(), Some("Race (1 card in deck)"));
+            assert_eq!(study.read(cx).flashcards.read(cx).selection.len(), 1);
+            window.click("batch-cancel", cx);
+            study.read(cx).flashcards.clone().update(cx, |cards, cx| {
+                cards.decks.clear();
+                cards.selected_deck = ALL_CARDS_DECK.into();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.click("cards-batch-add", cx);
+            assert_eq!(window.find("batch-confirm").disabled(), Some(true));
         })
         .unwrap();
     }

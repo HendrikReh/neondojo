@@ -4087,17 +4087,19 @@ impl Render for AnalysisWorkspace {
             }
 
             AnalysisDetailTab::Cards => {
-                let cards_callbacks = CardsCallbacks {
-                    on_select_deck: {
-                        let e = ent.clone();
-                        Rc::new(move |did, _, cx| {
-                            e.update(cx, |ws, cx| {
-                                ws.select_card_deck(did);
-                                ws.refresh_card_suggestions(cx);
-                                cx.notify();
-                            })
-                        })
+                let picker = crate::ui::deck_picker::deck_picker(
+                    "analysis-cards-deck-picker",
+                    &self.decks,
+                    self.selected_deck_id,
+                    false,
+                    |ws, id, _, cx| {
+                        ws.select_card_deck(id);
+                        ws.refresh_card_suggestions(cx);
                     },
+                    window,
+                    cx,
+                );
+                let cards_callbacks = CardsCallbacks {
                     on_create_deck: {
                         let e = ent.clone();
                         Rc::new(move |_, w, cx| e.update(cx, |ws, cx| ws.create_new_deck(w, cx)))
@@ -4141,7 +4143,7 @@ impl Render for AnalysisWorkspace {
 
                 render_cards_inspector(
                     CardsViewProps {
-                        decks: &self.decks,
+                        deck_picker: picker.into_any_element(),
                         selected_deck_id: self.selected_deck_id,
                         new_deck_input: &self.new_deck_input,
                         position: self
