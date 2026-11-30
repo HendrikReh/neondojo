@@ -230,6 +230,10 @@ mod tests {
             facade.list_decks().await.err(),
             facade.search_cards(None, CardQuery::default()).await.err(),
             facade.anki_sync_overview().await.err(),
+            facade
+                .get_anki_card_face_parts(id, crate::learning::Side::Front)
+                .await
+                .err(),
             facade.get_anki_card_face_html(id, "front").await.err(),
             facade.get_anki_media_blob("pkg", "img.png").await.err(),
         ] {
@@ -383,6 +387,7 @@ mod tests {
         assert_send(&facade.get_configuration());
         assert_send(&facade.study_overview());
         assert_send(&facade.anki_connect_status());
+        assert_send(&facade.get_anki_card_face_parts(id, crate::learning::Side::Front));
         assert_send(&facade.get_anki_card_face_html(id, "front"));
         assert_send(&facade.get_anki_media_blob("pkg", "img.png"));
         assert_send(&facade.list_benchmarks());

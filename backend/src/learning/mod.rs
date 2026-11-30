@@ -13,9 +13,9 @@ pub(crate) use anki::auto_sync::{
     settings_service as get_anki_auto_sync_service,
 };
 pub(crate) use anki::connect::send_deck_service as send_deck_to_anki_service;
-pub use anki::flashcards::{AnkiMediaBlob, ImportedAnkiDeck, Side};
+pub use anki::flashcards::{AnkiCardFaceParts, AnkiMediaBlob, ImportedAnkiDeck, Side};
 pub(crate) use anki::flashcards::{
-    import_anki_package_from_path, load_media_blob, render_card_face_html,
+    import_anki_package_from_path, load_card_face_parts, load_media_blob,
 };
 pub(crate) use anki::import::import_deck_apkg_from_path;
 pub use anki::review_sync::SyncResult;
