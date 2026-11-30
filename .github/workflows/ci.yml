@@ -60,6 +60,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy -p neondojo -p neondojo-rules -p neondojo-i18n --all-targets -- -D warnings
       - run: cargo test -p neondojo -p neondojo-rules -p neondojo-i18n
+        env:
+          # Debug match-analysis futures need additional test-thread stack space.
+          RUST_MIN_STACK: "16777216"
       - name: Verify the OpenAPI document
         run: |
           cargo run --locked --quiet -p neondojo --example openapi > "$RUNNER_TEMP/openapi.json"
