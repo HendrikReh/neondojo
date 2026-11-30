@@ -855,6 +855,34 @@ async fn painted_sources_complete_a_checker_turn_across_a_resize(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn more_actions_dismisses_and_opens_forfeit_confirmation(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.click("play-setup-dialog-close", cx);
+        let session = super::tests::make_session(PlayPhase::Move, PlayMode::Competition);
+        play.read(cx).session_entity().clone().update(cx, |se, cx| {
+            se.set_session_for_test(session, false, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("play-header-more", cx);
+        window.render_frame(cx);
+        assert!(window.find("play-menu-new-match").visible());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(!play.read(cx).more_menu_open);
+        window.click("play-header-more", cx);
+        window.click("play-menu-forfeit", cx);
+        assert!(play.read(cx).forfeit_open);
+        assert!(!play.read(cx).more_menu_open);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn keyboard_move_menu_stages_the_selected_step_in_live_play(cx: &mut TestAppContext) {
     let (window, play) = open_play(cx);
     cx.update_window(window, |_, window, cx| {

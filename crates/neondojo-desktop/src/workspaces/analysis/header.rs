@@ -23,7 +23,7 @@ use crate::ui::searchable_select::searchable_select;
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, TestSupportExt, Window,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{
         WindowExt,
@@ -521,22 +521,7 @@ impl AnalysisWorkspace {
                 "games.previous",
                 previous,
             ))
-            .child(
-                div()
-                    .w(px(272.))
-                    .h_8()
-                    .when(self.catalog_menu_open, |el| {
-                        el.capture_any_mouse_up(cx.listener(|ws, _, _, cx| {
-                            ws.catalog_menu_open = false;
-                            cx.notify();
-                        }))
-                        .capture_key_down(cx.listener(|ws, _, _, cx| {
-                            ws.catalog_menu_open = false;
-                            cx.notify();
-                        }))
-                    })
-                    .child(select),
-            )
+            .child(div().w(px(272.)).h_8().child(select))
             .child(arrow(
                 "game-next-btn",
                 ActionIconName::Next,
@@ -590,25 +575,25 @@ fn render_catalog_selector(
     let on_select_auto = callbacks.on_select_analysis.clone();
     let on_more = callbacks.on_load_more_catalog.clone();
 
-    div()
-        .id("analysis-catalog-select")
-        .test_support()
-        .v_flex()
-        .gap(px(4.0))
-        .child(
-            crate::ui::panel_toggle(
-                "catalog-dropdown-trigger",
-                current_label,
-                Some(ActionIconName::Filter),
-                menu_open,
-            )
-            .on_click(move |&open, w, cx| on_toggle(open, w, cx)),
+    gpui_kit::component::popover::Popover::new("analysis-catalog-select")
+        .anchor(gpui_kit::Anchor::TopLeft)
+        .open(menu_open)
+        .on_open_change(move |&open, w, cx| on_toggle(open, w, cx))
+        .trigger(
+            ActionButton::new("catalog-dropdown-trigger")
+                .label(current_label)
+                .icon(ActionIconName::Filter)
+                .palette(p),
         )
+        .appearance(false)
         .when(menu_open, |el| {
             el.child(
                 div()
                     .id("analysis-catalog-menu")
                     .test_support()
+                    .max_w(px(520.))
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
                     .v_flex()
                     .gap(px(4.0))
                     .p(px(8.0))

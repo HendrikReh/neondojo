@@ -1343,22 +1343,18 @@ impl BenchmarkWorkspace {
                             .child(cell(4).text_color(p.muted).child(range_str))
                             .child(
                                 cell(5).child(
-                                    ActionButton::new(SharedString::from(format!(
-                                        "bench-cmp-details-{run_id}"
-                                    )))
-                                    .icon(if expanded {
-                                        ActionIconName::Collapse
-                                    } else {
-                                        ActionIconName::Expand
-                                    })
-                                    .label(I18n::t(locale, "benchmark", "details"))
-                                    .ghost()
-                                    .palette(p)
+                                    crate::ui::disclosure_toggle(
+                                        SharedString::from(format!("bench-cmp-details-{run_id}")),
+                                        I18n::t(locale, "benchmark", "details"),
+                                        expanded,
+                                    )
                                     .on_click(
-                                        move |_, _, cx| {
+                                        move |&open, _, cx| {
                                             ent.update(cx, |ws, cx| {
-                                                if !ws.expanded_comparison.remove(&run_id) {
+                                                if open {
                                                     ws.expanded_comparison.insert(run_id);
+                                                } else {
+                                                    ws.expanded_comparison.remove(&run_id);
                                                 }
                                                 cx.notify();
                                             });
@@ -1613,21 +1609,17 @@ impl BenchmarkWorkspace {
                         .justify_between()
                         .gap(px(6.0))
                         .child(
-                            ActionButton::new(SharedString::from(format!(
-                                "bench-details-{run_id}"
-                            )))
-                            .icon(if expanded {
-                                ActionIconName::Collapse
-                            } else {
-                                ActionIconName::Expand
-                            })
-                            .label(I18n::t(locale, "benchmark", "details"))
-                            .ghost()
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
+                            crate::ui::disclosure_toggle(
+                                SharedString::from(format!("bench-details-{run_id}")),
+                                I18n::t(locale, "benchmark", "details"),
+                                expanded,
+                            )
+                            .on_click(move |&open, _, cx| {
                                 ent_expand.update(cx, |ws, cx| {
-                                    if !ws.expanded_details.remove(&run_id) {
+                                    if open {
                                         ws.expanded_details.insert(run_id);
+                                    } else {
+                                        ws.expanded_details.remove(&run_id);
                                     }
                                     ws.history_list_state.splice(row_index..row_index + 1, 1);
                                     cx.notify();
