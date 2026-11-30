@@ -268,7 +268,7 @@ pub(crate) async fn search_saved_positions(
     })
 }
 
-#[utoipa::path(get,path="/api/position-browser",params(PositionBrowserQuery),responses((status=200,body=PositionBrowserPage),(status=422,body=ErrorBody),(status=503,body=ErrorBody,description="The saved-position index is being prepared")),tag="Positions")]
+#[utoipa::path(get,path="/api/position-browser",operation_id="search_position_browser",params(PositionBrowserQuery),responses((status=200,body=PositionBrowserPage),(status=422,body=ErrorBody),(status=503,body=ErrorBody,description="The saved-position index is being prepared")),tag="Positions")]
 pub(super) async fn search(
     State(s): State<AppState>,
     Query(query): Query<PositionBrowserQuery>,

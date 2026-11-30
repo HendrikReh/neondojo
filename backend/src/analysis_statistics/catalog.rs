@@ -368,7 +368,7 @@ pub(crate) async fn load_match_statistics(
     Ok(data)
 }
 
-#[utoipa::path(get,path="/api/matches/{id}/analysis-statistics",params(("id"=Uuid,Path),CatalogStatisticsQuery),responses((status=200,body=MatchAnalysisStatistics),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Match analysis")]
+#[utoipa::path(get,path="/api/matches/{id}/analysis-statistics",operation_id="get_match_analysis_statistics",params(("id"=Uuid,Path),CatalogStatisticsQuery),responses((status=200,body=MatchAnalysisStatistics),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Match analysis")]
 async fn statistics(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

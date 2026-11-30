@@ -196,6 +196,23 @@ async fn preserve_host_settings(connection: &mut PgConnection, binary: &str) -> 
              WHERE jsonb_typeof(state#>'{{engine_snapshots,{part},open_sage}}')='object'"
         )).execute(&mut *connection).await?;
     }
+    for side in ["a", "b"] {
+        sqlx::query(&format!(
+            "UPDATE public.engine_match_runs SET engines = jsonb_set(engines, '{{{side},gnubg_path}}',
+                 to_jsonb(COALESCE((SELECT gnubg_path FROM public.app_settings WHERE singleton=true), $1)))
+             WHERE jsonb_typeof(engines->'{side}')='object'"
+        ))
+        .bind(binary)
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query(&format!(
+            "UPDATE public.engine_match_runs SET engines = jsonb_set(engines, '{{{side},open_sage,python}}',
+                 to_jsonb(COALESCE((SELECT python_path FROM public.engine_installations WHERE engine_id='bgsage' AND snapshot IS NOT NULL), '')))
+             WHERE jsonb_typeof(engines#>'{{{side},open_sage}}')='object'"
+        ))
+        .execute(&mut *connection)
+        .await?;
+    }
     Ok(())
 }
 

@@ -74,7 +74,7 @@ pub(super) async fn change_mode(
     Ok(Json(change_mode_service(&state, id, request).await?))
 }
 
-#[utoipa::path(post,path="/api/play/sessions/{id}/actions",params(("id"=Uuid,Path)),request_body=PlayActionRequest,responses((status=200,body=PlaySession),(status=409,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Playing")]
+#[utoipa::path(post,path="/api/play/sessions/{id}/actions",operation_id="play_session_action",params(("id"=Uuid,Path)),request_body=PlayActionRequest,responses((status=200,body=PlaySession),(status=409,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Playing")]
 pub(super) async fn act(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -92,7 +92,7 @@ pub(super) async fn feedback(
     Ok(Json(update_feedback_service(&state, id, request).await?))
 }
 
-#[utoipa::path(post,path="/api/play/sessions/{id}/review",params(("id"=Uuid,Path)),request_body=PlayReviewRequest,responses((status=200,body=PlaySession),(status=409,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Playing")]
+#[utoipa::path(post,path="/api/play/sessions/{id}/review",operation_id="play_session_review",params(("id"=Uuid,Path)),request_body=PlayReviewRequest,responses((status=200,body=PlaySession),(status=409,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Playing")]
 pub(super) async fn review(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

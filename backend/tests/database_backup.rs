@@ -1257,3 +1257,120 @@ async fn rollout_backup_restores_previous_schema_and_round_trips_completed_evide
         .unwrap();
     assert_eq!(restored, evidence);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: PgPool) {
+    let app = router(AppState::new(
+        pool.clone(),
+        Engine::new("/fallback/gnubg".into()),
+    ));
+    let duel_id = uuid::Uuid::new_v4();
+    let engines = serde_json::json!({
+        "rules_version": "GNU Backgammon 1.08",
+        "a": {
+            "engine_id": "bgsage",
+            "gnubg_path": "/attacker/gnubg-a",
+            "open_sage": {
+                "python": "/attacker/python-a",
+                "package_version": "4.0.0",
+                "artifact_fingerprint": "a".repeat(64),
+                "threads": 2,
+                "plies": 2,
+                "adapter_version": 1
+            }
+        },
+        "b": {
+            "engine_id": "bgsage",
+            "gnubg_path": "/attacker/gnubg-b",
+            "open_sage": {
+                "python": "/attacker/python-b",
+                "package_version": "4.0.0",
+                "artifact_fingerprint": "a".repeat(64),
+                "threads": 2,
+                "plies": 3,
+                "adapter_version": 1
+            }
+        }
+    });
+    sqlx::query(
+        "INSERT INTO engine_match_runs(id,configuration,engines,dice_version,status,total_matches)
+         VALUES($1,'{}',$2,'test','running',2)",
+    )
+    .bind(duel_id)
+    .bind(&engines)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let archive = export_archive(&app).await;
+
+    // Configure destination host paths with a verified NeonGammon installation.
+    sqlx::query(
+        "INSERT INTO app_settings(singleton,gnubg_path) VALUES(true,'/host/gnubg')
+         ON CONFLICT(singleton) DO UPDATE SET gnubg_path=EXCLUDED.gnubg_path",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let host_snapshot = serde_json::json!({
+        "python": "/host/neongammon/python",
+        "package_version": "4.0.0",
+        "artifact_fingerprint": "b".repeat(64),
+        "threads": 2,
+        "plies": 2,
+        "adapter_version": 1
+    });
+    sqlx::query(
+        "UPDATE engine_installations SET python_path='/host/neongammon/python',snapshot=$1
+         WHERE engine_id='bgsage'",
+    )
+    .bind(&host_snapshot)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        app.clone()
+            .oneshot(restore(archive.clone(), true))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let (status, rebound): (String, serde_json::Value) =
+        sqlx::query_as("SELECT status,engines FROM engine_match_runs WHERE id=$1")
+            .bind(duel_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "cancelled");
+    for side in ["a", "b"] {
+        assert_eq!(rebound[side]["gnubg_path"], "/host/gnubg");
+        assert_eq!(
+            rebound[side]["open_sage"]["python"],
+            "/host/neongammon/python"
+        );
+    }
+
+    // Without a verified destination NeonGammon installation, open_sage.python clears to "".
+    sqlx::query(
+        "UPDATE engine_installations SET python_path='/unverified/python',snapshot=NULL
+         WHERE engine_id='bgsage'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        app.oneshot(restore(archive, true)).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let rebound_unverified: serde_json::Value =
+        sqlx::query_scalar("SELECT engines FROM engine_match_runs WHERE id=$1")
+            .bind(duel_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    for side in ["a", "b"] {
+        assert_eq!(rebound_unverified[side]["gnubg_path"], "/host/gnubg");
+        assert_eq!(rebound_unverified[side]["open_sage"]["python"], "");
+    }
+}

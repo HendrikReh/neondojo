@@ -76,7 +76,7 @@ pub(crate) async fn read_preferences(
     Ok(LearningPreferences { new_cards_per_day })
 }
 
-#[utoipa::path(get, path = "/api/study/learning-preferences",
+#[utoipa::path(get, path = "/api/study/learning-preferences", operation_id = "get_learning_preferences",
     responses((status = 200, body = LearningPreferences)), tag = "Learning")]
 async fn read(State(state): State<AppState>) -> ApiResult<Json<LearningPreferences>> {
     Ok(Json(read_preferences(&state).await?))

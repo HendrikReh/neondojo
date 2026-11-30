@@ -148,7 +148,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/study/card-rounds/{id}/retry", post(retry))
 }
 
-#[utoipa::path(post, path="/api/study/card-rounds", params(CardQuery), responses((status=201,body=PracticeRound),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
+#[utoipa::path(post, path="/api/study/card-rounds", operation_id="start_card_round", params(CardQuery), responses((status=201,body=PracticeRound),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn start(
     State(state): State<AppState>,
     Query(query): Query<CardQuery>,
@@ -342,7 +342,7 @@ async fn bump(connection: &mut PgConnection, round: Round, pass: i16) -> ApiResu
     .map_err(anyhow::Error::from)?)
 }
 
-#[utoipa::path(get,path="/api/study/card-rounds/{id}",params(("id"=Uuid,Path)),responses((status=200,body=PracticeRound),(status=404,body=ErrorBody)),tag="Learning")]
+#[utoipa::path(get,path="/api/study/card-rounds/{id}",operation_id="get_card_round",params(("id"=Uuid,Path)),responses((status=200,body=PracticeRound),(status=404,body=ErrorBody)),tag="Learning")]
 pub(super) async fn read(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

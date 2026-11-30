@@ -320,7 +320,7 @@ pub(crate) async fn list_mistakes_service(
     Ok(result)
 }
 
-#[utoipa::path(get,path="/api/study/mistakes",params(MistakesQuery),responses((status=200,body=Mistakes),(status=422,body=ErrorBody),(status=503,description="Decision index is being prepared",body=ErrorBody)),tag="Study")]
+#[utoipa::path(get,path="/api/study/mistakes",operation_id="list_recurring_mistakes",params(MistakesQuery),responses((status=200,body=Mistakes),(status=422,body=ErrorBody),(status=503,description="Decision index is being prepared",body=ErrorBody)),tag="Study")]
 async fn list(
     State(s): State<AppState>,
     Query(q): Query<MistakesQuery>,
@@ -469,7 +469,7 @@ pub(crate) async fn reveal_mistake_service(
     Ok(original_answer(load_question(s, reference).await?))
 }
 
-#[utoipa::path(post,path="/api/study/mistakes/reveal",request_body=MistakeReference,responses((status=200,body=MistakeAnswer),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Study")]
+#[utoipa::path(post,path="/api/study/mistakes/reveal",operation_id="reveal_recurring_mistake",request_body=MistakeReference,responses((status=200,body=MistakeAnswer),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Study")]
 async fn reveal(
     State(s): State<AppState>,
     Json(reference): Json<MistakeReference>,

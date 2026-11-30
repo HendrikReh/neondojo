@@ -66,6 +66,7 @@ for line in sys.stdin:
         log.write(request['operation'] + '\n')
     if request['operation'] == 'initialize':
         profile = request['profile']
+        (root / 'profile_threads').write_text(str(profile['threads']))
         result = {key: profile[key] for key in ('package_version', 'artifact_fingerprint')}
         print(json.dumps({'id': request['id'], 'result': result}), flush=True)
         continue
@@ -1387,6 +1388,60 @@ async fn cancelled_rollout_reaps_its_process_and_play_can_continue() {
     )
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn foreground_play_and_interactive_admitted_during_wide_rollout() {
+    let _serial = TEST_LOCK.lock().await;
+    let budget = HostCpuBudget::host().await;
+    let fake = FakeWorker::new("rollout_block");
+    let mut wide_profile = fake.profile.clone();
+    wide_profile.threads = budget.capacity().saturating_add(2).max(4);
+    let expected_threads = budget.clamp_background_threads(wide_profile.threads, 2);
+
+    let work = tokio::spawn(async move {
+        rollout(
+            &wide_profile,
+            json!({"operation":"rollout_checker","trials":36}),
+            |_| async { Ok(()) },
+        )
+        .await
+    });
+    fake.wait_started().await;
+
+    let observed_threads: u32 =
+        std::fs::read_to_string(fake.directory.path().join("profile_threads"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+    assert_eq!(observed_threads, expected_threads);
+
+    // On hosts with >= 4 cores (background_capacity leaves >= 2 foreground seats),
+    // foreground Play and Interactive requests must succeed immediately while the
+    // rollout holds GENERAL and its clamped background CPU permit.
+    if budget.capacity() >= 4 {
+        let healthy = FakeWorker::new("healthy");
+        for slot in [Slot::Play, Slot::Interactive] {
+            let started = std::time::Instant::now();
+            super::request(
+                &healthy.profile,
+                json!({"operation":"identity"}),
+                Duration::from_secs(2),
+                slot,
+            )
+            .await
+            .unwrap();
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "foreground request starved behind active rollout"
+            );
+        }
+    }
+
+    work.abort();
+    let _ = work.await;
+    assert_reaped(&fake.pid()).await;
 }
 
 #[tokio::test]

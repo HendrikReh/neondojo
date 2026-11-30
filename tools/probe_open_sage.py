@@ -73,15 +73,29 @@ def validate_thread_budget(requested, observed, *, serial=False):
 def observe_thread_budgets(sage, call):
     """Run ``call`` and record every thread budget the analyzer hands out.
 
-    NeonGammon bounds its work in three places: Python candidate pools
-    (``ThreadPoolExecutor(max_workers=...)``), the native cubeful N-ply
-    checker routine ``bgbot_cpp.checker_play_nply(n_threads=...)``, and the
-    native cubeless N-ply strategy constructor
-    ``bgbot_cpp.create_multipy_from_base(..., parallel_evaluate=..., parallel_threads=...)``.
+    On NeonGammon 4.0.0+, prefer the public ``neongammon.runtime.observe_thread_budgets``
+    context manager, which covers N-ply checker/cube evaluation, cubeless
+    ``multipy_evaluate``, and ``rollout_evaluate`` / ``rollout_cube_decision``.
+    On older wheels, fall back to observing ``ThreadPoolExecutor``,
+    ``bgbot_cpp.checker_play_nply``, and ``bgbot_cpp.create_multipy_from_base``.
     All observers delegate unchanged to the real implementation; they neither
     alter budgets nor substitute any engine computation. Returns the call's
     result and the observed budgets.
     """
+    runtime_mod = getattr(sage, 'runtime', None)
+    native_observer = getattr(runtime_mod, 'observe_thread_budgets', None)
+    if not callable(native_observer):
+        native_observer = getattr(sage, 'observe_thread_budgets', None)
+    if callable(native_observer):
+        with native_observer() as events:
+            result = call()
+        observed = [
+            event.n_threads
+            for event in events
+            if not (getattr(event, 'operation', None) == 'checker_play_1ply' and event.n_threads == 1)
+        ]
+        return result, observed
+
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
     from unittest.mock import patch

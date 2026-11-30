@@ -648,10 +648,20 @@ async fn read_records(
     } else {
         "imported_analyses"
     };
+    #[derive(sqlx::FromRow)]
+    struct RecordRow {
+        id: Uuid,
+        match_uuid: Uuid,
+        position_uuid: Option<Uuid>,
+        format: String,
+        has_original: bool,
+        data: Value,
+        evaluated: bool,
+    }
     let sql = format!(
-        "SELECT a.id,a.match_uuid,a.position_uuid,m.format,a.data,imported_analysis_has_values(a.data) FROM {table} a JOIN matches m ON m.id=a.match_uuid WHERE a.match_uuid=$1 AND ($2::uuid IS NULL OR a.position_uuid=$2) AND ($3::integer IS NULL OR (a.game_no=$3 AND a.source_move_no=$4)) ORDER BY a.source_ordinal"
+        "SELECT a.id,a.match_uuid,a.position_uuid,m.format,octet_length(m.original)>0 AS has_original,a.data,imported_analysis_has_values(a.data) AS evaluated FROM {table} a JOIN matches m ON m.id=a.match_uuid WHERE a.match_uuid=$1 AND ($2::uuid IS NULL OR a.position_uuid=$2) AND ($3::integer IS NULL OR (a.game_no=$3 AND a.source_move_no=$4)) ORDER BY a.source_ordinal"
     );
-    let rows: Vec<(Uuid, Uuid, Option<Uuid>, String, Value, bool)> = sqlx::query_as(&sql)
+    let rows: Vec<RecordRow> = sqlx::query_as(&sql)
         .bind(match_id)
         .bind(position)
         .bind(mov.map(|m| m.0))
@@ -659,29 +669,27 @@ async fn read_records(
         .fetch_all(executor)
         .await?;
     rows.into_iter()
-        .map(
-            |(id, match_uuid, position_uuid, source_format, data, evaluated)| {
-                let data: ImportedAnalysisData = serde_json::from_value(data)?;
-                let xg = source_format == MatchFormat::Xg.id();
-                Ok(ImportedAnalysisRecord {
-                    rollout_slots: if xg {
-                        (0..data.candidates.len())
-                            .filter_map(|n| u8::try_from(n).ok())
-                            .filter(|&slot| data.xg_rollout_index(Some(slot)).is_some())
-                            .collect()
-                    } else {
-                        Vec::new()
-                    },
-                    cube_rollout: xg && data.xg_rollout_index(None).is_some(),
-                    evaluated,
-                    id,
-                    match_uuid,
-                    position_uuid,
-                    source_format,
-                    data,
-                })
-            },
-        )
+        .map(|row| {
+            let data: ImportedAnalysisData = serde_json::from_value(row.data)?;
+            let xg = row.format == MatchFormat::Xg.id() && row.has_original;
+            Ok(ImportedAnalysisRecord {
+                rollout_slots: if xg {
+                    (0..data.candidates.len())
+                        .filter_map(|n| u8::try_from(n).ok())
+                        .filter(|&slot| data.xg_rollout_index(Some(slot)).is_some())
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+                cube_rollout: xg && data.xg_rollout_index(None).is_some(),
+                evaluated: row.evaluated,
+                id: row.id,
+                match_uuid: row.match_uuid,
+                position_uuid: row.position_uuid,
+                source_format: row.format,
+                data,
+            })
+        })
         .collect()
 }
 pub async fn position_records(
@@ -732,7 +740,7 @@ pub(crate) async fn load_match_summary(
     Ok(summary)
 }
 
-#[utoipa::path(get,path="/api/matches/{id}/imported-analysis",params(("id"=Uuid,Path)),responses((status=200,body=ImportedAnalysisSummary),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
+#[utoipa::path(get,path="/api/matches/{id}/imported-analysis",operation_id="get_match_imported_analysis",params(("id"=Uuid,Path)),responses((status=200,body=ImportedAnalysisSummary),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
 async fn get_match(
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
@@ -762,7 +770,7 @@ pub(crate) async fn load_position_records(
     Ok(records)
 }
 
-#[utoipa::path(get,path="/api/positions/{id}/imported-analysis",params(("id"=Uuid,Path)),responses((status=200,body=Vec<ImportedAnalysisRecord>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
+#[utoipa::path(get,path="/api/positions/{id}/imported-analysis",operation_id="get_position_imported_analysis",params(("id"=Uuid,Path)),responses((status=200,body=Vec<ImportedAnalysisRecord>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
 async fn get_position(
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
@@ -793,7 +801,7 @@ pub(crate) async fn load_move_records(
     Ok(records)
 }
 
-#[utoipa::path(get,path="/api/moves/{id}/imported-analysis",params(("id"=Uuid,Path)),responses((status=200,body=Vec<ImportedAnalysisRecord>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
+#[utoipa::path(get,path="/api/moves/{id}/imported-analysis",operation_id="get_move_imported_analysis",params(("id"=Uuid,Path)),responses((status=200,body=Vec<ImportedAnalysisRecord>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Imported analysis")]
 async fn get_move(
     State(s): State<AppState>,
     Path(id): Path<Uuid>,

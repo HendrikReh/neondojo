@@ -88,6 +88,19 @@ impl HostCpuBudget {
         self.capacity
     }
 
+    pub(crate) fn background_capacity(&self) -> u32 {
+        self.background_capacity
+    }
+
+    /// Clamp a background rollout's thread budget to `background_capacity()`
+    /// so foreground Play/Hints/Coach/GPUI retain reserved seats, while
+    /// keeping at least `min_threads` when `capacity >= min_threads`.
+    pub(crate) fn clamp_background_threads(&self, requested: u32, min_threads: u32) -> u32 {
+        let floor = min_threads.max(1).min(self.capacity);
+        let cap = self.background_capacity().max(floor);
+        requested.clamp(floor, cap)
+    }
+
     pub(crate) async fn host_parallel_threads() -> Option<i32> {
         i32::try_from(Self::host().await.capacity()).ok()
     }
@@ -133,5 +146,25 @@ mod tests {
             assert!(poll!(Box::pin(budget.acquire(1, Workload::Foreground))).is_pending());
             drop(wide);
         }
+    }
+
+    #[tokio::test]
+    async fn clamped_background_rollouts_leave_foreground_reserve_on_4_and_10_core_hosts() {
+        for (capacity, requested, expected_clamped) in [(4, 4, 2), (10, 9, 8), (10, 10, 8)] {
+            let budget = HostCpuBudget::new(capacity);
+            let clamped = budget.clamp_background_threads(requested, 2);
+            assert_eq!(clamped, expected_clamped);
+            assert_eq!(clamped, budget.background_capacity());
+            let rollout = budget.acquire(clamped, Workload::Background).await.unwrap();
+            // Foreground Play/Interactive (2 seats) must be admitted immediately.
+            let play = budget.acquire(2, Workload::Foreground);
+            tokio::pin!(play);
+            assert!(poll!(&mut play).is_ready());
+            drop(rollout);
+        }
+        // Respect min_threads == 2 when capacity >= 2, and 1 when capacity == 1.
+        assert_eq!(HostCpuBudget::new(3).clamp_background_threads(3, 2), 2);
+        assert_eq!(HostCpuBudget::new(2).clamp_background_threads(4, 2), 2);
+        assert_eq!(HostCpuBudget::new(1).clamp_background_threads(2, 2), 1);
     }
 }

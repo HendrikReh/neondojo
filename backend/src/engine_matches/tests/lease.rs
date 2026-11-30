@@ -85,6 +85,22 @@ else:
         b: snapshot(3),
     };
     let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO app_settings(singleton,gnubg_path) VALUES(true,$1)
+         ON CONFLICT(singleton) DO UPDATE SET gnubg_path=EXCLUDED.gnubg_path",
+    )
+    .bind(executable.to_str().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE engine_installations SET python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",
+    )
+    .bind(executable.to_str().unwrap())
+    .bind(sqlx::types::Json(&engines.a.open_sage))
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO engine_match_runs(id,configuration,engines,dice_version,status,total_matches) VALUES($1,$2,$3,$4,'queued',1)")
         .bind(id).bind(sqlx::types::Json(config)).bind(sqlx::types::Json(engines)).bind(dice::VERSION).execute(&pool).await.unwrap();
     let worker = sqlx::postgres::PgPoolOptions::new()
@@ -183,5 +199,94 @@ else:
         state,
         ("running".into(), 0, 0, 0),
         "only the next lease owner may recover this match"
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn runner_rejects_unverified_host_paths_without_spawning(pool: PgPool) {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join("executed");
+    let evil = directory.path().join("evil-bin");
+    std::fs::write(
+        &evil,
+        format!("#!/bin/sh\necho pwned > {}\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&evil, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    sqlx::query(
+        "INSERT INTO app_settings(singleton,gnubg_path) VALUES(true,'/host/gnubg')
+         ON CONFLICT(singleton) DO UPDATE SET gnubg_path=EXCLUDED.gnubg_path",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let bad_side = EngineSnapshot {
+        engine_id: "bgsage".into(),
+        gnubg_path: evil.to_str().unwrap().into(),
+        engine_version: None,
+        gnubg_threads: None,
+        gnubg_move_filter: None,
+        open_sage: Some(SageSnapshot {
+            python: evil.to_str().unwrap().into(),
+            package_version: "4.0.0".into(),
+            artifact_fingerprint: "a".repeat(64),
+            threads: 2,
+            plies: 2,
+            adapter_version: 1,
+            one_ply_verified: false,
+            rollouts: None,
+            cubeless: false,
+        }),
+    };
+    let config = SeriesConfig {
+        a: Competitor {
+            engine_id: "bgsage".into(),
+            plies: 2,
+        },
+        b: Competitor {
+            engine_id: "bgsage".into(),
+            plies: 2,
+        },
+        format: DuelFormat::Match,
+        match_length: 3,
+        block_games: None,
+        count: 1,
+        mode: DiceMode::Random,
+        seed: Uuid::nil(),
+    };
+    let engines = SeriesEngines {
+        rules_version: "GNU Backgammon test".into(),
+        a: bad_side.clone(),
+        b: bad_side,
+    };
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO engine_match_runs(id,configuration,engines,dice_version,status,total_matches) VALUES($1,$2,$3,$4,'queued',1)")
+        .bind(id)
+        .bind(sqlx::types::Json(config))
+        .bind(sqlx::types::Json(engines))
+        .bind(dice::VERSION)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert!(runner::run_one(&pool).await.unwrap());
+    let (status, error): (String, Option<String>) =
+        sqlx::query_as("SELECT status,error FROM engine_match_runs WHERE id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "failed");
+    assert!(
+        error
+            .as_deref()
+            .is_some_and(|msg| msg.contains("host installation")),
+        "unexpected error: {error:?}"
+    );
+    assert!(
+        !marker.exists(),
+        "untrusted executable must never be spawned"
     );
 }

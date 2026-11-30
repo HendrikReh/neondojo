@@ -1,15 +1,21 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct MatchContext {
+    pub(super) id: Uuid,
+    pub(super) format: MatchFormat,
+    pub(super) has_original: bool,
+}
+
 pub(super) fn filtered_decision(
     row: Row,
-    id: Uuid,
-    format: MatchFormat,
+    context: MatchContext,
     job: Option<&Job>,
     errors_only: bool,
     filter: Option<MoveSeverity>,
     thresholds: ErrorThresholds,
 ) -> Option<ReviewDecision> {
-    let mut result = project(row, id, format, job)?;
+    let mut result = project(row, context, job)?;
     let severity = review_severity(
         result.decision.evaluation_status == "evaluated",
         result.decision.equity_loss,
@@ -45,10 +51,14 @@ pub(super) fn severity_selected(
 
 pub(super) fn project(
     row: Row,
-    match_id: Uuid,
-    format: MatchFormat,
+    context: MatchContext,
     job: Option<&Job>,
 ) -> Option<ReviewDecision> {
+    let MatchContext {
+        id: match_id,
+        format,
+        has_original,
+    } = context;
     let (
         decision,
         move_id,
@@ -129,9 +139,10 @@ pub(super) fn project(
         let event: StoredMove = serde_json::from_value(row.event?).ok()?;
         let source = imported_projection::source_move(&event, row.checker_ply)?;
         let record: ImportedAnalysisData = serde_json::from_value(row.data).ok()?;
-        let rollout_id = (format == MatchFormat::Xg && record.xg_rollout_index(None).is_some())
-            .then(|| row.id.strip_prefix("imported:")?.parse().ok())
-            .flatten();
+        let rollout_id =
+            (format == MatchFormat::Xg && has_original && record.xg_rollout_index(None).is_some())
+                .then(|| row.id.strip_prefix("imported:")?.parse().ok())
+                .flatten();
         if record.kind != row.kind {
             return None;
         }

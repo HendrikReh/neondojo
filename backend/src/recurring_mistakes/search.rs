@@ -404,7 +404,7 @@ pub(crate) async fn search_decisions_service(
     })
 }
 
-#[utoipa::path(get, path = "/api/study/decisions", params(DecisionSearchQuery),
+#[utoipa::path(get, path = "/api/study/decisions", operation_id = "search_study_decisions", params(DecisionSearchQuery),
     responses((status = 200, body = DecisionSearchPage), (status = 422, body = ErrorBody),
               (status = 503, description = "Decision index is being prepared", body = ErrorBody)),
     tag = "Study")]

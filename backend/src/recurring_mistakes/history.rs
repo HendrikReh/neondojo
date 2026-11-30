@@ -92,7 +92,7 @@ pub(crate) async fn list_history_service(
     Ok(MistakePracticeHistory { items })
 }
 
-#[utoipa::path(get, path = "/api/study/mistakes/history",
+#[utoipa::path(get, path = "/api/study/mistakes/history", operation_id = "list_mistake_practice_history",
     responses((status = 200, body = MistakePracticeHistory)), tag = "Study")]
 pub(super) async fn list(State(s): State<AppState>) -> ApiResult<Json<MistakePracticeHistory>> {
     Ok(Json(list_history_service(&s).await?))

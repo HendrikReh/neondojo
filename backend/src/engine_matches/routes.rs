@@ -333,7 +333,7 @@ pub(crate) async fn series_library_match(
     Ok(restored.r#match)
 }
 
-#[utoipa::path(get, path="/api/engine-matches", params(("before"=Option<Uuid>, Query)), responses((status=200, body=SeriesPage),(status=422, body=ErrorBody)), tag="Engine matches")]
+#[utoipa::path(get, path="/api/engine-matches", operation_id="list_engine_matches", params(("before"=Option<Uuid>, Query)), responses((status=200, body=SeriesPage),(status=422, body=ErrorBody)), tag="Engine matches")]
 async fn list(
     State(state): State<AppState>,
     Query(query): Query<HistoryQuery>,
@@ -341,7 +341,7 @@ async fn list(
     Ok(Json(list_series(&state.pool, query.before).await?))
 }
 
-#[utoipa::path(post, path="/api/engine-matches", request_body=CreateSeries, responses((status=201, body=Series),(status=422, body=ErrorBody)), tag="Engine matches")]
+#[utoipa::path(post, path="/api/engine-matches", operation_id="create_engine_match", request_body=CreateSeries, responses((status=201, body=Series),(status=422, body=ErrorBody)), tag="Engine matches")]
 async fn create(
     State(state): State<AppState>,
     Json(request): Json<CreateSeries>,
@@ -370,7 +370,7 @@ async fn load(pool: &PgPool, id: Uuid) -> ApiResult<Series> {
         .ok_or_else(ApiError::missing)
 }
 
-#[utoipa::path(post, path="/api/engine-matches/{id}/cancel", params(("id"=Uuid, Path)), responses((status=200, body=Series),(status=404, body=ErrorBody)), tag="Engine matches")]
+#[utoipa::path(post, path="/api/engine-matches/{id}/cancel", operation_id="cancel_engine_match", params(("id"=Uuid, Path)), responses((status=200, body=Series),(status=404, body=ErrorBody)), tag="Engine matches")]
 async fn cancel(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<Json<Series>> {
     Ok(Json(cancel_series(&state, id).await?))
 }
@@ -382,7 +382,7 @@ async fn resume(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResul
 }
 
 /// Remove a stopped series. Played games stay in the match database.
-#[utoipa::path(delete, path="/api/engine-matches/{id}", params(("id"=Uuid, Path)), responses((status=204),(status=404, body=ErrorBody),(status=409, body=ErrorBody)), tag="Engine matches")]
+#[utoipa::path(delete, path="/api/engine-matches/{id}", operation_id="delete_engine_match", params(("id"=Uuid, Path)), responses((status=204),(status=404, body=ErrorBody),(status=409, body=ErrorBody)), tag="Engine matches")]
 async fn remove(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     delete_series(&state, id).await?;
     Ok(StatusCode::NO_CONTENT)

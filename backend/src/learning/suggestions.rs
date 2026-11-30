@@ -158,7 +158,7 @@ fn group(plan: GamePlan, decision: &Decision) -> Group {
     )
 }
 
-#[utoipa::path(get,path="/api/decks/{id}/card-suggestions",params(("id"=Uuid,Path), SuggestionQuery),responses((status=200,body=CardSuggestions),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
+#[utoipa::path(get,path="/api/decks/{id}/card-suggestions",operation_id="preview_card_suggestions",params(("id"=Uuid,Path), SuggestionQuery),responses((status=200,body=CardSuggestions),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn preview(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

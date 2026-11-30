@@ -236,7 +236,7 @@ pub(super) async fn score_answer(
     Ok(Json(result))
 }
 
-#[utoipa::path(get,path="/api/cards/{id}/preview",params(("id"=Uuid,Path)),responses((status=200,body=CardAnswer),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
+#[utoipa::path(get,path="/api/cards/{id}/preview",operation_id="preview_card",params(("id"=Uuid,Path)),responses((status=200,body=CardAnswer),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn preview(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

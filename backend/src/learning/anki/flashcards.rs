@@ -192,7 +192,7 @@ pub(crate) async fn import_anki_package_from_path(
     import_package_file_inner(state, directory, package, permit).await
 }
 
-#[utoipa::path(post,path="/api/study/anki-imports",request_body(content=super::import::AnkiUpload,content_type="multipart/form-data"),
+#[utoipa::path(post,path="/api/study/anki-imports",operation_id="upload_anki_import",request_body(content=super::import::AnkiUpload,content_type="multipart/form-data"),
     responses((status=201,body=Vec<ImportedAnkiDeck>),(status=413,body=ErrorBody),(status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=503,body=ErrorBody),(status=504,body=ErrorBody)),tag="Learning")]
 pub(in crate::learning) async fn upload(
     State(state): State<AppState>,

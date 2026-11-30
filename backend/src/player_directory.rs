@@ -315,7 +315,7 @@ pub(crate) async fn get_player_details_service(
     Ok(details(pool, id).await?)
 }
 
-#[utoipa::path(get,path="/api/players",params(PlayerQuery),responses((status=200,body=PlayerPage),(status=422,body=ErrorBody)),tag="Players")]
+#[utoipa::path(get,path="/api/players",operation_id="list_players",params(PlayerQuery),responses((status=200,body=PlayerPage),(status=422,body=ErrorBody)),tag="Players")]
 async fn list(
     State(state): State<AppState>,
     Query(params): Query<PlayerQuery>,
@@ -323,7 +323,7 @@ async fn list(
     Ok(Json(list_players_service(&state.pool, params).await?))
 }
 
-#[utoipa::path(get,path="/api/players/{id}",params(("id"=Uuid,Path)),responses((status=200,body=PlayerDetails),(status=404,body=ErrorBody)),tag="Players")]
+#[utoipa::path(get,path="/api/players/{id}",operation_id="get_player",params(("id"=Uuid,Path)),responses((status=200,body=PlayerDetails),(status=404,body=ErrorBody)),tag="Players")]
 async fn detail(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

@@ -225,6 +225,31 @@ class ProbeTests(unittest.TestCase):
                 self.assertIs(module.ThreadPoolExecutor, Pool)
                 self.assertIs(native.checker_play_nply, checker_play_nply)
 
+    def test_thread_budget_observer_uses_runtime_observer_when_exported(self):
+        import contextlib
+
+        @contextlib.contextmanager
+        def native_observer():
+            yield [
+                SimpleNamespace(operation='checker_play_1ply', n_threads=1, plies=1, cubeful=True),
+                SimpleNamespace(operation='rollout_evaluate', n_threads=4, plies=None, cubeful=True),
+                SimpleNamespace(operation='rollout_cube_decision', n_threads=2, plies=None, cubeful=True),
+            ]
+
+        sage = SimpleNamespace(runtime=SimpleNamespace(observe_thread_budgets=native_observer))
+        result, observed = probe.observe_thread_budgets(sage, lambda: 'ok')
+        self.assertEqual(result, 'ok')
+        self.assertEqual(observed, [4, 2])
+
+        @contextlib.contextmanager
+        def serial_1ply_observer():
+            yield [SimpleNamespace(operation='checker_play_1ply', n_threads=1, plies=1, cubeful=True)]
+
+        sage_serial = SimpleNamespace(runtime=SimpleNamespace(observe_thread_budgets=serial_1ply_observer))
+        _, observed_serial = probe.observe_thread_budgets(sage_serial, lambda: 'ok')
+        self.assertEqual(observed_serial, [])
+        probe.validate_thread_budget(4, observed_serial, serial=True)
+
     def test_network_guard_denies_socket_connections(self):
         self.assertTrue(hasattr(probe, 'deny_network'), 'network guard missing')
         result = subprocess.run([sys.executable, '-c', 'from probe_open_sage import deny_network; import socket; deny_network(); socket.create_connection(("127.0.0.1", 9))'], cwd=Path(__file__).parent, capture_output=True, text=True, timeout=15)

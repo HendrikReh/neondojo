@@ -64,13 +64,14 @@ impl Source {
         match self.format {
             MatchFormat::Xg | MatchFormat::Ogxm => {
                 let bytes: Option<Vec<u8>> = sqlx::query_scalar(
-                    "SELECT original FROM matches WHERE id=$1 AND octet_length(original)<=33554432",
+                    "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=33554432",
                 )
                 .bind(self.match_uuid)
                 .fetch_optional(&mut **tx)
                 .await
                 .map_err(anyhow::Error::from)?;
                 let bytes = bytes
+                    .filter(|bytes| !bytes.is_empty())
                     .ok_or_else(|| DomainError::invalid("Original source rules are unavailable"))?;
                 let format = self.format;
                 tokio::task::spawn_blocking(move || match format {

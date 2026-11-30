@@ -1040,5 +1040,263 @@ class OpponentPolicyTests(unittest.TestCase):
         policy_ctor.assert_not_called()
 
 
+class ResignationAndRolloutTests(unittest.TestCase):
+    def make_runtime(self, *, beaver_se_scaled=None, thread_events=None):
+        import contextlib
+        spec = importlib.util.spec_from_file_location('sage_worker', PATH)
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        runtime = worker.Runtime.__new__(worker.Runtime)
+        runtime.verify = lambda: None
+        runtime.batch_active = False
+        runtime.cubeless = False
+        runtime.profile = {'plies': 2, 'threads': 4}
+        runtime.identity = {'package_version': '4.0.0', 'artifact_fingerprint': 'fp'}
+        runtime.release = PROBE.RELEASES['4.0.0']
+        runtime.models = None
+        runtime.rollout_models = None
+        options = json.loads((PATH.parents[3] / 'shared/configuration-options.json').read_text())
+        runtime.integrity = {
+            'ROLLOUT_SETTINGS': options['position_rollouts'],
+            'observe_thread_budgets': PROBE.observe_thread_budgets,
+            'validate_thread_budget': PROBE.validate_thread_budget,
+            'validate_result': PROBE.validate_result,
+        }
+
+        @contextlib.contextmanager
+        def native_observer():
+            events = list(thread_events) if thread_events is not None else []
+            yield events
+
+        info = {} if beaver_se_scaled is None else {'beaver_se_scaled': beaver_se_scaled}
+        runtime.sage = SimpleNamespace(
+            STARTING_BOARD=[0] * 26,
+            possible_moves=lambda board, d1, d2: [list(board)],
+            flip_board=lambda board: list(board),
+            runtime=SimpleNamespace(
+                runtime_info=lambda: dict(info),
+                observe_thread_budgets=native_observer,
+            ),
+        )
+        return worker, runtime
+
+    def test_resignation_places_gammon_checkers_on_point_seven(self):
+        _, runtime = self.make_runtime()
+        seen_terminals = []
+
+        def post_move(terminal, **kwargs):
+            seen_terminals.append((list(terminal), kwargs))
+            # Mirror BearoffDB::lookup_probs bug when all 15 checkers sit on point 6.
+            if terminal[25] == 15:
+                equity = -3.0 if kwargs['away1'] == 0 else -3.1504
+                probs = [0.0, 0.0, 0.0, 1.0, 1.0]
+            elif terminal[7] == 15:
+                equity = -2.0 if kwargs['away1'] == 0 else -1.9135
+                probs = [0.0, 0.0, 0.0, 1.0, 0.0]
+            else:
+                equity = -1.0
+                probs = [0.0, 0.0, 0.0, 0.0, 0.0]
+            return SimpleNamespace(cubeful_equity=equity, probs=SimpleNamespace(to_list=lambda: probs))
+
+        runtime.analyzer = SimpleNamespace(
+            cube_decision=Mock(return_value=SimpleNamespace(equity_nd=-1.5)),
+            post_move_analytics=post_move,
+        )
+        money_ctx = dict(cube_value=1, cube_owner='centered', away1=0, away2=0, is_crawford=False, jacoby=False)
+        match_ctx = dict(cube_value=1, cube_owner='centered', away1=5, away2=5, is_crawford=False, jacoby=False)
+
+        for ctx, expected in ((money_ctx, {1: -1.0, 2: -2.0, 3: -3.0}),
+                              (match_ctx, {1: -1.0, 2: -1.9135, 3: -3.1504})):
+            for level, offered in expected.items():
+                result, _ = runtime.dispatch({
+                    'operation': 'resignation',
+                    'board': [0] * 26,
+                    'dice': [0, 0],
+                    'level': level,
+                    'context': ctx,
+                })
+                self.assertAlmostEqual(result['offered'], offered, places=4)
+                # Continuation is -1.5: single (-1.0) is rejected, gammon/backgammon accepted.
+                self.assertEqual(result['accept'], level >= 2)
+
+        # Verify exact terminal board indices for levels 1, 2, 3.
+        self.assertEqual(seen_terminals[0][0][6], 1)
+        self.assertEqual(sum(seen_terminals[0][0]), 1)
+        self.assertEqual(seen_terminals[1][0][7], 15)
+        self.assertEqual(seen_terminals[1][0][6], 0)
+        self.assertEqual(seen_terminals[2][0][25], 15)
+
+    def test_rollout_caches_models_and_disables_prefilter(self):
+        _, runtime = self.make_runtime()
+        batch_calls = []
+        analyzer_calls = []
+
+        def make_batch_models(**kwargs):
+            batch_calls.append(kwargs)
+            return SimpleNamespace(tag=f"models-{kwargs['bearoff_db']}")
+
+        class FakeRolloutAnalyzer:
+            def __init__(self, **kwargs):
+                analyzer_calls.append(kwargs)
+                self.trials = kwargs['n_trials']
+
+            def cube_action(self, board, **kwargs):
+                kwargs['progress_callback'](self.trials, self.trials)
+                return SimpleNamespace(
+                    eval_level='Rollout',
+                    equity_nd=0.1, equity_dt=0.2, equity_dp=1.0,
+                    equity_nd_se=0.01, equity_dt_se=0.02,
+                    is_beaver=False,
+                    probs=SimpleNamespace(to_list=lambda: [0.55, 0.1, 0.01, 0.1, 0.01]),
+                )
+
+            def post_move_analytics(self, board, **kwargs):
+                kwargs['progress_callback'](self.trials, self.trials)
+                return SimpleNamespace(
+                    eval_level='Rollout',
+                    cubeful_equity=0.15, cubeful_se=0.012,
+                    cubeless_equity=0.12, cubeless_se=0.011,
+                    probs=SimpleNamespace(to_list=lambda: [0.55, 0.1, 0.01, 0.1, 0.01]),
+                )
+
+        runtime.sage.BatchModels = make_batch_models
+        runtime.sage.BgBotAnalyzer = FakeRolloutAnalyzer
+        base_ctx = dict(cube_value=1, cube_owner='centered', away1=5, away2=3, is_crawford=False, jacoby=False)
+        board = [0] * 26
+        board[6] = 2
+        board[19] = -2
+
+        cube_req = dict(operation='rollout_cube', board=board, context=base_ctx,
+                        beaver=False, max_cube_value=1024, decision_plies=1,
+                        bearoff_db=False, trials=36, truncation_plies=2, seed=17)
+        runtime.rollout(cube_req, lambda *_: None)
+        runtime.rollout(cube_req, lambda *_: None)
+        self.assertEqual(batch_calls, [{'bearoff_db': False}])
+        self.assertIsNotNone(runtime.rollout_models)
+        for call in analyzer_calls:
+            self.assertNotIn('bearoff_db', call)
+            self.assertIs(call['models'], runtime.rollout_models)
+            self.assertEqual(call['prefilter_threshold'], 0.0)
+
+        # Checker rollout with bearoff_db=True reuses runtime.models separately.
+        chk_req = dict(cube_req, operation='rollout_checker', decision_plies=2, bearoff_db=True, truncation_plies=0)
+        runtime.rollout(chk_req, lambda *_: None)
+        runtime.rollout(chk_req, lambda *_: None)
+        self.assertEqual(batch_calls, [{'bearoff_db': False}, {'bearoff_db': True}])
+        self.assertIs(analyzer_calls[2]['models'], runtime.models)
+        self.assertIs(analyzer_calls[3]['models'], runtime.models)
+        self.assertNotIn('bearoff_db', analyzer_calls[2])
+        self.assertEqual(analyzer_calls[2]['prefilter_threshold'], 0.0)
+
+    def test_rollout_beaver_se_is_capability_gated(self):
+        board = [0] * 26
+        board[6], board[19] = 2, -2
+        money_ctx = dict(cube_value=1, cube_owner='centered', away1=0, away2=0, is_crawford=False, jacoby=True)
+
+        def run_pair(beaver_se_scaled):
+            _, runtime = self.make_runtime(beaver_se_scaled=beaver_se_scaled)
+            runtime.models = object()
+            runtime.rollout_models = object()
+            post_move_calls = []
+
+            class FakeAnalyzer:
+                def __init__(self, **kwargs):
+                    self.trials = kwargs['n_trials']
+
+                def cube_action(self, b, **kwargs):
+                    kwargs['progress_callback'](self.trials, self.trials)
+                    return SimpleNamespace(
+                        eval_level='Rollout',
+                        equity_nd=-0.2, equity_dt=-0.8, equity_dp=1.0,
+                        equity_nd_se=0.01, equity_dt_se=0.04,
+                        optimal_equity=-0.2, should_double=True, should_take=True,
+                        is_beaver=True,
+                        probs=SimpleNamespace(to_list=lambda: [0.4, 0.1, 0.01, 0.2, 0.02]),
+                    )
+
+                def post_move_analytics(self, b, **kwargs):
+                    post_move_calls.append(b)
+                    kwargs['progress_callback'](self.trials, self.trials)
+                    return SimpleNamespace(
+                        eval_level='Rollout',
+                        cubeful_equity=0.25, cubeful_se=0.04,
+                        cubeless_equity=0.2, cubeless_se=0.02,
+                        probs=SimpleNamespace(to_list=lambda: [0.6, 0.2, 0.02, 0.1, 0.01]),
+                    )
+
+            runtime.sage.BgBotAnalyzer = FakeAnalyzer
+            cube_out = runtime.rollout(dict(
+                operation='rollout_cube', board=board, context=money_ctx,
+                beaver=True, max_cube_value=1024, decision_plies=1,
+                bearoff_db=False, trials=36, truncation_plies=2, seed=17,
+            ), lambda *_: None)
+            chk_out = runtime.rollout(dict(
+                operation='rollout_checker', board=board, context=money_ctx,
+                beaver=True, max_cube_value=1024, decision_plies=2,
+                bearoff_db=True, trials=36, truncation_plies=0, seed=17,
+            ), lambda *_: None)
+            return cube_out, chk_out, len(post_move_calls)
+
+        # v4.0.0 default (beaver_se_scaled absent/False): double equity_dt_se for beaver, use opponent_cube for checker.
+        cube_v4, chk_v4, pm_v4 = run_pair(None)
+        self.assertEqual(cube_v4['equities'], [-0.2, -0.4, 1.0, -0.8])
+        self.assertEqual(cube_v4['errors'], [0.01, 0.04, None, 0.08])
+        self.assertEqual(chk_v4['errors'], [0.08])
+        self.assertEqual(pm_v4, 0)
+
+        # v4.1.0+ (beaver_se_scaled=True): equity_dt_se already scaled, no 4x double-scaling, checker preserves post_move SE.
+        cube_v41, chk_v41, pm_v41 = run_pair(True)
+        self.assertEqual(cube_v41['equities'], [-0.2, -0.4, 1.0, -0.8])
+        self.assertEqual(cube_v41['errors'], [0.01, 0.02, None, 0.04])
+        self.assertEqual(chk_v41['equities'], [0.25])
+        self.assertEqual(chk_v41['errors'], [0.04])
+        self.assertEqual(pm_v41, 1)
+
+    def test_probe_rollouts_enforces_thread_budget(self):
+        def make_probe_runtime(events):
+            _, runtime = self.make_runtime(thread_events=events)
+            runtime.models = object()
+            runtime.rollout_models = object()
+
+            class FakeAnalyzer:
+                def __init__(self, **kwargs):
+                    self.trials = kwargs['n_trials']
+
+                def cube_action(self, board, **kwargs):
+                    kwargs['progress_callback'](self.trials, self.trials)
+                    return SimpleNamespace(
+                        eval_level='Rollout',
+                        equity_nd=0.1, equity_dt=0.2, equity_dp=1.0,
+                        equity_nd_se=0.01, equity_dt_se=0.02,
+                        is_beaver=False,
+                        probs=SimpleNamespace(to_list=lambda: [0.55, 0.1, 0.01, 0.1, 0.01]),
+                    )
+
+                def post_move_analytics(self, board, **kwargs):
+                    kwargs['progress_callback'](self.trials, self.trials)
+                    return SimpleNamespace(
+                        eval_level='Rollout',
+                        cubeful_equity=0.1, cubeful_se=0.01,
+                        cubeless_equity=0.1, cubeless_se=0.01,
+                        probs=SimpleNamespace(to_list=lambda: [0.55, 0.1, 0.01, 0.1, 0.01]),
+                    )
+
+            runtime.sage.BgBotAnalyzer = FakeAnalyzer
+            board = [0] * 26
+            board[6], board[19] = 2, -2
+            runtime.sage.STARTING_BOARD = board
+            runtime.sage.possible_moves = lambda b, d1, d2: [list(board)]
+            return runtime
+
+        ok = make_probe_runtime([SimpleNamespace(operation='rollout_evaluate', n_threads=4)])
+        self.assertEqual(ok.probe_rollouts(), {'checker': True, 'cube': True})
+
+        oversubscribed = make_probe_runtime([SimpleNamespace(operation='rollout_evaluate', n_threads=8)])
+        self.assertEqual(oversubscribed.probe_rollouts(), {'checker': False, 'cube': False})
+
+        unobserved = make_probe_runtime([])
+        self.assertEqual(unobserved.probe_rollouts(), {'checker': False, 'cube': False})
+
+
 if __name__ == '__main__':
     unittest.main()
