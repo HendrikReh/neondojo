@@ -23,7 +23,7 @@ use crate::ui::table::{
 use gpui_kit::{
     App, AppContext, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt,
-    component::WindowExt, div, prelude::FluentBuilder, px,
+    component::WindowExt, div, prelude::FluentBuilder, px, uniform_list,
 };
 use neondojo::databases::Database;
 use neondojo::facade::BackendFacade;
@@ -459,8 +459,7 @@ pub fn render_recurring_mistakes(
         (Fixed(110.), I18n::t(locale, "recurring-mistakes", "trend")),
         (Fixed(92.), I18n::t(locale, "library", "actions")),
     ];
-    let cell = table::cells(&columns);
-    let mut table = table::sized(
+    let table = table::sized(
         "study-mistakes-table",
         palette,
         columns.map(|(width, _)| width),
@@ -480,75 +479,121 @@ pub fn render_recurring_mistakes(
         )),
     );
 
-    for (idx, group) in data.groups.iter().enumerate() {
-        let gp = group.game_plan;
-        let mk = group.mistake_kind;
-        let on_practice = cb.on_practice_group.clone();
-        let (rate_txt, loss100_txt, trend_txt) = match &group.rates {
-            Some(r) => (
-                format_percent(locale, r.error_rate, 1),
-                if r.small_sample {
-                    I18n::t(locale, "recurring-mistakes", "smallSample").to_string()
-                } else {
-                    format_decimal(locale, r.loss_per_100, 2, 2)
-                },
-                r.trend
-                    .as_ref()
-                    .map(|t| {
-                        format!(
-                            "{} → {}",
-                            format_percent(locale, t.earlier_error_rate, 0),
-                            format_percent(locale, t.recent_error_rate, 0)
-                        )
-                    })
-                    .unwrap_or_else(|| "—".into()),
-            ),
-            None => ("—".into(), "—".into(), "—".into()),
-        };
-
-        table = table.child(
-            table::row(
-                SharedString::from(format!("mistakes-group-row-{idx}")),
-                idx + 2,
-                palette,
-            )
-            .tabular_nums()
-            .text_color(palette.text)
-            .child(
-                cell(1)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(game_plan_label(locale, gp)),
-            )
-            .child(cell(2).child(mistake_kind_label(locale, mk)))
-            .child(
-                cell(3)
-                    .text_right()
-                    .child(format_int(locale, group.count as i64)),
-            )
-            .child(
-                cell(4)
-                    .text_right()
-                    .child(format_int(locale, group.match_count as i64)),
-            )
-            .child(cell(5).text_right().child(rate_txt))
-            .child(cell(6).text_right().child(loss100_txt))
-            .child(
-                cell(7)
-                    .text_right()
-                    .text_color(palette.muted)
-                    .child(trend_txt),
-            )
-            .child(
-                cell(8).h_flex().justify_end().child(
-                    ActionButton::new(SharedString::from(format!("mistakes-practice-{idx}")))
-                        .icon(ActionIconName::Play)
-                        .label(I18n::t(locale, "recurring-mistakes", "practice"))
-                        .palette(palette)
-                        .on_click(move |_, window, cx| on_practice(gp, mk, window, cx)),
-                ),
-            ),
-        );
+    struct PreparedMistakeGroup {
+        game_plan: GamePlan,
+        mistake_kind: MistakeKind,
+        count: usize,
+        match_count: usize,
+        rate_txt: String,
+        loss100_txt: String,
+        trend_txt: String,
     }
+    let groups: Vec<PreparedMistakeGroup> = data
+        .groups
+        .iter()
+        .map(|group| {
+            let (rate_txt, loss100_txt, trend_txt) = match &group.rates {
+                Some(r) => (
+                    format_percent(locale, r.error_rate, 1),
+                    if r.small_sample {
+                        I18n::t(locale, "recurring-mistakes", "smallSample").to_string()
+                    } else {
+                        format_decimal(locale, r.loss_per_100, 2, 2)
+                    },
+                    r.trend
+                        .as_ref()
+                        .map(|t| {
+                            format!(
+                                "{} → {}",
+                                format_percent(locale, t.earlier_error_rate, 0),
+                                format_percent(locale, t.recent_error_rate, 0)
+                            )
+                        })
+                        .unwrap_or_else(|| "—".into()),
+                ),
+                None => ("—".into(), "—".into(), "—".into()),
+            };
+            PreparedMistakeGroup {
+                game_plan: group.game_plan,
+                mistake_kind: group.mistake_kind,
+                count: group.count,
+                match_count: group.match_count,
+                rate_txt,
+                loss100_txt,
+                trend_txt,
+            }
+        })
+        .collect();
+    let group_count = groups.len();
+    let groups = std::sync::Arc::new(groups);
+    let on_practice_group = cb.on_practice_group.clone();
+    let list_height = px((group_count as f32 * 40.0).clamp(120.0, 520.0));
+    let rows_list = uniform_list(
+        "mistakes-groups-list",
+        group_count,
+        move |range, _window, _cx| {
+            let cell = table::cells(&columns);
+            let mut out = Vec::with_capacity(range.len());
+            for idx in range {
+                let Some(group) = groups.get(idx) else {
+                    continue;
+                };
+                let gp = group.game_plan;
+                let mk = group.mistake_kind;
+                let on_practice = on_practice_group.clone();
+
+                out.push(
+                    table::row(
+                        SharedString::from(format!("mistakes-group-row-{idx}")),
+                        idx + 2,
+                        palette,
+                    )
+                    .tabular_nums()
+                    .text_color(palette.text)
+                    .child(
+                        cell(1)
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(game_plan_label(locale, gp)),
+                    )
+                    .child(cell(2).child(mistake_kind_label(locale, mk)))
+                    .child(
+                        cell(3)
+                            .text_right()
+                            .child(format_int(locale, group.count as i64)),
+                    )
+                    .child(
+                        cell(4)
+                            .text_right()
+                            .child(format_int(locale, group.match_count as i64)),
+                    )
+                    .child(cell(5).text_right().child(group.rate_txt.clone()))
+                    .child(cell(6).text_right().child(group.loss100_txt.clone()))
+                    .child(
+                        cell(7)
+                            .text_right()
+                            .text_color(palette.muted)
+                            .child(group.trend_txt.clone()),
+                    )
+                    .child(
+                        cell(8).h_flex().justify_end().child(
+                            ActionButton::new(SharedString::from(format!(
+                                "mistakes-practice-{idx}"
+                            )))
+                            .icon(ActionIconName::Play)
+                            .label(I18n::t(locale, "recurring-mistakes", "practice"))
+                            .palette(palette)
+                            .on_click(move |_, window, cx| on_practice(gp, mk, window, cx)),
+                        ),
+                    ),
+                );
+            }
+            out
+        },
+    )
+    .w_full()
+    .h(list_height);
+
+    let table = table.child(rows_list);
 
     root.child(table::scroll("study-mistakes-scroll", table))
 }

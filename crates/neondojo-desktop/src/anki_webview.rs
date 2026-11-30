@@ -654,6 +654,16 @@ mod macos {
             });
             unsafe { msg_send![super(this), init] }
         }
+
+        /// Marks every in-flight `WKURLSchemeTask` as cancelled so stale
+        /// responses from a previous card can never deliver into the next card.
+        fn cancel_all_tasks(&self) {
+            if let Ok(mut map) = self.ivars().active_tasks.lock() {
+                for (_, cancelled) in map.drain() {
+                    cancelled.store(true, Ordering::Release);
+                }
+            }
+        }
     }
 
     define_class!(
@@ -875,9 +885,29 @@ mod macos {
             }
         }
 
+        /// Resets transient per-card state (in-flight loads, media playback,
+        /// timers/DOM, scroll offset) before navigating the reused `WKWebView`
+        /// to a new Anki card so Card A state never bleeds into Card B.
+        pub(super) fn stop_and_reset_for_card_transition(&mut self) {
+            if self.torn_down {
+                return;
+            }
+            self._handler.cancel_all_tasks();
+            let cleanup_js = NSString::from_str(
+                "(function(){try{document.querySelectorAll('audio,video').forEach(function(m){m.pause();m.src='';});window.scrollTo(0,0);if(document.body){document.body.innerHTML='';}}catch(_){}})();",
+            );
+            unsafe {
+                self.web_view.stopLoading();
+                self.web_view
+                    .evaluateJavaScript_completionHandler(&cleanup_js, None);
+            }
+            self.loaded_url = None;
+        }
+
         pub(super) fn teardown(&mut self) {
             if !self.torn_down {
                 self.torn_down = true;
+                self._handler.cancel_all_tasks();
                 unsafe {
                     self.web_view.stopLoading();
                     self.web_view.setNavigationDelegate(None);
@@ -885,6 +915,28 @@ mod macos {
                 }
                 self.loaded_url = None;
             }
+        }
+    }
+
+    impl super::AnkiWebViewHost for NativeAnkiWebViewHost {
+        fn stop_and_reset_for_card_transition(&mut self) {
+            Self::stop_and_reset_for_card_transition(self);
+        }
+
+        fn load_url(&mut self, url_str: &str) {
+            Self::load_url(self, url_str);
+        }
+
+        fn set_palette(&mut self, palette: NeonPalette, cx: &mut App) {
+            Self::set_palette(self, palette, cx);
+        }
+
+        fn teardown(&mut self) {
+            Self::teardown(self);
+        }
+
+        fn native_view(&self) -> Option<NativeView> {
+            Some(Self::native_view(self))
         }
     }
 
@@ -931,6 +983,18 @@ mod macos {
     }
 }
 
+/// Host abstraction over `macos::NativeAnkiWebViewHost` so `AnkiCardFaceView`
+/// can reuse a single `WKWebView` across consecutive Anki cards and unit tests
+/// can verify reuse and state-reset semantics deterministically without AppKit.
+trait AnkiWebViewHost {
+    fn stop_and_reset_for_card_transition(&mut self);
+    fn load_url(&mut self, url_str: &str);
+    fn set_palette(&mut self, palette: NeonPalette, cx: &mut App);
+    fn teardown(&mut self);
+    #[cfg(target_os = "macos")]
+    fn native_view(&self) -> Option<gpui_kit::NativeView>;
+}
+
 /// GPUI view hosting the scoped `WKWebView` strictly for third-party HTML/JS
 /// Anki cards (`card.kind == "anki"`).
 ///
@@ -942,8 +1006,7 @@ pub struct AnkiCardFaceView {
     request: Option<AnkiCardFaceRequest>,
     visible: bool,
     palette: NeonPalette,
-    #[cfg(target_os = "macos")]
-    native_host: Option<macos::NativeAnkiWebViewHost>,
+    native_host: Option<Box<dyn AnkiWebViewHost>>,
 }
 
 impl AnkiCardFaceView {
@@ -953,7 +1016,6 @@ impl AnkiCardFaceView {
             request,
             visible: true,
             palette,
-            #[cfg(target_os = "macos")]
             native_host: None,
         }
     }
@@ -967,6 +1029,10 @@ impl AnkiCardFaceView {
     }
 
     /// Switches the displayed Anki card face (`front` or `back`) or tears down when `None`.
+    ///
+    /// Reuses the existing `WKWebView` host across consecutive Anki cards instead
+    /// of tearing down and recreating `WKWebView` + `NativeView` on every FSRS
+    /// card transition, resetting transient card state before loading the next card.
     pub fn set_request(&mut self, request: Option<AnkiCardFaceRequest>, cx: &mut Context<Self>) {
         if self.request == request {
             return;
@@ -977,20 +1043,18 @@ impl AnkiCardFaceView {
         };
         self.request = request;
 
-        #[cfg(target_os = "macos")]
-        {
-            if self.request.is_none() || card_changed {
-                if let Some(mut host) = self.native_host.take() {
-                    host.teardown();
-                }
-            } else if let (Some(req), Some(host)) = (&self.request, &mut self.native_host)
-                && let Some(url) = req.scheme_url()
-            {
+        if self.request.is_none() {
+            if let Some(mut host) = self.native_host.take() {
+                host.teardown();
+            }
+        } else if let (Some(req), Some(host)) = (&self.request, &mut self.native_host) {
+            if card_changed {
+                host.stop_and_reset_for_card_transition();
+            }
+            if let Some(url) = req.scheme_url() {
                 host.load_url(&url);
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = card_changed;
 
         cx.notify();
     }
@@ -1007,7 +1071,6 @@ impl AnkiCardFaceView {
 
     /// Explicitly stops loading and releases any attached native `WKWebView`.
     pub fn teardown(&mut self) {
-        #[cfg(target_os = "macos")]
         if let Some(mut host) = self.native_host.take() {
             host.teardown();
         }
@@ -1035,7 +1098,8 @@ impl AnkiCardFaceView {
                 .map(|_| crate::tokio_bridge::TokioBridge::handle(cx));
             if let (Some(facade), Some(tokio)) = (facade, tokio) {
                 self.native_host =
-                    macos::NativeAnkiWebViewHost::try_new(facade, tokio, palette, window, cx);
+                    macos::NativeAnkiWebViewHost::try_new(facade, tokio, palette, window, cx)
+                        .map(|host| Box::new(host) as Box<dyn AnkiWebViewHost>);
             }
         }
 
@@ -1068,8 +1132,8 @@ impl Render for AnkiCardFaceView {
             {
                 if self.visible {
                     self.native_host
-                        .as_ref()
-                        .map(macos::NativeAnkiWebViewHost::native_view)
+                        .as_deref()
+                        .and_then(AnkiWebViewHost::native_view)
                 } else {
                     None
                 }
@@ -1420,5 +1484,126 @@ mod tests {
             assert!(view.read(cx).request().is_none());
         })
         .expect("update headless window for AnkiCardFaceView");
+    }
+
+    #[gpui_kit::test]
+    async fn anki_card_face_view_reuses_host_across_consecutive_cards_and_resets_state(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Default)]
+        struct MockHostLog {
+            events: Vec<String>,
+            loaded_url: Option<String>,
+            reset_count: usize,
+            teardown_count: usize,
+        }
+
+        struct MockAnkiWebViewHost {
+            log: Arc<Mutex<MockHostLog>>,
+        }
+
+        impl AnkiWebViewHost for MockAnkiWebViewHost {
+            fn stop_and_reset_for_card_transition(&mut self) {
+                let mut log = self.log.lock().unwrap();
+                log.reset_count += 1;
+                log.loaded_url = None;
+                log.events.push("reset".to_string());
+            }
+
+            fn load_url(&mut self, url_str: &str) {
+                let mut log = self.log.lock().unwrap();
+                if log.loaded_url.as_deref() == Some(url_str) {
+                    return;
+                }
+                log.loaded_url = Some(url_str.to_string());
+                log.events.push(format!("load:{url_str}"));
+            }
+
+            fn set_palette(&mut self, _palette: NeonPalette, _cx: &mut App) {}
+
+            fn teardown(&mut self) {
+                let mut log = self.log.lock().unwrap();
+                log.teardown_count += 1;
+                log.loaded_url = None;
+                log.events.push("teardown".to_string());
+            }
+
+            #[cfg(target_os = "macos")]
+            fn native_view(&self) -> Option<gpui_kit::NativeView> {
+                None
+            }
+        }
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+        });
+
+        let card_a = Uuid::new_v4();
+        let card_b = Uuid::new_v4();
+        let log = Arc::new(Mutex::new(MockHostLog::default()));
+        let host_log = Arc::clone(&log);
+
+        let view = cx.update(|cx| {
+            cx.new(|cx| {
+                let mut v = AnkiCardFaceView::new(
+                    Some(AnkiCardFaceRequest::new(card_a, AnkiCardSide::Front)),
+                    cx,
+                );
+                v.native_host = Some(Box::new(MockAnkiWebViewHost { log: host_log }));
+                v
+            })
+        });
+
+        cx.update(|cx| {
+            // Same card front -> back: reuses host without reset or teardown.
+            view.update(cx, |v, cx| {
+                v.set_request(
+                    Some(AnkiCardFaceRequest::new(card_a, AnkiCardSide::Back)),
+                    cx,
+                );
+            });
+            assert!(view.read(cx).native_host.is_some());
+
+            // Consecutive card A -> card B: reuses host, resets state first, then loads card B.
+            view.update(cx, |v, cx| {
+                v.set_request(
+                    Some(AnkiCardFaceRequest::new(card_b, AnkiCardSide::Front)),
+                    cx,
+                );
+            });
+            assert!(
+                view.read(cx).native_host.is_some(),
+                "host must be reused across consecutive Anki cards instead of torn down"
+            );
+        });
+
+        {
+            let guard = log.lock().unwrap();
+            assert_eq!(guard.teardown_count, 0, "no teardown between cards");
+            assert_eq!(
+                guard.reset_count, 1,
+                "card A -> B must reset transient state"
+            );
+            assert_eq!(
+                guard.events,
+                vec![
+                    format!("load:neondojo-anki://card/{card_a}/back"),
+                    "reset".to_string(),
+                    format!("load:neondojo-anki://card/{card_b}/front"),
+                ]
+            );
+        }
+
+        // Leaving Anki review (`None`) tears down and releases the host cleanly.
+        cx.update(|cx| {
+            view.update(cx, |v, cx| {
+                v.set_request(None, cx);
+            });
+            assert!(view.read(cx).native_host.is_none());
+        });
+        assert_eq!(log.lock().unwrap().teardown_count, 1);
     }
 }

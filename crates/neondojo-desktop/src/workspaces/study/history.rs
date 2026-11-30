@@ -26,7 +26,7 @@ use gpui_kit::{
     base::{StyledExt, Table, TableCaption},
     canvas, div, fill, point,
     prelude::FluentBuilder,
-    px, quad, size,
+    px, quad, size, uniform_list,
 };
 use neondojo::learning::TransferSummary;
 use neondojo::recurring_mistakes::MistakePracticeDay;
@@ -218,72 +218,105 @@ pub fn render_practice_history(
                 I18n::t(locale, "position-browser", "practiceAverageLoss"),
             ),
         ];
-        let cell = table::cells(&columns);
-        let mut table = history_table(
+        let day_rows: Vec<(String, String, String, String)> = state
+            .mistake_days
+            .iter()
+            .take(50)
+            .map(|day| {
+                let plan_txt = game_plan_from_str(&day.game_plan)
+                    .map(|p| game_plan_label(locale, p))
+                    .unwrap_or(&day.game_plan);
+                let kind_txt = mistake_kind_from_str(&day.mistake_kind)
+                    .map(|k| mistake_kind_label(locale, k))
+                    .unwrap_or(&day.mistake_kind);
+                let acc = if day.attempts > 0 {
+                    day.best as f64 / day.attempts as f64
+                } else {
+                    0.0
+                };
+                (
+                    format_naive_date_medium(locale, day.day),
+                    format!("{} · {plan_txt} · {kind_txt}", day.player),
+                    format!(
+                        "{}/{} ({})",
+                        day.best,
+                        day.attempts,
+                        format_percent(locale, acc, 0)
+                    ),
+                    format!(
+                        "Ø {}",
+                        format_decimal(locale, day.average_equity_loss, 3, 3)
+                    ),
+                )
+            })
+            .collect();
+        let day_count = day_rows.len();
+        let table = history_table(
             "history-mistakes-table",
             I18n::t(locale, "study", "mistakes"),
             &columns,
-            state.mistake_days.len().min(50),
+            day_count,
             palette,
         );
-        for (idx, day) in state.mistake_days.iter().take(50).enumerate() {
-            let active = state.selected == Some(SelectedHistoryEntry::MistakeDay(idx));
-            let on_sel = cb.on_select.clone();
-            let hover_bg = palette.surface_alt;
-            let plan_txt = game_plan_from_str(&day.game_plan)
-                .map(|p| game_plan_label(locale, p))
-                .unwrap_or(&day.game_plan);
-            let kind_txt = mistake_kind_from_str(&day.mistake_kind)
-                .map(|k| mistake_kind_label(locale, k))
-                .unwrap_or(&day.mistake_kind);
-            let acc = if day.attempts > 0 {
-                day.best as f64 / day.attempts as f64
-            } else {
-                0.0
-            };
+        let days = std::sync::Arc::new(day_rows);
+        let selected = state.selected.clone();
+        let on_sel_cb = cb.on_select.clone();
+        let list_height = px((day_count as f32 * 36.0).clamp(80.0, 360.0));
+        let rows_list = uniform_list(
+            "history-mistakes-list",
+            day_count,
+            move |range, _window, _cx| {
+                let cell = table::cells(&columns);
+                let mut out = Vec::with_capacity(range.len());
+                for idx in range {
+                    let Some((date_txt, label_txt, acc_txt, loss_txt)) = days.get(idx) else {
+                        continue;
+                    };
+                    let active = selected == Some(SelectedHistoryEntry::MistakeDay(idx));
+                    let on_sel = on_sel_cb.clone();
+                    let hover_bg = palette.surface_alt;
 
-            table = table.child(
-                table::row(
-                    SharedString::from(format!("history-mistake-row-{idx}")),
-                    idx + 2,
-                    palette,
-                )
-                .aria_selected(active)
-                .bg(if active {
-                    palette.selected
-                } else {
-                    palette.surface
-                })
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .on_click(move |_, window, cx| {
-                    on_sel(Some(SelectedHistoryEntry::MistakeDay(idx)), window, cx)
-                })
-                .tabular_nums()
-                .child(
-                    cell(1)
-                        .text_color(palette.muted)
-                        .child(format_naive_date_medium(locale, day.day)),
-                )
-                .child(
-                    cell(2)
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text)
-                        .child(format!("{} · {plan_txt} · {kind_txt}", day.player)),
-                )
-                .child(cell(3).text_color(palette.muted).child(format!(
-                    "{}/{} ({})",
-                    day.best,
-                    day.attempts,
-                    format_percent(locale, acc, 0)
-                )))
-                .child(cell(4).text_right().text_color(palette.text).child(format!(
-                    "Ø {}",
-                    format_decimal(locale, day.average_equity_loss, 3, 3)
-                ))),
-            );
-        }
+                    out.push(
+                        table::row(
+                            SharedString::from(format!("history-mistake-row-{idx}")),
+                            idx + 2,
+                            palette,
+                        )
+                        .aria_selected(active)
+                        .bg(if active {
+                            palette.selected
+                        } else {
+                            palette.surface
+                        })
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(move |_, window, cx| {
+                            on_sel(Some(SelectedHistoryEntry::MistakeDay(idx)), window, cx)
+                        })
+                        .tabular_nums()
+                        .child(cell(1).text_color(palette.muted).child(date_txt.clone()))
+                        .child(
+                            cell(2)
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.text)
+                                .child(label_txt.clone()),
+                        )
+                        .child(cell(3).text_color(palette.muted).child(acc_txt.clone()))
+                        .child(
+                            cell(4)
+                                .text_right()
+                                .text_color(palette.text)
+                                .child(loss_txt.clone()),
+                        ),
+                    );
+                }
+                out
+            },
+        )
+        .w_full()
+        .h(list_height);
+        let table = table.child(rows_list);
         left_col = left_col.child(table::scroll("history-mistakes-scroll", table));
     }
 
@@ -303,52 +336,83 @@ pub fn render_practice_history(
                 I18n::t(locale, "position-browser", "practiceAverageLoss"),
             ),
         ];
-        let cell = table::cells(&columns);
-        let mut table = history_table(
+        let round_rows: Vec<(Uuid, String, String, String)> = similar_rounds
+            .iter()
+            .map(|round| {
+                (
+                    round.id,
+                    format_datetime_short_local(locale, round.completed_at),
+                    format!(
+                        "{}/{} · {} err",
+                        round.scored_moves, round.total_positions, round.missed_moves
+                    ),
+                    format!(
+                        "Ø {}",
+                        format_decimal(locale, round.average_equity_loss, 3, 3)
+                    ),
+                )
+            })
+            .collect();
+        let round_count = round_rows.len();
+        let table = history_table(
             "history-similar-table",
             I18n::t(locale, "position-browser", "practiceSimilar"),
             &columns,
-            similar_rounds.len(),
+            round_count,
             palette,
         );
-        for (idx, round) in similar_rounds.iter().enumerate() {
-            let rid = round.id;
-            let active = state.selected == Some(SelectedHistoryEntry::SimilarRound(rid));
-            let on_sel = cb.on_select.clone();
-            let hover_bg = palette.surface_alt;
-            table = table.child(
-                table::row(
-                    SharedString::from(format!("history-similar-row-{idx}")),
-                    idx + 2,
-                    palette,
-                )
-                .aria_selected(active)
-                .bg(if active {
-                    palette.selected
-                } else {
-                    palette.surface
-                })
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .on_click(move |_, window, cx| {
-                    on_sel(Some(SelectedHistoryEntry::SimilarRound(rid)), window, cx)
-                })
-                .tabular_nums()
-                .child(
-                    cell(1)
-                        .text_color(palette.text)
-                        .child(format_datetime_short_local(locale, round.completed_at)),
-                )
-                .child(cell(2).text_color(palette.muted).child(format!(
-                    "{}/{} · {} err",
-                    round.scored_moves, round.total_positions, round.missed_moves
-                )))
-                .child(cell(3).text_right().text_color(palette.text).child(format!(
-                    "Ø {}",
-                    format_decimal(locale, round.average_equity_loss, 3, 3)
-                ))),
-            );
-        }
+        let rounds = std::sync::Arc::new(round_rows);
+        let selected = state.selected.clone();
+        let on_sel_cb = cb.on_select.clone();
+        let list_height = px((round_count as f32 * 36.0).clamp(80.0, 360.0));
+        let rows_list = uniform_list(
+            "history-similar-list",
+            round_count,
+            move |range, _window, _cx| {
+                let cell = table::cells(&columns);
+                let mut out = Vec::with_capacity(range.len());
+                for idx in range {
+                    let Some((rid, date_txt, score_txt, loss_txt)) = rounds.get(idx) else {
+                        continue;
+                    };
+                    let rid = *rid;
+                    let active = selected == Some(SelectedHistoryEntry::SimilarRound(rid));
+                    let on_sel = on_sel_cb.clone();
+                    let hover_bg = palette.surface_alt;
+                    out.push(
+                        table::row(
+                            SharedString::from(format!("history-similar-row-{idx}")),
+                            idx + 2,
+                            palette,
+                        )
+                        .aria_selected(active)
+                        .bg(if active {
+                            palette.selected
+                        } else {
+                            palette.surface
+                        })
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(move |_, window, cx| {
+                            on_sel(Some(SelectedHistoryEntry::SimilarRound(rid)), window, cx)
+                        })
+                        .tabular_nums()
+                        .child(cell(1).text_color(palette.text).child(date_txt.clone()))
+                        .child(cell(2).text_color(palette.muted).child(score_txt.clone()))
+                        .child(
+                            cell(3)
+                                .text_right()
+                                .text_color(palette.text)
+                                .child(loss_txt.clone()),
+                        ),
+                    );
+                }
+                out
+            },
+        )
+        .w_full()
+        .h(list_height);
+        let table = table.child(rows_list);
 
         left_col = left_col.child(table::scroll("history-similar-scroll", table));
         if state.similar_next_cursor.is_some() {
@@ -371,49 +435,75 @@ pub fn render_practice_history(
             (Fill(70.), I18n::t(locale, "learning", "player")),
             (Fixed(68.), I18n::t(locale, "card-practice", "correct")),
         ];
-        let cell = table::cells(&columns);
-        let mut table = history_table(
+        let transfer_rows: Vec<(Uuid, String, String)> = state
+            .transfer_rounds
+            .iter()
+            .map(|tr| {
+                (
+                    tr.id,
+                    format!(
+                        "{} · {}",
+                        tr.scope.player,
+                        game_plan_label(locale, tr.scope.game_plan)
+                    ),
+                    format!("{}/{}", tr.correct, tr.scored),
+                )
+            })
+            .collect();
+        let transfer_count = transfer_rows.len();
+        let table = history_table(
             "history-transfer-table",
             I18n::t(locale, "card-practice", "transfer"),
             &columns,
-            state.transfer_rounds.len(),
+            transfer_count,
             palette,
         );
-        for (idx, tr) in state.transfer_rounds.iter().enumerate() {
-            let tid = tr.id;
-            let active = state.selected == Some(SelectedHistoryEntry::TransferRound(tid));
-            let on_sel = cb.on_select.clone();
-            let hover_bg = palette.surface_alt;
-            table = table.child(
-                table::row(
-                    SharedString::from(format!("history-transfer-row-{idx}")),
-                    idx + 2,
-                    palette,
-                )
-                .aria_selected(active)
-                .bg(if active {
-                    palette.selected
-                } else {
-                    palette.surface
-                })
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .on_click(move |_, window, cx| {
-                    on_sel(Some(SelectedHistoryEntry::TransferRound(tid)), window, cx)
-                })
-                .tabular_nums()
-                .child(cell(1).text_color(palette.text).child(format!(
-                    "{} · {}",
-                    tr.scope.player,
-                    game_plan_label(locale, tr.scope.game_plan)
-                )))
-                .child(
-                    cell(2)
-                        .text_color(palette.muted)
-                        .child(format!("{}/{}", tr.correct, tr.scored)),
-                ),
-            );
-        }
+        let transfers = std::sync::Arc::new(transfer_rows);
+        let selected = state.selected.clone();
+        let on_sel_cb = cb.on_select.clone();
+        let list_height = px((transfer_count as f32 * 36.0).clamp(80.0, 360.0));
+        let rows_list = uniform_list(
+            "history-transfer-list",
+            transfer_count,
+            move |range, _window, _cx| {
+                let cell = table::cells(&columns);
+                let mut out = Vec::with_capacity(range.len());
+                for idx in range {
+                    let Some((tid, label_txt, score_txt)) = transfers.get(idx) else {
+                        continue;
+                    };
+                    let tid = *tid;
+                    let active = selected == Some(SelectedHistoryEntry::TransferRound(tid));
+                    let on_sel = on_sel_cb.clone();
+                    let hover_bg = palette.surface_alt;
+                    out.push(
+                        table::row(
+                            SharedString::from(format!("history-transfer-row-{idx}")),
+                            idx + 2,
+                            palette,
+                        )
+                        .aria_selected(active)
+                        .bg(if active {
+                            palette.selected
+                        } else {
+                            palette.surface
+                        })
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(move |_, window, cx| {
+                            on_sel(Some(SelectedHistoryEntry::TransferRound(tid)), window, cx)
+                        })
+                        .tabular_nums()
+                        .child(cell(1).text_color(palette.text).child(label_txt.clone()))
+                        .child(cell(2).text_color(palette.muted).child(score_txt.clone())),
+                    );
+                }
+                out
+            },
+        )
+        .w_full()
+        .h(list_height);
+        let table = table.child(rows_list);
         left_col = left_col.child(table::scroll("history-transfer-scroll", table));
     }
 

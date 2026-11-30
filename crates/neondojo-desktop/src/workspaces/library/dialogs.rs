@@ -31,7 +31,7 @@ use gpui_kit::{
     component::radio::RadioGroup,
     div,
     prelude::FluentBuilder,
-    px,
+    px, uniform_list,
 };
 use neondojo::api::{MatchAnalysisEngine, MatchAnalysisRequest};
 use neondojo::databases::{
@@ -958,25 +958,70 @@ impl Render for BatchActionModalView {
                     )))
                     .into_any_element()
             }
-            BatchDialogKind::Delete => div()
-                .v_flex()
-                .gap(px(8.0))
-                .child(div().text_body().text_color(p.text).child(I18n::format(
-                    locale,
-                    "library",
-                    "deleteWarning",
-                    &[("count", Param::from(count as i64))],
-                )))
-                .child(
+            BatchDialogKind::Delete => {
+                const VIRTUALIZE_DELETE_THRESHOLD: usize = 25;
+                let delete_rows: Vec<(Uuid, SharedString, String)> = self
+                    .matches
+                    .iter()
+                    .map(|m| (m.id, m.filename.clone(), m.details(locale)))
+                    .collect();
+                let delete_count = delete_rows.len();
+                let list_el = if delete_count > VIRTUALIZE_DELETE_THRESHOLD {
+                    let delete_rows = std::sync::Arc::new(delete_rows);
+                    let list_height = px((delete_count as f32 * 44.0).clamp(44.0, 240.0));
+                    uniform_list(
+                        "library-delete-match-list",
+                        delete_count,
+                        move |range, _window, _cx| {
+                            let mut out = Vec::with_capacity(range.len());
+                            for idx in range {
+                                let Some((id, filename, details)) = delete_rows.get(idx) else {
+                                    continue;
+                                };
+                                out.push(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "library-delete-match-{id}"
+                                        )))
+                                        .test_support()
+                                        .w_full()
+                                        .v_flex()
+                                        .flex_none()
+                                        .py(px(5.0))
+                                        .border_b_1()
+                                        .border_color(p.border)
+                                        .child(
+                                            div()
+                                                .text_label()
+                                                .text_color(p.text)
+                                                .truncate()
+                                                .child(filename.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_meta()
+                                                .text_color(p.muted)
+                                                .truncate()
+                                                .child(details.clone()),
+                                        ),
+                                );
+                            }
+                            out
+                        },
+                    )
+                    .w_full()
+                    .h(list_height)
+                    .into_any_element()
+                } else {
                     div()
                         .id("library-delete-match-list")
                         .test_support()
                         .v_flex()
                         .max_h(px(240.0))
                         .overflow_y_scroll()
-                        .children(self.matches.iter().map(|m| {
+                        .children(delete_rows.into_iter().map(|(id, filename, details)| {
                             div()
-                                .id(SharedString::from(format!("library-delete-match-{}", m.id)))
+                                .id(SharedString::from(format!("library-delete-match-{id}")))
                                 .test_support()
                                 .v_flex()
                                 .flex_none()
@@ -987,17 +1032,31 @@ impl Render for BatchActionModalView {
                                     div()
                                         .text_label()
                                         .text_color(p.text)
-                                        .child(m.filename.clone()),
+                                        .truncate()
+                                        .child(filename),
                                 )
                                 .child(
                                     div()
                                         .text_meta()
                                         .text_color(p.muted)
-                                        .child(m.details(locale)),
+                                        .truncate()
+                                        .child(details),
                                 )
-                        })),
-                )
-                .into_any_element(),
+                        }))
+                        .into_any_element()
+                };
+                div()
+                    .v_flex()
+                    .gap(px(8.0))
+                    .child(div().text_body().text_color(p.text).child(I18n::format(
+                        locale,
+                        "library",
+                        "deleteWarning",
+                        &[("count", Param::from(count as i64))],
+                    )))
+                    .child(list_el)
+                    .into_any_element()
+            }
         };
 
         let confirm_label = match self.kind {
@@ -1265,20 +1324,40 @@ impl Render for BulkAnalysisModalView {
             &[("count", Param::from(self.matches.len() as i64))],
         );
 
-        let mut match_preview = div()
-            .id("library-bulk-match-list")
-            .v_flex()
-            .gap(px(3.0))
-            .max_h(px(140.0))
-            .overflow_y_scroll();
-        for m in &self.matches {
-            match_preview = match_preview.child(
-                div()
-                    .text_meta()
-                    .text_color(p.text)
-                    .child(format!("#{} · {} — {}", m.match_no, m.white, m.black)),
-            );
-        }
+        let bulk_rows: Vec<(i64, String, String)> = self
+            .matches
+            .iter()
+            .map(|m| (m.match_no, m.white.clone(), m.black.clone()))
+            .collect();
+        let bulk_count = bulk_rows.len();
+        let bulk_rows = std::sync::Arc::new(bulk_rows);
+        let bulk_list_height = px((bulk_count as f32 * 22.0).clamp(24.0, 140.0));
+        let match_preview = div().id("library-bulk-match-list").v_flex().w_full().child(
+            uniform_list(
+                "library-bulk-match-virtual-list",
+                bulk_count,
+                move |range, _window, _cx| {
+                    let mut out = Vec::with_capacity(range.len());
+                    for idx in range {
+                        let Some((match_no, white, black)) = bulk_rows.get(idx) else {
+                            continue;
+                        };
+                        out.push(
+                            div()
+                                .w_full()
+                                .pb(px(3.0))
+                                .text_meta()
+                                .text_color(p.text)
+                                .truncate()
+                                .child(format!("#{match_no} · {white} — {black}")),
+                        );
+                    }
+                    out
+                },
+            )
+            .w_full()
+            .h(bulk_list_height),
+        );
 
         div()
             .id("library-bulk-analysis-modal")
@@ -1292,7 +1371,12 @@ impl Render for BulkAnalysisModalView {
                 div()
                     .v_flex()
                     .gap(px(4.0))
-                    .child(div().text_label().text_color(p.muted).child("Engine"))
+                    .child(
+                        div()
+                            .text_label()
+                            .text_color(p.muted)
+                            .child(I18n::t(locale, "profile", "engine")),
+                    )
                     .child(engine_group),
             )
             .child(
@@ -1343,19 +1427,51 @@ impl Render for BulkAnalysisModalView {
                 )
             })
             .when(!self.failures.is_empty(), |el| {
-                let mut fail_box = div()
+                let fail_rows: Vec<(i64, String, String, String)> = self
+                    .failures
+                    .iter()
+                    .map(|(m, err)| (m.match_no, m.white.clone(), m.black.clone(), err.clone()))
+                    .collect();
+                let fail_count = fail_rows.len();
+                let fail_rows = std::sync::Arc::new(fail_rows);
+                let fail_height = px((fail_count as f32 * 22.0).clamp(24.0, 140.0));
+                let fail_box = div()
                     .v_flex()
-                    .gap(px(4.0))
+                    .w_full()
                     .p(px(8.0))
                     .rounded(px(6.0))
                     .bg(p.danger_bg)
                     .border_1()
-                    .border_color(p.danger_border);
-                for (m, err) in &self.failures {
-                    fail_box = fail_box.child(div().text_meta().text_color(p.danger_text).child(
-                        format!("#{} ({} — {}): {}", m.match_no, m.white, m.black, err),
-                    ));
-                }
+                    .border_color(p.danger_border)
+                    .child(
+                        uniform_list(
+                            "library-bulk-failures-virtual-list",
+                            fail_count,
+                            move |range, _window, _cx| {
+                                let mut out = Vec::with_capacity(range.len());
+                                for idx in range {
+                                    let Some((match_no, white, black, err)) = fail_rows.get(idx)
+                                    else {
+                                        continue;
+                                    };
+                                    out.push(
+                                        div()
+                                            .w_full()
+                                            .pb(px(4.0))
+                                            .text_meta()
+                                            .text_color(p.danger_text)
+                                            .truncate()
+                                            .child(format!(
+                                                "#{match_no} ({white} — {black}): {err}"
+                                            )),
+                                    );
+                                }
+                                out
+                            },
+                        )
+                        .w_full()
+                        .h(fail_height),
+                    );
                 el.child(fail_box)
             })
             .child(

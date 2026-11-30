@@ -15,19 +15,21 @@ use crate::geometry::{
     tray_counts_for_frame, underlay_board,
 };
 use crate::themes::{
-    BgBlitzThemeEntry, BoardThemeConfig, BuiltInThemeId, ThemeAtlasCache, builtin_gallery_assets,
+    BgBlitzThemeEntry, BoardThemeConfig, BuiltInGalleryAssets, BuiltInThemeId, ThemeAtlasCache,
+    claim_builtin_gallery_decode, decode_builtin_gallery_assets, flip_render_image,
     parsed_builtin_surface_tree, quantize_surface_dim, rasterize_surface_tree,
-    warm_builtin_surface_trees,
+    try_builtin_gallery_assets, warm_builtin_surface_trees,
 };
 use gpui_kit::{
     App, BorderStyle, BorrowAppContext, Bounds, BoxShadow, Context, Corners, ElementId,
     EventEmitter, Font, FontFeatures, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
     LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    PathBuilder, PathStyle, Pixels, Point, Render, RenderImage, SharedString, StrokeOptions,
-    Styled, TestSupportExt, TextAlign, TextRun, Window, canvas, div, fill, img, linear_color_stop,
-    linear_gradient, point, px, quad, rgb, rgba, size,
+    Path, PathBuilder, PathStyle, Pixels, Point, Render, RenderImage, ShapedLine, SharedString,
+    StrokeOptions, Styled, TestSupportExt, TextAlign, TextRun, Window, canvas, div, fill, img,
+    linear_color_stop, linear_gradient, point, px, quad, rgb, rgba, size,
 };
 use neondojo_rules::backgammon::initial_board;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -141,6 +143,136 @@ impl Default for BoardLabels {
     }
 }
 
+/// Cumulative paint-cache counters exposed for performance regression tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BoardPaintCacheStats {
+    pub shape_line_calls: u64,
+    pub triangle_builds: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PointTrianglesKey {
+    origin_x_bits: u32,
+    origin_y_bits: u32,
+    scale_bits: u32,
+    flip_x_neg: bool,
+    flip_y_neg: bool,
+}
+
+struct CachedPointTriangles {
+    key: PointTrianglesKey,
+    top: [Option<Path>; 12],
+    bottom: [Option<Path>; 12],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ShapedTextKey {
+    text: String,
+    font_size_bits: u32,
+    weight_bits: u32,
+    color_bits: [u32; 4],
+}
+
+#[derive(Default)]
+struct BoardPaintCache {
+    point_triangles: Option<CachedPointTriangles>,
+    shaped_lines: HashMap<ShapedTextKey, Arc<ShapedLine>>,
+    stats: BoardPaintCacheStats,
+}
+
+impl BoardPaintCache {
+    fn point_triangles(&mut self, transform: &BoardTransform) -> &CachedPointTriangles {
+        let board_origin = transform.board_bounds().origin;
+        let key = PointTrianglesKey {
+            origin_x_bits: f32::from(board_origin.x).to_bits(),
+            origin_y_bits: f32::from(board_origin.y).to_bits(),
+            scale_bits: transform.scale.to_bits(),
+            flip_x_neg: transform.flip_x < 0.0,
+            flip_y_neg: transform.flip_y < 0.0,
+        };
+        let needs_rebuild = self
+            .point_triangles
+            .as_ref()
+            .is_none_or(|cached| cached.key != key);
+        if needs_rebuild {
+            let mut builds = 0u64;
+            let top = std::array::from_fn(|i| {
+                let center = BoardGeometry::native_point_x(i);
+                let left = center - NATIVE_POINT_PITCH / 2.0;
+                let right = center + NATIVE_POINT_PITCH / 2.0;
+                builds += 1;
+                build_triangle_path(
+                    transform.map_point(LogicalPoint::new(left, NATIVE_FIELD.y)),
+                    transform.map_point(LogicalPoint::new(right, NATIVE_FIELD.y)),
+                    transform.map_point(LogicalPoint::new(center, 214.0)),
+                )
+            });
+            let bottom = std::array::from_fn(|i| {
+                let center = BoardGeometry::native_point_x(i);
+                let left = center - NATIVE_POINT_PITCH / 2.0;
+                let right = center + NATIVE_POINT_PITCH / 2.0;
+                builds += 1;
+                build_triangle_path(
+                    transform.map_point(LogicalPoint::new(left, NATIVE_FIELD.bottom())),
+                    transform.map_point(LogicalPoint::new(right, NATIVE_FIELD.bottom())),
+                    transform.map_point(LogicalPoint::new(center, 256.0)),
+                )
+            });
+            self.stats.triangle_builds += builds;
+            self.point_triangles = Some(CachedPointTriangles { key, top, bottom });
+        }
+        self.point_triangles.as_ref().unwrap()
+    }
+
+    fn shaped_line(
+        &mut self,
+        window: &Window,
+        text: &str,
+        font_size: Pixels,
+        weight: FontWeight,
+        color: Hsla,
+    ) -> Arc<ShapedLine> {
+        let key = ShapedTextKey {
+            text: text.to_string(),
+            font_size_bits: f32::from(font_size).to_bits(),
+            weight_bits: weight.0.to_bits(),
+            color_bits: [
+                color.h.to_bits(),
+                color.s.to_bits(),
+                color.l.to_bits(),
+                color.a.to_bits(),
+            ],
+        };
+        if let Some(existing) = self.shaped_lines.get(&key) {
+            return Arc::clone(existing);
+        }
+        if self.shaped_lines.len() >= 128 {
+            self.shaped_lines.clear();
+        }
+        let shared: SharedString = text.to_string().into();
+        let font = Font {
+            weight,
+            ..Default::default()
+        };
+        let run = TextRun {
+            len: shared.len(),
+            font,
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped = Arc::new(
+            window
+                .text_system()
+                .shape_line(shared, font_size, &[run], None),
+        );
+        self.stats.shape_line_calls += 1;
+        self.shaped_lines.insert(key, Arc::clone(&shaped));
+        shaped
+    }
+}
+
 /// Interactive GPU-accelerated Backgammon Board view supporting all 9 built-in
 /// themes, 13 BGBlitz ZIP themes, mixed piece artwork, 4 orientations, move
 /// preview arrows, live animations, hit-testing, and game audio.
@@ -161,10 +293,18 @@ pub struct BoardView {
     review_outline: Option<Hsla>,
     interaction: Option<BoardInteractionState>,
     animation: BoardAnimationState,
+    /// When `true`, an external coordinator (such as `PlayAnimationEntity`) owns
+    /// the authoritative animation clock and pushes sampled visuals via
+    /// [`Self::set_external_visual`], so `BoardView::render` does not run a
+    /// duplicate `BoardAnimationState` or `window.request_animation_frame()` loop.
+    external_animation_clock: bool,
+    external_visual: Option<ActiveVisual>,
+    external_pending_roll_faces: Option<[u8; 2]>,
     audio: Option<PlayAudioEngine>,
     atlas: Arc<Mutex<ThemeAtlasCache>>,
     last_hitboxes: Arc<Mutex<BoardHitboxes>>,
     last_surface_bucket: Arc<AtomicU64>,
+    paint_cache: Arc<Mutex<BoardPaintCache>>,
     hover_dice: bool,
     hover_cube: bool,
     pressed_dice: bool,
@@ -192,10 +332,14 @@ impl BoardView {
             review_outline: None,
             interaction: None,
             animation: BoardAnimationState::default(),
+            external_animation_clock: false,
+            external_visual: None,
+            external_pending_roll_faces: None,
             audio: None,
             atlas,
             last_hitboxes: Arc::new(Mutex::new(BoardHitboxes::default())),
             last_surface_bucket: Arc::new(AtomicU64::new(0)),
+            paint_cache: Arc::new(Mutex::new(BoardPaintCache::default())),
             hover_dice: false,
             hover_cube: false,
             pressed_dice: false,
@@ -333,17 +477,47 @@ impl BoardView {
         self.animation.set_reduced_motion(reduced);
     }
 
+    /// Delegates animation stepping to an external authoritative clock (e.g.
+    /// `PlayAnimationEntity`), disabling `BoardView`'s internal `request_animation_frame` loop.
+    pub fn set_external_animation_clock(&mut self, enabled: bool) {
+        self.external_animation_clock = enabled;
+        if enabled {
+            self.animation.cancel();
+        } else {
+            self.external_visual = None;
+            self.external_pending_roll_faces = None;
+        }
+    }
+
+    /// Pushes a sampled visual frame from an external animation clock directly
+    /// into this `BoardView`, notifying only this view for repaint.
+    pub fn set_external_visual(
+        &mut self,
+        visual: Option<ActiveVisual>,
+        pending_roll_faces: Option<[u8; 2]>,
+        cx: &mut Context<Self>,
+    ) {
+        self.external_visual = visual;
+        self.external_pending_roll_faces = pending_roll_faces;
+        cx.notify();
+    }
+
     pub fn enqueue_animation(
         &mut self,
         frames: impl IntoIterator<Item = PlayFrame>,
         cx: &mut Context<Self>,
     ) {
+        if self.external_animation_clock {
+            return;
+        }
         self.animation.enqueue(frames, Instant::now());
         cx.notify();
     }
 
     pub fn cancel_animation(&mut self, cx: &mut Context<Self>) {
         self.animation.cancel();
+        self.external_visual = None;
+        self.external_pending_roll_faces = None;
         if let Some(audio) = &self.audio {
             audio.stop();
         }
@@ -351,7 +525,11 @@ impl BoardView {
     }
 
     pub fn is_animating(&self) -> bool {
-        self.animation.is_active()
+        if self.external_animation_clock {
+            self.external_visual.is_some() || self.external_pending_roll_faces.is_some()
+        } else {
+            self.animation.is_active()
+        }
     }
 
     /// Returns a snapshot of the most recently painted screen-space hitboxes
@@ -360,6 +538,14 @@ impl BoardView {
         self.last_hitboxes
             .lock()
             .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns cumulative paint-cache counters (`shape_line_calls`, `triangle_builds`).
+    pub fn paint_cache_stats(&self) -> BoardPaintCacheStats {
+        self.paint_cache
+            .lock()
+            .map(|guard| guard.stats)
             .unwrap_or_default()
     }
 
@@ -514,6 +700,7 @@ struct PaintSnapshot {
     textures: FrameThemeTextures,
     last_hitboxes: Arc<Mutex<BoardHitboxes>>,
     last_surface_bucket: Arc<AtomicU64>,
+    paint_cache: Arc<Mutex<BoardPaintCache>>,
 }
 
 fn pack_surface_bucket(w: u32, h: u32) -> u64 {
@@ -526,16 +713,29 @@ fn unpack_surface_bucket(packed: u64) -> (u32, u32) {
 
 impl Render for BoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = Instant::now();
-        let tick = self.animation.sample(now);
-        if !tick.sounds.is_empty()
-            && let Some(audio) = &self.audio
-        {
-            audio.play(&tick.sounds);
-        }
-        if tick.needs_next_frame {
-            window.request_animation_frame();
-        }
+        let (active_visual, pending_roll_faces) = if self.external_animation_clock {
+            (
+                self.external_visual.clone(),
+                self.external_pending_roll_faces,
+            )
+        } else {
+            let now = Instant::now();
+            let tick = self.animation.sample(now);
+            if !tick.sounds.is_empty()
+                && let Some(audio) = &self.audio
+            {
+                audio.play(&tick.sounds);
+            }
+            if tick.needs_next_frame {
+                window.request_animation_frame();
+            }
+            let pending = if tick.visual.is_none() {
+                self.animation.pending_roll_faces(now)
+            } else {
+                None
+            };
+            (tick.visual, pending)
+        };
 
         let effective_mode = if self.preview.as_ref().is_some_and(MovePreview::is_ok) {
             self.view_mode
@@ -562,7 +762,7 @@ impl Render for BoardView {
             anim_opening,
             dice_tumble_offset,
             dice_opacity,
-        ) = match &tick.visual {
+        ) = match &active_visual {
             Some(ActiveVisual::Checker {
                 before,
                 after,
@@ -615,7 +815,7 @@ impl Render for BoardView {
                 displayed_board,
                 1.0,
                 1.0,
-                self.animation.pending_roll_faces(now).map(|f| f.to_vec()),
+                pending_roll_faces.map(|f| f.to_vec()),
                 None,
                 false,
                 (0.0, 0.0),
@@ -674,7 +874,7 @@ impl Render for BoardView {
                 .collect()
         };
 
-        let dice_usage = if tick.visual.is_some() {
+        let dice_usage = if active_visual.is_some() {
             [DieUsage::Unused, DieUsage::Unused]
         } else if dice_inter.and_then(|d| d.previous_roll).is_some() {
             [DieUsage::Used, DieUsage::Used]
@@ -701,8 +901,16 @@ impl Render for BoardView {
 
         // Single per-frame atlas lock: flush evictions, snapshot all GPU textures
         // needed for bars, prepaint, and paint_board, and collect any off-thread
-        // BGBlitz ZIP / surface raster requests without blocking the UI thread.
-        let (geom, textures, white_bar_sprite, black_bar_sprite, bgblitz_loads, surface_load) = {
+        // BGBlitz ZIP / flip / surface raster requests without blocking the UI thread.
+        let (
+            geom,
+            textures,
+            white_bar_sprite,
+            black_bar_sprite,
+            bgblitz_loads,
+            bgblitz_flip_load,
+            surface_load,
+        ) = {
             let mut atlas = self.atlas.lock().expect("atlas lock");
             atlas.flush_evictions(Some(window), cx);
 
@@ -719,12 +927,11 @@ impl Render for BoardView {
             }
 
             let mut textures = FrameThemeTextures::default();
+            let mut bgblitz_flip_load = None;
             let geom = if let Some(bg_board) =
                 atlas.get_bgblitz_cached_mut(&self.theme_config.board_theme)
             {
                 let metrics = bg_board.metrics.clone();
-                textures.bgblitz_background =
-                    Some(bg_board.background_for_flip(flip_x < 0.0, flip_y < 0.0));
                 textures.bgblitz_numbers =
                     bg_board.numbers.get(&number_orientation).map(|strips| {
                         [
@@ -732,6 +939,13 @@ impl Render for BoardView {
                             (Arc::clone(&strips[1].0), strips[1].1),
                         ]
                     });
+                let (bg_img, flip_req) = atlas.lookup_or_request_bgblitz_background(
+                    &self.theme_config.board_theme,
+                    flip_x < 0.0,
+                    flip_y < 0.0,
+                );
+                textures.bgblitz_background = bg_img;
+                bgblitz_flip_load = flip_req;
                 BoardGeometry::BgBlitz(metrics)
             } else {
                 BoardGeometry::BuiltIn
@@ -831,9 +1045,32 @@ impl Render for BoardView {
                 white_bar_sprite,
                 black_bar_sprite,
                 bgblitz_loads,
+                bgblitz_flip_load,
                 surface_load,
             )
         };
+
+        // Flip BGBlitz background textures off the UI thread so flipping
+        // 2062x1477 RGBA buffers never blocks render or atlas.lock().
+        if let Some(req) = bgblitz_flip_load {
+            let atlas = Arc::clone(&self.atlas);
+            let bg = cx.background_executor().spawn(async move {
+                let flipped = flip_render_image(&req.base_bg, req.flip_x, req.flip_y);
+                (req.theme_id, req.flip_x, req.flip_y, flipped)
+            });
+            cx.spawn(async move |this, cx| {
+                let (theme_id, flip_x, flip_y, flipped) = bg.await;
+                if let Ok(mut guard) = atlas.lock() {
+                    if let Some(image) = flipped {
+                        guard.insert_bgblitz_flipped_background(&theme_id, flip_x, flip_y, image);
+                    } else {
+                        guard.mark_bgblitz_flip_failed(&theme_id, flip_x, flip_y);
+                    }
+                }
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
 
         // Decode any requested BGBlitz ZIP themes off the UI thread and commit via
         // `ThemeAtlasCache::insert_bgblitz_decoded`.
@@ -933,6 +1170,7 @@ impl Render for BoardView {
             textures,
             last_hitboxes: Arc::clone(&self.last_hitboxes),
             last_surface_bucket: Arc::clone(&self.last_surface_bucket),
+            paint_cache: Arc::clone(&self.paint_cache),
         };
 
         let pips = pip_counts(&displayed_board);
@@ -1225,16 +1463,12 @@ fn paint_board(
                 ));
             }
 
-            // 24 alternating triangles and point numbers.
+            // 24 alternating triangles and point numbers (cached across frames).
             let number_color: Hsla = rgb(pal.point_number).into();
             let font_size = transform.scale_len(12.0);
+            let mut cache = s.paint_cache.lock().expect("board paint cache lock");
+            let cached_triangles = cache.point_triangles(transform);
             for i in 0..12usize {
-                let top_pt = 13 + i as i32;
-                let bot_pt = 12 - i as i32;
-                let center = BoardGeometry::native_point_x(i);
-                let left = center - NATIVE_POINT_PITCH / 2.0;
-                let right = center + NATIVE_POINT_PITCH / 2.0;
-
                 let top_color: Hsla = rgb(if i % 2 == 1 {
                     pal.point_light
                 } else {
@@ -1247,34 +1481,32 @@ fn paint_board(
                     pal.point_light
                 })
                 .into();
+                if let Some(path) = &cached_triangles.top[i] {
+                    window.paint_path(path.clone(), top_color);
+                }
+                if let Some(path) = &cached_triangles.bottom[i] {
+                    window.paint_path(path.clone(), bot_color);
+                }
+            }
+            for i in 0..12usize {
+                let top_pt = 13 + i as i32;
+                let bot_pt = 12 - i as i32;
+                let center = BoardGeometry::native_point_x(i);
 
-                paint_triangle(
-                    window,
-                    transform.map_point(LogicalPoint::new(left, NATIVE_FIELD.y)),
-                    transform.map_point(LogicalPoint::new(right, NATIVE_FIELD.y)),
-                    transform.map_point(LogicalPoint::new(center, 214.0)),
-                    top_color,
-                );
-                paint_triangle(
-                    window,
-                    transform.map_point(LogicalPoint::new(left, NATIVE_FIELD.bottom())),
-                    transform.map_point(LogicalPoint::new(right, NATIVE_FIELD.bottom())),
-                    transform.map_point(LogicalPoint::new(center, 256.0)),
-                    bot_color,
-                );
-
-                paint_centered_text(
+                paint_centered_text_cached(
                     window,
                     cx,
+                    &mut cache,
                     &relative_point(top_pt, s.number_player).to_string(),
                     transform.map_point(LogicalPoint::new(center, 17.0)),
                     font_size,
                     FontWeight::NORMAL,
                     number_color,
                 );
-                paint_centered_text(
+                paint_centered_text_cached(
                     window,
                     cx,
+                    &mut cache,
                     &relative_point(bot_pt, s.number_player).to_string(),
                     transform.map_point(LogicalPoint::new(center, 453.0)),
                     font_size,
@@ -1324,9 +1556,11 @@ fn paint_board(
             );
         }
         if let Some(badge_center) = stack.badge_center() {
+            let mut cache = s.paint_cache.lock().expect("board paint cache lock");
             paint_stack_badge(
                 window,
                 cx,
+                &mut cache,
                 &s.geom,
                 s.board_theme_builtin,
                 transform,
@@ -1338,8 +1572,8 @@ fn paint_board(
         }
     }
 
-    // Layer 4: Interactive destination dots & built-in bear-off indicators.
-    if !s.destinations.is_empty() || !s.geom.is_bgblitz() {
+    // Layer 4: Interactive destination dots (skipped on non-interactive/analysis frames).
+    if !s.destinations.is_empty() {
         let (_, board_h) = s.geom.dimensions();
         for (pt, rect) in interactive_point_rects(&s.geom) {
             if s.destinations.contains(&pt) {
@@ -1420,9 +1654,11 @@ fn paint_board(
             };
             let font_px = f32::from(bounds.size.height)
                 * (62.0_f32.min(144.0 / numeral.len().max(1) as f32) / 100.0);
-            paint_centered_text(
+            let mut cache = s.paint_cache.lock().expect("board paint cache lock");
+            paint_centered_text_cached(
                 window,
                 cx,
+                &mut cache,
                 &numeral,
                 bounds.center(),
                 px(font_px),
@@ -1742,6 +1978,7 @@ fn paint_checker_piece(
 fn paint_stack_badge(
     window: &mut Window,
     cx: &mut App,
+    cache: &mut BoardPaintCache,
     geom: &BoardGeometry,
     board_builtin: BuiltInThemeId,
     transform: &BoardTransform,
@@ -1761,9 +1998,10 @@ fn paint_stack_badge(
                 rgb(0xfffbed).into(),
                 Some((rgb(0x172b22).into(), transform.scale_len(2.0))),
             );
-            paint_centered_text(
+            paint_centered_text_cached(
                 window,
                 cx,
+                cache,
                 &label,
                 screen_center,
                 transform.scale_len(checker_width * 0.23),
@@ -1783,9 +2021,10 @@ fn paint_stack_badge(
             } else {
                 rgb(if white { 0x3e5849 } else { 0xf4f3dc }).into()
             };
-            paint_centered_text(
+            paint_centered_text_cached(
                 window,
                 cx,
+                cache,
                 &label,
                 screen_center,
                 transform.scale_len(15.0),
@@ -1920,6 +2159,15 @@ fn paint_themed_die(
     }
 }
 
+fn build_triangle_path(a: Point<Pixels>, b: Point<Pixels>, c: Point<Pixels>) -> Option<Path> {
+    let mut builder = PathBuilder::fill();
+    builder.move_to(a);
+    builder.line_to(b);
+    builder.line_to(c);
+    builder.close();
+    builder.build().ok()
+}
+
 fn paint_triangle(
     window: &mut Window,
     a: Point<Pixels>,
@@ -1927,12 +2175,7 @@ fn paint_triangle(
     c: Point<Pixels>,
     color: Hsla,
 ) {
-    let mut builder = PathBuilder::fill();
-    builder.move_to(a);
-    builder.line_to(b);
-    builder.line_to(c);
-    builder.close();
-    if let Ok(path) = builder.build() {
+    if let Some(path) = build_triangle_path(a, b, c) {
         window.paint_path(path, color);
     }
 }
@@ -1976,9 +2219,11 @@ fn paint_circle_stroke(
     );
 }
 
-fn paint_centered_text(
+#[allow(clippy::too_many_arguments)]
+fn paint_centered_text_cached(
     window: &mut Window,
     cx: &mut App,
+    cache: &mut BoardPaintCache,
     text: &str,
     center: Point<Pixels>,
     font_size: Pixels,
@@ -1988,22 +2233,7 @@ fn paint_centered_text(
     if text.is_empty() || f32::from(font_size) < 3.0 {
         return;
     }
-    let shared: SharedString = text.to_string().into();
-    let font = Font {
-        weight,
-        ..Default::default()
-    };
-    let run = TextRun {
-        len: shared.len(),
-        font,
-        color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let shaped = window
-        .text_system()
-        .shape_line(shared, font_size, &[run], None);
+    let shaped = cache.shaped_line(window, text, font_size, weight, color);
     let line_h = font_size * 1.15;
     let origin = point(center.x - shaped.width / 2.0, center.y - line_h / 2.0);
     let _ = shaped.paint(origin, line_h, TextAlign::Left, None, window, cx);
@@ -2036,6 +2266,7 @@ const GALLERY_PREVIEW_BOARD: [i32; 26] = [
 fn paint_builtin_gallery_preview(
     theme: BuiltInThemeId,
     bounds: Bounds<Pixels>,
+    assets: Option<&BuiltInGalleryAssets>,
     window: &mut Window,
 ) {
     let w = f32::from(bounds.size.width);
@@ -2045,7 +2276,6 @@ fn paint_builtin_gallery_preview(
     }
 
     let pal = theme.palette();
-    let assets = builtin_gallery_assets(theme);
     let sx = w / NATIVE_WIDTH;
     let sy = h / NATIVE_HEIGHT;
 
@@ -2105,12 +2335,12 @@ fn paint_builtin_gallery_preview(
         Hsla::transparent_black(),
         BorderStyle::Solid,
     ));
-    if let Some(surf) = assets.surface {
+    if let Some(surf) = assets.and_then(|a| a.surface.as_ref()) {
         let _ = window.paint_image(
             field_bounds,
             field_bounds,
             Corners::all(px(1.5)),
-            surf,
+            Arc::clone(surf),
             0,
             false,
         );
@@ -2200,11 +2430,13 @@ fn paint_builtin_gallery_preview(
         }
         let stack = point_stack_geometry(pt, count, &BoardGeometry::BuiltIn);
         let white = count > 0;
-        let sprite = if white {
-            assets.white_checker.as_ref()
-        } else {
-            assets.black_checker.as_ref()
-        };
+        let sprite = assets.and_then(|a| {
+            if white {
+                a.white_checker.as_ref()
+            } else {
+                a.black_checker.as_ref()
+            }
+        });
         for slot in stack.checker_rects() {
             let b = map_rect(slot);
             if let Some(img_sprite) = sprite {
@@ -2235,10 +2467,17 @@ fn paint_builtin_gallery_preview(
     }
 
     // Centered left-rail doubling cube at exact built-in board coordinates.
-    if let Some(cube_img) = assets.cube {
+    if let Some(cube_img) = assets.and_then(|a| a.cube.as_ref()) {
         let cube_logical = cube_rect(&BoardGeometry::BuiltIn, None, None);
         let cb = map_rect(cube_logical);
-        let _ = window.paint_image(cb, cb, Corners::all(px(1.5)), cube_img, 0, false);
+        let _ = window.paint_image(
+            cb,
+            cb,
+            Corners::all(px(1.5)),
+            Arc::clone(cube_img),
+            0,
+            false,
+        );
     }
 
     // Preview dice `[3, 2]` in exact built-in board coordinates.
@@ -2325,9 +2564,26 @@ impl BoardGalleryTile {
                 .overflow_hidden()
                 .child(
                     canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            paint_builtin_gallery_preview(theme, bounds, window);
+                        move |_, _, cx| {
+                            let _ = cx.try_global::<BoardAtlasGeneration>();
+                            let cached = try_builtin_gallery_assets(theme);
+                            if cached.is_none() && claim_builtin_gallery_decode(theme) {
+                                let bg = cx.background_executor().spawn(async move {
+                                    let _ = decode_builtin_gallery_assets(theme);
+                                });
+                                cx.spawn(async move |cx| {
+                                    bg.await;
+                                    cx.update(|cx| {
+                                        BoardAtlasGeneration::bump(cx);
+                                        cx.refresh_windows();
+                                    });
+                                })
+                                .detach();
+                            }
+                            cached
+                        },
+                        move |bounds, cached, window, _| {
+                            paint_builtin_gallery_preview(theme, bounds, cached.as_ref(), window);
                         },
                     )
                     .size_full(),
@@ -2725,5 +2981,79 @@ mod tests {
             });
         });
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
+    }
+
+    #[gpui_kit::test]
+    async fn board_view_120_animation_frames_reuse_cached_shaped_lines_and_triangles(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+
+        let atlas = Arc::new(Mutex::new(ThemeAtlasCache::default()));
+        let (window, board_entity) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|cx| {
+                        let mut b = BoardView::new("perf-board", Arc::clone(&atlas));
+                        let pos = BoardPosition {
+                            dice: vec![5, 3],
+                            ..Default::default()
+                        };
+                        b.set_position(pos, cx);
+                        let board = initial_board();
+                        b.enqueue_animation(
+                            [PlayFrame::Checker(checker_frame(
+                                &board,
+                                8,
+                                3,
+                                0,
+                                vec![5, 3],
+                            ))],
+                            cx,
+                        );
+                        b
+                    })
+                })
+            })
+            .expect("open perf board window");
+
+        // Frame 1 populates caches (24 static point triangles + 24 point numbers + 1 cube numeral).
+        let after_frame_1 = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                board_entity.read(cx).paint_cache_stats()
+            })
+            .expect("render frame 1");
+
+        assert_eq!(
+            after_frame_1.triangle_builds, 24,
+            "frame 1 should tessellate all 24 point triangles once"
+        );
+        assert!(
+            after_frame_1.shape_line_calls >= 25,
+            "frame 1 should shape point numbers and cube numeral once"
+        );
+
+        // Frames 2..=120 must perform 0 additional CoreText shapes and 0 triangle tessellations.
+        let after_frame_120 = cx
+            .update_window(window, |_, window, cx| {
+                for _ in 2..=120 {
+                    board_entity.update(cx, |_, cx| cx.notify());
+                    window.render_frame(cx);
+                }
+                board_entity.read(cx).paint_cache_stats()
+            })
+            .expect("render frames 2..=120");
+
+        assert_eq!(
+            after_frame_120.triangle_builds, after_frame_1.triangle_builds,
+            "steady-state animation frames 2..=120 must do 0 triangle PathBuilder builds"
+        );
+        assert_eq!(
+            after_frame_120.shape_line_calls, after_frame_1.shape_line_calls,
+            "steady-state animation frames 2..=120 must do 0 CoreText shape_line calls"
+        );
     }
 }

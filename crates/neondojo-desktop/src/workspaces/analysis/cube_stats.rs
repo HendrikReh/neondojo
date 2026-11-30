@@ -32,7 +32,7 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder,
-    px,
+    px, uniform_list,
 };
 use neondojo::{
     analysis_catalog::AnalysisCatalogEntry,
@@ -327,59 +327,90 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
             .child(I18n::t(locale, "review-statistics", "missing"))
             .into_any_element()
     } else {
+        let decision_count = props.decisions.len();
+        let decisions = std::sync::Arc::new(props.decisions.to_vec());
+        let selected_id = props.selected.map(|selected| selected.id.clone());
+        let players = [props.players[0].to_string(), props.players[1].to_string()];
+        let on_pick_cb = props.callbacks.on_select_decision.clone();
+        let list_height = px((decision_count as f32 * 38.0).clamp(76.0, 460.0));
         div()
             .id("analysis-cube-list")
             .test_support()
             .v_flex()
-            .gap(px(4.0))
-            .children(props.decisions.iter().enumerate().map(|(ix, dec)| {
-                let is_sel = props.selected.is_some_and(|selected| selected.id == dec.id);
-                let pidx = usize::try_from(dec.decision.player).unwrap_or(0).min(1);
-                let sev = parse_severity(&dec.decision.severity).unwrap_or(MoveSeverity::None);
-                let st = SeverityStyle::resolve(sev, &p);
-                let on_pick = props.callbacks.on_select_decision.clone();
-                let rid = dec.id.clone();
-                let dno = dec.decision.decision_no;
+            .w_full()
+            .child(
+                uniform_list(
+                    "analysis-cube-virtual-list",
+                    decision_count,
+                    move |range, _window, _cx| {
+                        let mut out = Vec::with_capacity(range.len());
+                        for ix in range {
+                            let Some(dec) = decisions.get(ix) else {
+                                continue;
+                            };
+                            let is_sel = selected_id.as_deref() == Some(dec.id.as_str());
+                            let pidx = usize::try_from(dec.decision.player).unwrap_or(0).min(1);
+                            let sev = parse_severity(&dec.decision.severity)
+                                .unwrap_or(MoveSeverity::None);
+                            let st = SeverityStyle::resolve(sev, &p);
+                            let on_pick = on_pick_cb.clone();
+                            let rid = dec.id.clone();
+                            let dno = dec.decision.decision_no;
 
-                div()
-                    .id(SharedString::from(format!("cube-list-row-{ix}")))
-                    .test_support()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded(px(5.0))
-                    .bg(if is_sel { p.selected } else { p.surface })
-                    .border_1()
-                    .border_color(if is_sel { p.accent } else { p.border })
-                    .cursor_pointer()
-                    .on_click(move |_, w, cx| on_pick(rid.clone(), dno, w, cx))
-                    .child(div().text_table().text_color(p.text).child(format!(
-                        "G{} #{} · {} · {} ({}: {})",
-                        dec.game_no,
-                        dec.decision.decision_no,
-                        props.players[pidx],
-                        localize_decision(locale, &dec.decision.played),
-                        I18n::t(locale, "cube-context", "best"),
-                        localize_decision(locale, &dec.decision.best),
-                    )))
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .bg(st.bg)
-                            .text_micro()
-                            .tabular_nums()
-                            .text_color(st.fg)
-                            .child(format!(
-                                "-{}",
-                                format_decimal(locale, dec.decision.equity_loss, 3, 3)
-                            )),
-                    )
-            }))
+                            out.push(
+                                div()
+                                    .id(SharedString::from(format!("cube-list-row-{ix}")))
+                                    .test_support()
+                                    .w_full()
+                                    .h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .px(px(8.0))
+                                    .py(px(6.0))
+                                    .mb(px(4.0))
+                                    .rounded(px(5.0))
+                                    .bg(if is_sel { p.selected } else { p.surface })
+                                    .border_1()
+                                    .border_color(if is_sel { p.accent } else { p.border })
+                                    .cursor_pointer()
+                                    .on_click(move |_, w, cx| on_pick(rid.clone(), dno, w, cx))
+                                    .child(div().text_table().text_color(p.text).child(format!(
+                                        "G{} #{} · {} · {} ({}: {})",
+                                        dec.game_no,
+                                        dec.decision.decision_no,
+                                        players[pidx],
+                                        localize_decision(locale, &dec.decision.played),
+                                        I18n::t(locale, "cube-context", "best"),
+                                        localize_decision(locale, &dec.decision.best),
+                                    )))
+                                    .child(
+                                        div()
+                                            .px(px(6.0))
+                                            .py(px(2.0))
+                                            .rounded(px(4.0))
+                                            .bg(st.bg)
+                                            .text_micro()
+                                            .tabular_nums()
+                                            .text_color(st.fg)
+                                            .child(format!(
+                                                "-{}",
+                                                format_decimal(
+                                                    locale,
+                                                    dec.decision.equity_loss,
+                                                    3,
+                                                    3
+                                                )
+                                            )),
+                                    ),
+                            );
+                        }
+                        out
+                    },
+                )
+                .w_full()
+                .h(list_height),
+            )
             .into_any_element()
     };
 

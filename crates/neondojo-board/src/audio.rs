@@ -8,13 +8,14 @@
 //! available (such as headless CI).
 
 use anyhow::{Context, Result};
-use rodio::{Decoder, OutputStreamBuilder, Sink, Source, buffer::SamplesBuffer};
+use rodio::{Decoder, OutputStreamBuilder, Sink, Source};
 use std::io::Cursor;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, Sender},
 };
+use std::time::Duration;
 
 /// Default playback volume matching `web/src/shared/board/play-audio.ts`.
 pub const DEFAULT_PLAY_SOUND_VOLUME: f32 = 0.8;
@@ -49,8 +50,70 @@ impl PlaySoundKind {
     }
 }
 
-/// Pre-decoded mono/multi-channel floating-point PCM buffer ready for zero-I/O
-/// playback through `rodio::SamplesBuffer`.
+/// Zero-copy `rodio::Source` backed by a shared `Arc<[f32]>` PCM buffer.
+///
+/// Cloning or creating a source for a sound cue only bumps the `Arc` reference
+/// count instead of copying the decoded PCM samples.
+#[derive(Clone, Debug)]
+pub struct ArcSamplesSource {
+    samples: Arc<[f32]>,
+    index: usize,
+    channels: u16,
+    sample_rate: u32,
+}
+
+impl ArcSamplesSource {
+    /// Returns a reference to the shared PCM buffer backing this source.
+    pub fn samples(&self) -> &Arc<[f32]> {
+        &self.samples
+    }
+}
+
+impl Iterator for ArcSamplesSource {
+    type Item = f32;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = *self.samples.get(self.index)?;
+        self.index += 1;
+        Some(sample)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.samples.len().saturating_sub(self.index);
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for ArcSamplesSource {}
+
+impl Source for ArcSamplesSource {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        if self.channels == 0 || self.sample_rate == 0 {
+            return None;
+        }
+        let frames = self.samples.len() as u64 / u64::from(self.channels);
+        let nanos = frames
+            .saturating_mul(1_000_000_000)
+            .checked_div(u64::from(self.sample_rate))?;
+        Some(Duration::from_nanos(nanos))
+    }
+}
+
+/// Pre-decoded mono/multi-channel floating-point PCM buffer ready for zero-copy
+/// playback through [`ArcSamplesSource`].
 #[derive(Clone, Debug)]
 pub struct DecodedClip {
     pub samples: Arc<[f32]>,
@@ -81,8 +144,14 @@ impl DecodedClip {
         (energy / self.samples.len() as f64).sqrt()
     }
 
-    fn to_source(&self) -> SamplesBuffer {
-        SamplesBuffer::new(self.channels, self.sample_rate, self.samples.to_vec())
+    /// Creates a zero-copy `rodio::Source` sharing this clip's `Arc<[f32]>`.
+    pub fn to_source(&self) -> ArcSamplesSource {
+        ArcSamplesSource {
+            samples: Arc::clone(&self.samples),
+            index: 0,
+            channels: self.channels,
+            sample_rate: self.sample_rate,
+        }
     }
 }
 
@@ -184,18 +253,11 @@ pub struct PlayAudioEngine {
 }
 
 impl PlayAudioEngine {
-    /// Starts the audio worker thread and pre-decodes all 4 embedded WAV clips.
+    /// Starts the audio worker thread. Embedded WAV clips are decoded lazily
+    /// on the worker thread so calling `new` never blocks the main thread.
     ///
     /// Never fails if audio hardware is unavailable; playback silently no-ops.
     pub fn new(enabled: bool) -> Self {
-        let bank = match DecodedBank::load() {
-            Ok(bank) => bank,
-            Err(err) => {
-                tracing::warn!("embedded play sounds failed to decode: {err:#}");
-                return Self::silent(enabled);
-            }
-        };
-
         let (tx, rx) = mpsc::channel::<AudioCommand>();
         let flags = Arc::new(AudioFlags {
             enabled: AtomicBool::new(enabled),
@@ -208,7 +270,7 @@ impl PlayAudioEngine {
         let spawn_result = std::thread::Builder::new()
             .name("neondojo-audio".to_string())
             .spawn(move || {
-                audio_worker_loop(rx, bank, &worker_flags);
+                audio_worker_loop(rx, &worker_flags);
                 worker_flags.worker_alive.store(false, Ordering::Release);
             });
 
@@ -316,9 +378,12 @@ impl PlayAudioEngine {
     }
 }
 
-fn audio_worker_loop(rx: mpsc::Receiver<AudioCommand>, bank: DecodedBank, flags: &AudioFlags) {
-    // Open the default output lazily on first Play so idle launches and
-    // muted sessions never touch CoreAudio unnecessarily.
+fn audio_worker_loop(rx: mpsc::Receiver<AudioCommand>, flags: &AudioFlags) {
+    // Decode embedded WAV clips and open the default output lazily on first
+    // Play so idle launches and muted sessions never touch CoreAudio or decode
+    // WAVs on the main thread.
+    let mut bank: Option<DecodedBank> = None;
+    let mut bank_failed = false;
     let mut output: Option<(rodio::OutputStream, Sink)> = None;
     let mut output_failed = false;
     let mut volume = DEFAULT_PLAY_SOUND_VOLUME;
@@ -349,6 +414,18 @@ fn audio_worker_loop(rx: mpsc::Receiver<AudioCommand>, bank: DecodedBank, flags:
                 {
                     continue;
                 }
+                if bank.is_none() && !bank_failed {
+                    match DecodedBank::load() {
+                        Ok(loaded) => bank = Some(loaded),
+                        Err(err) => {
+                            tracing::warn!("embedded play sounds failed to decode: {err:#}");
+                            bank_failed = true;
+                        }
+                    }
+                }
+                let Some(decoded_bank) = bank.as_ref() else {
+                    continue;
+                };
                 if output.is_none() && !output_failed {
                     match OutputStreamBuilder::open_default_stream() {
                         Ok(mut stream) => {
@@ -369,7 +446,7 @@ fn audio_worker_loop(rx: mpsc::Receiver<AudioCommand>, bank: DecodedBank, flags:
                             sink.clear();
                             break;
                         }
-                        sink.append(bank.clip(kind).to_source());
+                        sink.append(decoded_bank.clip(kind).to_source());
                     }
                     sink.play();
                 }
@@ -438,6 +515,29 @@ mod tests {
         assert_eq!(engine.generation(), gen0 + 1);
         engine.set_window_active(false);
         assert_eq!(engine.generation(), gen0 + 2);
+    }
+
+    #[test]
+    fn to_source_is_zero_copy_over_shared_arc_samples() {
+        let clip = decode_embedded_wav(PlaySoundKind::Move).expect("move wav decodes");
+        let s1 = clip.to_source();
+        let s2 = clip.to_source();
+
+        assert!(
+            Arc::ptr_eq(s1.samples(), &clip.samples),
+            "source must share the clip's Arc<[f32]> without copying"
+        );
+        assert!(
+            Arc::ptr_eq(s1.samples(), s2.samples()),
+            "repeated cues must share the exact same Arc<[f32]> backing allocation"
+        );
+        assert_eq!(s1.channels(), clip.channels);
+        assert_eq!(s1.sample_rate(), clip.sample_rate);
+        assert_eq!(s1.len(), clip.samples.len());
+        assert!(s1.total_duration().is_some());
+
+        let collected: Vec<f32> = s1.collect();
+        assert_eq!(collected.as_slice(), clip.samples.as_ref());
     }
 
     #[test]

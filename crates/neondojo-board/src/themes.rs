@@ -51,40 +51,79 @@ pub struct BuiltInGalleryAssets {
 static BUILTIN_GALLERY_CACHE: LazyLock<Mutex<HashMap<BuiltInThemeId, BuiltInGalleryAssets>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+static BUILTIN_GALLERY_IN_FLIGHT: LazyLock<Mutex<HashSet<BuiltInThemeId>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Non-blocking cache lookup for built-in gallery preview textures.
+///
+/// Returns `None` if this theme has not been decoded yet so `paint()` never
+/// blocks the UI thread on `resvg` or WebP decoding.
+pub fn try_builtin_gallery_assets(theme: BuiltInThemeId) -> Option<BuiltInGalleryAssets> {
+    BUILTIN_GALLERY_CACHE
+        .lock()
+        .expect("builtin gallery cache lock")
+        .get(&theme)
+        .cloned()
+}
+
+/// Claims an off-thread decode job for `theme`'s gallery preview textures.
+///
+/// Returns `true` only once per uncached theme while decode is in flight.
+pub fn claim_builtin_gallery_decode(theme: BuiltInThemeId) -> bool {
+    if try_builtin_gallery_assets(theme).is_some() {
+        return false;
+    }
+    BUILTIN_GALLERY_IN_FLIGHT
+        .lock()
+        .expect("builtin gallery in-flight lock")
+        .insert(theme)
+}
+
+/// Decodes embedded WebP sprites and rasterizes any SVG surface for a built-in
+/// gallery tile, caching the result and clearing its in-flight reservation.
+pub fn decode_builtin_gallery_assets(theme: BuiltInThemeId) -> BuiltInGalleryAssets {
+    let surface = parsed_builtin_surface_tree(theme).and_then(|tree| {
+        rasterize_surface_tree(&tree, BUILTIN_GALLERY_SURFACE_W, BUILTIN_GALLERY_SURFACE_H).ok()
+    });
+    let white_checker = theme.checker_webps(true).and_then(|[b0, _]| {
+        image::load_from_memory(b0)
+            .ok()
+            .map(|img| render_image_from_rgba(img.to_rgba8()))
+    });
+    let black_checker = theme.checker_webps(false).and_then(|[b0, _]| {
+        image::load_from_memory(b0)
+            .ok()
+            .map(|img| render_image_from_rgba(img.to_rgba8()))
+    });
+    let cube = image::load_from_memory(theme.cube_webp())
+        .ok()
+        .map(|img| render_image_from_rgba(img.to_rgba8()));
+    let assets = BuiltInGalleryAssets {
+        surface,
+        white_checker,
+        black_checker,
+        cube,
+    };
+    {
+        let mut cache = BUILTIN_GALLERY_CACHE
+            .lock()
+            .expect("builtin gallery cache lock");
+        cache.insert(theme, assets.clone());
+    }
+    BUILTIN_GALLERY_IN_FLIGHT
+        .lock()
+        .expect("builtin gallery in-flight lock")
+        .remove(&theme);
+    assets
+}
+
 /// Returns cached gallery preview textures for a built-in board theme,
 /// decoding embedded WebP sprites and rasterizing any SVG surface once.
 pub fn builtin_gallery_assets(theme: BuiltInThemeId) -> BuiltInGalleryAssets {
-    let mut cache = BUILTIN_GALLERY_CACHE
-        .lock()
-        .expect("builtin gallery cache lock");
-    cache
-        .entry(theme)
-        .or_insert_with(|| {
-            let surface = parsed_builtin_surface_tree(theme).and_then(|tree| {
-                rasterize_surface_tree(&tree, BUILTIN_GALLERY_SURFACE_W, BUILTIN_GALLERY_SURFACE_H)
-                    .ok()
-            });
-            let white_checker = theme.checker_webps(true).and_then(|[b0, _]| {
-                image::load_from_memory(b0)
-                    .ok()
-                    .map(|img| render_image_from_rgba(img.to_rgba8()))
-            });
-            let black_checker = theme.checker_webps(false).and_then(|[b0, _]| {
-                image::load_from_memory(b0)
-                    .ok()
-                    .map(|img| render_image_from_rgba(img.to_rgba8()))
-            });
-            let cube = image::load_from_memory(theme.cube_webp())
-                .ok()
-                .map(|img| render_image_from_rgba(img.to_rgba8()));
-            BuiltInGalleryAssets {
-                surface,
-                white_checker,
-                black_checker,
-                cube,
-            }
-        })
-        .clone()
+    if let Some(cached) = try_builtin_gallery_assets(theme) {
+        return cached;
+    }
+    decode_builtin_gallery_assets(theme)
 }
 /// Quantization bucket for rasterized `resvg` surface textures.
 pub const SURFACE_RASTER_BUCKET_PX: u32 = 64;
@@ -534,6 +573,27 @@ pub fn render_image_flipped(source: &RgbaImage, flip_x: bool, flip_y: bool) -> A
     render_image_from_rgba(img)
 }
 
+/// Flips an existing BGRA `RenderImage` horizontally and/or vertically without
+/// needing a duplicate CPU RGBA buffer pinned alongside the GPU image.
+pub fn flip_render_image(
+    source: &RenderImage,
+    flip_x: bool,
+    flip_y: bool,
+) -> Option<Arc<RenderImage>> {
+    let bytes = source.as_bytes(0)?;
+    let dims = source.size(0);
+    let w = u32::try_from(dims.width.0).ok()?;
+    let h = u32::try_from(dims.height.0).ok()?;
+    let mut img = RgbaImage::from_raw(w, h, bytes.to_vec())?;
+    if flip_x {
+        imageops::flip_horizontal_in_place(&mut img);
+    }
+    if flip_y {
+        imageops::flip_vertical_in_place(&mut img);
+    }
+    Some(Arc::new(RenderImage::new([Frame::new(img)])))
+}
+
 /// Quantizes a pixel dimension up to the nearest `SURFACE_RASTER_BUCKET_PX`
 /// bucket (`64..=4096`) to keep the `resvg` cache bounded during window resize.
 pub fn quantize_surface_dim(pixels: u32) -> u32 {
@@ -709,7 +769,9 @@ pub struct BgBlitzGpuTheme {
     pub id: String,
     pub name: String,
     pub metrics: BgBlitzMetrics,
-    pub background_raw: RgbaImage,
+    /// Optional unflipped CPU RGBA buffer; dropped once uploaded / flipped so
+    /// duplicate full-res (~12 MiB) RGBA buffers are not pinned in RAM.
+    pub background_raw: Option<RgbaImage>,
     pub backgrounds: HashMap<(bool, bool), Arc<RenderImage>>,
     pub white_checkers: Vec<SizedSprite>,
     pub black_checkers: Vec<SizedSprite>,
@@ -722,10 +784,7 @@ pub struct BgBlitzGpuTheme {
 impl BgBlitzGpuTheme {
     pub fn from_decoded(decoded: DecodedBgBlitzTheme) -> Self {
         let mut backgrounds = HashMap::new();
-        backgrounds.insert(
-            (false, false),
-            render_image_from_rgba(decoded.background.clone()),
-        );
+        backgrounds.insert((false, false), render_image_from_rgba(decoded.background));
 
         let white_checkers = decoded
             .white_checkers
@@ -775,7 +834,7 @@ impl BgBlitzGpuTheme {
             id: decoded.id,
             name: decoded.name,
             metrics: decoded.metrics,
-            background_raw: decoded.background,
+            background_raw: None,
             backgrounds,
             white_checkers,
             black_checkers,
@@ -787,13 +846,24 @@ impl BgBlitzGpuTheme {
     }
 
     /// Returns the background `RenderImage` matching `(flip_x, flip_y)`,
-    /// creating and caching the flipped texture lazily on first request.
+    /// creating and caching the flipped texture lazily on first request and
+    /// dropping any retained `background_raw` buffer.
     pub fn background_for_flip(&mut self, flip_x: bool, flip_y: bool) -> Arc<RenderImage> {
-        Arc::clone(
-            self.backgrounds
-                .entry((flip_x, flip_y))
-                .or_insert_with(|| render_image_flipped(&self.background_raw, flip_x, flip_y)),
-        )
+        if let Some(existing) = self.backgrounds.get(&(flip_x, flip_y)) {
+            return Arc::clone(existing);
+        }
+        let flipped = if let Some(raw) = self.background_raw.take() {
+            render_image_flipped(&raw, flip_x, flip_y)
+        } else {
+            let base = self
+                .backgrounds
+                .get(&(false, false))
+                .expect("base BGBlitz background missing");
+            flip_render_image(base, flip_x, flip_y).unwrap_or_else(|| Arc::clone(base))
+        };
+        self.backgrounds
+            .insert((flip_x, flip_y), Arc::clone(&flipped));
+        flipped
     }
 
     /// Selects the cube face sprite matching `piece-artwork.ts::cubeImage`.
@@ -1446,6 +1516,14 @@ pub type SurfaceBucketKey = (BuiltInThemeId, u32, u32);
 /// off-thread rasterization request for the exact bucket.
 pub type SurfaceLookup = (Option<Arc<RenderImage>>, Option<SurfaceBucketKey>);
 
+/// Request to flip a BGBlitz background texture off the UI thread.
+pub struct BgBlitzFlipRequest {
+    pub theme_id: String,
+    pub flip_x: bool,
+    pub flip_y: bool,
+    pub base_bg: Arc<RenderImage>,
+}
+
 /// GPU texture & sprite cache managing built-in WebPs, quantized `resvg`
 /// surface textures, BGBlitz gallery thumbnails, and LRU-evicted full BGBlitz
 /// themes (`cx.drop_image`).
@@ -1467,6 +1545,7 @@ pub struct ThemeAtlasCache {
     bgblitz_gpu: HashMap<String, BgBlitzGpuTheme>,
     bgblitz_lru: VecDeque<String>,
     bgblitz_in_flight: HashSet<String>,
+    bgblitz_flip_in_flight: HashSet<(String, bool, bool)>,
     /// Evicted `RenderImage`s waiting to be dropped via `cx.drop_image`.
     pending_drops: Vec<Arc<RenderImage>>,
 }
@@ -1492,6 +1571,7 @@ impl ThemeAtlasCache {
             bgblitz_gpu: HashMap::new(),
             bgblitz_lru: VecDeque::new(),
             bgblitz_in_flight: HashSet::new(),
+            bgblitz_flip_in_flight: HashSet::new(),
             pending_drops: Vec::new(),
         }
     }
@@ -1570,6 +1650,71 @@ impl ThemeAtlasCache {
     /// payload ready to commit via [`Self::insert_bgblitz_decoded`].
     pub fn decode_bgblitz_background(zip_path: &Path) -> Result<DecodedBgBlitzTheme> {
         load_bgblitz_zip(zip_path)
+    }
+
+    /// Non-blocking lookup for a BGBlitz background texture at `(flip_x, flip_y)`.
+    ///
+    /// If the flipped variant is not cached yet, returns the unflipped `(false, false)`
+    /// texture as an immediate placeholder along with a [`BgBlitzFlipRequest`] so
+    /// the caller can perform the `2062×1477` flip on `cx.background_executor()`
+    /// without blocking under `atlas.lock()`.
+    pub fn lookup_or_request_bgblitz_background(
+        &mut self,
+        id: &str,
+        flip_x: bool,
+        flip_y: bool,
+    ) -> (Option<Arc<RenderImage>>, Option<BgBlitzFlipRequest>) {
+        let Some(gpu) = self.bgblitz_gpu.get(id) else {
+            return (None, None);
+        };
+        if let Some(exact) = gpu.backgrounds.get(&(flip_x, flip_y)) {
+            return (Some(Arc::clone(exact)), None);
+        }
+        let base = gpu.backgrounds.get(&(false, false)).cloned();
+        let request = base.as_ref().and_then(|base_bg| {
+            if self
+                .bgblitz_flip_in_flight
+                .insert((id.to_string(), flip_x, flip_y))
+            {
+                Some(BgBlitzFlipRequest {
+                    theme_id: id.to_string(),
+                    flip_x,
+                    flip_y,
+                    base_bg: Arc::clone(base_bg),
+                })
+            } else {
+                None
+            }
+        });
+        (base, request)
+    }
+
+    /// Commits a flipped BGBlitz background computed off the UI thread and
+    /// ensures `background_raw` is dropped so duplicate full-res RGBA buffers
+    /// are never pinned in RAM.
+    pub fn insert_bgblitz_flipped_background(
+        &mut self,
+        id: &str,
+        flip_x: bool,
+        flip_y: bool,
+        image: Arc<RenderImage>,
+    ) {
+        self.bgblitz_flip_in_flight
+            .remove(&(id.to_string(), flip_x, flip_y));
+        if let Some(gpu) = self.bgblitz_gpu.get_mut(id) {
+            gpu.background_raw = None;
+            if let Some(old) = gpu.backgrounds.insert((flip_x, flip_y), image) {
+                self.pending_drops.push(old);
+            }
+        } else {
+            self.pending_drops.push(image);
+        }
+    }
+
+    /// Releases an in-flight BGBlitz background flip reservation after failure.
+    pub fn mark_bgblitz_flip_failed(&mut self, id: &str, flip_x: bool, flip_y: bool) {
+        self.bgblitz_flip_in_flight
+            .remove(&(id.to_string(), flip_x, flip_y));
     }
 
     /// Returns all discovered BGBlitz gallery entries in canonical order.
@@ -1998,5 +2143,87 @@ mod tests {
             assert_eq!(cache.resident_bgblitz_count(), 2);
             assert!(cache.pending_drop_count() > 0);
         }
+    }
+
+    #[test]
+    fn bgblitz_async_flip_drops_background_raw_and_caches_flipped_variant() {
+        let mut bg = RgbaImage::new(4, 2);
+        bg.put_pixel(0, 0, image::Rgba([0x10, 0x20, 0x30, 0xFF]));
+        bg.put_pixel(3, 1, image::Rgba([0xAA, 0xBB, 0xCC, 0xFF]));
+
+        let tiny = RgbaImage::from_pixel(2, 2, image::Rgba([0xFF, 0xFF, 0xFF, 0xFF]));
+        let decoded = DecodedBgBlitzTheme {
+            id: "bgblitz:test_flip".to_string(),
+            name: "Test Flip".to_string(),
+            metrics: BgBlitzMetrics {
+                bg_width: 4.0,
+                bg_height: 2.0,
+                columns: [0.0; 15],
+                checker_offset_x: 0.0,
+                checker_offset_y: 0.0,
+                white_checker_size: (2.0, 2.0),
+                black_checker_size: (2.0, 2.0),
+                white_die_size: (2.0, 2.0),
+                black_die_size: (2.0, 2.0),
+                dice_left_x: 0.0,
+                dice_right_x: 0.0,
+                cube_left_x: 0.0,
+                cube_right_x: 0.0,
+                cube_offset_y: 0.0,
+                cube_centered_y: 0.0,
+                numbers_x: 0.0,
+                numbers_y: [0.0, 0.0],
+            },
+            background: bg,
+            white_checkers: vec![tiny.clone()],
+            black_checkers: vec![tiny.clone()],
+            white_dice: std::array::from_fn(|_| tiny.clone()),
+            black_dice: std::array::from_fn(|_| tiny.clone()),
+            cubes: HashMap::new(),
+            numbers: HashMap::new(),
+        };
+
+        let mut cache = ThemeAtlasCache::default();
+        cache.insert_bgblitz_decoded(decoded, PathBuf::from("/tmp/test_flip.zip"));
+
+        // `background_raw` is already dropped on GPU upload (no duplicate RGBA buffer).
+        let gpu = cache
+            .get_bgblitz_cached_mut("bgblitz:test_flip")
+            .expect("theme cached");
+        assert!(gpu.background_raw.is_none());
+
+        // First non-blocking request for (true, true) returns unflipped fallback + flip job.
+        let (fallback, req) =
+            cache.lookup_or_request_bgblitz_background("bgblitz:test_flip", true, true);
+        assert!(fallback.is_some());
+        let req = req.expect("should claim background flip job");
+
+        // Duplicate request while in flight must not spawn a second job.
+        let (_, dup_req) =
+            cache.lookup_or_request_bgblitz_background("bgblitz:test_flip", true, true);
+        assert!(dup_req.is_none());
+
+        // Simulate background executor performing the flip.
+        let flipped = flip_render_image(&req.base_bg, req.flip_x, req.flip_y)
+            .expect("flip_render_image succeeds");
+        let flipped_bytes = flipped.as_bytes(0).expect("flipped bytes");
+        // Original (3, 1) pixel RGBA [0xAA, 0xBB, 0xCC, 0xFF] -> BGRA [0xCC, 0xBB, 0xAA, 0xFF]
+        // moves to (0, 0) after flip_x + flip_y.
+        assert_eq!(&flipped_bytes[0..4], &[0xCC, 0xBB, 0xAA, 0xFF]);
+
+        cache.insert_bgblitz_flipped_background("bgblitz:test_flip", true, true, flipped);
+
+        // Subsequent lookup hits cache directly with no new flip request.
+        let (cached, next_req) =
+            cache.lookup_or_request_bgblitz_background("bgblitz:test_flip", true, true);
+        assert!(cached.is_some());
+        assert!(next_req.is_none());
+        assert!(
+            cache
+                .get_bgblitz_cached_mut("bgblitz:test_flip")
+                .unwrap()
+                .background_raw
+                .is_none()
+        );
     }
 }
