@@ -7,7 +7,11 @@ members = [
     "crates/neondojo-desktop",
 ]
 default-members = ["backend", "crates/neondojo-rules", "crates/neondojo-i18n"]
+exclude = ["vendor/gpui-pre-macos"]
 resolver = "2"
+
+[patch.crates-io]
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 
 # Explicitly disable even Cargo's implicit debuginfo stripping. Older Rust/LLVM
 # can produce dylibs that macOS 27 refuses to load (including procedural macros).

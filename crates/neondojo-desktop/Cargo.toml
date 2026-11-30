@@ -25,6 +25,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 walkdir = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+gpui_macos = { package = "gpui-pre-macos", version = "=0.3.14", default-features = false }
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
