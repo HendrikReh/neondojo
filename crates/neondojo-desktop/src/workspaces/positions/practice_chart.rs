@@ -18,7 +18,7 @@ use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::{
     App, BorderStyle, Bounds, Context, Corners, FocusHandle, Focusable, FontWeight,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, Point, Render, SharedString, Styled, TestSupportExt, TextAlign, Window,
+    ParentElement, Pixels, Point, Render, Styled, TestSupportExt, TextAlign, Window,
     base::StyledExt, canvas, component::radio::RadioGroup, div, point, prelude::FluentBuilder, px,
     quad, size,
 };

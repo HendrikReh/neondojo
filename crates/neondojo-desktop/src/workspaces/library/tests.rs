@@ -2033,6 +2033,7 @@ async fn library_disables_dest_chips_while_running_and_accepts_drops_when_drop_z
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
             ws.seed_test_data(
+                cx,
                 vec![
                     sample_database(unsorted, "Unsorted", true, true, 0),
                     sample_database(league, "League", false, false, 0),
