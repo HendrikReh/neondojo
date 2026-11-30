@@ -3,15 +3,17 @@
 //! Renders removable chips with `28px` minimum height, `300px` maximum width
 //! with text truncation, and a `12px` close icon.
 
-use crate::i18n::t;
+use crate::i18n::{current_locale, t};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
 use gpui_kit::{
     App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, accesskit,
-    base::StyledExt, div, prelude::FluentBuilder, px,
+    base::StyledExt, component::tag::Tag, div, prelude::FluentBuilder, px,
 };
+use neondojo_i18n::I18n;
 use std::rc::Rc;
+use std::sync::Arc;
 
 type RemoveChipHandler = Rc<dyn Fn(&str, &mut Window, &mut App) + 'static>;
 type ClearAllHandler = Rc<dyn Fn(&mut Window, &mut App) + 'static>;
@@ -99,7 +101,9 @@ impl RenderOnce for AppliedFilterChips {
         let p = self
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
+        let locale = current_locale(cx);
         let removable_count = self.chips.iter().filter(|c| c.removable).count();
+        let scope = Arc::new(self.id.clone());
 
         let mut strip = div()
             .id(self.id)
@@ -119,28 +123,33 @@ impl RenderOnce for AppliedFilterChips {
             };
             let chip_id = chip.id.clone();
 
-            let mut pill = div()
-                .h_flex()
-                .items_center()
-                .gap(px(6.0))
+            let mut pill = Tag::custom(p.surface_alt, p.text, p.control_border)
+                .rounded(px(6.0))
+                .gap(px(4.0))
                 .min_h(px(28.0))
                 .max_w(px(300.0))
-                .px(px(8.0))
-                .py(px(3.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface_alt)
+                .pl(px(8.0))
+                .pr(if chip.removable { px(2.0) } else { px(8.0) })
+                .py(px(2.0))
                 .text_label()
-                .text_color(p.text)
-                .child(div().flex_1().min_w(px(0.0)).truncate().child(text_content));
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .child(text_content.clone()),
+                );
 
             if chip.removable {
                 let remove_handler = self.on_remove.clone();
                 let hover_bg = p.selected;
                 let focus_accent = p.accent;
-                let remove_label =
-                    SharedString::from(format!("{}: {}", t(cx, "settings", "done"), chip.id));
+                let remove_label = SharedString::from(I18n::format(
+                    locale,
+                    "position-browser",
+                    "removeFilter",
+                    &[("filter", text_content.to_string().into())],
+                ));
                 pill = pill.child(
                     div()
                         .id(SharedString::from(format!("filter-chip-remove-{chip_id}")))
@@ -152,8 +161,8 @@ impl RenderOnce for AppliedFilterChips {
                         .h_flex()
                         .items_center()
                         .justify_center()
-                        .w(px(18.0))
-                        .h(px(18.0))
+                        .w(px(24.0))
+                        .h(px(24.0))
                         .rounded(px(4.0))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
@@ -177,7 +186,10 @@ impl RenderOnce for AppliedFilterChips {
             let focus_accent = p.accent;
             strip = strip.child(
                 div()
-                    .id("filter-chips-clear-all")
+                    .id(ElementId::NamedChild(
+                        scope,
+                        "filter-chips-clear-all".into(),
+                    ))
                     .test_support()
                     .role(accesskit::Role::Button)
                     .aria_label(label.clone())
@@ -196,5 +208,59 @@ impl RenderOnce for AppliedFilterChips {
         }
 
         strip
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{AppContext, Render, WindowOptions, test::TestWindowExt};
+    use neondojo_i18n::Locale;
+
+    #[gpui_kit::test]
+    async fn filter_chips_expose_localized_remove_aria_label_and_24px_target(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        struct ChipHost;
+        impl Render for ChipHost {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui_kit::Context<Self>,
+            ) -> impl IntoElement {
+                AppliedFilterChips::new(
+                    "test-chip-strip",
+                    vec![
+                        AppliedFilterChip::new("raw_status_id", "Status").value("Due"),
+                        AppliedFilterChip::new("raw_plan_id", "Plan").value("Blitz"),
+                    ],
+                )
+                .on_remove(|_, _, _| {})
+                .on_clear_all(|_, _| {})
+            }
+        }
+
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| ChipHost))
+            })
+            .expect("open filter chips window");
+
+        cx.update_window(window, |_, window, cx| {
+            crate::i18n::set_locale(Locale::En, cx);
+            window.render_frame(cx);
+            let remove = window.find("filter-chip-remove-raw_status_id");
+            assert_eq!(remove.label(), Some("Remove filter: Status: Due"));
+            let bounds = remove.bounds();
+            assert!(bounds.size.width >= px(24.0) && bounds.size.height >= px(24.0));
+
+            crate::i18n::set_locale(Locale::De, cx);
+            window.render_frame(cx);
+            let remove_de = window.find("filter-chip-remove-raw_status_id");
+            assert_eq!(remove_de.label(), Some("Filter entfernen: Status: Due"));
+        })
+        .expect("assert filter chips a11y");
     }
 }

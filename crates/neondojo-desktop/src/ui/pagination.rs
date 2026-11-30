@@ -3,12 +3,16 @@
 //! Displays First, Previous (`‹`), up to 5 nearby page numbers with tabular
 //! numerals, Next (`›`), and Last controls.
 
+use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use gpui_kit::{
     App, CursorStyle, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    accesskit, base::StyledExt, div, hsla, px,
+    accesskit,
+    base::{Pagination, PaginationState, StyledExt},
+    div, hsla, px,
 };
+use neondojo_i18n::I18n;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -74,14 +78,16 @@ impl NumberedSearchPagination {
         self
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_button(
         element_id: ElementId,
         label: SharedString,
+        aria_label: SharedString,
         target_page: usize,
         active: bool,
         disabled: bool,
         p: NeonPalette,
-        on_select: Option<PageSelectHandler>,
+        state: PaginationState,
     ) -> impl IntoElement {
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
         let text_color = if disabled {
@@ -97,7 +103,7 @@ impl NumberedSearchPagination {
             .id(element_id)
             .test_support()
             .role(accesskit::Role::Button)
-            .aria_label(label.clone())
+            .aria_label(aria_label)
             .aria_selected(active)
             .h_flex()
             .items_center()
@@ -128,8 +134,10 @@ impl NumberedSearchPagination {
                 .focus_visible(move |s| s.border_color(focus_accent))
                 .cursor_pointer()
                 .hover(move |s| s.text_color(hover_text).border_color(hover_border));
-            if let Some(cb) = on_select {
-                btn = btn.on_click(move |_, window, cx| cb(target_page, window, cx));
+            if state.has_on_change() {
+                btn = btn.on_click(move |_, window, cx| {
+                    state.request_page(target_page, window, cx);
+                });
             }
         }
         btn
@@ -141,71 +149,91 @@ impl RenderOnce for NumberedSearchPagination {
         let p = self
             .palette
             .unwrap_or_else(|| NeonTheme::current_palette(cx));
+        let locale = current_locale(cx);
         let last_page = self.last_page.max(1);
         let current = self.page.clamp(1, last_page);
         let pages = visible_page_window(current, last_page);
+
+        let mut state = PaginationState::new(current, last_page).disabled(self.disabled);
+        if let Some(on_select) = self.on_select {
+            state = state.on_change(move |page, window, cx| on_select(page, window, cx));
+        }
 
         let at_start = self.disabled || current <= 1;
         let at_end = self.disabled || current >= last_page;
         let scope = Arc::new(self.id.clone());
 
-        let mut bar = div()
-            .id(self.id)
-            .test_support()
+        let first_aria = SharedString::from(I18n::t(locale, "position-browser", "firstPage"));
+        let prev_aria = SharedString::from(I18n::t(locale, "position-browser", "previousPage"));
+        let next_aria = SharedString::from(I18n::t(locale, "position-browser", "nextPage"));
+        let last_aria = SharedString::from(I18n::t(locale, "position-browser", "lastPage"));
+
+        let mut bar = Pagination::new(self.id, state.clone())
             .h_flex()
             .items_center()
             .gap(px(6.0))
             .child(Self::render_button(
                 ElementId::NamedChild(Arc::clone(&scope), "pagination-first".into()),
                 "«".into(),
+                first_aria,
                 1,
                 false,
                 at_start,
                 p,
-                self.on_select.clone(),
+                state.clone(),
             ))
             .child(Self::render_button(
                 ElementId::NamedChild(Arc::clone(&scope), "pagination-prev".into()),
                 "‹".into(),
+                prev_aria,
                 current.saturating_sub(1).max(1),
                 false,
                 at_start,
                 p,
-                self.on_select.clone(),
+                state.clone(),
             ));
 
         for page_num in pages {
+            let page_aria = SharedString::from(I18n::format(
+                locale,
+                "position-browser",
+                "page",
+                &[("number", (page_num as i64).into())],
+            ));
             bar = bar.child(Self::render_button(
                 ElementId::NamedChild(
                     Arc::clone(&scope),
                     SharedString::from(format!("pagination-page-{page_num}")),
                 ),
                 SharedString::from(page_num.to_string()),
+                page_aria,
                 page_num,
                 page_num == current,
                 self.disabled,
                 p,
-                self.on_select.clone(),
+                state.clone(),
             ));
         }
 
         bar.child(Self::render_button(
             ElementId::NamedChild(Arc::clone(&scope), "pagination-next".into()),
             "›".into(),
+            next_aria,
             (current + 1).min(last_page),
             false,
             at_end,
             p,
-            self.on_select.clone(),
+            state.clone(),
         ))
         .child(Self::render_button(
             ElementId::NamedChild(scope, "pagination-last".into()),
             "»".into(),
+            last_aria,
             last_page,
             false,
             at_end,
             p,
-            self.on_select,
+            state,
         ))
     }
 }
@@ -225,5 +253,91 @@ mod tests {
         assert_eq!(visible_page_window(9, 10), vec![6, 7, 8, 9, 10]);
         assert_eq!(visible_page_window(10, 10), vec![6, 7, 8, 9, 10]);
         assert_eq!(visible_page_window(99, 10), vec![6, 7, 8, 9, 10]);
+    }
+
+    #[gpui_kit::test]
+    async fn pagination_exposes_localized_aria_labels(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{AppContext, Render, WindowOptions, test::TestWindowExt};
+        use neondojo_i18n::Locale;
+
+        struct PageHost;
+        impl Render for PageHost {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui_kit::Context<Self>,
+            ) -> impl IntoElement {
+                NumberedSearchPagination::new("test-pager", 2, 5).on_select(|_, _, _| {})
+            }
+        }
+
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| PageHost))
+            })
+            .expect("open pagination window");
+
+        cx.update_window(window, |_, window, cx| {
+            let scope = Arc::new(ElementId::from("test-pager"));
+            crate::i18n::set_locale(Locale::En, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .find(ElementId::NamedChild(
+                        Arc::clone(&scope),
+                        "pagination-first".into()
+                    ))
+                    .label(),
+                Some("First")
+            );
+            assert_eq!(
+                window
+                    .find(ElementId::NamedChild(
+                        Arc::clone(&scope),
+                        "pagination-prev".into()
+                    ))
+                    .label(),
+                Some("Previous page")
+            );
+            assert_eq!(
+                window
+                    .find(ElementId::NamedChild(
+                        Arc::clone(&scope),
+                        "pagination-next".into()
+                    ))
+                    .label(),
+                Some("Next page")
+            );
+            assert_eq!(
+                window
+                    .find(ElementId::NamedChild(
+                        Arc::clone(&scope),
+                        "pagination-last".into()
+                    ))
+                    .label(),
+                Some("Last")
+            );
+
+            crate::i18n::set_locale(Locale::De, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .find(ElementId::NamedChild(
+                        Arc::clone(&scope),
+                        "pagination-prev".into()
+                    ))
+                    .label(),
+                Some("Vorherige Seite")
+            );
+            assert_eq!(
+                window
+                    .find(ElementId::NamedChild(scope, "pagination-next".into()))
+                    .label(),
+                Some("Nächste Seite")
+            );
+        })
+        .expect("assert pagination a11y");
     }
 }

@@ -29,8 +29,13 @@ pub struct CheckerPracticeDraft {
 }
 
 impl CheckerPracticeDraft {
-    /// Initializes a checker practice draft from a backend [`Position`].
+    /// Initializes a checker practice draft from a backend [`Position`] in the default locale.
     pub fn from_position(position: &Position) -> Self {
+        Self::from_position_in_locale(position, neondojo_i18n::Locale::DEFAULT)
+    }
+
+    /// Initializes a checker practice draft from a backend [`Position`] with localized errors.
+    pub fn from_position_in_locale(position: &Position, locale: neondojo_i18n::Locale) -> Self {
         let bp = position_to_board_position(position, true);
         let dice_pair = [
             bp.dice.first().copied().unwrap_or(0),
@@ -46,7 +51,17 @@ impl CheckerPracticeDraft {
                 Err(err) => (Vec::new(), Some(err.to_string())),
             }
         } else {
-            (Vec::new(), Some("Practice requires a checker roll".into()))
+            (
+                Vec::new(),
+                Some(
+                    neondojo_i18n::I18n::t(
+                        locale,
+                        "position-browser",
+                        "practiceRequiresCheckerRoll",
+                    )
+                    .to_owned(),
+                ),
+            )
         };
 
         let dice_vec = dice_pair

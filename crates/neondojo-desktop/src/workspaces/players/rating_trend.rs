@@ -10,14 +10,17 @@
 //!   tabular-numeral tooltip card styled with [`NeonPalette`] tokens.
 
 use crate::i18n::current_locale;
-use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, tabular_nums_features};
+use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::ui::chart::{
+    paint_axis_label, paint_horizontal_grid, paint_line_series, paint_marker_dot,
+};
 use gpui_kit::StatefulInteractiveElement;
 use gpui_kit::{
-    App, BorderStyle, Bounds, Context, Corners, FocusHandle, Focusable, Font, FontWeight, Hsla,
-    InteractiveElement, IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, PathBuilder, PathStyle, Pixels, Point, Render, SharedString,
-    StrokeOptions, Styled, TestSupportExt, TextAlign, TextRun, Window, base::StyledExt, canvas,
-    div, fill, point, prelude::FluentBuilder, px, quad, size,
+    App, Bounds, Context, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement,
+    IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, PathBuilder, PathStyle, Pixels, Point, Render, SharedString, StrokeOptions,
+    Styled, TestSupportExt, TextAlign, Window, base::StyledExt, canvas, div, fill, point,
+    prelude::FluentBuilder, px, size,
 };
 use neondojo::player_directory::PlayerRatingPoint;
 use neondojo_i18n::{I18n, Locale, Param, format_int, format_naive_date_medium, format_pr};
@@ -648,27 +651,33 @@ fn paint_rating_trend_canvas(
     let oy = f32::from(bounds.origin.y);
     let to_pt = |lx: f32, ly: f32| point(px(ox + lx), px(oy + ly));
 
-    // Horizontal gridlines & Y-axis labels (0, y_max/2, y_max)
+    let plot_bounds = Bounds {
+        origin: to_pt(geom.pad_left, geom.pad_top),
+        size: size(px(geom.plot_width()), px(geom.plot_height())),
+    };
+
+    // Horizontal gridlines & Y-axis labels (0, y_max/2, y_max) via `plot::Grid`
     let mut grid_color = p.border;
     grid_color.a = 0.7;
+    let y_offsets: Vec<Pixels> = [0.0_f64, 0.5, 1.0]
+        .iter()
+        .map(|&frac| px(geom.y_at(s.y_max * frac) - geom.pad_top))
+        .collect();
+    paint_horizontal_grid(&plot_bounds, y_offsets, grid_color, window);
+
     for frac in [0.0_f64, 0.5, 1.0] {
         let val = s.y_max * frac;
         let ly = geom.y_at(val);
-        let line_bounds = Bounds {
-            origin: to_pt(geom.pad_left, ly),
-            size: size(px(geom.plot_width()), px(1.0)),
-        };
-        window.paint_quad(fill(line_bounds, grid_color));
-
         let label = format!("{val:.0}");
-        paint_axis_text(
+        paint_axis_label(
             window,
             cx,
             &label,
-            to_pt(geom.pad_left - 6.0, ly),
+            to_pt(geom.pad_left - 6.0, ly - 5.0),
             px(10.0),
+            FontWeight::NORMAL,
             p.muted,
-            true,
+            TextAlign::Right,
         );
     }
 
@@ -676,24 +685,26 @@ fn paint_rating_trend_canvas(
     if let (Some(first), Some(last)) = (s.points.first(), s.points.last()) {
         let first_label = format_naive_date_medium(s.locale, first.date);
         let last_label = format_naive_date_medium(s.locale, last.date);
-        let label_y = geom.height - 9.0;
-        paint_axis_text(
+        let label_y = geom.height - 14.0;
+        paint_axis_label(
             window,
             cx,
             &first_label,
             to_pt(geom.pad_left, label_y),
             px(10.0),
+            FontWeight::NORMAL,
             p.muted,
-            false,
+            TextAlign::Left,
         );
-        paint_axis_text(
+        paint_axis_label(
             window,
             cx,
             &last_label,
             to_pt(geom.width - geom.pad_right, label_y),
             px(10.0),
+            FontWeight::NORMAL,
             p.muted,
-            true,
+            TextAlign::Right,
         );
     }
 
@@ -702,7 +713,7 @@ fn paint_rating_trend_canvas(
     dot_color.a = 0.45;
     for (idx, pt) in s.points.iter().enumerate() {
         let cx_pt = to_pt(geom.x_at(idx), geom.y_at(pt.value));
-        paint_dot(window, cx_pt, px(2.6), dot_color, None);
+        paint_marker_dot(window, cx_pt, px(2.6), dot_color, None);
     }
 
     // Dashed checker PR rolling mean
@@ -718,26 +729,20 @@ fn paint_rating_trend_canvas(
     // Dashed cube PR rolling mean
     paint_dashed_optional_series(window, &geom, ox, oy, &s.cube_averages, p.bad_text, 1.75);
 
-    // Solid decision-weighted 10-match rolling total PR curve
+    // Solid decision-weighted 10-match rolling total PR curve via `plot::shape::Line`
     if s.averages.len() >= 2 {
-        let mut builder =
-            PathBuilder::stroke(px(2.25)).with_style(PathStyle::Stroke(StrokeOptions {
-                line_width: 2.25,
-                line_cap: LineCap::Round,
-                line_join: LineJoin::Round,
-                miter_limit: 4.0,
-            }));
-        for (idx, &avg) in s.averages.iter().enumerate() {
-            let pt = to_pt(geom.x_at(idx), geom.y_at(avg));
-            if idx == 0 {
-                builder.move_to(pt);
-            } else {
-                builder.line_to(pt);
-            }
-        }
-        if let Ok(path) = builder.build() {
-            window.paint_path(path, p.accent);
-        }
+        let local_pts: Vec<(f32, f32)> = s
+            .averages
+            .iter()
+            .enumerate()
+            .map(|(idx, &avg)| {
+                (
+                    geom.x_at(idx) - geom.pad_left,
+                    geom.y_at(avg) - geom.pad_top,
+                )
+            })
+            .collect();
+        paint_line_series(&plot_bounds, local_pts, p.accent, px(2.25), window);
     }
 
     // Active hover/selected crosshair + halo markers
@@ -755,11 +760,11 @@ fn paint_rating_trend_canvas(
 
         // Raw match PR highlight
         let raw_pt = to_pt(lx, geom.y_at(s.points[idx].value));
-        paint_dot(window, raw_pt, px(3.5), p.text, Some((p.surface, px(1.0))));
+        paint_marker_dot(window, raw_pt, px(3.5), p.text, Some((p.surface, px(1.0))));
 
         // Checker rolling highlight
         if let Some(c) = s.checker_averages[idx] {
-            paint_dot(
+            paint_marker_dot(
                 window,
                 to_pt(lx, geom.y_at(c)),
                 px(3.5),
@@ -769,7 +774,7 @@ fn paint_rating_trend_canvas(
         }
         // Cube rolling highlight
         if let Some(cu) = s.cube_averages[idx] {
-            paint_dot(
+            paint_marker_dot(
                 window,
                 to_pt(lx, geom.y_at(cu)),
                 px(3.5),
@@ -781,8 +786,8 @@ fn paint_rating_trend_canvas(
         let avg_pt = to_pt(lx, geom.y_at(s.averages[idx]));
         let mut halo = p.accent;
         halo.a = 0.25;
-        paint_dot(window, avg_pt, px(7.5), halo, None);
-        paint_dot(
+        paint_marker_dot(window, avg_pt, px(7.5), halo, None);
+        paint_marker_dot(
             window,
             avg_pt,
             px(4.2),
@@ -830,67 +835,6 @@ fn paint_dashed_optional_series(
         }
     }
     flush(window, &mut run);
-}
-
-fn paint_dot(
-    window: &mut Window,
-    center: Point<Pixels>,
-    radius: Pixels,
-    fill_color: Hsla,
-    stroke: Option<(Hsla, Pixels)>,
-) {
-    let d = radius * 2.0;
-    let bounds = Bounds {
-        origin: point(center.x - radius, center.y - radius),
-        size: size(d, d),
-    };
-    let (border_color, border_width) = stroke.unwrap_or((Hsla::transparent_black(), px(0.0)));
-    window.paint_quad(quad(
-        bounds,
-        Corners::all(radius),
-        fill_color,
-        border_width,
-        border_color,
-        BorderStyle::Solid,
-    ));
-}
-
-fn paint_axis_text(
-    window: &mut Window,
-    cx: &mut App,
-    text: &str,
-    anchor: Point<Pixels>,
-    font_size: Pixels,
-    color: Hsla,
-    right_align: bool,
-) {
-    if text.is_empty() {
-        return;
-    }
-    let shared: SharedString = text.to_string().into();
-    let font = Font {
-        features: tabular_nums_features(),
-        ..Default::default()
-    };
-    let run = TextRun {
-        len: shared.len(),
-        font,
-        color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let shaped = window
-        .text_system()
-        .shape_line(shared, font_size, &[run], None);
-    let line_h = font_size * 1.15;
-    let x = if right_align {
-        anchor.x - shaped.width
-    } else {
-        anchor.x
-    };
-    let origin = point(x, anchor.y - line_h / 2.0);
-    let _ = shaped.paint(origin, line_h, TextAlign::Left, None, window, cx);
 }
 
 #[cfg(test)]

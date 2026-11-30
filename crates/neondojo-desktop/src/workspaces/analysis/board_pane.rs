@@ -480,15 +480,17 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
 
     root = root.child(nav_row);
 
-    // Embedded GPU BoardView canvas (fills available viewport height up to natural aspect ratio)
+    // Embedded GPU BoardView canvas (scales proportionally with pane width up to natural aspect ratio)
+    let aspect_h = props.width_px / BoardGeometry::BuiltIn.aspect_ratio();
+    let min_board_h = (aspect_h * 0.55).clamp(240.0, 460.0);
     root = root.child(
         div()
             .id("analysis-board-canvas-frame")
             .test_support()
             .w_full()
             .flex_1()
-            .min_h(px(240.0))
-            .max_h(px(props.width_px / BoardGeometry::BuiltIn.aspect_ratio()))
+            .min_h(px(min_board_h))
+            .max_h(px(aspect_h))
             .rounded(px(8.0))
             .overflow_hidden()
             .border_1()
@@ -570,7 +572,12 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                 div()
                     .text_micro()
                     .text_color(p.warning_text)
-                    .child(format!("Preview unavailable: {reason}")),
+                    .child(I18n::format(
+                        locale,
+                        "board-review",
+                        "previewUnavailable",
+                        &[("reason", reason.into())],
+                    )),
             );
         }
     }

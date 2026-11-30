@@ -68,7 +68,8 @@ impl LibraryWorkspace {
                     .clone();
                 dest_strip = dest_strip.child(
                     gpui_kit::base::Button::new(chip_id)
-                        .tab_stop(true)
+                        .disabled(running)
+                        .tab_stop(!running)
                         .selected(selected)
                         .track_focus(&chip_focus)
                         .accessibility_label(SharedString::from(format!(
@@ -79,7 +80,7 @@ impl LibraryWorkspace {
                         .py(px(3.0))
                         .rounded(px(5.0))
                         .border_1()
-                        .border_color(if selected { p.accent } else { p.border })
+                        .border_color(if selected { p.accent } else { p.control_border })
                         .bg(if selected { p.selected } else { p.surface })
                         .text_meta()
                         .font_weight(if selected {
@@ -87,14 +88,22 @@ impl LibraryWorkspace {
                         } else {
                             FontWeight::NORMAL
                         })
-                        .text_color(if selected { p.accent } else { p.text })
+                        .text_color(if running {
+                            p.muted
+                        } else if selected {
+                            p.accent
+                        } else {
+                            p.text
+                        })
+                        .when(running, |el| el.opacity(0.62))
                         .focus_visible(move |s| s.border_2().border_color(p.accent))
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| {
-                            ent.update(cx, |this, cx| {
-                                this.import_database_id = Some(db_id);
-                                cx.notify();
-                            });
+                        .when(!running, |el| {
+                            el.cursor_pointer().on_click(move |_, _, cx| {
+                                ent.update(cx, |this, cx| {
+                                    this.import_database_id = Some(db_id);
+                                    cx.notify();
+                                });
+                            })
                         })
                         .child(chip_name),
                 );

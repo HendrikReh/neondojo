@@ -4722,7 +4722,13 @@ mod tests {
                     Some(true)
                 );
             }
-            window.click("filter-chips-clear-all", cx);
+            window.click(
+                gpui_kit::ElementId::NamedChild(
+                    std::sync::Arc::new("card-applied-filters".into()),
+                    "filter-chips-clear-all".into(),
+                ),
+                cx,
+            );
             window.render_frame(cx);
             for (group, initial, _, _) in groups {
                 assert_eq!(

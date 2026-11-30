@@ -2564,7 +2564,14 @@ async fn failed_game_switch_hides_previous_board_and_keeps_confirmed_selection(
                 .try_find("board-next-move")
                 .is_some_and(|el| el.visible())
         );
-        assert!(window.find("banner-retry").visible());
+        assert!(
+            window
+                .find(gpui_kit::ElementId::NamedChild(
+                    std::sync::Arc::new("analysis-game-error".into()),
+                    "banner-retry".into(),
+                ))
+                .visible()
+        );
     })
     .unwrap();
 }

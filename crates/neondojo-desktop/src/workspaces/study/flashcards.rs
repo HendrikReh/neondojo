@@ -1506,7 +1506,12 @@ pub fn render_flashcards_browser(
                 StatusBanner::new(
                     "card-selection-cap-banner",
                     BannerKind::Warning,
-                    format!("Selection limit reached ({CARD_SELECTION_LIMIT} cards maximum)."),
+                    I18n::format(
+                        locale,
+                        "deck-library",
+                        "selectionLimitReached",
+                        &[("count", (CARD_SELECTION_LIMIT as i64).into())],
+                    ),
                 )
                 .palette(palette),
             )
@@ -1567,11 +1572,27 @@ pub fn render_flashcards_browser(
                 .on_click(move |_, window, cx| on_grow(40, window, cx)),
         )
         .child(
-            div()
-                .w(px(2.0))
-                .h(px(64.0))
-                .rounded(px(1.0))
-                .bg(palette.border_strong),
+            div().h(px(64.0)).child(
+                gpui_kit::component::resizable::resize_handle::<(), gpui_kit::EmptyView>(
+                    "card-preview-splitter-handle",
+                    gpui_kit::Axis::Horizontal,
+                )
+                .with_appearance(std::rc::Rc::new(move |handle_ctx, _, _| {
+                    Some(
+                        div()
+                            .flex_none()
+                            .w(px(2.0))
+                            .h(px(64.0))
+                            .rounded(px(1.0))
+                            .bg(if handle_ctx.is_active() {
+                                palette.accent
+                            } else {
+                                palette.control_border
+                            })
+                            .into_any_element(),
+                    )
+                })),
+            ),
         )
         .child(
             ActionButton::new("card-preview-shrink")

@@ -12,8 +12,8 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, Entity, InteractiveElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window,
+    AnyElement, App, AppContext, ClickEvent, ElementId, Entity, InteractiveElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window,
     base::StyledExt,
     component::{WindowExt, dialog::DialogEntrance},
     div,
@@ -22,6 +22,10 @@ use gpui_kit::{
 };
 use neondojo_i18n::I18n;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_MODAL_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Callback invoked when a modal dialog closes.
 pub type ModalCloseCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -195,6 +199,10 @@ pub fn open_modal_dialog<B, F>(
         .busy
         .clone()
         .unwrap_or_else(|| ModalBusyLock::new_entity(false, cx));
+    let modal_seq = NEXT_MODAL_ID.fetch_add(1, Ordering::Relaxed);
+    let modal_scope = Arc::new(ElementId::from(SharedString::from(format!(
+        "modal-{modal_seq}"
+    ))));
 
     window.open_dialog(cx, move |mut dialog, window, cx| {
         let palette = config
@@ -254,21 +262,24 @@ pub fn open_modal_dialog<B, F>(
                     }),
             )
             .when(config.show_close_button, |this| {
-                let close_tip = I18n::t(current_locale(cx), "settings", "done");
+                let close_tip = I18n::t(current_locale(cx), "library", "close");
                 this.child(
-                    ActionButton::new("modal-close-button")
-                        .icon(ActionIconName::Close)
-                        .tooltip(close_tip)
-                        .shortcut("Escape")
-                        .variant(ActionButtonVariant::Ghost)
-                        .compact()
-                        .palette(palette)
-                        .disabled(is_busy)
-                        .on_click(move |event, window, cx| {
-                            if close_header(event, window, cx) {
-                                window.close_dialog(cx);
-                            }
-                        }),
+                    ActionButton::new(ElementId::NamedChild(
+                        Arc::clone(&modal_scope),
+                        "modal-close-button".into(),
+                    ))
+                    .icon(ActionIconName::Close)
+                    .tooltip(close_tip)
+                    .shortcut("Escape")
+                    .variant(ActionButtonVariant::Ghost)
+                    .compact()
+                    .palette(palette)
+                    .disabled(is_busy)
+                    .on_click(move |event, window, cx| {
+                        if close_header(event, window, cx) {
+                            window.close_dialog(cx);
+                        }
+                    }),
                 )
             });
 
@@ -290,7 +301,10 @@ pub fn open_modal_dialog<B, F>(
             .on_cancel(allow_close)
             .child(
                 div()
-                    .id("modal-dialog-content")
+                    .id(ElementId::NamedChild(
+                        Arc::clone(&modal_scope),
+                        "modal-dialog-content".into(),
+                    ))
                     .role(gpui_kit::accesskit::Role::Dialog)
                     .aria_label(config.title.resolve(cx))
                     .v_flex()
@@ -342,4 +356,79 @@ pub fn open_library_dialog<B, F>(
 {
     let config = ModalConfig::new(title).busy_lock(busy);
     open_modal_dialog(window, cx, config, body, footer, None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{
+        IntoElement, Render, WindowOptions,
+        base::Root,
+        test::{TestQueryExt, TestWindowExt},
+    };
+
+    #[gpui_kit::test]
+    async fn stacked_modals_have_distinct_close_button_ids_and_localized_label(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        struct ModalHost;
+        impl Render for ModalHost {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut gpui_kit::Context<Self>,
+            ) -> impl IntoElement {
+                div().id("modal-host-root").size_full()
+            }
+        }
+
+        let (window, _) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                crate::configure_app(Default::default(), false, cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    let host = cx.new(|_| ModalHost);
+                    cx.new(|cx| Root::new(host, window, cx))
+                })
+            })
+            .expect("open modal host window");
+
+        cx.update_window(window, |_, window, cx| {
+            open_modal_dialog(
+                window,
+                cx,
+                ModalConfig::new(UiText::Literal("Parent Modal".into())),
+                |_, _| div().id("parent-body").child("Parent").into_any_element(),
+                None::<fn(&mut Window, &mut App) -> AnyElement>,
+                None,
+            );
+            open_modal_dialog(
+                window,
+                cx,
+                ModalConfig::new(UiText::Literal("Child Modal".into())),
+                |_, _| div().id("child-body").child("Child").into_any_element(),
+                None::<fn(&mut Window, &mut App) -> AnyElement>,
+                None,
+            );
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            // Both stacked modals render cleanly with distinct close button IDs and
+            // localized "Close" ARIA labels (not "Done").
+            let close_buttons = window.find_all_by_label("Close");
+            assert!(close_buttons.len() >= 2);
+            let first_id = close_buttons[0].path().last().unwrap().clone();
+            let top_id = close_buttons.last().unwrap().path().last().unwrap().clone();
+            assert_ne!(
+                first_id, top_id,
+                "stacked modals must have distinct close button ElementIds"
+            );
+            window.click(top_id, cx);
+            window.render_frame(cx);
+            assert!(
+                window.has_active_dialog(cx),
+                "closing top modal should leave parent modal open"
+            );
+        })
+        .expect("stacked modals");
+    }
 }

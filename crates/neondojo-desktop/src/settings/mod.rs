@@ -1945,10 +1945,14 @@ pub fn open_settings_dialog(
         )
     });
 
+    let win_w = f32::from(window.viewport_size().width);
+    let modal_w = (win_w * 0.78)
+        .clamp(880.0, 1280.0)
+        .min((win_w - 48.0).max(640.0));
     let close_view = view.clone();
     let config = ModalConfig::new(crate::i18n::UiText::localized("settings", "title"))
         .subtitle(crate::i18n::UiText::localized("settings", "description"))
-        .size(ModalSize::Custom(1040.0))
+        .size(ModalSize::Custom(modal_w))
         .on_request_close(Rc::new(move |_, window, cx| {
             close_view.update(cx, |view, cx| {
                 view.request_destination(GuardedDestination::Close, window, cx)

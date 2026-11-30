@@ -51,13 +51,15 @@ use crate::workspaces::players::PlayersWorkspace;
 use crate::workspaces::positions::PositionsWorkspace;
 use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
-    AnyElement, App, AppContext, BorrowAppContext, Context, Entity, EntityId, EventEmitter,
-    FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    Anchor, AnyElement, App, AppContext, BorrowAppContext, Context, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, PathPromptOptions, Render, SharedString, StyleRefinement, Styled,
     TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
+    component::popover::Popover,
+    component::status_bar::StatusBar,
     div,
     prelude::FluentBuilder,
     px,
@@ -248,6 +250,8 @@ pub struct ProfileHeaderSummary {
     pub name: SharedString,
     pub modified: bool,
     pub warning_count: usize,
+    pub initialization_warnings: Vec<SharedString>,
+    pub profiles: Vec<SharedString>,
 }
 
 impl Default for ProfileHeaderSummary {
@@ -256,6 +260,8 @@ impl Default for ProfileHeaderSummary {
             name: SharedString::from("Standard"),
             modified: false,
             warning_count: 0,
+            initialization_warnings: Vec::new(),
+            profiles: Vec::new(),
         }
     }
 }
@@ -676,10 +682,25 @@ impl AppShell {
                                 ),
                                 cx,
                             );
+                            let warnings: Vec<SharedString> = cfg
+                                .initialization_warnings
+                                .iter()
+                                .map(|issue| SharedString::from(issue.message.clone()))
+                                .collect();
                             shell.profile = ProfileHeaderSummary {
                                 name: SharedString::from(cfg.active_profile.name),
                                 modified: cfg.dirty,
-                                warning_count: cfg.initialization_warnings.len(),
+                                warning_count: warnings.len(),
+                                initialization_warnings: warnings,
+                                profiles: vec![SharedString::from(
+                                    cfg.profile
+                                        .as_ref()
+                                        .map(|p| p.name.clone())
+                                        .unwrap_or_default(),
+                                )]
+                                .into_iter()
+                                .filter(|name| !name.is_empty())
+                                .collect(),
                             };
                             let palette_id = crate::settings::draft_guard::ui_theme_to_palette_id(
                                 &cfg.current_configuration.appearance.ui_theme,
@@ -1758,117 +1779,6 @@ impl AppShell {
             .update(cx, |footer, cx| footer.sync(footer_state, cx));
     }
 
-    fn render_header_popover(
-        &self,
-        popover: HeaderPopover,
-        p: NeonPalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let locale = current_locale(cx);
-        let shell = cx.entity();
-        let shell_backdrop = shell.clone();
-        let card = match popover {
-            HeaderPopover::Help => div()
-                .id("header-help-popover")
-                .test_support()
-                .absolute()
-                .top(px(52.0))
-                .right(px(140.0))
-                .w(px(240.0))
-                .v_flex()
-                .gap(px(4.0))
-                .p(px(6.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    ActionButton::new("help-user-guide")
-                        .icon(ActionIconName::Link)
-                        .label(format!(
-                            "{} ↗",
-                            I18n::t(locale, "app", "app.neondojoManual")
-                        ))
-                        .variant(ActionButtonVariant::Ghost)
-                        .palette(p)
-                        .on_click({
-                            let shell = shell.clone();
-                            move |_, _, cx| {
-                                cx.open_url(USER_GUIDE_URL);
-                                shell.update(cx, |s, cx| {
-                                    s.set_open_popover(None, cx);
-                                });
-                            }
-                        }),
-                )
-                .child(
-                    ActionButton::new("help-neongammon-manual")
-                        .icon(ActionIconName::Link)
-                        .label(format!(
-                            "{} ↗",
-                            I18n::t(locale, "app", "app.neongammonManual")
-                        ))
-                        .variant(ActionButtonVariant::Ghost)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            cx.open_url(NEONGAMMON_MANUAL_URL);
-                            shell.update(cx, |s, cx| {
-                                s.set_open_popover(None, cx);
-                            });
-                        }),
-                ),
-            HeaderPopover::Profile => div()
-                .id("header-profile-popover")
-                .test_support()
-                .absolute()
-                .top(px(52.0))
-                .right(px(64.0))
-                .w(px(240.0))
-                .v_flex()
-                .gap(px(6.0))
-                .p(px(10.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(div().text_meta().text_color(p.muted).child(I18n::t(
-                    locale,
-                    "profile",
-                    "activeProfile",
-                )))
-                .child(
-                    div()
-                        .text_panel()
-                        .text_color(p.text)
-                        .child(self.profile.name.clone()),
-                )
-                .child(
-                    ActionButton::new("profile-open-settings")
-                        .icon(ActionIconName::Settings)
-                        .label(I18n::t(locale, "profile", "manage"))
-                        .palette(p)
-                        .on_click(move |_, window, cx| {
-                            shell.update(cx, |s, cx| {
-                                s.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
-                            });
-                        }),
-                ),
-        };
-        div()
-            .id("header-popover-backdrop")
-            .test_support()
-            .absolute()
-            .inset_0()
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                shell_backdrop.update(cx, |s, cx| {
-                    s.set_open_popover(None, cx);
-                });
-            })
-            .child(card)
-    }
-
     fn resume_analysis(
         &mut self,
         selection: crate::local_state::WorkspaceSelection,
@@ -2259,78 +2169,211 @@ impl Render for ShellHeaderView {
                     .h_flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(
-                        ActionButton::new("header-help-button")
-                            .icon(ActionIconName::Help)
-                            .label(I18n::t(locale, "app", "app.help"))
-                            .variant(ActionButtonVariant::Ghost)
-                            .active(help_open)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                let _ = shell_for_help.update(cx, |shell, cx| {
-                                    let next = if shell.open_popover == Some(HeaderPopover::Help) {
-                                        None
-                                    } else {
-                                        Some(HeaderPopover::Help)
-                                    };
-                                    shell.set_open_popover(next, cx);
-                                });
-                            }),
-                    )
-                    .child(
-                        gpui_kit::base::Button::new("header-profile-selector")
-                            .tab_stop(true)
-                            .selected(profile_open)
-                            .track_focus(&profile_focus)
-                            .accessibility_label(SharedString::from(format!(
-                                "{}: {profile_label}",
-                                I18n::t(locale, "profile", "activeProfile")
-                            )))
-                            .h_flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .min_h(px(32.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(if profile_open {
-                                p.accent
-                            } else {
-                                p.control_border
-                            })
-                            .bg(if profile_open { p.selected } else { p.surface })
-                            .text_label()
-                            .text_color(p.text)
-                            .focus_visible(move |s| s.border_2().border_color(p.accent))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.selected))
-                            .on_click(move |_, _, cx| {
-                                let _ = shell_for_profile.update(cx, |shell, cx| {
-                                    let next = if shell.open_popover == Some(HeaderPopover::Profile)
-                                    {
-                                        None
-                                    } else {
-                                        Some(HeaderPopover::Profile)
-                                    };
+                    .child({
+                        let shell_help_open = shell_for_help.clone();
+                        let shell_help_guide = shell_for_help.clone();
+                        let shell_help_ng = shell_for_help;
+                        Popover::new("header-help-popover-anchor")
+                            .anchor(Anchor::TopRight)
+                            .open(help_open)
+                            .on_open_change(move |open, _, cx| {
+                                let next = (*open).then_some(HeaderPopover::Help);
+                                let _ = shell_help_open.update(cx, |shell, cx| {
                                     shell.set_open_popover(next, cx);
                                 });
                             })
-                            .child(profile_label)
-                            .when(self.state.profile.warning_count > 0, |this| {
-                                this.child(
-                                    div()
-                                        .text_meta()
-                                        .tabular_nums()
-                                        .px(px(5.0))
-                                        .py(px(1.0))
-                                        .rounded(px(4.0))
-                                        .bg(p.warning_bg)
-                                        .text_color(p.warning_text)
-                                        .child(self.state.profile.warning_count.to_string()),
-                                )
-                            }),
-                    )
+                            .trigger(
+                                ActionButton::new("header-help-button")
+                                    .icon(ActionIconName::Help)
+                                    .label(I18n::t(locale, "app", "app.help"))
+                                    .variant(ActionButtonVariant::Ghost)
+                                    .active(help_open)
+                                    .palette(p),
+                            )
+                            .appearance(false)
+                            .content(move |_, _, _| {
+                                let shell_guide = shell_help_guide.clone();
+                                let shell_ng = shell_help_ng.clone();
+                                div()
+                                    .id("header-help-popover")
+                                    .test_support()
+                                    .w(px(240.0))
+                                    .v_flex()
+                                    .gap(px(4.0))
+                                    .p(px(6.0))
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .bg(p.surface)
+                                    .child(
+                                        ActionButton::new("help-user-guide")
+                                            .icon(ActionIconName::Link)
+                                            .label(format!(
+                                                "{} ↗",
+                                                I18n::t(locale, "app", "app.neondojoManual")
+                                            ))
+                                            .variant(ActionButtonVariant::Ghost)
+                                            .palette(p)
+                                            .on_click(move |_, _, cx| {
+                                                cx.open_url(USER_GUIDE_URL);
+                                                let _ = shell_guide.update(cx, |s, cx| {
+                                                    s.set_open_popover(None, cx);
+                                                });
+                                            }),
+                                    )
+                                    .child(
+                                        ActionButton::new("help-neongammon-manual")
+                                            .icon(ActionIconName::Link)
+                                            .label(format!(
+                                                "{} ↗",
+                                                I18n::t(locale, "app", "app.neongammonManual")
+                                            ))
+                                            .variant(ActionButtonVariant::Ghost)
+                                            .palette(p)
+                                            .on_click(move |_, _, cx| {
+                                                cx.open_url(NEONGAMMON_MANUAL_URL);
+                                                let _ = shell_ng.update(cx, |s, cx| {
+                                                    s.set_open_popover(None, cx);
+                                                });
+                                            }),
+                                    )
+                            })
+                    })
+                    .child({
+                        let shell_profile_open = shell_for_profile.clone();
+                        let shell_profile_manage = shell_for_profile;
+                        let profile_summary = self.state.profile.clone();
+                        Popover::new("header-profile-popover-anchor")
+                            .anchor(Anchor::TopRight)
+                            .open(profile_open)
+                            .on_open_change(move |open, _, cx| {
+                                let next = (*open).then_some(HeaderPopover::Profile);
+                                let _ = shell_profile_open.update(cx, |shell, cx| {
+                                    shell.set_open_popover(next, cx);
+                                });
+                            })
+                            .trigger(
+                                gpui_kit::base::Button::new("header-profile-selector")
+                                    .tab_stop(true)
+                                    .selected(profile_open)
+                                    .track_focus(&profile_focus)
+                                    .accessibility_label(SharedString::from(format!(
+                                        "{}: {profile_label}",
+                                        I18n::t(locale, "profile", "activeProfile")
+                                    )))
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .px(px(10.0))
+                                    .py(px(5.0))
+                                    .min_h(px(32.0))
+                                    .rounded(px(6.0))
+                                    .border_1()
+                                    .border_color(if profile_open {
+                                        p.accent
+                                    } else {
+                                        p.control_border
+                                    })
+                                    .bg(if profile_open { p.selected } else { p.surface })
+                                    .text_label()
+                                    .text_color(p.text)
+                                    .focus_visible(move |s| s.border_2().border_color(p.accent))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(p.selected))
+                                    .child(profile_label)
+                                    .when(self.state.profile.warning_count > 0, |this| {
+                                        this.child(
+                                            div()
+                                                .text_meta()
+                                                .tabular_nums()
+                                                .px(px(5.0))
+                                                .py(px(1.0))
+                                                .rounded(px(4.0))
+                                                .bg(p.warning_bg)
+                                                .text_color(p.warning_text)
+                                                .child(
+                                                    self.state.profile.warning_count.to_string(),
+                                                ),
+                                        )
+                                    }),
+                            )
+                            .appearance(false)
+                            .content(move |_, _, _| {
+                                let shell_manage = shell_profile_manage.clone();
+                                let active_name = profile_summary.name.clone();
+                                let extra_profiles: Vec<SharedString> = profile_summary
+                                    .profiles
+                                    .iter()
+                                    .filter(|name| *name != &active_name)
+                                    .cloned()
+                                    .collect();
+                                let warnings = profile_summary.initialization_warnings.clone();
+                                div()
+                                    .id("header-profile-popover")
+                                    .test_support()
+                                    .w(px(260.0))
+                                    .v_flex()
+                                    .gap(px(6.0))
+                                    .p(px(10.0))
+                                    .rounded(px(8.0))
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .bg(p.surface)
+                                    .child(div().text_meta().text_color(p.muted).child(I18n::t(
+                                        locale,
+                                        "profile",
+                                        "activeProfile",
+                                    )))
+                                    .child(div().text_panel().text_color(p.text).child(active_name))
+                                    .when(!extra_profiles.is_empty(), |this| {
+                                        this.child(
+                                            div()
+                                                .v_flex()
+                                                .gap(px(2.0))
+                                                .pt(px(4.0))
+                                                .border_t_1()
+                                                .border_color(p.border)
+                                                .children(extra_profiles.into_iter().map(|name| {
+                                                    div()
+                                                        .text_label()
+                                                        .text_color(p.muted)
+                                                        .child(name)
+                                                })),
+                                        )
+                                    })
+                                    .when(!warnings.is_empty(), |this| {
+                                        this.child(
+                                            div()
+                                                .v_flex()
+                                                .gap(px(4.0))
+                                                .p(px(8.0))
+                                                .rounded(px(6.0))
+                                                .bg(p.warning_bg)
+                                                .text_color(p.warning_text)
+                                                .children(
+                                                    warnings
+                                                        .into_iter()
+                                                        .map(|msg| div().text_meta().child(msg)),
+                                                ),
+                                        )
+                                    })
+                                    .child(
+                                        ActionButton::new("profile-open-settings")
+                                            .icon(ActionIconName::Settings)
+                                            .label(I18n::t(locale, "profile", "manage"))
+                                            .palette(p)
+                                            .on_click(move |_, window, cx| {
+                                                let _ = shell_manage.update(cx, |s, cx| {
+                                                    s.open_settings_modal_at(
+                                                        SettingsCategory::Profiles,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                            })
+                    })
                     .child(
                         ActionButton::new("header-settings-button")
                             .icon(ActionIconName::Settings)
@@ -2448,139 +2491,143 @@ impl Render for ShellFooterView {
             .clone();
         let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
 
-        div()
-            .id("app-footer")
-            .test_support()
-            .size_full()
-            .h_flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.0))
-            .px(px(16.0))
-            .py(px(6.0))
-            .bg(p.bg)
-            .border_t_1()
-            .border_color(p.border)
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        gpui_kit::base::Button::new("footer-gnubg-trigger")
-                            .tab_stop(true)
-                            .track_focus(&gnubg_focus)
-                            .accessibility_label(gnubg_label.clone())
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(transparent)
-                            .focus_visible(move |s| s.border_2().border_color(p.accent))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_alt))
-                            .on_click(move |_, window, cx| {
-                                let _ = shell_engines_a.update(cx, |s, cx| {
-                                    s.open_settings_modal_at(SettingsCategory::Engines, window, cx);
-                                });
-                            })
-                            .child(
-                                EngineStatusDot::new(
-                                    "footer-gnubg-status",
-                                    self.state.engine_status.gnubg_health,
-                                    gnubg_label,
-                                )
-                                .palette(p),
-                            ),
-                    )
-                    .child(
-                        gpui_kit::base::Button::new("footer-neongammon-trigger")
-                            .tab_stop(true)
-                            .track_focus(&sage_focus)
-                            .accessibility_label(sage_label.clone())
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(transparent)
-                            .focus_visible(move |s| s.border_2().border_color(p.accent))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_alt))
-                            .on_click(move |_, window, cx| {
-                                let _ = shell_engines_b.update(cx, |s, cx| {
-                                    s.open_settings_modal_at(SettingsCategory::Engines, window, cx);
-                                });
-                            })
-                            .child(
-                                EngineStatusDot::new(
-                                    "footer-neongammon-status",
-                                    self.state.engine_status.neongammon_health,
-                                    sage_label,
-                                )
-                                .palette(p),
-                            ),
-                    )
-                    .when(active_jobs > 0, |this| {
-                        this.child(
-                            gpui_kit::base::Button::new("footer-active-jobs")
+        div().id("app-footer").test_support().size_full().child(
+            StatusBar::new()
+                .size_full()
+                .gap(px(16.0))
+                .px(px(16.0))
+                .py(px(6.0))
+                .bg(p.bg)
+                .border_color(p.border)
+                .left(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            gpui_kit::base::Button::new("footer-gnubg-trigger")
                                 .tab_stop(true)
-                                .track_focus(&jobs_focus)
-                                .accessibility_label(SharedString::from(jobs_label.clone()))
-                                .px(px(8.0))
+                                .track_focus(&gnubg_focus)
+                                .accessibility_label(gnubg_label.clone())
+                                .px(px(6.0))
                                 .py(px(2.0))
                                 .rounded(px(4.0))
                                 .border_1()
                                 .border_color(transparent)
-                                .bg(p.selected)
-                                .text_micro()
-                                .tabular_nums()
-                                .text_color(p.accent)
                                 .focus_visible(move |s| s.border_2().border_color(p.accent))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.surface_alt))
                                 .on_click(move |_, window, cx| {
-                                    let _ = shell_jobs.update(cx, |s, cx| {
-                                        s.select_workspace(WorkspaceId::Analysis, window, cx);
+                                    let _ = shell_engines_a.update(cx, |s, cx| {
+                                        s.open_settings_modal_at(
+                                            SettingsCategory::Engines,
+                                            window,
+                                            cx,
+                                        );
                                     });
                                 })
-                                .child(jobs_label),
+                                .child(
+                                    EngineStatusDot::new(
+                                        "footer-gnubg-status",
+                                        self.state.engine_status.gnubg_health,
+                                        gnubg_label,
+                                    )
+                                    .palette(p),
+                                ),
                         )
-                    }),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .text_meta()
-                    .tabular_nums()
-                    .text_color(p.muted)
-                    .child(
-                        gpui_kit::base::Button::new("footer-appearance-trigger")
-                            .tab_stop(true)
-                            .track_focus(&appearance_focus)
-                            .accessibility_label(SharedString::from(appearance_label.clone()))
-                            .px(px(6.0))
-                            .py(px(2.0))
-                            .rounded(px(4.0))
-                            .border_1()
-                            .border_color(transparent)
-                            .focus_visible(move |s| s.border_2().border_color(p.accent))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.surface_alt).text_color(p.text))
-                            .on_click(move |_, window, cx| {
-                                let _ = shell_appearance.update(cx, |s, cx| {
-                                    s.open_settings_modal_at(
-                                        SettingsCategory::Appearance,
-                                        window,
-                                        cx,
-                                    );
-                                });
-                            })
-                            .child(appearance_label),
-                    )
-                    .child(format!("NeonDojo {}", self.state.release)),
-            )
+                        .child(
+                            gpui_kit::base::Button::new("footer-neongammon-trigger")
+                                .tab_stop(true)
+                                .track_focus(&sage_focus)
+                                .accessibility_label(sage_label.clone())
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(transparent)
+                                .focus_visible(move |s| s.border_2().border_color(p.accent))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.surface_alt))
+                                .on_click(move |_, window, cx| {
+                                    let _ = shell_engines_b.update(cx, |s, cx| {
+                                        s.open_settings_modal_at(
+                                            SettingsCategory::Engines,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                })
+                                .child(
+                                    EngineStatusDot::new(
+                                        "footer-neongammon-status",
+                                        self.state.engine_status.neongammon_health,
+                                        sage_label,
+                                    )
+                                    .palette(p),
+                                ),
+                        )
+                        .when(active_jobs > 0, |this| {
+                            this.child(
+                                gpui_kit::base::Button::new("footer-active-jobs")
+                                    .tab_stop(true)
+                                    .track_focus(&jobs_focus)
+                                    .accessibility_label(SharedString::from(jobs_label.clone()))
+                                    .px(px(8.0))
+                                    .py(px(2.0))
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(transparent)
+                                    .bg(p.selected)
+                                    .text_micro()
+                                    .tabular_nums()
+                                    .text_color(p.accent)
+                                    .focus_visible(move |s| s.border_2().border_color(p.accent))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(p.surface_alt))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = shell_jobs.update(cx, |s, cx| {
+                                            s.select_workspace(WorkspaceId::Analysis, window, cx);
+                                        });
+                                    })
+                                    .child(jobs_label),
+                            )
+                        }),
+                )
+                .right(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .text_meta()
+                        .tabular_nums()
+                        .text_color(p.muted)
+                        .child(
+                            gpui_kit::base::Button::new("footer-appearance-trigger")
+                                .tab_stop(true)
+                                .track_focus(&appearance_focus)
+                                .accessibility_label(SharedString::from(appearance_label.clone()))
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(transparent)
+                                .focus_visible(move |s| s.border_2().border_color(p.accent))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.surface_alt).text_color(p.text))
+                                .on_click(move |_, window, cx| {
+                                    let _ = shell_appearance.update(cx, |s, cx| {
+                                        s.open_settings_modal_at(
+                                            SettingsCategory::Appearance,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                })
+                                .child(appearance_label),
+                        )
+                        .child(format!("NeonDojo {}", self.state.release)),
+                ),
+        )
     }
 }
 
@@ -2928,9 +2975,6 @@ impl Render for AppShell {
                         .flex_shrink_0(),
                 ),
             )
-            .when_some(self.open_popover, |this, popover| {
-                this.child(self.render_header_popover(popover, p, cx))
-            })
     }
 }
 
@@ -3032,5 +3076,67 @@ mod tests {
             assert_eq!(facade.list_profiles().await.unwrap().len(), 1);
             Arc::into_inner(runtime).unwrap().shutdown().await.unwrap();
         }
+    }
+
+    #[gpui_kit::test]
+    async fn header_popovers_anchor_to_triggers_in_german_locale(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{WindowOptions, base::Root, test::TestWindowExt};
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            crate::i18n::set_locale(Locale::De, cx);
+            let mut shell_slot = None;
+            let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let s = cx.new(|cx| AppShell::new(None, window, cx));
+                shell_slot = Some(s.clone());
+                cx.new(|cx| Root::new(s, window, cx))
+            })
+            .expect("open shell window");
+            (window, shell_slot.unwrap())
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.set_profile_summary(
+                    ProfileHeaderSummary {
+                        name: "Standard".into(),
+                        modified: false,
+                        warning_count: 1,
+                        initialization_warnings: vec!["GNUbg not found".into()],
+                        profiles: vec!["Standard".into(), "Tournament".into()],
+                    },
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+
+            // Open Help popover in German locale and verify it anchors right-aligned to the Help trigger.
+            let help_trigger_bounds = window.find("header-help-button").bounds();
+            window.click("header-help-button", cx);
+            window.render_frame(cx);
+            let help_popover_bounds = window.find("header-help-popover").bounds();
+            assert!(
+                (help_popover_bounds.right() - help_trigger_bounds.right()).abs() < px(16.0),
+                "Help popover right edge {:?} should anchor to trigger right edge {:?}",
+                help_popover_bounds.right(),
+                help_trigger_bounds.right()
+            );
+
+            // Open Profile popover in German locale and verify it anchors right-aligned to the Profile trigger.
+            let profile_trigger_bounds = window.find("header-profile-selector").bounds();
+            window.click("header-profile-selector", cx);
+            window.render_frame(cx);
+            let profile_popover_bounds = window.find("header-profile-popover").bounds();
+            assert!(
+                (profile_popover_bounds.right() - profile_trigger_bounds.right()).abs() < px(16.0),
+                "Profile popover right edge {:?} should anchor to trigger right edge {:?}",
+                profile_popover_bounds.right(),
+                profile_trigger_bounds.right()
+            );
+        })
+        .expect("header popover alignment test");
     }
 }

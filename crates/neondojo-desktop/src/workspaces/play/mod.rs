@@ -1286,23 +1286,37 @@ impl PlayWorkspace {
             };
             let _ = this.update_in(cx, |_ws, _window, cx| match result {
                 Ok(Ok(())) => {
+                    let locale = current_locale(cx);
                     cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
                         id: SharedString::from(format!("play-sgf-{session_id}")),
                         kind: BannerKind::Success,
                         title: None,
                         message: AppNoticeText::Literal(
-                            format!("Saved SGF to {}", target.display()).into(),
+                            I18n::format(
+                                locale,
+                                "play",
+                                "sgfSaved",
+                                &[("path", target.display().to_string().into())],
+                            )
+                            .into(),
                         ),
                         dismissible: true,
                     }));
                 }
                 Ok(Err(err)) => {
+                    let locale = current_locale(cx);
                     cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
                         id: SharedString::from(format!("play-sgf-{session_id}")),
                         kind: BannerKind::Error,
                         title: None,
                         message: AppNoticeText::Literal(
-                            format!("Could not write SGF: {err}").into(),
+                            I18n::format(
+                                locale,
+                                "play",
+                                "sgfSaveError",
+                                &[("error", err.to_string().into())],
+                            )
+                            .into(),
                         ),
                         dismissible: true,
                     }));
