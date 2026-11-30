@@ -44,7 +44,7 @@ use uuid::Uuid;
 
 /// Interactive state for Study → Recurring Mistakes.
 pub struct RecurringMistakesState {
-    pub databases: Vec<Database>,
+    pub databases: std::rc::Rc<[Database]>,
     pub database_id: Option<Uuid>,
     pub game_plan: Option<GamePlan>,
     pub min_loss_input: Entity<DecimalInput>,
@@ -68,7 +68,7 @@ impl RecurringMistakesState {
             .width(96.0);
         let min_loss_input = cx.new(|cx| DecimalInput::new(cfg, "0.08", None, window, cx));
         Self {
-            databases: Vec::new(),
+            databases: Default::default(),
             database_id: None,
             game_plan: None,
             min_loss_input,

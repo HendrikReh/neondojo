@@ -36,7 +36,7 @@ use self::cube_stats::{
 };
 use self::header::{HeaderCallbacks, HeaderProps, render_analysis_header};
 use self::jobs::{AnalysisJobEvent, MatchAnalysisJobEntity};
-use self::move_history::{MoveHistoryCallbacks, render_move_history_pane};
+use self::move_history::{AnalysisMoveHistoryView, MoveHistoryInputs};
 use self::notes_cards::{
     CardsCallbacks, CardsViewProps, NoteEditorBinding, NotesCallbacks, NotesViewProps,
     localized_input, note_comment_input, open_move_notes_dialog, render_cards_inspector,
@@ -128,6 +128,13 @@ enum AssessmentStatus {
     Unavailable,
 }
 
+#[derive(Default)]
+struct ComparisonStatistics {
+    analysis_id: Option<String>,
+    result: Option<Result<MatchAnalysisStatistics, String>>,
+    task: Option<gpui_kit::Task<()>>,
+}
+
 /// Top-level native GPUI Analysis workspace entity.
 pub struct AnalysisWorkspace {
     visible: bool,
@@ -135,6 +142,7 @@ pub struct AnalysisWorkspace {
     focus_handle: FocusHandle,
     splitter_focus: FocusHandle,
     move_scroll: UniformListScrollHandle,
+    move_history_view: Option<Entity<AnalysisMoveHistoryView>>,
 
     // Persistent job controller (NEVER dropped when switching tabs/workspaces)
     pub(crate) job_controller: Entity<MatchAnalysisJobEntity>,
@@ -225,10 +233,7 @@ pub struct AnalysisWorkspace {
     pub(crate) statistics: Option<MatchAnalysisStatistics>,
     pub(crate) statistics_loading: bool,
     pub(crate) stats_drilldown: Option<StatsDrilldownTarget>,
-    pub(crate) compare_stats_a_id: Option<String>,
-    pub(crate) compare_stats_b_id: Option<String>,
-    pub(crate) compare_stats_a: Option<MatchAnalysisStatistics>,
-    pub(crate) compare_stats_b: Option<MatchAnalysisStatistics>,
+    compare_stats: [ComparisonStatistics; 2],
 
     // Notes tab (persistent drafts across navigation + 409 conflict preservation)
     pub(crate) notes_scope: AnnotationKind,
@@ -257,7 +262,6 @@ pub struct AnalysisWorkspace {
     position_load_task: Option<gpui_kit::Task<()>>,
     comparison: comparison_load::ComparisonLoad,
     stats_load_task: Option<gpui_kit::Task<()>>,
-    compare_stats_tasks: [Option<gpui_kit::Task<()>>; 2],
     cube_load_task: Option<gpui_kit::Task<()>>,
     history_cube_load_task: Option<gpui_kit::Task<()>>,
     rolls_load_task: Option<gpui_kit::Task<()>>,
@@ -359,6 +363,7 @@ impl AnalysisWorkspace {
             focus_handle: cx.focus_handle(),
             splitter_focus: cx.focus_handle(),
             move_scroll: UniformListScrollHandle::new(),
+            move_history_view: None,
             job_controller,
             _job_subscription: job_subscription,
             board_view,
@@ -428,10 +433,7 @@ impl AnalysisWorkspace {
             statistics: None,
             statistics_loading: false,
             stats_drilldown: None,
-            compare_stats_a_id: None,
-            compare_stats_b_id: None,
-            compare_stats_a: None,
-            compare_stats_b: None,
+            compare_stats: Default::default(),
             notes_scope: AnnotationKind::Position,
             notes_drafts,
             notes_saving: false,
@@ -454,7 +456,6 @@ impl AnalysisWorkspace {
             position_load_task: None,
             comparison: Default::default(),
             stats_load_task: None,
-            compare_stats_tasks: [None, None],
             cube_load_task: None,
             history_cube_load_task: None,
             rolls_load_task: None,
@@ -532,7 +533,7 @@ impl AnalysisWorkspace {
             self.position_load_task = None;
             self.comparison = Default::default();
             self.stats_load_task = None;
-            self.compare_stats_tasks = [None, None];
+            self.compare_stats = Default::default();
             self.cube_load_task = None;
             self.history_cube_load_task = None;
             self.rolls_load_task = None;
@@ -572,10 +573,6 @@ impl AnalysisWorkspace {
             self.calculated_chances.clear();
             self.statistics = None;
             self.stats_drilldown = None;
-            self.compare_stats_a_id = None;
-            self.compare_stats_b_id = None;
-            self.compare_stats_a = None;
-            self.compare_stats_b = None;
             self.notes_drafts.as_mut(cx).retain_unsaved();
             self.notes_validation_error = None;
             self.notes_saved_feedback = false;
@@ -621,7 +618,7 @@ impl AnalysisWorkspace {
         self.position_load_task = None;
         self.comparison = Default::default();
         self.stats_load_task = None;
-        self.compare_stats_tasks = [None, None];
+        self.compare_stats = Default::default();
         self.cube_load_task = None;
         self.history_cube_load_task = None;
         self.rolls_load_task = None;
@@ -1634,6 +1631,11 @@ impl AnalysisWorkspace {
                 if !ws.apply_catalog_page(epoch, page, append) {
                     return;
                 }
+                if ws.active_tab == AnalysisDetailTab::Statistics
+                    && previous_requested_id != ws.catalog_selected_id
+                {
+                    ws.load_statistics(match_id, cx);
+                }
                 if (first_page
                     || previous_revision != ws.catalog_source_revision
                     || previous_requested_id != ws.catalog_selected_id
@@ -1927,6 +1929,16 @@ impl AnalysisWorkspace {
     }
 
     fn load_statistics(&mut self, match_id: Uuid, cx: &mut Context<Self>) {
+        self.stats_load_task = None;
+        if self
+            .statistics
+            .as_ref()
+            .is_some_and(|s| s.analysis_id != self.catalog_selected_id)
+        {
+            self.statistics = None;
+        }
+        self.statistics_loading = false;
+        cx.notify();
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
@@ -1955,9 +1967,7 @@ impl AnalysisWorkspace {
                     return;
                 }
                 ws.statistics_loading = false;
-                if let Ok(Ok(stats)) = res {
-                    ws.statistics = Some(stats);
-                }
+                ws.statistics = res.ok().and_then(Result::ok);
                 cx.notify();
             });
         }));
@@ -1972,17 +1982,25 @@ impl AnalysisWorkspace {
         let Some(match_id) = self.match_id else {
             return;
         };
+        let slot_idx = usize::from(!slot_a);
+        self.compare_stats[slot_idx] = ComparisonStatistics {
+            analysis_id: Some(analysis_id.clone()),
+            ..Default::default()
+        };
+        let locale = crate::i18n::current_locale(cx);
+        cx.notify();
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade())
         else {
+            self.compare_stats[slot_idx].result = Some(Err(neondojo_i18n::I18n::t(
+                locale,
+                "analysis-catalog",
+                "unavailable",
+            )
+            .into()));
             return;
         };
-        if slot_a {
-            self.compare_stats_a_id = Some(analysis_id.clone());
-        } else {
-            self.compare_stats_b_id = Some(analysis_id.clone());
-        }
         let analysis_id_check = analysis_id.clone();
         let read = TokioBridge::read(cx, move || async move {
             facade
@@ -1995,29 +2013,29 @@ impl AnalysisWorkspace {
                 )
                 .await
         });
-        let slot_idx = if slot_a { 0 } else { 1 };
-        self.compare_stats_tasks[slot_idx] = Some(cx.spawn(async move |this, cx| {
-            let Ok(Ok(stats)) = read.await else {
-                return;
-            };
+        self.compare_stats[slot_idx].task = Some(cx.spawn(async move |this, cx| {
+            let stats = read
+                .await
+                .map_err(|err| err.to_string())
+                .and_then(|res| res.map_err(|err| crate::i18n::format_domain_error(locale, &err)));
             let _ = this.update(cx, |ws, cx| {
-                if ws.match_id != Some(match_id) {
-                    return;
-                }
-                if slot_a {
-                    if ws.compare_stats_a_id.as_deref() != Some(analysis_id_check.as_str()) {
-                        return;
-                    }
-                    ws.compare_stats_a = Some(stats);
-                } else {
-                    if ws.compare_stats_b_id.as_deref() != Some(analysis_id_check.as_str()) {
-                        return;
-                    }
-                    ws.compare_stats_b = Some(stats);
-                }
+                ws.apply_compare_statistics(match_id, slot_a, &analysis_id_check, stats);
                 cx.notify();
             });
         }));
+    }
+
+    fn apply_compare_statistics(
+        &mut self,
+        match_id: Uuid,
+        slot_a: bool,
+        analysis_id: &str,
+        stats: Result<MatchAnalysisStatistics, String>,
+    ) {
+        let slot = &mut self.compare_stats[usize::from(!slot_a)];
+        if self.match_id == Some(match_id) && slot.analysis_id.as_deref() == Some(analysis_id) {
+            slot.result = Some(stats);
+        }
     }
 
     fn load_observed_rolls(&mut self, match_id: Uuid, cx: &mut Context<Self>) {
@@ -3385,24 +3403,6 @@ impl Render for AnalysisWorkspace {
         }
 
         // 2. Left pane: MoveHistoryView
-        let move_callbacks = MoveHistoryCallbacks {
-            on_select_filter: {
-                let e = ent.clone();
-                Rc::new(move |f, _, cx| {
-                    e.update(cx, |ws, cx| {
-                        ws.move_filter = f;
-                        cx.notify();
-                    })
-                })
-            },
-            on_select_row: {
-                let e = ent.clone();
-                Rc::new(move |target, w, cx| {
-                    e.update(cx, |ws, cx| ws.select_history_target(target, w, cx))
-                })
-            },
-        };
-
         let locale = crate::i18n::current_locale(cx);
         let filtered = self.move_filter != MoveHistoryFilter::All;
         let empty_status = if self.loading_game
@@ -3418,19 +3418,28 @@ impl Render for AnalysisWorkspace {
         } else {
             None
         };
-        let left_pane = render_move_history_pane(
-            rows,
-            self.active_target.as_ref(),
-            self.move_filter,
-            self.current_game(),
-            players.clone(),
+        let inputs = MoveHistoryInputs {
+            active_target: self.active_target.clone(),
+            filter: self.move_filter,
+            game: self.current_game().cloned(),
+            players: players.clone(),
             empty_status,
-            &self.move_scroll,
-            move_callbacks,
-            p,
-            cx,
-        )
-        .into_any_element();
+        };
+        if self.move_history_view.as_ref().is_none_or(|view| {
+            let view = view.read(cx);
+            !Rc::ptr_eq(&view.rows, &rows) || view.inputs != inputs
+        }) {
+            let workspace = cx.weak_entity();
+            self.move_history_view = Some(cx.new(|_| {
+                AnalysisMoveHistoryView::new(workspace, inputs, rows, self.move_scroll.clone())
+            }));
+        }
+        let left_pane = self.move_history_view.as_ref().unwrap().clone().cached(
+            gpui_kit::StyleRefinement::default()
+                .w(px(MOVE_LIST_PANE_WIDTH))
+                .h_full()
+                .flex_shrink_0(),
+        );
 
         // 3. Center pane: AnalysisBoardPane
         let current_pos = self.active_position();
@@ -4015,10 +4024,7 @@ impl Render for AnalysisWorkspace {
                 render_statistics_inspector(
                     StatsViewProps {
                         statistics: self.statistics.as_ref(),
-                        compare_a_stats: self.compare_stats_a.as_ref(),
-                        compare_b_stats: self.compare_stats_b.as_ref(),
-                        compare_a_id: self.compare_stats_a_id.as_deref(),
-                        compare_b_id: self.compare_stats_b_id.as_deref(),
+                        compare: &self.compare_stats,
                         catalog_items: &self.catalog_items,
                         players: players.clone(),
                         inspector_width_px: inspector_width,

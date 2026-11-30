@@ -23,6 +23,80 @@ pub struct MoveHistoryCallbacks {
     pub on_select_row: ActionCb<ActiveBoardTarget>,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct MoveHistoryInputs {
+    pub active_target: Option<ActiveBoardTarget>,
+    pub filter: MoveHistoryFilter,
+    pub game: Option<MatchGame>,
+    pub players: [SharedString; 2],
+    pub empty_status: Option<&'static str>,
+}
+
+pub(super) struct AnalysisMoveHistoryView {
+    pub inputs: MoveHistoryInputs,
+    pub rows: Rc<[InterleavedMoveRow]>,
+    scroll: UniformListScrollHandle,
+    callbacks: MoveHistoryCallbacks,
+    #[cfg(test)]
+    pub renders: usize,
+}
+
+impl AnalysisMoveHistoryView {
+    pub fn new(
+        workspace: gpui_kit::WeakEntity<super::AnalysisWorkspace>,
+        inputs: MoveHistoryInputs,
+        rows: Rc<[InterleavedMoveRow]>,
+        scroll: UniformListScrollHandle,
+    ) -> Self {
+        let select = workspace.clone();
+        let callbacks = MoveHistoryCallbacks {
+            on_select_filter: Rc::new(move |filter, _, cx| {
+                let _ = workspace.update(cx, |ws, cx| {
+                    ws.move_filter = filter;
+                    cx.notify();
+                });
+            }),
+            on_select_row: Rc::new(move |target, window, cx| {
+                let _ = select.update(cx, |ws, cx| ws.select_history_target(target, window, cx));
+            }),
+        };
+        Self {
+            inputs,
+            rows,
+            scroll,
+            callbacks,
+            #[cfg(test)]
+            renders: 0,
+        }
+    }
+}
+
+impl gpui_kit::Render for AnalysisMoveHistoryView {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
+        render_move_history_pane(
+            self.rows.clone(),
+            self.inputs.active_target.as_ref(),
+            self.inputs.filter,
+            self.inputs.game.as_ref(),
+            self.inputs.players.clone(),
+            self.inputs.empty_status,
+            &self.scroll,
+            self.callbacks.clone(),
+            crate::theme::NeonTheme::current_palette(cx),
+            cx,
+        )
+        .into_any_element()
+    }
+}
+
 /// Renders the left Move History pane including severity filters, `uniform_list`
 /// of interleaved cube/checker rows, and `GameResultSummary` footer.
 #[allow(clippy::too_many_arguments)]

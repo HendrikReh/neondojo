@@ -623,7 +623,7 @@ impl MatchAnalysisJobEntity {
         }
     }
 
-    fn apply_job_snapshot(&mut self, job: Job, cx: &mut Context<Self>) {
+    pub(super) fn apply_job_snapshot(&mut self, job: Job, cx: &mut Context<Self>) {
         let job_id = job.id;
         let terminal = matches!(job.status.as_str(), "completed" | "failed");
         if terminal {
@@ -664,53 +664,6 @@ impl MatchAnalysisJobEntity {
         }
     }
 
-    fn apply_job_event_update(
-        &mut self,
-        job_id: Uuid,
-        event: &JobEvent,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let mut status_changed = false;
-        if let Some(entry) = self.active_match_jobs.get_mut(&job_id) {
-            let prev_status = entry.status.clone();
-            if apply_job_event_progress(entry, event) {
-                status_changed |= entry.status != prev_status;
-                if let Some(mid) = entry.match_uuid {
-                    cx.emit(AnalysisJobEvent::MatchJobUpdated {
-                        match_id: mid,
-                        job: entry.clone(),
-                    });
-                }
-            }
-        }
-        if let Some(entry) = self.active_position_jobs.get_mut(&job_id) {
-            let prev_status = entry.status.clone();
-            if apply_job_event_progress(entry, event) {
-                status_changed |= entry.status != prev_status;
-                if let Some(pid) = entry.position_uuid {
-                    cx.emit(AnalysisJobEvent::PositionAnalysisJobUpdated {
-                        position_id: pid,
-                        job: entry.clone(),
-                    });
-                }
-            }
-        }
-        if let Some((engine, entry)) = self.active_dice_jobs.get_mut(&job_id) {
-            let prev_status = entry.status.clone();
-            if apply_job_event_progress(entry, event) {
-                status_changed |= entry.status != prev_status;
-                if let Some(pid) = entry.position_uuid {
-                    cx.emit(AnalysisJobEvent::DiceJobUpdated {
-                        position_id: pid,
-                        engine: *engine,
-                        job: entry.clone(),
-                    });
-                }
-            }
-        }
-        status_changed
-    }
-
     fn poll_remaining_time(&self, job_id: Uuid, cx: &mut Context<Self>) {
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
@@ -749,115 +702,41 @@ impl MatchAnalysisJobEntity {
             return;
         };
 
-        enum WatchMessage {
-            Snapshot { job: Box<Job>, poll_eta: bool },
-            Progress(JobEvent),
-        }
-
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WatchMessage>();
+        let initial = match target {
+            JobWatchTarget::Match => self.active_match_jobs.get(&job_id),
+            JobWatchTarget::PositionAnalysis => self.active_position_jobs.get(&job_id),
+            JobWatchTarget::Dice => self.active_dice_jobs.get(&job_id).map(|(_, job)| job),
+        };
+        let Some(mut job) = initial.cloned() else {
+            return;
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let reader = TokioBridge::read(cx, move || async move {
-            let mut last_status = String::new();
-            let mut last_completed_games: Option<i32> = None;
-            if let Ok(initial) = facade.get_job(job_id).await {
-                last_status = initial.status.clone();
-                last_completed_games = Some(initial.completed_games);
-                let terminal = matches!(initial.status.as_str(), "completed" | "failed");
-                let _ = tx.send(WatchMessage::Snapshot {
-                    job: Box::new(initial),
-                    poll_eta: !terminal,
-                });
-                if terminal {
+            if let Ok(latest) = facade.get_job(job_id).await {
+                job = latest;
+                if tx.send((job.clone(), true)).is_err() || job_terminal(&job) {
                     return;
                 }
             }
-
-            let stream_res = facade.watch_job_events(job_id, 0).await;
-            let Ok(stream) = stream_res else {
+            let Ok(stream) = facade.watch_job_events(job_id, 0).await else {
                 return;
             };
-            futures_util::pin_mut!(stream);
-            while let Some(event) = stream.next().await {
-                let ev_status = event.data.get("status").and_then(|v| v.as_str());
-                let ev_completed = event
-                    .data
-                    .get("completed_games")
-                    .and_then(|v| v.as_i64())
-                    .and_then(|v| i32::try_from(v).ok());
-                let terminal = matches!(event.event.as_str(), "completed" | "failed")
-                    || matches!(ev_status, Some("completed" | "failed"));
-                let status_changed = ev_status.is_some_and(|s| s != last_status);
-                let checkpoint_changed =
-                    ev_completed.is_some() && ev_completed != last_completed_games;
-
-                if terminal || status_changed || checkpoint_changed {
-                    if let Ok(job) = facade.get_job(job_id).await {
-                        last_status = job.status.clone();
-                        last_completed_games = Some(job.completed_games);
-                        let is_term = matches!(job.status.as_str(), "completed" | "failed");
-                        let _ = tx.send(WatchMessage::Snapshot {
-                            job: Box::new(job),
-                            poll_eta: !is_term,
-                        });
-                        if is_term {
-                            break;
-                        }
-                    }
-                } else {
-                    let _ = tx.send(WatchMessage::Progress(event));
-                }
-            }
+            forward_job_events(job, stream, tx, || facade.get_job(job_id)).await;
         });
 
         let gpui_task = cx.spawn(async move |this, cx| {
             let _reader = reader;
-            let mut last_progress_notify: Option<std::time::Instant> = None;
-            const PROGRESS_THROTTLE: std::time::Duration = std::time::Duration::from_millis(100);
-            while let Some(msg) = rx.recv().await {
-                match msg {
-                    WatchMessage::Snapshot { job, poll_eta } => {
-                        let job = *job;
-                        let terminal = matches!(job.status.as_str(), "completed" | "failed");
-                        let ok = this
-                            .update(cx, |state, cx| {
-                                state.apply_job_snapshot(job.clone(), cx);
-                                if poll_eta && !terminal && matches!(target, JobWatchTarget::Match)
-                                {
-                                    state.poll_remaining_time(job_id, cx);
-                                }
-                                cx.notify();
-                            })
-                            .is_ok();
-                        last_progress_notify = Some(std::time::Instant::now());
-                        if !ok || terminal {
-                            break;
-                        }
+            while let Some((job, poll_eta)) = rx.recv().await {
+                let terminal = job_terminal(&job);
+                let result = this.update(cx, |state, cx| {
+                    state.apply_job_snapshot(job, cx);
+                    if poll_eta && !terminal && matches!(target, JobWatchTarget::Match) {
+                        state.poll_remaining_time(job_id, cx);
                     }
-                    WatchMessage::Progress(event) => {
-                        let is_checkpoint = event.event.contains("checkpoint")
-                            || event.data.get("checkpoint").is_some()
-                            || matches!(event.event.as_str(), "completed" | "failed");
-                        let mut should_stamp = false;
-                        let ok = this
-                            .update(cx, |state, cx| {
-                                let status_changed =
-                                    state.apply_job_event_update(job_id, &event, cx);
-                                if status_changed
-                                    || is_checkpoint
-                                    || last_progress_notify
-                                        .is_none_or(|t| t.elapsed() >= PROGRESS_THROTTLE)
-                                {
-                                    should_stamp = true;
-                                    cx.notify();
-                                }
-                            })
-                            .is_ok();
-                        if should_stamp {
-                            last_progress_notify = Some(std::time::Instant::now());
-                        }
-                        if !ok {
-                            break;
-                        }
-                    }
+                    cx.notify();
+                });
+                if result.is_err() || terminal {
+                    break;
                 }
             }
         });
@@ -1031,6 +910,60 @@ impl RecalcDialogState {
             return None;
         }
         supported_depth_or_highest(self.preferred_plies, &jobs.allowed_plies(self.engine))
+    }
+}
+
+fn job_terminal(job: &Job) -> bool {
+    matches!(job.status.as_str(), "completed" | "failed")
+}
+
+/// Accumulate all progress fields off the UI thread. A quiet stream still publishes its
+/// last partial update when the gate opens. Durable transitions refresh immediately.
+pub(super) async fn forward_job_events<F, Fut>(
+    mut job: Job,
+    mut stream: neondojo::facade::JobEventStream,
+    tx: tokio::sync::mpsc::UnboundedSender<(Job, bool)>,
+    mut refresh: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Job, DomainError>>,
+{
+    const PERIOD: Duration = Duration::from_millis(100);
+    let mut deadline = tokio::time::Instant::now() + PERIOD;
+    let mut pending = false;
+    loop {
+        let poll_eta = tokio::select! {
+            biased;
+            _ = tx.closed() => break,
+            _ = tokio::time::sleep_until(deadline), if pending => false,
+            event = stream.next() => {
+                let Some(event) = event else {
+                    if pending {
+                        tokio::time::sleep_until(deadline).await;
+                        let _ = tx.send((job, false));
+                    }
+                    break;
+                };
+                if event.created_at < job.updated_at { continue; }
+                let transition = matches!(event.event.as_str(), "completed" | "failed")
+                    || event.event.contains("checkpoint")
+                    || event.data.get("checkpoint").is_some()
+                    || event.data.get("status").and_then(|v| v.as_str()).is_some_and(|s| s != job.status)
+                    || event.data.get("completed_games").and_then(|v| v.as_i64()).is_some_and(|n| n != i64::from(job.completed_games));
+                pending |= apply_job_event_progress(&mut job, &event);
+                if transition {
+                    if let Ok(latest) = refresh().await { job = latest; }
+                    true
+                } else {
+                    continue;
+                }
+            }
+        };
+        if tx.send((job.clone(), poll_eta)).is_err() || job_terminal(&job) {
+            break;
+        }
+        pending = false;
+        deadline = tokio::time::Instant::now() + PERIOD;
     }
 }
 
