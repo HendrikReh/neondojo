@@ -5456,6 +5456,54 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn recurring_mistake_game_plan_radios_follow_filter_and_chip(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-mistakes", cx);
+            window.render_frame(cx);
+            let group = "mistakes-plan-group";
+            let chip = "filter-chip-remove-plan";
+            assert_eq!(
+                window.within(group).find_by_label("Any").checked(),
+                Some(true)
+            );
+            for (index, &plan) in common::ALL_GAME_PLANS.iter().enumerate() {
+                window.within(group).click(index + 1, cx);
+                window.render_frame(cx);
+                let label = game_plan_label(current_locale(cx), plan);
+                assert_eq!(
+                    window.within(group).find_by_label(label).checked(),
+                    Some(true)
+                );
+                assert_eq!(study.read(cx).mistakes.game_plan, Some(plan));
+                assert!(window.find(chip).visible());
+            }
+            window.within(group).click(0usize, cx);
+            window.render_frame(cx);
+            assert_eq!(study.read(cx).mistakes.game_plan, None);
+            assert!(window.try_find(chip).is_none());
+            window.within(group).click(1usize, cx);
+            window.click(chip, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(group).find_by_label("Any").checked(),
+                Some(true)
+            );
+            assert_eq!(study.read(cx).mistakes.game_plan, None);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn independent_only_checkboxes_share_the_saved_study_filter(cx: &mut gpui_kit::TestAppContext) {
         let (window, study) = cx.update(|cx| {
             gpui_kit::init(cx);

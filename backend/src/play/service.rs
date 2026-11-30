@@ -1,7 +1,8 @@
 use super::*;
 use crate::domain_error::DomainError;
 
-pub(crate) fn compute_checker_turns(
+/// Computes legal absolute checker paths without a live match or a database.
+pub fn compute_checker_turns(
     board: &[i32; 26],
     player: i32,
     dice: [i32; 2],
@@ -9,7 +10,7 @@ pub(crate) fn compute_checker_turns(
     crate::backgammon::checker_paths(board, player, dice)
         .map(|paths| {
             paths
-                .into_iter()
+                .iter()
                 .map(|path| CheckerTurn::from_path(path, player))
                 .collect()
         })
@@ -697,7 +698,8 @@ pub(super) fn native_move_board(
     crate::backgammon::apply_checker_turn(&before, player, dice, &steps)
 }
 
-pub(super) fn live_checker_turns(session: &PlaySession) -> anyhow::Result<Vec<LiveCheckerTurn>> {
+/// Matches individual legal paths to the session's engine move catalog, including joined moves.
+pub fn live_checker_turns(session: &PlaySession) -> anyhow::Result<Vec<LiveCheckerTurn>> {
     if session.legal_moves.is_empty() {
         return Ok(Vec::new());
     }
@@ -723,7 +725,7 @@ pub(super) fn live_checker_turns(session: &PlaySession) -> anyhow::Result<Vec<Li
         .filter_map(|path| {
             let &move_index = native_boards.get(&path.board)?;
             Some(LiveCheckerTurn {
-                turn: CheckerTurn::from_path(path, position.player),
+                turn: CheckerTurn::from_path(&path, position.player),
                 move_index,
             })
         })

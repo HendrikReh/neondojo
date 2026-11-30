@@ -845,13 +845,54 @@ async fn painted_sources_complete_a_checker_turn_across_a_resize(cx: &mut TestAp
     }
     cx.update_window(window, |_, window, cx| {
         assert_eq!(
-            play.read(cx).turn_entity().read(cx).step_pairs(),
+            play.read(cx).turn_entity().read(cx).checker().step_pairs(),
             [(8, 5), (6, 5)]
         );
         window.click("play-action-confirm", cx);
     })
     .unwrap();
     assert_eq!(confirmed.get(), Some(0));
+}
+
+#[gpui_kit::test]
+async fn keyboard_move_menu_stages_the_selected_step_in_live_play(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.click("play-setup-dialog-close", cx);
+        let session = super::tests::make_session(PlayPhase::Move, PlayMode::Competition);
+        play.read(cx).session_entity().clone().update(cx, |se, cx| {
+            se.set_session_for_test(session, false, cx);
+        });
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for _ in 0..64 {
+            if window.find("board-move-chooser").focused() == Some(true) {
+                break;
+            }
+            window.focus_next(cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("board-move-chooser").focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            window
+                .within("popup-menu")
+                .find_by_label("Move from 6 to 5")
+                .visible()
+        );
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let turn = play.read(cx).turn_entity().read(cx);
+        assert_eq!(turn.checker().step_pairs(), [(6, 5)]);
+        assert_eq!(turn.checker().steps()[0].die, 1);
+        assert_eq!(turn.completed_move_index(true), None);
+    });
 }
 
 #[gpui_kit::test]

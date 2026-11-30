@@ -1117,7 +1117,7 @@ impl PlayWorkspace {
         let Some(session) = self.session(cx).cloned() else {
             return;
         };
-        let has_draft = !self.turn_entity.read(cx).steps().is_empty()
+        let has_draft = !self.turn_entity.read(cx).checker().steps().is_empty()
             && session
                 .pending_decision
                 .as_ref()
@@ -1177,7 +1177,6 @@ impl PlayWorkspace {
         let Some(session) = self.session(cx).cloned() else {
             return;
         };
-        self.turn_entity.update(cx, |t, cx| t.set_hover(None, cx));
         if !self.review.select(&session, index) {
             return;
         }
@@ -2560,19 +2559,17 @@ pub(crate) mod tests {
         let mut turn = PlayTurnEntity::new();
         turn.load_local_position(&board, 0, [3, 1]);
 
-        assert_eq!(turn.dice(), vec![3, 1]);
+        assert_eq!(turn.checker().dice(), vec![3, 1]);
         assert!(!turn.forced_pass(true));
-        assert!(turn.can_swap(true, false));
+        assert!(turn.checker().can_swap(true));
 
         // Hovering point 8 previews destination 5 (preferred first die = 3).
-        turn.set_hover_local(Some(8));
-        assert_eq!(turn.destinations(true), vec![5]);
+        assert_eq!(turn.checker().destinations_for(8), vec![5]);
 
         // Swapping dice changes preferred first die to 1 (point 8 -> 7).
         assert!(turn.swap_dice_local(true, false, false));
-        assert_eq!(turn.dice(), vec![1, 3]);
-        turn.set_hover_local(Some(8));
-        assert_eq!(turn.destinations(true), vec![7]);
+        assert_eq!(turn.checker().dice(), vec![1, 3]);
+        assert_eq!(turn.checker().destinations_for(8), vec![7]);
 
         // Swap back and play 8/5 then 6/5 -> complete turn.
         assert!(turn.swap_dice_local(true, false, false));
@@ -2582,15 +2579,18 @@ pub(crate) mod tests {
         assert_eq!(frame1.motions[0].from, 8);
         assert_eq!(frame1.motions[0].to, 5);
         assert_eq!(frame1.sound, Some(PlaySoundKind::Move));
-        assert!(!turn.can_swap(true, false));
-        assert_eq!(turn.used_dice(), [DieUsage::Used, DieUsage::Unused]);
+        assert!(!turn.checker().can_swap(true));
+        assert_eq!(
+            turn.checker().used_dice(),
+            [DieUsage::Used, DieUsage::Unused]
+        );
 
         let frame2 = turn
             .click_point_local(6, &board, 0, true, false)
             .expect("6/5 step");
         assert_eq!(frame2.motions[0].from, 6);
         assert_eq!(frame2.motions[0].to, 5);
-        assert_eq!(turn.used_dice(), [DieUsage::Used, DieUsage::Used]);
+        assert_eq!(turn.checker().used_dice(), [DieUsage::Used, DieUsage::Used]);
         assert!(turn.completed_move_index(true).is_some());
 
         // Z undo returns a SILENT reverse frame (`sound: None`).
@@ -2600,22 +2600,31 @@ pub(crate) mod tests {
         assert_eq!(undone.sound, None);
         assert_eq!(undone.motions[0].from, 5);
         assert_eq!(undone.motions[0].to, 6);
-        assert_eq!(turn.steps().len(), 1);
+        assert_eq!(turn.checker().steps().len(), 1);
         assert!(turn.completed_move_index(true).is_none());
 
         // Doubles half-used die mask (`Unused` -> `Half` -> `Used` / `Unused` -> `Half` -> `Used`).
         let mut dbl = PlayTurnEntity::new();
         dbl.load_local_position(&board, 0, [6, 6]);
-        assert!(!dbl.can_swap(true, false));
-        assert_eq!(dbl.used_dice(), [DieUsage::Unused, DieUsage::Unused]);
+        assert!(!dbl.checker().can_swap(true));
+        assert_eq!(
+            dbl.checker().used_dice(),
+            [DieUsage::Unused, DieUsage::Unused]
+        );
         assert!(dbl.click_point_local(13, &board, 0, true, false).is_some());
-        assert_eq!(dbl.used_dice(), [DieUsage::Half, DieUsage::Unused]);
+        assert_eq!(
+            dbl.checker().used_dice(),
+            [DieUsage::Half, DieUsage::Unused]
+        );
         assert!(dbl.click_point_local(13, &board, 0, true, false).is_some());
-        assert_eq!(dbl.used_dice(), [DieUsage::Used, DieUsage::Unused]);
+        assert_eq!(
+            dbl.checker().used_dice(),
+            [DieUsage::Used, DieUsage::Unused]
+        );
         assert!(dbl.click_point_local(24, &board, 0, true, false).is_some());
-        assert_eq!(dbl.used_dice(), [DieUsage::Used, DieUsage::Half]);
+        assert_eq!(dbl.checker().used_dice(), [DieUsage::Used, DieUsage::Half]);
         assert!(dbl.click_point_local(24, &board, 0, true, false).is_some());
-        assert_eq!(dbl.used_dice(), [DieUsage::Used, DieUsage::Used]);
+        assert_eq!(dbl.checker().used_dice(), [DieUsage::Used, DieUsage::Used]);
         assert!(dbl.completed_move_index(true).is_some());
 
         // Forced pass: White on bar (point 25) against a closed Black home board (points 19..=24).
@@ -2629,7 +2638,7 @@ pub(crate) mod tests {
         let mut pass_turn = PlayTurnEntity::new();
         pass_turn.load_local_position(&closed, 0, [4, 2]);
         assert!(pass_turn.forced_pass(true));
-        assert!(pass_turn.sources(true).is_empty());
+        assert!(pass_turn.checker().sources().is_empty());
     }
 
     #[test]
@@ -2991,10 +3000,13 @@ pub(crate) mod tests {
                 Some(true)
             );
             let turn = play.read(cx).turn_entity().read(cx);
-            assert_eq!(turn.step_pairs(), [(6, 5)]);
-            assert_eq!(turn.dice(), [1, 3]);
-            assert_eq!(turn.used_dice(), [DieUsage::Used, DieUsage::Unused]);
-            assert!(turn.sources(true).contains(&8));
+            assert_eq!(turn.checker().step_pairs(), [(6, 5)]);
+            assert_eq!(turn.checker().dice(), [1, 3]);
+            assert_eq!(
+                turn.checker().used_dice(),
+                [DieUsage::Used, DieUsage::Unused]
+            );
+            assert!(turn.checker().sources().contains(&8));
 
             // Enter history review and return to live board -> uncommitted step survives!
             play.update(cx, |ws, cx| {
@@ -3008,7 +3020,7 @@ pub(crate) mod tests {
             window.render_frame(cx);
             assert!(window.try_find("play-history-review-toolbar").is_none());
             assert_eq!(
-                play.read(cx).turn_entity().read(cx).steps().len(),
+                play.read(cx).turn_entity().read(cx).checker().steps().len(),
                 1,
                 "returning from history review must preserve uncommitted local checker steps"
             );

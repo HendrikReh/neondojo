@@ -3,6 +3,8 @@
 //! preview arrows, animation clock, and audio cues) plus `BoardGalleryTile` for
 //! Settings → Board.
 
+mod accessibility;
+
 use crate::animation::{ActiveVisual, BoardAnimationState, DieUsage, PlayFrame};
 use crate::audio::PlayAudioEngine;
 use crate::geometry::{
@@ -23,11 +25,12 @@ use gpui_kit::{
     App, BorderStyle, BorrowAppContext, Bounds, BoxShadow, Context, Corners, ElementId,
     EventEmitter, Font, FontFeatures, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
     LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    PathBuilder, PathStyle, Pixels, Point, Render, RenderImage, SharedString, StrokeOptions,
-    Styled, TestSupportExt, TextAlign, TextRun, Window, canvas, div, fill, img, linear_color_stop,
-    linear_gradient, point, px, quad, rgb, rgba, size,
+    PathBuilder, PathStyle, Pixels, Point, Render, RenderImage, SharedString,
+    StatefulInteractiveElement, StrokeOptions, Styled, TestSupportExt, TextAlign, TextRun, Window,
+    canvas, div, fill, img, linear_color_stop, linear_gradient, point, px, quad, rgb, rgba, size,
 };
 use neondojo_rules::backgammon::initial_board;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -105,9 +108,8 @@ impl BoardDiceInteraction {
 /// Interactive targets for live Play and Study `CheckerPracticeBoard`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoardInteractionState {
-    pub enabled_points: Vec<i32>,
-    pub source_points: Vec<i32>,
-    pub destination_points: Vec<i32>,
+    /// Enabled absolute source points and their destinations under the current die order.
+    pub checker_moves: BTreeMap<i32, i32>,
     pub hovered_source: Option<i32>,
     pub dice: Option<BoardDiceInteraction>,
     pub can_double: bool,
@@ -126,6 +128,7 @@ pub enum BoardEvent {
 /// Localized player-bar labels rendered by [`BoardView`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardLabels {
+    pub locale: neondojo_i18n::Locale,
     pub pips: SharedString,
     pub off: SharedString,
     pub crawford: SharedString,
@@ -134,6 +137,7 @@ pub struct BoardLabels {
 impl Default for BoardLabels {
     fn default() -> Self {
         Self {
+            locale: neondojo_i18n::Locale::En,
             pips: "pips".into(),
             off: "off".into(),
             crawford: "Crawford".into(),
@@ -150,6 +154,7 @@ pub struct BoardView {
     white_name: String,
     black_name: String,
     labels: BoardLabels,
+    accessible_description: Option<SharedString>,
     theme_config: BoardThemeConfig,
     play_orientation: Option<PlayOrientation>,
     preview: Option<MovePreview>,
@@ -181,6 +186,7 @@ impl BoardView {
             white_name: "White".to_string(),
             black_name: "Black".to_string(),
             labels: BoardLabels::default(),
+            accessible_description: None,
             theme_config: BoardThemeConfig::default(),
             play_orientation: None,
             preview: None,
@@ -208,6 +214,7 @@ impl BoardView {
             return;
         }
         self.position = position;
+        self.accessible_description = None;
         cx.notify();
     }
 
@@ -232,6 +239,7 @@ impl BoardView {
             return;
         }
         self.labels = labels;
+        self.accessible_description = None;
         cx.notify();
     }
 
@@ -252,6 +260,7 @@ impl BoardView {
             return;
         }
         self.play_orientation = orientation;
+        self.accessible_description = None;
         cx.notify();
     }
 
@@ -265,6 +274,7 @@ impl BoardView {
             return;
         }
         self.preview = preview;
+        self.accessible_description = None;
         self.view_mode = mode;
         cx.notify();
     }
@@ -274,6 +284,7 @@ impl BoardView {
             return;
         }
         self.cube_offer_pending = pending;
+        self.accessible_description = None;
         cx.notify();
     }
 
@@ -320,6 +331,10 @@ impl BoardView {
     ) {
         if self.interaction == interaction {
             return;
+        }
+        let opening = |i: &BoardInteractionState| i.dice.as_ref().and_then(|d| d.opening);
+        if self.interaction.as_ref().and_then(opening) != interaction.as_ref().and_then(opening) {
+            self.accessible_description = None;
         }
         self.interaction = interaction;
         cx.notify();
@@ -438,7 +453,7 @@ impl BoardView {
                 return;
             }
             if let Some(pt) = hitboxes.hit_test_point(pos)
-                && inter.enabled_points.contains(&pt)
+                && inter.checker_moves.contains_key(&pt)
             {
                 cx.emit(BoardEvent::PointClicked(pt));
                 cx.notify();
@@ -636,6 +651,19 @@ impl Render for BoardView {
         let cube_value = context.cube * if cube_pending { 2 } else { 1 };
         let cube_owner = if cube_pending { None } else { context.owner };
 
+        if self.accessible_description.is_none() && window.is_a11y_enabled() {
+            self.accessible_description = Some(
+                self.board_description(
+                    &displayed_board,
+                    &displayed_dice,
+                    number_player,
+                    &context,
+                    cube_value,
+                    cube_pending,
+                )
+                .into(),
+            );
+        }
         let dice_inter = self.interaction.as_ref().and_then(|i| i.dice.as_ref());
         let opening = if anim_opening {
             anim_dice
@@ -892,11 +920,13 @@ impl Render for BoardView {
         let destinations = self
             .interaction
             .as_ref()
-            .map_or_else(Vec::new, |i| i.destination_points.clone());
+            .and_then(|i| i.checker_moves.get(&i.hovered_source?).copied())
+            .into_iter()
+            .collect();
         let source_points = self
             .interaction
             .as_ref()
-            .map_or_else(Vec::new, |i| i.source_points.clone());
+            .map_or_else(Vec::new, |i| i.checker_moves.keys().copied().collect());
 
         let snapshot = PaintSnapshot {
             geom,
@@ -1071,6 +1101,12 @@ impl Render for BoardView {
 
         let mut canvas_wrapper = div()
             .id(self.id.clone())
+            .role(gpui_kit::accesskit::Role::Figure)
+            .aria_label(neondojo_i18n::I18n::t(
+                self.labels.locale,
+                "app",
+                "board.figure",
+            ))
             .relative()
             .flex_1()
             .w_full()
@@ -1080,6 +1116,9 @@ impl Render for BoardView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .child(board_canvas);
 
+        if let Some(summary) = self.accessible_description.clone() {
+            canvas_wrapper = canvas_wrapper.aria_description(summary);
+        }
         if let Some(outline_color) = self.review_outline {
             canvas_wrapper = canvas_wrapper
                 .border_2()
@@ -1094,6 +1133,9 @@ impl Render for BoardView {
         root = root.child(canvas_wrapper.test_support());
         if self.show_player_bars {
             root = root.child(render_player_bar(bottom_player_idx));
+        }
+        if let Some(chooser) = self.move_chooser(number_player, cx) {
+            root = root.child(chooser);
         }
         root
     }
@@ -2431,9 +2473,7 @@ mod tests {
                         b.set_preview(Some(preview), BoardViewMode::Arrows, cx);
                         b.set_interaction(
                             Some(BoardInteractionState {
-                                enabled_points: vec![6, 8, 13],
-                                source_points: vec![6, 8, 13],
-                                destination_points: vec![5],
+                                checker_moves: BTreeMap::from([(6, 5), (8, 5), (13, 10)]),
                                 hovered_source: Some(6),
                                 dice: Some(BoardDiceInteraction {
                                     can_swap: true,
@@ -2523,6 +2563,116 @@ mod tests {
             window.render_frame(cx);
         })
         .expect("render and cancel animation");
+    }
+
+    #[gpui_kit::test]
+    async fn keyboard_selects_a_localized_black_checker_step_and_swaps_dice(
+        cx: &mut TestAppContext,
+    ) {
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (window, board) = cx
+            .update(|cx| {
+                gpui_kit::init(cx);
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    let board = cx.new(|cx| {
+                        let mut board = BoardView::new(
+                            "keyboard-test-board",
+                            Arc::new(Mutex::new(ThemeAtlasCache::default())),
+                        );
+                        board.set_labels(
+                            BoardLabels {
+                                locale: neondojo_i18n::Locale::De,
+                                ..Default::default()
+                            },
+                            cx,
+                        );
+                        let mut points = [0; 26];
+                        points[0] = -1;
+                        points[1] = -14;
+                        points[24] = 15;
+                        board.set_position(
+                            BoardPosition {
+                                board: points,
+                                player: 1,
+                                dice: vec![6, 4],
+                                ..Default::default()
+                            },
+                            cx,
+                        );
+                        board.set_interaction(
+                            Some(BoardInteractionState {
+                                checker_moves: BTreeMap::from([(0, 6)]),
+                                dice: Some(BoardDiceInteraction {
+                                    can_swap: true,
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                        board
+                    });
+                    let seen = events.clone();
+                    cx.subscribe(&board, move |_, ev: &BoardEvent, _| {
+                        seen.borrow_mut().push(*ev)
+                    })
+                    .detach();
+                    board
+                })
+            })
+            .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let figure = window.find("keyboard-test-board");
+            assert_eq!(figure.role(), Some(gpui_kit::accesskit::Role::Figure));
+            assert_eq!(figure.label(), Some("Backgammonbrett"));
+            let summary = figure.description().expect("accessible board description");
+            assert!(
+                summary.contains("Schwarz am Wurf. Würfel 6, 4."),
+                "{summary}"
+            );
+            assert!(summary.contains("24 × 14. Bar 1."), "{summary}");
+            window.focus_next(cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("board-move-chooser").focused(), Some(true));
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert!(
+                window
+                    .within("popup-menu")
+                    .find_by_label("Stein von Bar nach 19 ziehen")
+                    .visible()
+            );
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            // Return to the menu and choose the second entry using the keyboard.
+            window.press("enter", cx);
+            window.render_frame(cx);
+            window.press("down", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .unwrap();
+        assert_eq!(
+            *events.borrow(),
+            [BoardEvent::PointClicked(0), BoardEvent::DiceClicked]
+        );
+        cx.update_window(window, |_, window, cx| {
+            board.update(cx, |board, cx| board.set_interaction(None, cx));
+            window.render_frame(cx);
+            assert!(window.try_find("board-move-chooser").is_none());
+            board.update(cx, |board, cx| board.set_cube_offer_pending(true, cx));
+            window.render_frame(cx);
+            let figure = window.find("keyboard-test-board");
+            let summary = figure.description().unwrap();
+            assert!(summary.contains("Doppel auf 2 angeboten"), "{summary}");
+            assert!(!summary.contains("zentriert"), "{summary}");
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -2716,6 +2866,7 @@ mod tests {
             board.update(cx, |b, cx| {
                 b.set_labels(
                     BoardLabels {
+                        locale: neondojo_i18n::Locale::De,
                         pips: "Pips".into(),
                         off: "abgetragen".into(),
                         crawford: "Crawford".into(),

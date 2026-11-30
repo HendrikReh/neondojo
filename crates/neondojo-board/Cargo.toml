@@ -7,6 +7,7 @@ edition = "2024"
 anyhow = "1"
 gpui-kit = { version = "0.11", features = ["gpui-fast"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+neondojo-i18n = { path = "../neondojo-i18n" }
 neondojo-rules = { path = "../neondojo-rules" }
 quick-xml = "0.41"
 resvg = "0.46"

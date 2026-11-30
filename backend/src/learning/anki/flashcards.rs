@@ -286,51 +286,81 @@ fn inspect_archive_within(path: &FilePath, limit: u64) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Front,
     Back,
 }
 
-#[derive(FromRow)]
-struct CardFace {
-    package: String,
-    css: String,
-    content: String,
-    template_number: i32,
+impl Side {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Front => "front",
+            Self::Back => "back",
+        }
+    }
+
+    pub fn parse(side: &str) -> Option<Self> {
+        match side {
+            "front" => Some(Self::Front),
+            "back" => Some(Self::Back),
+            _ => None,
+        }
+    }
 }
 
-pub(crate) async fn render_card_face_html(
+/// Imported template fields for one card side. The transport supplies the document shell.
+#[derive(Debug, FromRow)]
+pub struct AnkiCardFaceParts {
+    pub package: String,
+    pub css: String,
+    pub content: String,
+    pub template_number: i32,
+}
+
+pub fn is_valid_package_hash(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl AnkiCardFaceParts {
+    pub fn style_text(&self) -> std::borrow::Cow<'_, str> {
+        escape_css_for_style_tag(&self.css)
+    }
+
+    pub(crate) fn http_document(&self) -> String {
+        let base = if is_valid_package_hash(&self.package) {
+            format!(
+                r#"<base href="/api/anki-media/{}/" target="_blank">"#,
+                self.package
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            r#"<!doctype html><html><head><meta charset="utf-8">{base}<style>{}</style></head><body class="card card{} mac">{}</body></html>"#,
+            self.style_text(),
+            self.template_number,
+            self.content,
+        )
+    }
+}
+
+pub(crate) async fn load_card_face_parts(
     state: &AppState,
     card_id: Uuid,
-    side: &str,
-) -> Result<String, crate::domain_error::DomainError> {
-    let is_back = match side {
-        "front" => false,
-        "back" => true,
-        _ => {
-            return Err(crate::domain_error::DomainError::invalid(
-                "Card face side must be 'front' or 'back'",
-            ));
-        }
-    };
-    let row = sqlx::query_as::<_, CardFace>(
+    side: Side,
+) -> Result<AnkiCardFaceParts, crate::domain_error::DomainError> {
+    sqlx::query_as::<_, AnkiCardFaceParts>(
         "SELECT package, css, CASE WHEN $2 THEN back ELSE front END AS content, template_number
          FROM anki_card_faces WHERE card_id=$1",
     )
     .bind(card_id)
-    .bind(is_back)
+    .bind(side == Side::Back)
     .fetch_optional(&state.pool)
     .await
     .map_err(anyhow::Error::from)?
-    .ok_or_else(crate::domain_error::DomainError::missing)?;
-    Ok(format_card_face_html(
-        &row.package,
-        &row.css,
-        row.template_number,
-        &row.content,
-    ))
+    .ok_or_else(crate::domain_error::DomainError::missing)
 }
 
 fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
@@ -360,24 +390,15 @@ fn escape_css_for_style_tag(css: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-fn format_card_face_html(package: &str, css: &str, template_number: i32, content: &str) -> String {
-    let safe_css = escape_css_for_style_tag(css);
-    format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><base href="/api/anki-media/{package}/" target="_blank"><style>{safe_css}</style></head><body class="card card{template_number} mac">{content}</body></html>"#,
-    )
-}
-
 #[utoipa::path(get, path="/api/cards/{id}/anki/{side}", params(("id"=Uuid,Path),("side"=String,Path)),
     responses((status=200, content_type="text/html", body=String), (status=404, body=ErrorBody)), tag="Learning")]
 pub(in crate::learning) async fn face(
     State(state): State<AppState>,
     Path((id, side)): Path<(Uuid, Side)>,
 ) -> ApiResult<Response> {
-    let side = match side {
-        Side::Front => "front",
-        Side::Back => "back",
-    };
-    let html = render_card_face_html(&state, id, side).await?;
+    let html = load_card_face_parts(&state, id, side)
+        .await?
+        .http_document();
     Ok((
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -396,14 +417,18 @@ pub(crate) async fn load_media_blob(
     package: &str,
     name: &str,
 ) -> Result<AnkiMediaBlob, crate::domain_error::DomainError> {
-    let (content_type, bytes): (String, Vec<u8>) =
-        sqlx::query_as("SELECT content_type,content FROM anki_media WHERE package=$1 AND name=$2")
-            .bind(package)
-            .bind(name)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?
-            .ok_or_else(crate::domain_error::DomainError::missing)?;
+    // Imports preserve the stored fingerprint's spelling. Also resolve legacy native
+    // URLs containing uppercase hex for a package stored with its canonical hash.
+    let (content_type, bytes): (String, Vec<u8>) = sqlx::query_as(
+        "SELECT content_type,content FROM anki_media
+            WHERE package IN ($1, lower($1)) AND name=$2 ORDER BY (package=$1) DESC LIMIT 1",
+    )
+    .bind(package)
+    .bind(name)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(anyhow::Error::from)?
+    .ok_or_else(crate::domain_error::DomainError::missing)?;
     Ok(AnkiMediaBlob {
         content_type,
         bytes,
@@ -614,11 +639,7 @@ pub async fn import_rendered_package(
     let manifest: PackageImport =
         serde_json::from_slice(&tokio::fs::read(directory.join("manifest.json")).await?)?;
     ensure!(
-        manifest.package.len() == 64
-            && manifest
-                .package
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit()),
+        is_valid_package_hash(&manifest.package),
         "Invalid package fingerprint"
     );
     ensure!(!manifest.decks.is_empty(), "No Anki decks");
@@ -863,7 +884,13 @@ mod tests {
         ));
 
         let hostile = "body{} </style><script>alert(1)</script></STYLE></StYlE >";
-        let html = format_card_face_html("pkg-1", hostile, 2, "<p>Q</p>");
+        let html = AnkiCardFaceParts {
+            package: "a".repeat(64),
+            css: hostile.into(),
+            template_number: 2,
+            content: "<p>Q</p>".into(),
+        }
+        .http_document();
         // Only the legitimate closing </style> tag before </head> may exist.
         assert_eq!(
             html.to_ascii_lowercase().matches("</style").count(),

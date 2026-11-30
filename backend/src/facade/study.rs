@@ -7,16 +7,16 @@ use super::{BackendFacade, FacadeFuture};
 use crate::{
     configuration::ConfigurationLocale,
     learning::{
-        self, AddCards, AddCardsResult, AddDeckCards, AddDeckCardsResult, AnkiConnectStatus,
-        AnkiMediaBlob, AnkiSyncHistoryEntry, AttemptedCard, AutoSyncSettings, CardAnswer,
-        CardAttemptRequest, CardBrowseItem, CardPage, CardQuery, CardSuggestions, CardTags,
-        CardTopic, CreateDeck, Deck, DeleteCards, DuplicatePage, DuplicateQuery, EditCardTags,
-        ExportQuery, ImportedAnkiDeck, LearningPreferences, LearningSummary, LinkedAnkiDeck,
-        MoveCards, MoveCardsResult, NextCard, PipAnswer, PipResult, PracticeRound, RemoveCards,
-        RenameDeck, ResolveDuplicate, RevealedCard, ReviewCard, ReviewResult, RoundAdvance,
-        RoundAnswer, SaveCardTopic, SaveSuggestions, ScoreAnswer, ScorePractice, SuggestionQuery,
-        SyncAction, SyncActionRequest, SyncAttemptResult, SyncResult, TransferRequest,
-        TransferSummary,
+        self, AddCards, AddCardsResult, AddDeckCards, AddDeckCardsResult, AnkiCardFaceParts,
+        AnkiConnectStatus, AnkiMediaBlob, AnkiSyncHistoryEntry, AttemptedCard, AutoSyncSettings,
+        CardAnswer, CardAttemptRequest, CardBrowseItem, CardPage, CardQuery, CardSuggestions,
+        CardTags, CardTopic, CreateDeck, Deck, DeleteCards, DuplicatePage, DuplicateQuery,
+        EditCardTags, ExportQuery, ImportedAnkiDeck, LearningPreferences, LearningSummary,
+        LinkedAnkiDeck, MoveCards, MoveCardsResult, NextCard, PipAnswer, PipResult, PracticeRound,
+        RemoveCards, RenameDeck, ResolveDuplicate, RevealedCard, ReviewCard, ReviewResult,
+        RoundAdvance, RoundAnswer, SaveCardTopic, SaveSuggestions, ScoreAnswer, ScorePractice,
+        SuggestionQuery, SyncAction, SyncActionRequest, SyncAttemptResult, SyncResult,
+        TransferRequest, TransferSummary,
     },
     match_assessment::{self, AssessmentState},
     model::MatchSummary,
@@ -632,8 +632,19 @@ impl BackendFacade {
         })
     }
 
-    /// Returns the rendered HTML document for an imported Anki card face (`"front"` or `"back"`),
-    /// for in-process `WKWebView` / `WKURLSchemeHandler` loading without loopback HTTP.
+    /// Loads the template fields and package identity for an imported Anki card side.
+    pub fn get_anki_card_face_parts(
+        &self,
+        card_id: Uuid,
+        side: learning::Side,
+    ) -> FacadeFuture<'_, AnkiCardFaceParts> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            learning::load_card_face_parts(&self.state, card_id, side).await
+        })
+    }
+
+    /// Returns the HTML document with HTTP media URLs for this card side.
     pub fn get_anki_card_face_html<'a>(
         &'a self,
         card_id: Uuid,
@@ -641,7 +652,14 @@ impl BackendFacade {
     ) -> FacadeFuture<'a, String> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            learning::render_card_face_html(&self.state, card_id, side).await
+            let side = learning::Side::parse(side).ok_or_else(|| {
+                crate::domain_error::DomainError::invalid(
+                    "Card face side must be 'front' or 'back'",
+                )
+            })?;
+            Ok(learning::load_card_face_parts(&self.state, card_id, side)
+                .await?
+                .http_document())
         })
     }
 
