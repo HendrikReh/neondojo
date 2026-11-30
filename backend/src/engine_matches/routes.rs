@@ -117,7 +117,9 @@ pub(crate) async fn create_series(
     let path = resolve_binary_async(&settings.gnubg_path)
         .await
         .map_err(|e| DomainError::invalid(e.to_string()))?;
-    let gnubg_threads = settings.gnubg_threads.filter(|&threads| threads != 1);
+    let gnubg_threads = settings::clamp_background_gnubg_threads(settings.gnubg_threads)
+        .await
+        .filter(|&threads| threads != 1);
     let version = Engine::new(path.clone())
         .with_threads(gnubg_threads)
         .check_installation()
@@ -134,7 +136,8 @@ pub(crate) async fn create_series(
     .map_err(|error| {
         DomainError::invalid(format!("GNUbg play installation check failed: {error:#}"))
     })?;
-    let sage_threads = settings.sage_analysis_threads();
+    let sage_threads =
+        settings::clamp_background_sage_threads(settings.sage_analysis_threads()).await;
     let snapshot = |side: &Competitor| {
         let path = path.clone();
         let version = version.clone();

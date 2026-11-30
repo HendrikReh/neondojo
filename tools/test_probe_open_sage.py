@@ -256,6 +256,14 @@ class ProbeTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Network access forbidden', result.stderr)
 
+    def test_releases_manifest_declares_rollout_capability_flags(self):
+        for version, entry in probe.RELEASES.items():
+            self.assertIn('rollouts', entry, f'{version} missing rollouts flag')
+            self.assertIsInstance(entry['rollouts'], bool)
+        for legacy in ('3.0.0', '3.1.0', '3.1.1', '3.1.2', '3.2.0', '3.2.1', '3.2.2'):
+            self.assertFalse(probe.RELEASES[legacy]['rollouts'], legacy)
+        self.assertTrue(probe.RELEASES['4.0.0']['rollouts'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -419,8 +419,10 @@ class Runtime:
         return {'no_double': result.equity_nd, 'take': result.equity_dt, 'pass': result.equity_dp}
 
     def rollout(self, request, progress):
-        if self.identity['package_version'] != '4.0.0':
-            raise ValueError('Rollouts require the verified NeonGammon 4.0.0 wheel')
+        if not self.release.get('rollouts', False):
+            raise ValueError(
+                f"Rollouts are not supported by NeonGammon {self.identity['package_version']}"
+            )
         trials = request['trials']
         depth = request['truncation_plies']
         seed = request['seed']
@@ -496,9 +498,13 @@ class Runtime:
             if result.is_beaver:
                 if not may_beaver or kwargs['cube_owner'] == 'opponent' or result.equity_dt >= 0:
                     raise ValueError('Unexpected NeonGammon beaver context')
-                equities[1] = result.equity_dt / 2
+                unbeavered = getattr(result, 'equity_dt_unbeavered', None)
+                equities[1] = unbeavered if unbeavered is not None else result.equity_dt / 2
                 equities.append(result.equity_dt)
-                if beaver_se_scaled and errors[1] is not None:
+                unbeavered_se = getattr(result, 'equity_dt_unbeavered_se', None)
+                if unbeavered_se is not None:
+                    errors[1] = unbeavered_se
+                elif beaver_se_scaled and errors[1] is not None:
                     errors[1] = result.equity_dt_se / 2
                 errors.append(take_or_beaver_error(result, beaver_se_scaled=beaver_se_scaled))
         if (last != trials and not (terminal and last == 0)) or result.eval_level != 'Rollout':

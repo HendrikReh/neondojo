@@ -1131,18 +1131,20 @@ async fn benchmark_play_request_gate_wait() {
 }
 
 #[tokio::test]
-async fn gnubg_calculation_occupies_the_same_budget_as_a_sage_probe() {
+async fn gnubg_calculation_leaves_foreground_reserve_for_sage_probe() {
     let _serial = TEST_LOCK.lock().await;
     let work = tempfile::tempdir().unwrap();
     let binary = work.path().join("blocking-gnubg");
-    let capacity = HostCpuBudget::host().await.capacity();
+    let budget = HostCpuBudget::host().await;
+    let capacity = budget.capacity();
     std::fs::write(&binary, format!(
         "#!/bin/sh\ntouch started\nwhile [ ! -f release ]; do sleep 0.01; done\necho '{capacity} calculation threads.'\n"
     )).unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
     let gnubg = crate::engine::Engine::new(binary.to_string_lossy().into())
         .with_threads(Some(i32::try_from(capacity).unwrap()));
-    let check = FakeWorker::new("healthy");
+    let mut check = FakeWorker::new("healthy");
+    check.profile.threads = capacity.max(4);
     crate::engine::with_shared_access(async {
         let observe = async {
             tokio::time::timeout(Duration::from_secs(5), async {
@@ -1152,17 +1154,27 @@ async fn gnubg_calculation_occupies_the_same_budget_as_a_sage_probe() {
             })
             .await
             .unwrap();
-            let probe = probe(&check.profile);
-            tokio::pin!(probe);
-            assert!(
-                tokio::time::timeout(Duration::from_millis(100), &mut probe)
+            let probe_fut = probe(&check.profile);
+            tokio::pin!(probe_fut);
+            if capacity >= 2 {
+                // Multi-core hosts reserve foreground seats so a capability probe
+                // is never starved by a background GNUbg calculation.
+                tokio::time::timeout(Duration::from_secs(3), &mut probe_fut)
                     .await
-                    .is_err(),
-                "a foreground probe bypassed the active full-width GNUbg calculation"
-            );
-            assert!(!check.directory.path().join("pid").exists());
-            std::fs::write(work.path().join("release"), "").unwrap();
-            probe.await.unwrap();
+                    .expect("foreground probe should not block on background GNUbg")
+                    .unwrap();
+                std::fs::write(work.path().join("release"), "").unwrap();
+            } else {
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut probe_fut)
+                        .await
+                        .is_err(),
+                    "single-core host must serialize background GNUbg and foreground probe"
+                );
+                assert!(!check.directory.path().join("pid").exists());
+                std::fs::write(work.path().join("release"), "").unwrap();
+                probe_fut.await.unwrap();
+            }
         };
         let (result, ()) = tokio::join!(
             gnubg.run_with_timeout(work.path(), "", Duration::from_secs(6)),
@@ -1177,14 +1189,15 @@ async fn gnubg_calculation_occupies_the_same_budget_as_a_sage_probe() {
 async fn waiting_requests_share_budget_between_verified_evaluations() {
     let _serial = TEST_LOCK.lock().await;
     let capacity = HostCpuBudget::host().await.capacity();
+    let waits = capacity < 2;
     crate::engine::with_shared_access(async {
-        for (slot, threads, waits) in [Slot::Play, Slot::Interactive]
+        for (slot, threads) in [Slot::Play, Slot::Interactive]
             .into_iter()
             .flat_map(|slot| {
                 [
-                    (slot, 2, capacity < 4),
-                    (slot, capacity.max(2), true),
-                    (slot, capacity.saturating_add(1).max(2), true),
+                    (slot, 2),
+                    (slot, capacity.max(2)),
+                    (slot, capacity.saturating_add(1).max(2)),
                 ]
             })
         {

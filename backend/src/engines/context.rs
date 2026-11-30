@@ -76,18 +76,25 @@ impl Context {
         ensure_supported_away(away1, away2)?;
         let dice = [id.get(Field::DIE_0), id.get(Field::DIE_1)];
         ensure!(dice.iter().all(|die| *die <= 6), "Invalid Match ID dice");
+        let cube_value = 1 << id.get(Field::CUBE_LOG2);
+        let cube_owner = if owner == 3 {
+            "centered"
+        } else if owner == player {
+            "player"
+        } else {
+            "opponent"
+        };
+        let is_crawford = id.get(Field::CRAWFORD) == 1
+            && length > 0
+            && (away1 == 1 || away2 == 1)
+            && cube_value == 1
+            && cube_owner == "centered";
         Ok(Self {
-            cube_value: 1 << id.get(Field::CUBE_LOG2),
-            cube_owner: if owner == 3 {
-                "centered"
-            } else if owner == player {
-                "player"
-            } else {
-                "opponent"
-            },
+            cube_value,
+            cube_owner,
             away1,
             away2,
-            is_crawford: id.get(Field::CRAWFORD) == 1,
+            is_crawford,
             jacoby: length == 0 && id.get(Field::NO_JACOBY) == 0,
             player,
             dice,
@@ -224,6 +231,47 @@ mod tests {
                     "expected 25-away message"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn normalizes_impossible_crawford_flags_while_preserving_valid_crawford() {
+        for (length, scores, player) in [
+            (7, [6, 4], 0),
+            (7, [6, 4], 1),
+            (7, [4, 6], 0),
+            (7, [4, 6], 1),
+        ] {
+            let mid = ids::match_id(length, scores, 1, 3, true, false, player, [3, 1]);
+            let ctx = Context::decode(&mid).unwrap();
+            assert!(
+                ctx.is_crawford,
+                "valid Crawford must be preserved: length={length} scores={scores:?} player={player}"
+            );
+        }
+
+        for (desc, length, scores, cube_value, cube_owner) in [
+            ("money game", 0, [0, 0], 1, 3),
+            ("neither player 1-away", 7, [4, 4], 1, 3),
+            ("cube value > 1", 7, [6, 4], 2, 3),
+            ("cube owned by player 0", 7, [6, 4], 1, 0),
+            ("cube owned by player 1", 7, [6, 4], 1, 1),
+        ] {
+            let mid = ids::match_id(
+                length,
+                scores,
+                cube_value,
+                cube_owner,
+                true,
+                false,
+                0,
+                [3, 1],
+            );
+            let ctx = Context::decode(&mid).unwrap();
+            assert!(
+                !ctx.is_crawford,
+                "impossible Crawford flag ({desc}) must be cleared"
+            );
         }
     }
 }

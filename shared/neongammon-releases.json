@@ -1,6 +1,7 @@
 {
   "3.0.0": {
     "presets": false,
+    "rollouts": false,
     "checker_batch": false,
     "shared_models": false,
     "fingerprint": "621c35546142fe9d4762ad763e3c2dac3372a03c8a67c6d264fa634dfc69f7f7",
@@ -9,6 +10,7 @@
   },
   "3.1.0": {
     "presets": true,
+    "rollouts": false,
     "checker_batch": false,
     "shared_models": false,
     "fingerprint": "26e7701c27c6c5e0cd3cc864768e27675f0d72149c2ad545ffb0c5293ff705d5",
@@ -17,6 +19,7 @@
   },
   "3.1.1": {
     "presets": true,
+    "rollouts": false,
     "checker_batch": false,
     "shared_models": false,
     "fingerprint": "eaa6f2a81b42320a80dc8ed2114dd84fc18239ce1f9cfcc1ca31b503e66bfebe",
@@ -25,6 +28,7 @@
   },
   "3.1.2": {
     "presets": true,
+    "rollouts": false,
     "checker_batch": true,
     "shared_models": false,
     "fingerprint": "02d3ad593cf480a0813858fdcb8373645b0b0048e2ce31080180730a90192199",
@@ -33,6 +37,7 @@
   },
   "3.2.0": {
     "presets": true,
+    "rollouts": false,
     "checker_batch": true,
     "shared_models": true,
     "fingerprint": "e876576f9a9daabefb8a5e98b1f19d4f79272b1e49a66d332f91aa9a705cdd92",
@@ -41,6 +46,7 @@
   },
   "3.2.1": {
     "presets": true,
+    "rollouts": false,
     "checker_batch": true,
     "shared_models": true,
     "fingerprint": "32376db9d2ea5c39264ed153e835080ccbcb3c7201b46b764c3c5511c79f4a74",
@@ -49,6 +55,7 @@
   },
   "3.2.2": {
     "presets": true,
+    "rollouts": false,
     "checker_batch": true,
     "shared_models": true,
     "fingerprint": "d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682",
@@ -57,6 +64,7 @@
   },
   "4.0.0": {
     "presets": true,
+    "rollouts": true,
     "checker_batch": true,
     "shared_models": true,
     "fingerprint": "ed317baac01ab5920e45fdb7b46e7d504a3219d05a2a7f0214500ff06ab7196a",

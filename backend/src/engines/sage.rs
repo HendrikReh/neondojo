@@ -11,6 +11,7 @@ pub(super) const RELEASES_JSON: &str = neondojo_rules::options::NEONGAMMON_RELEA
 #[derive(Deserialize)]
 struct Release {
     presets: bool,
+    rollouts: bool,
     fingerprint: Option<&'static str>,
     revision: Option<&'static str>,
 }
@@ -78,6 +79,20 @@ impl SageSnapshot {
         RELEASES
             .get(self.package_version.as_str())
             .is_some_and(|release| release.presets)
+    }
+
+    pub(crate) fn release_supports_rollouts(&self) -> bool {
+        RELEASES
+            .get(self.package_version.as_str())
+            .is_some_and(|release| release.rollouts)
+    }
+
+    pub(crate) fn supports_rollouts(&self) -> bool {
+        RELEASES
+            .get(self.package_version.as_str())
+            .is_some_and(|release| {
+                release.rollouts && release.fingerprint == Some(self.artifact_fingerprint.as_str())
+            })
     }
 
     pub fn known_fork(&self) -> Option<EngineFork> {
@@ -286,8 +301,12 @@ impl SageEngine {
             snapshot.one_ply_verified =
                 one_ply.artifact_fingerprint == snapshot.artifact_fingerprint;
         }
-        if snapshot.package_version == "4.0.0" {
-            snapshot.rollouts = Self::rollout_capabilities(&snapshot).await.ok();
+        if snapshot.release_supports_rollouts() {
+            snapshot.rollouts = Some(
+                Self::rollout_capabilities(&snapshot)
+                    .await
+                    .context("NeonGammon rollout capability probe failed")?,
+            );
         }
         Ok(snapshot)
     }
@@ -296,12 +315,8 @@ impl SageEngine {
         snapshot: &SageSnapshot,
     ) -> Result<RolloutCapabilities> {
         ensure!(
-            snapshot.package_version == "4.0.0"
-                && RELEASES
-                    .get("4.0.0")
-                    .and_then(|release| release.fingerprint)
-                    == Some(snapshot.artifact_fingerprint.as_str()),
-            "Install and verify the locked NeonGammon 4.0.0 wheel and models for rollouts"
+            snapshot.supports_rollouts(),
+            "Install and verify a rollout-capable locked NeonGammon release and models for rollouts"
         );
         process::probe_rollouts(snapshot).await
     }
@@ -939,5 +954,38 @@ mod tests {
     #[test]
     fn known_fork_ignores_unknown_builds() {
         assert!(snapshot(&"a".repeat(64)).known_fork().is_none());
+    }
+
+    #[test]
+    fn rollout_support_is_driven_by_manifest_flag_and_verified_fingerprint() {
+        for (&version, release) in RELEASES.iter() {
+            let verified = SageSnapshot {
+                python: "/usr/bin/python3".into(),
+                package_version: version.into(),
+                ..snapshot(release.fingerprint.expect("locked release fingerprint"))
+            };
+            assert_eq!(
+                verified.release_supports_rollouts(),
+                release.rollouts,
+                "{version} release_supports_rollouts"
+            );
+            assert_eq!(
+                verified.supports_rollouts(),
+                release.rollouts,
+                "{version} supports_rollouts"
+            );
+            // Tampered/unverified fingerprint must never pass rollout gate.
+            let unverified = SageSnapshot {
+                artifact_fingerprint: "0".repeat(64),
+                ..verified
+            };
+            assert!(
+                !unverified.supports_rollouts(),
+                "{version} unverified fingerprint must be rejected"
+            );
+        }
+        // Locked 3.x releases have rollouts=false; 4.0.0 has rollouts=true.
+        assert!(!RELEASES["3.2.2"].rollouts);
+        assert!(RELEASES["4.0.0"].rollouts);
     }
 }

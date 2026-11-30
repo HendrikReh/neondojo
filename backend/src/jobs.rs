@@ -211,8 +211,11 @@ async fn fill(
     }
     let slots = crate::settings::load_analysis_job_slots(&state.pool).await?;
     if crate::benchmarks::needs_worker(&state.pool).await? {
+        // Wait for all in-flight analysis/rollout jobs to drain before spawning
+        // the exclusive benchmark so it does not contend with active jobs.
+        // Returning early prevents new analysis jobs from claiming slots.
         if !stop.is_cancelled()
-            && running.len() < slots
+            && running.is_empty()
             && let Some(access) = state
                 .backup
                 .try_background(crate::database_backup::BackgroundWork::Benchmark)
