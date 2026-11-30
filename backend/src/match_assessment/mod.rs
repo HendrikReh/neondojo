@@ -1,7 +1,7 @@
 //! Assessments own their queue because the source is a saved report, not a library match.
 mod evidence;
 mod openai;
-pub(crate) use openai::OpenAi;
+pub use openai::{AssessmentProvider, DEFAULT_MODEL, OPENAI_BASE_URL};
 
 use crate::domain_error::DomainError;
 use crate::json_errors::{Json, Path, Query};
@@ -160,7 +160,7 @@ pub(crate) fn routes() -> Router<AppState> {
     )
 }
 
-fn availability(openai: &OpenAi, session: &PlaySession) -> Availability {
+fn availability(provider: &AssessmentProvider, session: &PlaySession) -> Availability {
     if session.match_length <= 0 {
         Availability::Unsupported
     } else if !session.review.as_ref().is_some_and(|review| {
@@ -172,7 +172,7 @@ fn availability(openai: &OpenAi, session: &PlaySession) -> Availability {
         })
     }) {
         Availability::MissingAnalysis
-    } else if !openai.configured() {
+    } else if !provider.configured() {
         Availability::NotConfigured
     } else {
         Availability::Ready
@@ -231,16 +231,20 @@ pub(crate) async fn start_assessment_service(
             ));
         }
         Availability::NotConfigured => {
-            return Err(DomainError::unavailable("OpenAI is not configured"));
+            return Err(DomainError::unavailable("AI provider is not configured"));
         }
         Availability::Ready => {}
     }
+    let provider = state.assessment_provider();
+    if !provider.configured() {
+        return Err(DomainError::unavailable("AI provider is not configured"));
+    }
     sqlx::query(
         "INSERT INTO match_assessments
-            (id,report_id,report_version,language,prompt_version,model,status)
-         VALUES ($1,$2,$3,$4,$5,$6,'queued')
+            (id,report_id,report_version,language,prompt_version,model,provider_base_url,status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'queued')
          ON CONFLICT (report_id,report_version,language,prompt_version) DO UPDATE
-            SET status='queued',error_code=NULL,model=EXCLUDED.model,created_at=now()
+            SET status='queued',error_code=NULL,model=EXCLUDED.model,provider_base_url=EXCLUDED.provider_base_url,created_at=now()
          WHERE match_assessments.status='failed'",
     )
     .bind(Uuid::new_v4())
@@ -248,7 +252,8 @@ pub(crate) async fn start_assessment_service(
     .bind(session.version)
     .bind(&language)
     .bind(PROMPT_VERSION)
-    .bind(state.openai.model())
+    .bind(provider.model())
+    .bind(provider.base_url())
     .execute(&state.pool)
     .await
     .map_err(anyhow::Error::from)?;
@@ -291,7 +296,7 @@ async fn load(
     .await
     .map_err(anyhow::Error::from)?;
     Ok(AssessmentState {
-        availability: availability(&state.openai, session),
+        availability: availability(&state.assessment_provider(), session),
         abbreviated_match: session.match_forfeited,
         job: row.map(Into::into),
     })
@@ -304,6 +309,7 @@ struct Claimed {
     report_version: i64,
     language: String,
     model: String,
+    provider_base_url: String,
 }
 
 pub async fn worker(state: AppState) {
@@ -342,7 +348,7 @@ async fn run_one(state: &AppState) -> anyhow::Result<bool> {
              lease_until=now()+interval '120 seconds' WHERE id=(
              SELECT id FROM match_assessments WHERE status='queued'
              ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
-         RETURNING id,report_id,report_version,language,model",
+         RETURNING id,report_id,report_version,language,model,provider_base_url",
     )
     .bind(token)
     .fetch_optional(&state.pool)
@@ -370,7 +376,8 @@ async fn run_one(state: &AppState) -> anyhow::Result<bool> {
 }
 
 async fn execute(state: &AppState, job: &Claimed) -> Result<Assessment, &'static str> {
-    if !state.openai.configured() {
+    let provider = state.assessment_provider();
+    if !provider.configured() || provider.base_url() != job.provider_base_url {
         return Err("not_configured");
     }
     let (session, sgf) = crate::study::report_checkpoint(&state.pool, job.report_id)
@@ -384,7 +391,7 @@ async fn execute(state: &AppState, job: &Claimed) -> Result<Assessment, &'static
         .await
         .map_err(|_| "source_unavailable")?
         .map_err(|_| "source_unavailable")?;
-    let output = state.openai.generate(&job.model, &input).await?;
+    let output = provider.generate(&job.model, &input).await?;
     evidence::validate(&output, &input)
         .then_some(output)
         .ok_or("invalid_report")

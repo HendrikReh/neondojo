@@ -734,15 +734,15 @@ impl Render for BoardView {
             let mut atlas = self.atlas.lock().expect("atlas lock");
             atlas.flush_evictions(Some(window), cx);
 
-            let mut bgblitz_loads: Vec<(String, std::path::PathBuf)> = Vec::new();
+            let mut bgblitz_loads = Vec::new();
             for id in [
                 self.theme_config.board_theme.as_str(),
                 checker_theme_id.as_str(),
                 cube_theme_id.as_str(),
                 dice_theme_id.as_str(),
             ] {
-                if let Some(zip_path) = atlas.take_bgblitz_load_request(id) {
-                    bgblitz_loads.push((id.to_string(), zip_path));
+                if let Some(entry) = atlas.take_bgblitz_load_request(id) {
+                    bgblitz_loads.push(entry);
                 }
             }
 
@@ -865,20 +865,20 @@ impl Render for BoardView {
 
         // Decode any requested BGBlitz ZIP themes off the UI thread and commit via
         // `ThemeAtlasCache::insert_bgblitz_decoded`.
-        for (theme_id, zip_path) in bgblitz_loads {
+        for entry in bgblitz_loads {
             let atlas = Arc::clone(&self.atlas);
             let bg = cx.background_executor().spawn(async move {
-                let res = ThemeAtlasCache::decode_bgblitz_background(&zip_path);
-                (theme_id, zip_path, res)
+                let res = ThemeAtlasCache::decode_bgblitz_background(&entry.zip_path);
+                (entry, res)
             });
             cx.spawn(async move |this, cx| {
-                let (theme_id, zip_path, res) = bg.await;
+                let (entry, res) = bg.await;
                 if let Ok(mut guard) = atlas.lock() {
                     match res {
-                        Ok(decoded) => guard.insert_bgblitz_decoded(decoded, zip_path),
+                        Ok(decoded) => guard.insert_bgblitz_decoded(decoded, &entry),
                         Err(err) => {
-                            tracing::warn!("failed to decode BGBlitz theme {theme_id}: {err:#}");
-                            guard.mark_bgblitz_load_failed(&theme_id);
+                            tracing::warn!("failed to decode BGBlitz theme {}: {err:#}", entry.id);
+                            guard.mark_bgblitz_load_failed(&entry.id);
                         }
                     }
                 }

@@ -612,7 +612,7 @@ impl AppShell {
                     return;
                 };
                 if let Ok(mut guard) = atlas_for_scan.lock() {
-                    guard.set_bgblitz_entries(entries);
+                    guard.merge_bgblitz_entries(entries);
                 }
                 let _ = this.update_in(cx, |_, _, cx| {
                     neondojo_board::BoardAtlasGeneration::bump(cx);
@@ -629,10 +629,21 @@ impl AppShell {
             local.appearance.mode,
             &local,
         );
-        let task = TokioBridge::spawn_write(
-            cx,
-            boot_core_and_snapshot(prior_runtime, core_config, defaults),
-        );
+        let credentials = cx.read_credentials(crate::settings::provider::KEYCHAIN_SERVICE);
+        let task = TokioBridge::spawn_write(cx, async move {
+            let mut core_config = core_config;
+            core_config.desktop_provider = match credentials
+                .await
+                .and_then(crate::settings::provider::decode_credentials)
+            {
+                Ok(provider) => provider,
+                Err(_) => {
+                    tracing::warn!("AI assessment Keychain item could not be read");
+                    Some(neondojo::match_assessment::AssessmentProvider::unavailable())
+                }
+            };
+            boot_core_and_snapshot(prior_runtime, core_config, defaults).await
+        });
 
         cx.spawn_in(window, async move |this, cx| {
             let result = task

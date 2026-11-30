@@ -371,6 +371,8 @@ struct Sequence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ArchiveLayout {
     Current,
+    AssessmentPreview,
+    BeforeAssessmentProviders,
     BeforeRolloutRules,
     BeforeGamesCataloged,
     BeforeDuelGameCheckpoints,
@@ -380,7 +382,11 @@ enum ArchiveLayout {
 impl ArchiveLayout {
     fn tables(self) -> &'static [&'static str] {
         match self {
-            Self::Current | Self::BeforeRolloutRules | Self::BeforeGamesCataloged => TABLES,
+            Self::Current
+            | Self::AssessmentPreview
+            | Self::BeforeAssessmentProviders
+            | Self::BeforeRolloutRules
+            | Self::BeforeGamesCataloged => TABLES,
             Self::BeforeDuelGameCheckpoints | Self::BeforeGameCubeRules => {
                 TABLES_BEFORE_DUEL_GAME_CHECKPOINTS
             }
@@ -392,6 +398,8 @@ impl ArchiveLayout {
 struct ArchiveSchema {
     current: String,
     current_layout: ArchiveLayout,
+    assessment_preview: Option<String>,
+    before_assessment_providers: Option<String>,
     before_rollout_rules: Option<String>,
     before_games_cataloged: Option<String>,
     before_rollouts: Option<String>,
@@ -403,6 +411,10 @@ impl ArchiveSchema {
     fn layout(&self, fingerprint: &str) -> Option<ArchiveLayout> {
         if fingerprint == self.current {
             Some(self.current_layout)
+        } else if self.assessment_preview.as_deref() == Some(fingerprint) {
+            Some(ArchiveLayout::AssessmentPreview)
+        } else if self.before_assessment_providers.as_deref() == Some(fingerprint) {
+            Some(ArchiveLayout::BeforeAssessmentProviders)
         } else if self.before_rollout_rules.as_deref() == Some(fingerprint) {
             Some(ArchiveLayout::BeforeRolloutRules)
         } else if self.before_games_cataloged.as_deref() == Some(fingerprint)
@@ -429,12 +441,23 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
     .await?;
     let mut digest = Sha256::new();
     let mut current_layout = ArchiveLayout::BeforeGameCubeRules;
+    let provider = crate::schema_migrations::MIGRATOR
+        .iter()
+        .find(|m| m.version == 106);
+    let mut assessment_preview = None;
+    let mut before_assessment_providers = None;
     let mut before_rollout_rules = None;
     let mut before_games_cataloged = None;
     let mut before_rollouts = None;
     let mut before_game_cube_rules = None;
     let mut before_duel_game_checkpoints = None;
     for (version, checksum) in crate::schema_migrations::expanded_history(migrations) {
+        if version == 101 && provider.is_some_and(|m| m.checksum.as_ref() == checksum) {
+            digest.update(version.to_be_bytes());
+            digest.update(checksum);
+            current_layout = ArchiveLayout::AssessmentPreview;
+            continue;
+        }
         if ARCHIVE_COMPATIBLE_MIGRATIONS.contains(&version) {
             continue;
         }
@@ -455,14 +478,27 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
                 before_rollouts = Some(format!("{:x}", digest.clone().finalize()));
             }
             (103, true) => {
+                // The preview branched after 0100 with only the provider column.
+                if let Some(provider) = provider {
+                    let mut preview = digest.clone();
+                    preview.update(101_i64.to_be_bytes());
+                    preview.update(&provider.checksum);
+                    assessment_preview = Some(format!("{:x}", preview.finalize()));
+                }
                 before_games_cataloged = Some(format!("{:x}", digest.clone().finalize()));
                 current_layout = ArchiveLayout::BeforeRolloutRules;
             }
             (104, true) => {
                 before_rollout_rules = Some(format!("{:x}", digest.clone().finalize()));
+                current_layout = ArchiveLayout::BeforeAssessmentProviders;
+            }
+            (106, true) => {
+                before_assessment_providers = Some(format!("{:x}", digest.clone().finalize()));
                 current_layout = ArchiveLayout::Current;
             }
             _ => {
+                assessment_preview = None;
+                before_assessment_providers = None;
                 before_rollout_rules = None;
                 before_games_cataloged = None;
                 before_rollouts = None;
@@ -476,6 +512,8 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
     Ok(ArchiveSchema {
         current: format!("{:x}", digest.finalize()),
         current_layout,
+        assessment_preview: assessment_preview.filter(|_| before_assessment_providers.is_some()),
+        before_assessment_providers,
         before_rollout_rules,
         before_games_cataloged,
         before_rollouts,
@@ -510,11 +548,16 @@ async fn columns(
     let omit_games_cataloged = table == "matches"
         && matches!(
             layout,
-            ArchiveLayout::BeforeGamesCataloged
+            ArchiveLayout::AssessmentPreview
+                | ArchiveLayout::BeforeGamesCataloged
                 | ArchiveLayout::BeforeDuelGameCheckpoints
                 | ArchiveLayout::BeforeGameCubeRules
         );
-    let omit_rollout_rules = table == "matches" && layout != ArchiveLayout::Current;
+    let omit_rollout_rules = table == "matches"
+        && !matches!(
+            layout,
+            ArchiveLayout::Current | ArchiveLayout::BeforeAssessmentProviders
+        );
     Ok(columns
         .iter()
         .filter(|name| {
@@ -522,6 +565,12 @@ async fn columns(
             !(omit_cube_enabled && name == "cube_enabled")
                 && !(omit_games_cataloged && name == "games_cataloged")
                 && !(omit_rollout_rules && matches!(name, "beaver_enabled" | "max_cube_value"))
+                && !(table == "match_assessments"
+                    && !matches!(
+                        layout,
+                        ArchiveLayout::Current | ArchiveLayout::AssessmentPreview
+                    )
+                    && name == "provider_base_url")
         })
         .map(|name| identifier(name))
         .collect::<Vec<_>>()
@@ -1140,6 +1189,7 @@ mod tests {
 
         for current_tables_layout in [
             ArchiveLayout::Current,
+            ArchiveLayout::BeforeAssessmentProviders,
             ArchiveLayout::BeforeRolloutRules,
             ArchiveLayout::BeforeGamesCataloged,
         ] {
