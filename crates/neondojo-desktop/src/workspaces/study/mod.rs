@@ -4701,10 +4701,147 @@ mod tests {
         }
     }
 
+    fn cube_practice_round(kind: &str) -> neondojo::learning::PracticeRound {
+        use neondojo::learning::{PracticeRound, RoundSummary};
+        PracticeRound {
+            id: Uuid::new_v4(),
+            version: 1,
+            pass: 1,
+            index: 0,
+            total: 1,
+            transfer: false,
+            missing: false,
+            marked: false,
+            card: Some(CardQuestion {
+                id: Uuid::new_v4(),
+                version: 1,
+                kind: kind.into(),
+                position: None,
+                players: Default::default(),
+                prompt: String::new(),
+                source: None,
+                due_at: Utc::now(),
+                review_count: 0,
+                tags_version: 1,
+            }),
+            result: None,
+            summary: RoundSummary {
+                errors: 0,
+                correct: 0,
+                revealed: 0,
+                skipped: 0,
+                retry_count: 0,
+            },
+        }
+    }
+
+    #[gpui_kit::test]
+    fn cube_answer_radios_follow_clicks_and_shortcuts_in_both_reviews(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-flashcards", cx);
+            for fsrs in [true, false] {
+                for (kind, group, labels, keys) in [
+                    (
+                        "cube_offer",
+                        "study-cube-offer",
+                        ["No double", "Double"],
+                        ["n", "d"],
+                    ),
+                    (
+                        "cube_response",
+                        "study-cube-response",
+                        ["Take", "Pass"],
+                        ["t", "p"],
+                    ),
+                ] {
+                    study.update(cx, |ws, cx| {
+                        let round = cube_practice_round(kind);
+                        ws.fsrs.active = fsrs;
+                        if fsrs {
+                            ws.fsrs.apply_next_card(
+                                NextCard {
+                                    card: round.card,
+                                    counts: ReviewCounts {
+                                        total: 1,
+                                        due: 1,
+                                        new: 0,
+                                        new_available: 0,
+                                    },
+                                    active_attempt: None,
+                                },
+                                None,
+                                cx,
+                            );
+                        } else {
+                            ws.practice_round.apply_round(round, None, window, cx);
+                        }
+                        window.focus(&ws.focus_handle, cx);
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                    for label in labels {
+                        assert_eq!(
+                            window.within(group).find_by_label(label).checked(),
+                            Some(false)
+                        );
+                    }
+                    for (index, label) in labels.into_iter().enumerate() {
+                        window.within(group).click(index, cx);
+                        window.render_frame(cx);
+                        assert_eq!(
+                            window.within(group).find_by_label(label).checked(),
+                            Some(true)
+                        );
+                    }
+                    for (key, label) in keys.into_iter().zip(labels) {
+                        window.press(key, cx);
+                        assert_eq!(
+                            window.within(group).find_by_label(label).checked(),
+                            Some(true)
+                        );
+                    }
+                    let ws = study.read(cx);
+                    let answer = if fsrs {
+                        assert!(ws.fsrs.effective_revealed().is_none());
+                        ws.fsrs.build_pending_answer()
+                    } else {
+                        assert!(ws.practice_round.round.as_ref().unwrap().result.is_none());
+                        ws.practice_round.build_pending_answer()
+                    };
+                    assert!(matches!(
+                        (kind, answer),
+                        (
+                            "cube_offer",
+                            Some(PracticeAnswer::CubeOffer {
+                                action: CubeOfferAction::Double
+                            })
+                        ) | (
+                            "cube_response",
+                            Some(PracticeAnswer::CubeResponse {
+                                action: CubeResponseAction::Drop
+                            })
+                        )
+                    ));
+                }
+            }
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn practice_round_confidence_and_diagnosis_are_optional(cx: &mut gpui_kit::TestAppContext) {
         use super::fsrs_review::RoundDiagnosis;
-        use neondojo::learning::{PracticeRound, RoundResult, RoundSummary};
+        use neondojo::learning::RoundResult;
 
         let (window, study) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -4717,36 +4854,7 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.click("study-tab-flashcards", cx);
             study.update(cx, |ws, cx| {
-                ws.practice_round.round = Some(PracticeRound {
-                    id: Uuid::new_v4(),
-                    version: 1,
-                    pass: 1,
-                    index: 0,
-                    total: 1,
-                    transfer: false,
-                    missing: false,
-                    marked: false,
-                    card: Some(CardQuestion {
-                        id: Uuid::new_v4(),
-                        version: 1,
-                        kind: "cube_offer".into(),
-                        position: None,
-                        players: Default::default(),
-                        prompt: String::new(),
-                        source: None,
-                        due_at: Utc::now(),
-                        review_count: 0,
-                        tags_version: 1,
-                    }),
-                    result: None,
-                    summary: RoundSummary {
-                        errors: 0,
-                        correct: 0,
-                        revealed: 0,
-                        skipped: 0,
-                        retry_count: 0,
-                    },
-                });
+                ws.practice_round.round = Some(cube_practice_round("cube_offer"));
                 cx.notify();
             });
             window.render_frame(cx);

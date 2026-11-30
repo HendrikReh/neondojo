@@ -33,7 +33,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
-    component::radio::RadioGroup,
+    component::radio::{Radio, RadioGroup},
     div,
     prelude::FluentBuilder,
     px,
@@ -49,7 +49,8 @@ use neondojo::practice::evaluation::{
 };
 use neondojo_board::{BoardView, BoardViewMode};
 use neondojo_i18n::{
-    I18n, Param, format_datetime_medium_local, format_decimal, format_int, localize_decision,
+    I18n, Locale, Param, format_datetime_medium_local, format_decimal, format_int,
+    localize_decision,
 };
 use std::rc::Rc;
 use uuid::Uuid;
@@ -394,6 +395,49 @@ pub struct FsrsReviewCallbacks {
     pub on_reload: UiAction,
 }
 
+fn cube_answer_radio(locale: Locale, decision: &'static str, shortcut: &'static str) -> Radio {
+    let label = localize_decision(locale, decision);
+    let hint = format!("{label} ({shortcut})");
+    Radio::new(decision)
+        .label(hint.clone())
+        .tooltip(hint)
+        .accessibility_label(label)
+}
+
+fn cube_offer_radios(
+    locale: Locale,
+    selected: Option<CubeOfferAction>,
+    on_select: UiCallback<CubeOfferAction>,
+) -> RadioGroup {
+    use CubeOfferAction::{Double, NoDouble};
+    RadioGroup::horizontal("study-cube-offer")
+        .flex_none()
+        .selected_index(selected.map(|action| match action {
+            NoDouble => 0,
+            Double => 1,
+        }))
+        .child(cube_answer_radio(locale, "no double", "N"))
+        .child(cube_answer_radio(locale, "double", "D"))
+        .on_change(move |&index, window, cx| on_select([NoDouble, Double][index], window, cx))
+}
+
+fn cube_response_radios(
+    locale: Locale,
+    selected: Option<CubeResponseAction>,
+    on_select: UiCallback<CubeResponseAction>,
+) -> RadioGroup {
+    use CubeResponseAction::{Drop, Take};
+    RadioGroup::horizontal("study-cube-response")
+        .flex_none()
+        .selected_index(selected.map(|action| match action {
+            Take => 0,
+            Drop => 1,
+        }))
+        .child(cube_answer_radio(locale, "take", "T"))
+        .child(cube_answer_radio(locale, "drop", "P"))
+        .on_change(move |&index, window, cx| on_select([Take, Drop][index], window, cx))
+}
+
 /// Renders the full FSRS review interface (`FsrsReviewView`).
 pub fn render_fsrs_review(
     state: &FsrsReviewState,
@@ -666,43 +710,14 @@ pub fn render_fsrs_review(
                 );
             }
             "cube_offer" => {
-                let on_nd = cb.on_select_cube_offer.clone();
-                let on_d = cb.on_select_cube_offer.clone();
                 let on_check = cb.on_check_answer.clone();
                 let can_check = state.selected_cube_offer.is_some() && !state.attempt_busy;
                 right_col = right_col
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap(px(8.0))
-                            .child(
-                                ActionButton::new("fsrs-cube-no-double")
-                                    .label(localize_decision(locale, "no double"))
-                                    .shortcut("N")
-                                    .active(matches!(
-                                        state.selected_cube_offer,
-                                        Some(CubeOfferAction::NoDouble)
-                                    ))
-                                    .palette(palette)
-                                    .on_click(move |_, window, cx| {
-                                        on_nd(CubeOfferAction::NoDouble, window, cx)
-                                    }),
-                            )
-                            .child(
-                                ActionButton::new("fsrs-cube-double")
-                                    .icon(ActionIconName::Double)
-                                    .label(localize_decision(locale, "double"))
-                                    .shortcut("D")
-                                    .active(matches!(
-                                        state.selected_cube_offer,
-                                        Some(CubeOfferAction::Double)
-                                    ))
-                                    .palette(palette)
-                                    .on_click(move |_, window, cx| {
-                                        on_d(CubeOfferAction::Double, window, cx)
-                                    }),
-                            ),
-                    )
+                    .child(cube_offer_radios(
+                        locale,
+                        state.selected_cube_offer,
+                        cb.on_select_cube_offer,
+                    ))
                     .child(
                         ActionButton::new("fsrs-check-cube-offer")
                             .icon(ActionIconName::Confirm)
@@ -715,44 +730,14 @@ pub fn render_fsrs_review(
                     );
             }
             "cube_response" => {
-                let on_take = cb.on_select_cube_response.clone();
-                let on_drop = cb.on_select_cube_response.clone();
                 let on_check = cb.on_check_answer.clone();
                 let can_check = state.selected_cube_response.is_some() && !state.attempt_busy;
                 right_col = right_col
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap(px(8.0))
-                            .child(
-                                ActionButton::new("fsrs-cube-take")
-                                    .icon(ActionIconName::Take)
-                                    .label(localize_decision(locale, "take"))
-                                    .shortcut("T")
-                                    .active(matches!(
-                                        state.selected_cube_response,
-                                        Some(CubeResponseAction::Take)
-                                    ))
-                                    .palette(palette)
-                                    .on_click(move |_, window, cx| {
-                                        on_take(CubeResponseAction::Take, window, cx)
-                                    }),
-                            )
-                            .child(
-                                ActionButton::new("fsrs-cube-drop")
-                                    .icon(ActionIconName::Drop)
-                                    .label(localize_decision(locale, "drop"))
-                                    .shortcut("P")
-                                    .active(matches!(
-                                        state.selected_cube_response,
-                                        Some(CubeResponseAction::Drop)
-                                    ))
-                                    .palette(palette)
-                                    .on_click(move |_, window, cx| {
-                                        on_drop(CubeResponseAction::Drop, window, cx)
-                                    }),
-                            ),
-                    )
+                    .child(cube_response_radios(
+                        locale,
+                        state.selected_cube_response,
+                        cb.on_select_cube_response,
+                    ))
                     .child(
                         ActionButton::new("fsrs-check-cube-response")
                             .icon(ActionIconName::Confirm)
@@ -1538,74 +1523,18 @@ pub fn render_practice_round(
 
         match card.kind.as_str() {
             "cube_offer" => {
-                let on_nd = cb.on_select_cube_offer.clone();
-                let on_d = cb.on_select_cube_offer.clone();
-                right_col = right_col.child(
-                    div()
-                        .h_flex()
-                        .gap(px(8.0))
-                        .child(
-                            ActionButton::new("round-cube-no-double")
-                                .label(localize_decision(locale, "no double"))
-                                .shortcut("N")
-                                .active(matches!(
-                                    state.selected_cube_offer,
-                                    Some(CubeOfferAction::NoDouble)
-                                ))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_nd(CubeOfferAction::NoDouble, window, cx)
-                                }),
-                        )
-                        .child(
-                            ActionButton::new("round-cube-double")
-                                .label(localize_decision(locale, "double"))
-                                .shortcut("D")
-                                .active(matches!(
-                                    state.selected_cube_offer,
-                                    Some(CubeOfferAction::Double)
-                                ))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_d(CubeOfferAction::Double, window, cx)
-                                }),
-                        ),
-                );
+                right_col = right_col.child(cube_offer_radios(
+                    locale,
+                    state.selected_cube_offer,
+                    cb.on_select_cube_offer,
+                ));
             }
             "cube_response" => {
-                let on_t = cb.on_select_cube_response.clone();
-                let on_p = cb.on_select_cube_response.clone();
-                right_col = right_col.child(
-                    div()
-                        .h_flex()
-                        .gap(px(8.0))
-                        .child(
-                            ActionButton::new("round-cube-take")
-                                .label(localize_decision(locale, "take"))
-                                .shortcut("T")
-                                .active(matches!(
-                                    state.selected_cube_response,
-                                    Some(CubeResponseAction::Take)
-                                ))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_t(CubeResponseAction::Take, window, cx)
-                                }),
-                        )
-                        .child(
-                            ActionButton::new("round-cube-drop")
-                                .label(localize_decision(locale, "drop"))
-                                .shortcut("P")
-                                .active(matches!(
-                                    state.selected_cube_response,
-                                    Some(CubeResponseAction::Drop)
-                                ))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_p(CubeResponseAction::Drop, window, cx)
-                                }),
-                        ),
-                );
+                right_col = right_col.child(cube_response_radios(
+                    locale,
+                    state.selected_cube_response,
+                    cb.on_select_cube_response,
+                ));
             }
             "checker" => {
                 let on_undo = cb.on_undo_checker.clone();
