@@ -9,15 +9,20 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn fixture(pool: &PgPool) -> (AppState, Uuid, Uuid, Uuid) {
-    let sgf =
-        "(;GM[6]FF[4]PW[A]PB[B]MI[length:5][ws:0][bs:0];W[31hefe];B[double];W[take];B[42qusu])";
+    fixture_for_length(pool, 5).await
+}
+
+async fn fixture_for_length(pool: &PgPool, length: u32) -> (AppState, Uuid, Uuid, Uuid) {
+    let sgf = format!(
+        "(;GM[6]FF[4]PW[A]PB[B]MI[length:{length}][ws:0][bs:0];W[31hefe];B[double];W[take];B[42qusu])"
+    );
     let saved = store::import_match(
         pool,
         "rollout.sgf",
         "sgf",
         sgf.as_bytes(),
-        sgf,
-        &import::parse_sgf(sgf).unwrap(),
+        &sgf,
+        &import::parse_sgf(&sgf).unwrap(),
     )
     .await
     .unwrap();
@@ -399,7 +404,7 @@ async fn checker_comparison_issue_54(pool: PgPool) {
 async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_attachments(
     pool: PgPool,
 ) {
-    let (state, mat, saved_pos, _) = fixture(&pool).await;
+    let (state, mat, saved_pos, _) = fixture_for_length(&pool, 0).await;
     let unsaved_pos: Uuid = sqlx::query_scalar(
         "SELECT id FROM positions WHERE match_uuid=$1 AND id<>$2 ORDER BY ordinal LIMIT 1",
     )
@@ -415,8 +420,8 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
             .await
             .unwrap();
 
-    // Mark source as XG with non-empty original bytes and attach XG rollout metadata.
-    sqlx::query("UPDATE matches SET format='xg', original=$2 WHERE id=$1")
+    // Model an old money-game import with unreadable XG bytes and no recorded rules.
+    sqlx::query("UPDATE matches SET format='xg', original=$2, beaver_enabled=NULL, max_cube_value=NULL WHERE id=$1")
         .bind(mat)
         .bind(&b"synthetic-xg-bytes"[..])
         .execute(&pool)

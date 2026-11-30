@@ -1,6 +1,8 @@
 //! Shared helpers for the integration test targets. Each target that uses them
 //! declares `mod support;`; not every target needs every helper.
 #![allow(dead_code)]
+pub mod legacy_match;
+
 use axum::{Router, body::Body, http::Request};
 use http_body_util::BodyExt;
 use neondojo::{
@@ -99,6 +101,10 @@ pub async fn foreign_analysis(pool: &PgPool) -> (Uuid, Vec<Uuid>) {
     .unwrap()
     .r#match
     .id;
+    (id, add_foreign_analysis(pool, id).await)
+}
+
+pub async fn add_foreign_analysis(pool: &PgPool, id: Uuid) -> Vec<Uuid> {
     sqlx::query("UPDATE matches SET format='xg',imported_analysis_loaded=true WHERE id=$1")
         .bind(id)
         .execute(pool)
@@ -112,7 +118,7 @@ pub async fn foreign_analysis(pool: &PgPool) -> (Uuid, Vec<Uuid>) {
         sqlx::query("INSERT INTO imported_analyses(id,match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data) VALUES($1,$2,$3,$4,$5,1,'checker',$6)").bind(row).bind(id).bind(position).bind(game-1).bind(game).bind(record).execute(pool).await.unwrap();
         ids.push(row);
     }
-    (id, ids)
+    ids
 }
 
 /// Keeps the `progress` events of jobs that finish in this test database.

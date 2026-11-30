@@ -2110,12 +2110,10 @@ async fn browse_worker_wakes_without_idle_poll_on_cancel_play_and_preparing_gets
             }
         })
         .await
-        .unwrap_or_else(|_| {
-            panic!("timed out waiting for {label} (would stall for 60s idle poll)")
-        });
+        .unwrap_or_else(|_| panic!("timed out waiting for {label} before periodic reconciliation"));
     };
 
-    // Wait for the initial indexing pass to complete and enter its 60s idle sleep.
+    // Wait for the initial indexing pass to complete and enter its idle wait.
     let pool_init = pool.clone();
     wait_until(
         "initial index build",
@@ -2180,9 +2178,9 @@ async fn browse_worker_wakes_without_idle_poll_on_cancel_play_and_preparing_gets
     .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    // 2. Play pause and resume wake browse_wake without any GET request.
+    // 2. Play pause and resume refresh the linked library match without any GET request.
     sqlx::query("DELETE FROM decision_index_matches WHERE match_id=$1")
-        .bind(match_id)
+        .bind(play_match_id)
         .execute(&pool)
         .await
         .unwrap();
@@ -2203,7 +2201,7 @@ async fn browse_worker_wakes_without_idle_poll_on_cancel_play_and_preparing_gets
                 sqlx::query_scalar::<_, bool>(
                     "SELECT EXISTS(SELECT 1 FROM decision_index_matches WHERE match_id=$1)",
                 )
-                .bind(match_id)
+                .bind(play_match_id)
                 .fetch_one(&pool)
                 .await
                 .unwrap()
@@ -2214,7 +2212,7 @@ async fn browse_worker_wakes_without_idle_poll_on_cancel_play_and_preparing_gets
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     sqlx::query("DELETE FROM decision_index_matches WHERE match_id=$1")
-        .bind(match_id)
+        .bind(play_match_id)
         .execute(&pool)
         .await
         .unwrap();
@@ -2235,7 +2233,7 @@ async fn browse_worker_wakes_without_idle_poll_on_cancel_play_and_preparing_gets
                 sqlx::query_scalar::<_, bool>(
                     "SELECT EXISTS(SELECT 1 FROM decision_index_matches WHERE match_id=$1)",
                 )
-                .bind(match_id)
+                .bind(play_match_id)
                 .fetch_one(&pool)
                 .await
                 .unwrap()

@@ -624,7 +624,10 @@ for line in sys.stdin:
         pool.clone(),
         Engine::new(rules.to_string_lossy().into()),
     ));
-    for (depth, threads, expected) in [(2, 2, "2 2\n"), (3, 2, "2 2\n3 2\n"), (2, 3, "2 2\n2 3\n")]
+    // Distinct requested profiles each get an identity probe. The temporary
+    // probe uses the two-thread foreground budget, while the session retains
+    // the configured analysis thread count for actual evaluations.
+    for (depth, threads, expected) in [(2, 2, "2 2\n"), (3, 2, "2 2\n3 2\n"), (2, 3, "2 2\n2 2\n")]
     {
         std::fs::write(temp.path().join("probes"), "").unwrap();
         sqlx::query("UPDATE app_settings SET analysis_plies=$1,open_sage_threads=$2")

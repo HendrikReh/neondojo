@@ -14,6 +14,9 @@ pub mod game_plan;
 pub mod import;
 pub mod jobs;
 mod json_errors;
+#[cfg(test)]
+#[path = "../tests/support/legacy_match.rs"]
+mod legacy_match;
 mod local_origin;
 pub mod match_analysis;
 pub mod model;

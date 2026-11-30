@@ -246,7 +246,10 @@ async fn restores_pre_cube_rule_archive_using_each_games_sgf(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn restores_selected_import_from_before_selection_indexes(pool: PgPool) {
     migrate_through(&pool, 95).await;
-    let (match_id, _) = crate::support::foreign_analysis(&pool).await;
+    let match_id =
+        crate::support::legacy_match::insert(&pool, "foreign.sgf", crate::support::FOREIGN_SOURCE)
+            .await;
+    crate::support::add_foreign_analysis(&pool, match_id).await;
     let selected = format!("imported:{match_id}");
     sqlx::query(
         "INSERT INTO analysis_selections(match_id, analysis_id, source_revision)
@@ -292,19 +295,7 @@ async fn restores_and_repairs_legacy_neongammon_labels(pool: PgPool) {
     use serde_json::json;
     migrate_through(&pool, 96).await;
     let sgf = "(;GM[6]RU[NoCube];W[31hefe])";
-    let imported = neondojo::import::parse_sgf(sgf).unwrap();
-    let id = neondojo::store::import_match(
-        &pool,
-        "legacy-duel.sgf",
-        "sgf",
-        sgf.as_bytes(),
-        sgf,
-        &imported,
-    )
-    .await
-    .unwrap()
-    .r#match
-    .id;
+    let id = crate::support::legacy_match::insert(&pool, "legacy-duel.sgf", sgf).await;
     let legacy = json!({
         "engine": "NeonGammon", "method": "evaluation", "depth": "2-ply cubeful", "depth_plies": 2,
         "raw": {"version": 1, "native_id": "4HPwATDgc/ABMA:MIEFAAAAAAAE"},

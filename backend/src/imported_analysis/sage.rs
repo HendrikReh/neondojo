@@ -269,19 +269,13 @@ mod tests {
         let (cube, _) = legacy_source(SOURCE);
         let (cubeless, _) = legacy_source(CUBELESS_SOURCE);
         let sgf = format!("{cube}{cubeless}{cubeless}");
-        let imported = crate::import::parse_sgf(&sgf).unwrap();
-        let id = crate::store::import_match(
-            &pool,
-            "older-duel.sgf",
-            "sgf",
-            sgf.as_bytes(),
-            &sgf,
-            &imported,
-        )
-        .await
-        .unwrap()
-        .r#match
-        .id;
+        let id = crate::legacy_match::insert(&pool, "older-duel.sgf", &sgf).await;
+        let records = crate::imported_analysis::extract(&sgf).unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        crate::imported_analysis::insert_records(&mut tx, id, &records)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
         // Model a cube rule that migration 0095 marked for replay.
         sqlx::query("UPDATE match_games SET cube_enabled=NULL WHERE match_uuid=$1 AND game_no=3")
             .bind(id)
@@ -314,6 +308,26 @@ mod tests {
         .await
         .unwrap();
 
+        // At 0097 only the known cubeless game's projection is invalidated.
+        // Game 3's cube rule still needs replay from the original SGF.
+        let mut db = pool.acquire().await.unwrap();
+        let repair = crate::schema_migrations::MIGRATOR
+            .iter()
+            .find(|m| m.version == 97)
+            .unwrap();
+        db.apply(repair).await.unwrap();
+        drop(db);
+        let cached_games: Vec<i32> = sqlx::query_scalar(
+            "SELECT a.game_no FROM imported_analysis_projections p
+             JOIN imported_analyses a ON a.id=p.imported_analysis_id
+             WHERE a.match_uuid=$1 ORDER BY a.game_no",
+        )
+        .bind(id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cached_games, [1, 3]);
+
         crate::schema_migrations::run(&pool).await.unwrap();
         let after: Vec<(uuid::Uuid, serde_json::Value)> = sqlx::query_as(
             "SELECT id,data FROM imported_analyses WHERE match_uuid=$1 ORDER BY game_no",
@@ -336,7 +350,8 @@ mod tests {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(cached, vec![before[0].0]);
+        // Migration 0102 invalidates derived projections for the entire mixed-rules match.
+        assert!(cached.is_empty());
         let original: Vec<u8> = sqlx::query_scalar("SELECT original FROM matches WHERE id=$1")
             .bind(id)
             .fetch_one(&pool)
