@@ -264,7 +264,7 @@ test('tracks selected matches after closing the dialog and reloading the page', 
     await page.setViewportSize({ width, height });
     await expect(progress).toBeInViewport();
     await page.screenshot({
-      path: test.info().outputPath(`bulk-progress-${width}.png`),
+      path: test.info().outputPath(`bulk-progress-${width}x${height}.png`),
     });
   }
 });
@@ -370,7 +370,7 @@ for (const { width, height } of DESKTOP_VIEWPORTS) {
     await page.screenshot({
       path: test.info().outputPath(`match-selection-${width}.png`),
     });
-    if (width === 1800) {
+    if (width === DESKTOP_VIEWPORTS[0].width) {
       await page.setViewportSize({ width: 1440, height: 1100 });
       expect(
         (await long.locator('.library-notes-cell').boundingBox())!.width,

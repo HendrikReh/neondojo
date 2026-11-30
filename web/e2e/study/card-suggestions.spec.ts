@@ -29,6 +29,7 @@ test('match suggestions preview boards and add only the checked cards', async ({
   const profiles = await profileBackend(page, { configuration });
   await seedLocale(page, 'de');
   const { match, panel } = await openCards(page);
+  await panel.getByRole('button', { name: 'Neues Deck', exact: true }).click();
   await panel.getByLabel('Deckname').fill(`Vorschau ${crypto.randomUUID()}`);
   await panel
     .getByRole('button', { name: 'Deck erstellen', exact: true })
@@ -81,7 +82,7 @@ test('match suggestions preview boards and add only the checked cards', async ({
         .evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
     ).toBe(true);
     await page.screenshot({
-      path: testInfo.outputPath(`card-suggestions-${width}.png`),
+      path: testInfo.outputPath(`card-suggestions-${width}x${height}.png`),
     });
   }
 

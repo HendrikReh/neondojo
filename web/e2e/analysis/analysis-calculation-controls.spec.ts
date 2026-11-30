@@ -58,7 +58,7 @@ test('imported candidates come first and position progress stays in the workspac
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
     await page.screenshot({
-      path: test.info().outputPath(`analysis-results-${width}.png`),
+      path: test.info().outputPath(`analysis-results-${width}x${height}.png`),
     });
   }
   await page.setViewportSize({ width: 1800, height: 1169 });

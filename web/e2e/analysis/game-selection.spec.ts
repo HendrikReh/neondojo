@@ -654,7 +654,7 @@ test('stepping through moves keeps move colors and statistics without reloading 
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
     await page.screenshot({
-      path: info.outputPath(`analysis-navigation-${width}.png`),
+      path: info.outputPath(`analysis-navigation-${width}x${height}.png`),
     });
   }
 });

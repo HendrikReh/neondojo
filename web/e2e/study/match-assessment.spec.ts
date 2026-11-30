@@ -162,7 +162,7 @@ test('starts from match end, reopens from Study, and inspects the pre-roll board
       page.getByRole('region', { name: 'Decision preview' }),
     ).toBeInViewport();
     await page.screenshot({
-      path: test.info().outputPath(`assessment-${width}.png`),
+      path: test.info().outputPath(`assessment-${width}x${height}.png`),
     });
   }
 });

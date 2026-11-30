@@ -83,7 +83,7 @@ test('shows the running app and engine versions under Extras', async ({
   for (const { width, height } of DESKTOP_VIEWPORTS) {
     await page.setViewportSize({ width, height });
     await panel.screenshot({
-      path: testInfo.outputPath(`versions-${width}.png`),
+      path: testInfo.outputPath(`versions-${width}x${height}.png`),
     });
   }
 

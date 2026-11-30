@@ -167,7 +167,7 @@ test('search results add, move, remove and delete selected cards', async ({
     await expect(actions).toBeInViewport();
     await expect(button('Delete permanently')).toBeInViewport();
     await page.screenshot({
-      path: info.outputPath(`card-actions-${width}.png`),
+      path: info.outputPath(`card-actions-${width}x${height}.png`),
     });
   }
   await toDeck('Add to deck');

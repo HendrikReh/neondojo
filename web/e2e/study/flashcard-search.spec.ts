@@ -243,7 +243,7 @@ test('Flashcards has an external heading, server search beyond the first page an
       ),
     ).toBe(true);
     await page.screenshot({
-      path: test.info().outputPath(`flashcards-${viewport.width}.png`),
+      path: test.info().outputPath(`flashcards-${viewport.width}x${viewport.height}.png`),
     });
   }
   expect(writes).toEqual([]);
@@ -543,7 +543,7 @@ test('Anki sync overview shows linked decks, transfer counts and the pause reaso
   for (const viewport of DESKTOP_VIEWPORTS) {
     await page.setViewportSize(viewport);
     await dialog.screenshot({
-      path: test.info().outputPath(`anki-overview-${viewport.width}.png`),
+      path: test.info().outputPath(`anki-overview-${viewport.width}x${viewport.height}.png`),
     });
   }
   await history
@@ -670,7 +670,7 @@ test('Retry all open errors runs each affected deck once and continues after a f
   for (const viewport of DESKTOP_VIEWPORTS) {
     await page.setViewportSize(viewport);
     await dialog.screenshot({
-      path: test.info().outputPath(`anki-retry-results-${viewport.width}.png`),
+      path: test.info().outputPath(`anki-retry-results-${viewport.width}x${viewport.height}.png`),
     });
   }
 });

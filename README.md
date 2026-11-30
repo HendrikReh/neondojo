@@ -53,6 +53,10 @@ Build and launch the [native macOS app](#native-macos-desktop-app-gpui) with Car
 - Optional: NeonGammon 4.0.0 as a second engine, running in a locked native ARM64 Python 3.12 environment on macOS 14 or later (3.2.2, 3.2.1, 3.2.0 and 3.1.0 through 3.1.2 also support named difficulty presets; 3.0.0 remains supported for analysis and ordinary play without presets). See [Local NeonGammon setup](docs/open-sage-local.md).
 - Optional board artwork: copy licensed BGBlitz ZIPs into `themes/` before packaging. The native app includes built-in themes. [Board artwork](docs/reference/settings.md#board-artwork)
 
+### Supported desktop resolutions
+
+NeonDojo supports 1710×1112, 1920×1080, 2560×1440, 2560×1664, 3008×1692, 3360×1890, and 3840×2160. These are logical sizes, including the “Looks like” size on a scaled Mac display. On first launch, the native app centers its window in the space available around the Dock and menu bar. On later launches it restores the saved window position and size. In Analysis, the board grows with its pane and leaves room for move history, review controls, and the inspector.
+
 ### Database and engine
 
 From the repository root, create `.env` if needed and start PostgreSQL. Use the Compose command below for the bundled database. For a custom server or Compose port, set the native app’s `database_url` as described below. For a command-line backend, set `DATABASE_URL` in its working directory’s `.env`.

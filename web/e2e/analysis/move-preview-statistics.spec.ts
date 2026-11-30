@@ -149,7 +149,7 @@ test('compares saved catalog analyses without filtering them by calculation engi
       ),
     ).toBe(true);
     await table.screenshot({
-      path: info.outputPath(`match-analysis-${width}.png`),
+      path: info.outputPath(`match-analysis-${width}x${height}.png`),
     });
   }
   await expect(first).toHaveValue('job:gnu-three');

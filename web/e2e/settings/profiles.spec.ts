@@ -64,7 +64,7 @@ test('leads with the active profile and compares the selected profile before sav
     await expect(save).toBeInViewport();
     await expect(create).toBeInViewport();
     await settings.screenshot({
-      path: info.outputPath(`profiles-${width}.png`),
+      path: info.outputPath(`profiles-${width}x${height}.png`),
     });
   }
   await settings.getByRole('button', { name: /^Deep analysis/ }).click();

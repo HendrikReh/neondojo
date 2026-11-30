@@ -198,7 +198,7 @@ test('German loss badges use decimal commas and remain readable at laptop and4K 
       ),
     ).toBe(true);
     await page.screenshot({
-      path: info.outputPath(`reference-${viewport.width}.png`),
+      path: info.outputPath(`reference-${viewport.width}x${viewport.height}.png`),
       animations: 'disabled',
     });
   }

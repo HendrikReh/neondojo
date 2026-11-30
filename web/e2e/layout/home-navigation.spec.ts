@@ -106,7 +106,7 @@ for (const target of ['icon', 'title', 'keyboard'])
           home.getByRole('button', { name: 'Resume at game 1, move 2' }),
         ).toBeInViewport();
         await home.screenshot({
-          path: test.info().outputPath('home-' + width + '.png'),
+          path: test.info().outputPath(`home-${width}x${height}.png`),
         });
       }
     }

@@ -70,7 +70,7 @@ test('five-point difficulty labels and the selected opponent survive pause and r
     await page.setViewportSize({ width, height });
     await expect(strength).toBeInViewport();
     await setup.screenshot({
-      path: info.outputPath(`difficulty-${width}.png`),
+      path: info.outputPath(`difficulty-${width}x${height}.png`),
     });
   }
   await setup.getByRole('radio', { name: 'Competition', exact: true }).check();
