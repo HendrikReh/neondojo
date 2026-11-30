@@ -1491,6 +1491,7 @@
     "difficultyFivePoint": "Spielstufen · PR für 5-Punkte-Matches",
     "presetEngineUnavailable": "NeonGammon ist nicht verfügbar. Prüfe die Installation unter Einstellungen → Engines.",
     "presetUnsupported": "Diese NeonGammon-Version unterstützt keine Spielstufen. Wähle unten eine Suchtiefe.",
+    "fullStrengthRequiresCubeDepth": "Volle Stärke erfordert eine verifizierte Doppleranalyse mit 2-ply.",
     "presetUnverifiedDepth": "Für {presets} muss die Suchtiefe {depth} für Steinzüge verifiziert sein.",
     "beginner": "Einstieg",
     "casual": "Hobby",

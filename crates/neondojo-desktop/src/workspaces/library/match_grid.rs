@@ -5,15 +5,16 @@ use super::state::{
     clone_database_match, database_display_name, format_library_analysis_status, format_naive_date,
     format_play_mode, format_pr, format_utc_date, has_pr_warning, library_row_key, row_open_event,
 };
-use crate::theme::{NeonTheme, NeonTypographyExt, TABLE_CHECKBOX_TARGET_SIZE};
+use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
+use crate::ui::table_checkbox;
 use gpui_kit::{
     App, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, TestSupportExt,
     WeakEntity, Window,
     base::StyledExt,
     component::{
-        Disableable, Sizable,
+        Disableable,
         checkbox::Checkbox,
         table::{Column, ColumnSort, TableDelegate, TableEvent, TableState},
         tooltip::Tooltip,
@@ -200,14 +201,6 @@ fn pr_value(item: &DatabaseMatch, col: LibraryDataColumn) -> Option<f64> {
     } else {
         item.black_pr
     }
-}
-
-fn table_checkbox(id: impl Into<ElementId>) -> Checkbox {
-    Checkbox::new(id)
-        .large()
-        .size(px(TABLE_CHECKBOX_TARGET_SIZE))
-        .items_center()
-        .justify_center()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

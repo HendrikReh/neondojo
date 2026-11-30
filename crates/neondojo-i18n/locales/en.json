@@ -1491,6 +1491,7 @@
     "difficultyFivePoint": "Difficulty presets · 5-point PR",
     "presetEngineUnavailable": "NeonGammon is unavailable. Check its installation in Settings → Engines.",
     "presetUnsupported": "This NeonGammon version does not support difficulty presets. Choose a ply setting below.",
+    "fullStrengthRequiresCubeDepth": "Full Strength requires verified 2-ply cube analysis.",
     "presetUnverifiedDepth": "Using {presets} requires verified {depth} checker play.",
     "beginner": "Beginner",
     "casual": "Casual",

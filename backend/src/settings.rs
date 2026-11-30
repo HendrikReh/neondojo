@@ -161,6 +161,16 @@ pub struct EngineInfo {
     pub max_parallel_threads: Option<i32>,
 }
 
+impl EngineInfo {
+    /// Playing profiles that this installation supports, in configuration order.
+    pub fn play_depths(&self) -> Vec<i32> {
+        neondojo_rules::options::engine_depths(&self.id, "play")
+            .into_iter()
+            .filter(|ply| self.plies.contains(ply))
+            .collect()
+    }
+}
+
 #[derive(Deserialize, ToSchema)]
 struct EngineCheckRequest {
     path: String,
@@ -362,7 +372,8 @@ fn validate_path(path: &str) -> ApiResult<()> {
 
 pub(crate) const TOP_TWO_PROFILE_ERROR: &str = "Top-2 play requires NeonGammon 2-ply";
 
-pub(crate) fn supports_top_two(engine: &str, plies: i32) -> bool {
+/// Whether this engine and depth support Top-2 checker re-evaluation during play.
+pub fn supports_top_two(engine: &str, plies: i32) -> bool {
     EngineId::parse(engine).is_some_and(|engine| engine.supports_top_two(plies))
 }
 async fn validate_threads(engine: EngineId, threads: Option<i32>) -> ApiResult<()> {

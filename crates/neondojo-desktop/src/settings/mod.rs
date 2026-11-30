@@ -13,6 +13,8 @@ pub mod engines;
 pub mod general;
 pub mod playing;
 pub mod profiles;
+#[cfg(test)]
+mod tests;
 
 use crate::app_context::DesktopAppContext;
 use crate::i18n::{current_locale, format_domain_error, set_locale};
@@ -42,6 +44,7 @@ use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
+use crate::ui::engine_choices::{EnginePurpose, configuration_engine, supported_depth_or_first};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
@@ -56,11 +59,12 @@ use gpui_kit::{
     px,
 };
 use neondojo::configuration::{
-    ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection,
-    ConfigurationEngine, ConfigurationProfile, RestoreConfiguration, UpdateConfiguration,
+    ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection, ConfigurationPlay,
+    ConfigurationProfile, RestoreConfiguration, UpdateConfiguration,
 };
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
+use neondojo::play::PlayMode;
 use neondojo::player_directory::VirtualPlayerProfile;
 use neondojo::profiles::{
     ActivateConfigurationProfile, CreateConfigurationProfile, DeleteConfigurationProfile,
@@ -71,11 +75,44 @@ use neondojo_board::{
     BgBlitzThemeEntry, BoardThemeConfig, BoardView, ThemeAtlasCache, discover_bgblitz_themes,
 };
 use neondojo_i18n::{I18n, Locale};
-use neondojo_rules::options::engine_depths;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+
+/// Confirmed play preferences used when opening New Match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedPlayDefaults {
+    pub revision: i64,
+    pub human_player: i32,
+    pub match_length: i32,
+    pub mode: PlayMode,
+    pub training_auto_analysis: bool,
+}
+
+impl Default for SavedPlayDefaults {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            human_player: 0,
+            match_length: 5,
+            mode: PlayMode::Coach,
+            training_auto_analysis: true,
+        }
+    }
+}
+
+impl SavedPlayDefaults {
+    pub(crate) fn from_profile(play: &ConfigurationPlay, revision: i64) -> Self {
+        Self {
+            revision,
+            human_player: play.human_player.clamp(0, 1),
+            match_length: play.match_length,
+            mode: play.default_mode,
+            training_auto_analysis: play.training_auto_analysis,
+        }
+    }
+}
 
 /// Payload emitted to `AppShell` whenever Settings successfully applies changes.
 #[derive(Debug, Clone)]
@@ -85,6 +122,7 @@ pub struct AppliedSettingsEvent {
     pub mode: ThemeMode,
     pub board_theme: String,
     pub board_config: BoardThemeConfig,
+    pub play_defaults: SavedPlayDefaults,
     pub active_profile_name: SharedString,
     pub profile_modified: bool,
 }
@@ -780,6 +818,10 @@ impl SettingsDialogView {
                     mode,
                     board_theme,
                     board_config,
+                    play_defaults: SavedPlayDefaults::from_profile(
+                        &self.draft.saved_config.play,
+                        self.draft.config_revision,
+                    ),
                     active_profile_name: self.active_profile_name.clone(),
                     profile_modified: !self.profile_differences.is_empty(),
                 },
@@ -1191,18 +1233,14 @@ impl Render for SettingsDialogView {
                     let ent = entity.clone();
                     move |engine, _, cx| {
                         ent.update(cx, |v, cx| {
-                            let id = match engine {
-                                ConfigurationEngine::Gnubg => "gnubg",
-                                ConfigurationEngine::OpenSage => "bgsage",
-                            };
-                            let allowed = engine_depths(id, "analysis");
-                            if !allowed.contains(&v.draft.draft_config.analysis.plies)
-                                && let Some(&first) = allowed.first()
-                            {
-                                v.draft.draft_config.analysis.plies = first;
+                            let depths =
+                                EnginePurpose::Analysis.supported_depths(&v.engines, engine);
+                            let defaults = &mut v.draft.draft_config.analysis;
+                            if let Some(depth) = supported_depth_or_first(&depths, defaults.plies) {
+                                defaults.engine = configuration_engine(engine);
+                                defaults.plies = depth;
+                                cx.notify();
                             }
-                            v.draft.draft_config.analysis.engine = engine;
-                            cx.notify();
                         });
                     }
                 }),
@@ -1247,36 +1285,29 @@ impl Render for SettingsDialogView {
                         let ent = entity.clone();
                         move |engine, _, cx| {
                             ent.update(cx, |v, cx| {
-                                let id = match engine {
-                                    ConfigurationEngine::Gnubg => "gnubg",
-                                    ConfigurationEngine::OpenSage => "bgsage",
-                                };
-                                let allowed = engine_depths(id, "play");
-                                if !allowed.contains(&v.draft.draft_config.play.plies)
-                                    && let Some(&first) = allowed.first()
+                                let play = &mut v.draft.draft_config.play;
+                                let selected = configuration_engine(engine);
+                                if play.engine != selected
+                                    && let Some(depth) = supported_depth_or_first(
+                                        &EnginePurpose::Play.supported_depths(&v.engines, engine),
+                                        play.plies,
+                                    )
                                 {
-                                    v.draft.draft_config.play.plies = first;
+                                    play.engine = selected;
+                                    play.plies = depth;
+                                    play.top_two = false;
+                                    cx.notify();
                                 }
-                                v.draft.draft_config.play.engine = engine;
-                                v.draft.draft_config.play.top_two = false;
-                                cx.notify();
                             });
                         }
                     }),
-                    on_ply: Rc::new({
+                    on_strength: Rc::new({
                         let ent = entity.clone();
-                        move |ply, _, cx| {
+                        move |plies, top_two, _, cx| {
                             ent.update(cx, |v, cx| {
-                                v.draft.draft_config.play.plies = ply;
-                                cx.notify();
-                            });
-                        }
-                    }),
-                    on_top_two: Rc::new({
-                        let ent = entity.clone();
-                        move |top_two, _, cx| {
-                            ent.update(cx, |v, cx| {
-                                v.draft.draft_config.play.top_two = top_two;
+                                let play = &mut v.draft.draft_config.play;
+                                play.plies = plies;
+                                play.top_two = top_two;
                                 cx.notify();
                             });
                         }

@@ -1,0 +1,441 @@
+use super::*;
+use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
+use neondojo::configuration::{ConfigurationEngine, ConfigurationScope};
+
+fn open_settings(
+    cx: &mut TestAppContext,
+    category: SettingsCategory,
+) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                SettingsDialogView::new(
+                    category,
+                    None,
+                    None,
+                    ModalBusyLock::new(false),
+                    None,
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    })
+}
+
+#[gpui_kit::test]
+fn concurrency_radios_edit_host_limits_and_restore_defaults(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Engines);
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |view, cx| {
+            view.draft.saved_host.gnubg_threads = Some(3);
+            view.draft.saved_host.open_sage_threads = Some(32);
+            view.draft.draft_host = view.draft.saved_host.clone();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within("gnubg-analysis-threads")
+                .find_by_label("3")
+                .checked(),
+            Some(true)
+        );
+        let old_limit = window.within("sage-analysis-threads").find_by_label("32");
+        assert_eq!(old_limit.checked(), Some(true));
+        assert_eq!(old_limit.disabled(), Some(true));
+        let groups = [
+            ("gnubg-analysis-threads", "1"),
+            ("gnubg-play-threads", "1"),
+            ("sage-analysis-threads", "2"),
+            ("sage-play-threads", "2"),
+            ("parallel-analysis-jobs", "1"),
+        ];
+        for (group, first_count) in groups {
+            window.within(group).click(1usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(group).find_by_label(first_count).checked(),
+                Some(true)
+            );
+        }
+        let draft = &settings.read(cx).draft;
+        assert_eq!(draft.saved_host.gnubg_threads, Some(3));
+        assert_eq!(draft.saved_host.parallel_analysis_jobs, None);
+        window.click("settings-modal-apply", cx);
+        let host = &settings.read(cx).draft.saved_host;
+        assert_eq!(host.gnubg_threads, Some(1));
+        assert_eq!(host.gnubg_play_threads, Some(1));
+        assert_eq!(host.open_sage_threads, Some(2));
+        assert_eq!(host.open_sage_play_threads, Some(2));
+        assert_eq!(host.parallel_analysis_jobs, Some(1));
+
+        window.render_frame(cx);
+        window.within("parallel-analysis-jobs").click(0usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within("parallel-analysis-jobs")
+                .find_by_label("Default (1)")
+                .checked(),
+            Some(true)
+        );
+        assert_eq!(
+            settings.read(cx).draft.saved_host.parallel_analysis_jobs,
+            Some(1)
+        );
+        window.click("settings-modal-apply", cx);
+        assert_eq!(
+            settings.read(cx).draft.saved_host.parallel_analysis_jobs,
+            None
+        );
+        assert!(!settings.read(cx).draft.is_dirty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn playing_switches_show_profile_values_and_save_on_apply(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Play);
+    cx.update_window(window, |_, window, cx| {
+        let sounds = "settings-play-sounds";
+        let automatic = "settings-play-auto-analysis";
+        settings.update(cx, |view, cx| {
+            let mut profile = view.draft.saved_config.clone();
+            profile.general.play_sounds = false;
+            profile.play.training_auto_analysis = true;
+            view.draft.rebase_profile(profile, 2);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within("settings-modal-body")
+                .find_all_by_role(Role::Switch)
+                .len(),
+            2
+        );
+        assert_eq!(window.find(sounds).checked(), Some(false));
+        assert_eq!(window.find(automatic).checked(), Some(true));
+        window.click(sounds, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(sounds).checked(), Some(true));
+        assert_eq!(window.find(automatic).checked(), Some(true));
+        window.click(automatic, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(automatic).checked(), Some(false));
+        let draft = &settings.read(cx).draft;
+        assert!(!draft.saved_config.general.play_sounds);
+        assert!(draft.saved_config.play.training_auto_analysis);
+        window.click("settings-modal-apply", cx);
+        let draft = &settings.read(cx).draft;
+        assert!(draft.saved_config.general.play_sounds);
+        assert!(!draft.saved_config.play.training_auto_analysis);
+        assert!(!draft.is_dirty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn bearoff_radios_follow_the_saved_direction_and_apply(cx: &mut TestAppContext) {
+    use ConfigurationDirection::{Left, Right};
+    let (window, settings) = open_settings(cx, SettingsCategory::Play);
+    cx.update_window(window, |_, window, cx| {
+        let group = "settings-bearoff-direction-group";
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Right →").checked(),
+            Some(true)
+        );
+        settings.update(cx, |view, cx| {
+            let mut profile = view.draft.saved_config.clone();
+            profile.appearance.bearoff_direction = Left;
+            view.draft.rebase_profile(profile, 2);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        let radios = window.within(group).find_all_by_role(Role::RadioButton);
+        assert_eq!(radios.len(), 2);
+        for (radio, (label, checked)) in radios.iter().zip([("← Left", true), ("Right →", false)])
+        {
+            assert!(radio.visible());
+            assert_eq!(radio.label(), Some(label));
+            assert_eq!(radio.checked(), Some(checked));
+        }
+        window.within(group).click(1usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Right →").checked(),
+            Some(true)
+        );
+        let draft = &settings.read(cx).draft;
+        assert_eq!(draft.draft_config.appearance.bearoff_direction, Right);
+        assert_eq!(draft.saved_config.appearance.bearoff_direction, Left);
+        window.click("settings-modal-apply", cx);
+        assert_eq!(
+            settings
+                .read(cx)
+                .draft
+                .saved_config
+                .appearance
+                .bearoff_direction,
+            Right
+        );
+        window.within(group).click(0usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("← Left").checked(),
+            Some(true)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Analysis);
+    cx.update_window(window, |_, window, cx| {
+        let engines = "settings-analysis-engine-group";
+        let depths = "settings-analysis-depth-group";
+        settings.update(cx, |view, cx| {
+            view.engines.push(EngineInfo {
+                id: "bgsage".into(),
+                name: "NeonGammon".into(),
+                available: true,
+                version: None,
+                fork: None,
+                plies: vec![2, 4],
+                difficulty_presets: None,
+                max_parallel_threads: None,
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(engines).find_by_label("GNUbg").checked(),
+            Some(true)
+        );
+        assert_eq!(
+            window.within(depths).find_by_label("3-ply").checked(),
+            Some(true)
+        );
+        let scope = "settings-analysis-scope-group";
+        assert_eq!(
+            window
+                .within(scope)
+                .find_by_label("Game analysis")
+                .checked(),
+            Some(true)
+        );
+        window.within(scope).click(1usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(scope).find_by_label("Entire match").checked(),
+            Some(true)
+        );
+        assert_eq!(
+            settings.read(cx).draft.saved_config.analysis.scope,
+            ConfigurationScope::Game
+        );
+        window.within(depths).click(4usize, cx);
+        assert_eq!(settings.read(cx).draft.draft_config.analysis.plies, 5);
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        let radios = window.within(depths).find_all_by_role(Role::RadioButton);
+        assert_eq!(
+            radios
+                .iter()
+                .map(|r| (r.label(), r.checked()))
+                .collect::<Vec<_>>(),
+            [(Some("2-ply"), Some(true)), (Some("4-ply"), Some(false))]
+        );
+        assert_eq!(
+            window.within(engines).find_by_label("NeonGammon").checked(),
+            Some(true)
+        );
+        window.within(depths).click(1usize, cx);
+        window.within(engines).click(0usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(depths).find_by_label("4-ply").checked(),
+            Some(true)
+        );
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        let draft = &settings.read(cx).draft;
+        assert_eq!(
+            draft.saved_config.analysis.engine,
+            ConfigurationEngine::Gnubg
+        );
+        assert_eq!(draft.saved_config.analysis.plies, 3);
+        window.click("settings-modal-apply", cx);
+        let draft = &settings.read(cx).draft;
+        assert_eq!(
+            draft.saved_config.analysis.engine,
+            ConfigurationEngine::OpenSage
+        );
+        assert_eq!(draft.saved_config.analysis.plies, 4);
+        assert_eq!(draft.saved_config.analysis.scope, ConfigurationScope::Match);
+        assert!(!draft.is_dirty());
+
+        settings.update(cx, |view, cx| {
+            view.engines[0].plies.clear();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.within(engines).find(1usize).disabled(), Some(true));
+        assert!(
+            window
+                .within("settings-modal-body")
+                .find_all_by_role(Role::RadioButton)
+                .iter()
+                .all(|radio| !radio.label().is_some_and(|label| label.ends_with("-ply")))
+        );
+        window.within(engines).click(0usize, cx);
+        window.render_frame(cx);
+        window.within(engines).click(1usize, cx);
+        assert_eq!(
+            settings.read(cx).draft.draft_config.analysis.engine,
+            ConfigurationEngine::Gnubg
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn default_play_mode_radios_show_selected_help_and_apply(cx: &mut TestAppContext) {
+    use crate::ui::play_mode::PLAY_MODES;
+    use neondojo::play::PlayMode;
+
+    let (window, settings) = open_settings(cx, SettingsCategory::Play);
+    cx.update_window(window, |_, window, cx| {
+        let group = "settings-play-mode-group";
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Coach").checked(),
+            Some(true)
+        );
+        for locale in Locale::LANGUAGES {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            for (index, &(selected, _, _)) in PLAY_MODES.iter().enumerate() {
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+                let radios = window.within(group).find_all_by_role(Role::RadioButton);
+                assert_eq!(radios.len(), 4);
+                for (radio, &(mode, key, help)) in radios.iter().zip(PLAY_MODES) {
+                    assert!(radio.visible());
+                    assert_eq!(radio.label(), Some(I18n::t(locale, "play-mode", key)));
+                    assert_eq!(radio.checked(), Some(mode == selected));
+                    assert_eq!(
+                        radio.description(),
+                        Some(I18n::t(locale, "play-mode", help))
+                    );
+                    assert_eq!(
+                        window.try_find(help).is_some_and(|el| el.visible()),
+                        mode == selected
+                    );
+                }
+                let draft = &settings.read(cx).draft;
+                assert_eq!(draft.draft_config.play.default_mode, selected);
+                assert_eq!(draft.saved_config.play.default_mode, PlayMode::Coach);
+            }
+        }
+        window.click("settings-modal-apply", cx);
+        let draft = &settings.read(cx).draft;
+        assert_eq!(draft.saved_config.play.default_mode, PlayMode::Tutor);
+        assert!(!draft.is_dirty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Play);
+    cx.update_window(window, |_, window, cx| {
+        let engines = "settings-play-engine-group";
+        let strengths = "settings-play-strength-group";
+        let top_two = "2-ply + Top-2 re-evaluation (10 mEq)";
+        let assert_strengths = |window: &mut Window, expected: &[&str], selected: &str| {
+            let radios = window.within(strengths).find_all_by_role(Role::RadioButton);
+            assert_eq!(radios.len(), expected.len());
+            for (radio, &label) in radios.iter().zip(expected) {
+                assert_eq!(radio.label(), Some(label));
+                assert_eq!(radio.checked(), Some(label == selected));
+            }
+        };
+
+        settings.update(cx, |view, cx| {
+            view.engines.push(EngineInfo {
+                id: "bgsage".into(),
+                name: "NeonGammon".into(),
+                available: true,
+                version: None,
+                fork: None,
+                plies: vec![1, 2, 3, 4],
+                difficulty_presets: Some(false),
+                max_parallel_threads: None,
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "1-ply");
+        window.within(strengths).click(0usize, cx);
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", top_two], "1-ply");
+        window.within(strengths).click(2usize, cx);
+        window.render_frame(cx);
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", top_two], top_two);
+        assert_eq!(
+            settings.read(cx).draft.saved_config.play.engine,
+            ConfigurationEngine::Gnubg
+        );
+        window.click("settings-modal-apply", cx);
+        let saved = &settings.read(cx).draft.saved_config.play;
+        assert_eq!(saved.engine, ConfigurationEngine::OpenSage);
+        assert_eq!((saved.plies, saved.top_two), (2, true));
+
+        window.within(strengths).click(1usize, cx);
+        let play = &settings.read(cx).draft.draft_config.play;
+        assert_eq!((play.plies, play.top_two), (2, false));
+        window.within(strengths).click(2usize, cx);
+        window.within(engines).click(0usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "2-ply");
+
+        settings.update(cx, |view, cx| {
+            view.engines[0].plies = vec![2, 3, 4];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.within(strengths).click(2usize, cx);
+        window.within(engines).click(1usize, cx);
+        window.render_frame(cx);
+        assert_strengths(window, &["2-ply", top_two], "2-ply");
+        settings.update(cx, |view, cx| {
+            view.engines[0].plies = vec![1, 4];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_strengths(window, &["1-ply"], "");
+        window.within(engines).click(0usize, cx);
+        settings.update(cx, |view, cx| {
+            view.engines[0].plies = vec![4];
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.within(engines).find(1usize).disabled(), Some(true));
+        window.within(engines).click(1usize, cx);
+        assert_eq!(
+            settings.read(cx).draft.draft_config.play.engine,
+            ConfigurationEngine::Gnubg
+        );
+    })
+    .unwrap();
+}

@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt,
     base::StyledExt,
-    component::{Sizable, table::DataTable},
+    component::{Disableable, Sizable, checkbox::Checkbox, table::DataTable},
     div,
     prelude::FluentBuilder,
     px,
@@ -291,7 +291,6 @@ impl LibraryWorkspace {
             let visible = self.columns.is_visible(col);
             let cannot_hide = visible && visible_count <= 1;
             let width = self.columns.width_of(col);
-            let ent_toggle = entity.clone();
             let ent_left = entity.clone();
             let ent_right = entity.clone();
             let width_button = |action: &str, label: &str, symbol: &'static str, delta: i32| {
@@ -339,37 +338,20 @@ impl LibraryWorkspace {
                     .border_color(if visible { p.accent } else { p.border })
                     .bg(if visible { p.selected } else { p.surface_alt })
                     .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "library-col-toggle-{}",
-                                col.id()
-                            )))
-                            .test_support()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .when(!cannot_hide, |el| {
-                                el.cursor_pointer().on_click(move |_, _, cx| {
-                                    ent_toggle.update(cx, |this, cx| {
-                                        this.columns.toggle_visible(col, !visible);
-                                        this.persist_library_prefs(cx);
-                                        cx.notify();
-                                    });
-                                })
-                            })
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if visible { p.accent } else { p.muted })
-                                    .child(if visible { "✓" } else { "○" }),
-                            )
-                            .child(
-                                div()
-                                    .text_label()
-                                    .text_color(if visible { p.text } else { p.muted })
-                                    .child(col.picker_label(locale)),
-                            ),
+                        Checkbox::new(SharedString::from(format!(
+                            "library-col-toggle-{}",
+                            col.id()
+                        )))
+                        .label(col.picker_label(locale))
+                        .checked(visible)
+                        .disabled(cannot_hide)
+                        .on_change(cx.listener(
+                            move |this, &checked, _, cx| {
+                                this.columns.toggle_visible(col, checked);
+                                this.persist_library_prefs(cx);
+                                cx.notify();
+                            },
+                        )),
                     )
                     .child(
                         div()

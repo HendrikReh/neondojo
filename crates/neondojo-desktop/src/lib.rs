@@ -459,17 +459,45 @@ mod tests {
             );
 
             // Select German in General (must NOT mutate live locale until Apply)
-            window.click("settings-locale-de", cx);
+            let language = "settings-locale-group";
+            assert_eq!(
+                window.within(language).find_by_label("English").checked(),
+                Some(true)
+            );
+            window.within(language).click(0usize, cx);
             window.render_frame(cx);
             assert_eq!(current_locale(cx), Locale::En);
+
+            assert_eq!(
+                window.within(language).find_by_label("Deutsch").checked(),
+                Some(true)
+            );
 
             // Switch to Appearance: choose Club + Dark -> scoped preview stays isolated until Apply
             window.click("settings-cat-appearance", cx);
             window.render_frame(cx);
             assert!(window.find("settings-ui-appearance-preview").visible());
-            window.click("settings-palette-club", cx);
-            window.click("settings-mode-dark", cx);
+            let palette = "settings-palette-group";
+            let mode = "settings-display-mode-group";
+            assert_eq!(
+                window.within(palette).find_by_label("Graphite").checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window.within(mode).find_by_label("System").checked(),
+                Some(true)
+            );
+            window.within(palette).click(1usize, cx);
+            window.within(mode).click(1usize, cx);
             window.render_frame(cx);
+            assert_eq!(
+                window.within(palette).find_by_label("Club").checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window.within(mode).find_by_label("Dark").checked(),
+                Some(true)
+            );
             assert_eq!(NeonTheme::current_palette(cx).id, NeonPaletteId::Graphite);
 
             // Visit Board (renders pinned BoardView + 3 artwork pickers alongside scrollable gallery)
@@ -526,8 +554,20 @@ mod tests {
             ] {
                 set_locale(locale, cx);
                 window.render_frame(cx);
-                assert_eq!(window.find("settings-bearoff-left").label(), Some(left));
-                assert_eq!(window.find("settings-bearoff-right").label(), Some(right));
+                assert_eq!(
+                    window
+                        .within("settings-bearoff-direction-group")
+                        .find(0usize)
+                        .label(),
+                    Some(left)
+                );
+                assert_eq!(
+                    window
+                        .within("settings-bearoff-direction-group")
+                        .find(1usize)
+                        .label(),
+                    Some(right)
+                );
             }
             window.click("settings-cat-general", cx);
             set_locale(Locale::De, cx);
@@ -537,7 +577,7 @@ mod tests {
                 Some("Mein Spielerprofil")
             );
             assert_eq!(LocalUiState::load_or_default(&state_path).locale, "de");
-            window.click("settings-locale-en", cx);
+            window.within("settings-locale-group").click(1usize, cx);
             window.render_frame(cx);
             assert_eq!(
                 window.find("settings-modal-apply").label(),

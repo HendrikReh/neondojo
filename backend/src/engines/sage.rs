@@ -104,7 +104,8 @@ pub enum SageDifficulty {
 }
 
 impl SageDifficulty {
-    pub(crate) fn checker_plies(self) -> i32 {
+    /// Checker depth required by this preset in a new match.
+    pub fn checker_plies(self) -> i32 {
         match self {
             Self::FullStrength => 3,
             _ => 1,

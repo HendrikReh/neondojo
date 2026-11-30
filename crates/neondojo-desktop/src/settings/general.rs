@@ -12,7 +12,10 @@ use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::StyledExt,
-    component::input::{Input, InputState},
+    component::{
+        input::{Input, InputState},
+        radio::RadioGroup,
+    },
     div, px,
 };
 use neondojo::player_directory::VirtualPlayerProfile;
@@ -39,21 +42,13 @@ pub fn render_general_section(
     let locale = current_locale(cx);
     let selected_locale = config_locale_to_locale(&draft.draft_config.general.locale);
 
-    let mut lang_row = div().h_flex().gap(px(8.0));
-    for lang in Locale::LANGUAGES {
-        let on_locale = on_locale.clone();
-        lang_row = lang_row.child(
-            ActionButton::new(SharedString::from(format!(
-                "settings-locale-{}",
-                lang.code()
-            )))
-            .label(lang.display_name())
-            .active(selected_locale == lang)
-            .disabled(disabled)
-            .palette(palette)
-            .on_click(move |_, window, cx| on_locale(lang, window, cx)),
-        );
-    }
+    let languages = Locale::LANGUAGES;
+    let lang_row = RadioGroup::horizontal("settings-locale-group")
+        .flex_none()
+        .selected_index(languages.iter().position(|&lang| lang == selected_locale))
+        .children(languages.map(Locale::display_name))
+        .disabled(disabled)
+        .on_change(move |&index, window, cx| on_locale(languages[index], window, cx));
 
     let profile_label = I18n::t(locale, "virtual-player", "myProfile");
     let mut my_profile_row = div()

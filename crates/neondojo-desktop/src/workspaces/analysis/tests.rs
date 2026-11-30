@@ -1198,8 +1198,17 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
             window.within(engines).find_by_label("GNUbg").checked(),
             Some(true)
         );
-        window.click("opt-scope-game", cx);
+        let scope = "analysis-match-scope-group";
+        assert_eq!(
+            window.within(scope).find_by_label("Entire match").checked(),
+            Some(true)
+        );
+        window.within(scope).click(1usize, cx);
         window.render_frame(cx);
+        assert_eq!(
+            window.within(scope).find_by_label("Game 2").checked(),
+            Some(true)
+        );
         window.within(depths).click(4usize, cx);
         assert_eq!(jobs.read(cx).options.plies, 5);
         jobs.update(cx, |jobs, _| {
@@ -1259,6 +1268,22 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
                 .try_find_by_label("2-ply")
                 .is_none()
         );
+        window.within(scope).click(0usize, cx);
+        assert!(!jobs.read(cx).options.scope_current_game);
+        workspace.update(cx, |ws, cx| {
+            ws.current_game_no = None;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within(scope)
+                .find_by_label("Current game")
+                .disabled(),
+            Some(true)
+        );
+        window.within(scope).click(1usize, cx);
+        assert!(!jobs.read(cx).options.scope_current_game);
         window.click("opt-start-now", cx);
         assert!(workspace.read(cx).options_popover_open);
         assert!(!jobs.read(cx).busy_submitting);

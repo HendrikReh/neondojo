@@ -15,13 +15,21 @@ use super::state::{
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
+use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_radios};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
-use crate::workspaces::analysis_choices::{depth_radios, engine_radios};
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    TestSupportExt, Window, base::StyledExt, component::WindowExt, div, prelude::FluentBuilder, px,
+    TestSupportExt, Window,
+    base::StyledExt,
+    component::{
+        WindowExt,
+        radio::{Radio, RadioGroup},
+    },
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use neondojo::{
     analysis_catalog::AnalysisCatalogEntry,
@@ -822,8 +830,7 @@ fn render_options_popover(
 
     let jc_engine = job_controller.clone();
     let jc_depth = job_controller.clone();
-    let jc_whole = job_controller.clone();
-    let jc_game = job_controller.clone();
+    let jc_scope = job_controller.clone();
     let on_start = callbacks.on_start_analysis.clone();
     let cur_plies = options.plies;
     let cur_engine = options.engine;
@@ -857,6 +864,7 @@ fn render_options_popover(
                 .child(
                     engine_radios(
                         "analysis-match-engine-group",
+                        EnginePurpose::Analysis,
                         &jobs.engines,
                         cur_engine,
                         locale,
@@ -908,48 +916,34 @@ fn render_options_popover(
                         .child(I18n::t(locale, "profile", "scope")),
                 )
                 .child(
-                    ActionButton::new("opt-scope-match")
-                        .label(I18n::t(locale, "analysis-catalog", "match"))
-                        .active(!cur_scope_game)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            jc_whole.update(cx, |j, cx| {
-                                j.set_options(
-                                    cur_engine,
-                                    cur_plies,
-                                    false,
-                                    match_id,
-                                    current_game_no,
-                                    cx,
-                                );
-                            });
-                        }),
-                )
-                .child(
-                    ActionButton::new("opt-scope-game")
-                        .label(
-                            current_game_no
-                                .map(|g| {
-                                    I18n::format(
-                                        locale,
-                                        "analysis-catalog",
-                                        "game",
-                                        &[("number", g.into())],
-                                    )
-                                })
-                                .unwrap_or_else(|| {
-                                    I18n::t(locale, "analysis-catalog", "currentGame").to_string()
-                                }),
+                    RadioGroup::horizontal("analysis-match-scope-group")
+                        .flex_none()
+                        .selected_index(Some(usize::from(cur_scope_game)))
+                        .child(I18n::t(locale, "analysis-catalog", "match"))
+                        .child(
+                            Radio::new("opt-scope-game")
+                                .label(current_game_no.map_or_else(
+                                    || {
+                                        I18n::t(locale, "analysis-catalog", "currentGame")
+                                            .to_string()
+                                    },
+                                    |game| {
+                                        I18n::format(
+                                            locale,
+                                            "analysis-catalog",
+                                            "game",
+                                            &[("number", game.into())],
+                                        )
+                                    },
+                                ))
+                                .disabled(current_game_no.is_none()),
                         )
-                        .active(cur_scope_game)
-                        .disabled(current_game_no.is_none())
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            jc_game.update(cx, |j, cx| {
-                                j.set_options(
-                                    cur_engine,
-                                    cur_plies,
-                                    true,
+                        .on_change(move |&index, _, cx| {
+                            jc_scope.update(cx, |jobs, cx| {
+                                jobs.set_options(
+                                    jobs.options.engine,
+                                    jobs.options.plies,
+                                    index == 1,
                                     match_id,
                                     current_game_no,
                                     cx,

@@ -66,7 +66,7 @@ fn sample_match(id: Uuid, match_no: i64, db_id: Uuid) -> DatabaseMatch {
         tournament: Some("Berlin Open".to_string()),
         round: Some("Final".to_string()),
         place: Some("Berlin".to_string()),
-        result_state: "white_won".to_string(),
+        result_state: "completed".to_string(),
         white_score: Some(7),
         black_score: Some(5),
         white_pr: Some(4.12),
@@ -895,6 +895,29 @@ async fn headless_offline_render_and_mutually_exclusive_accordion_panels(
         );
         assert!(window.find("library-panel-notes").visible());
 
+        let kinds = "library-notes-kind-group";
+        assert_eq!(
+            window
+                .within(kinds)
+                .find_by_label("All note types")
+                .checked(),
+            Some(true)
+        );
+        for (index, label, kind) in [
+            (1usize, "Matches", Some(AnnotationKind::Match)),
+            (2, "Positions", Some(AnnotationKind::Position)),
+            (0, "All note types", None),
+        ] {
+            window.within(kinds).click(index, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(kinds).find_by_label(label).checked(),
+                Some(true)
+            );
+            assert_eq!(workspace.read(cx).notes_search.kind, kind);
+            assert!(!workspace.read(cx).notes_search.searched);
+        }
+
         // Switch to Position ID panel
         window.click("library-panel-toggle-position", cx);
         window.render_frame(cx);
@@ -1299,6 +1322,46 @@ fn original_export_suggests_the_imported_filename_and_multiple_matches_get_a_zip
 }
 
 #[gpui_kit::test]
+fn edit_result_radios_show_the_saved_result_and_cancel_discards_changes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let source = Uuid::new_v4();
+    let (window, _) = open_library_for_batch_action(
+        cx,
+        vec![sample_database(source, "Source", false, false, 1)],
+        source,
+    );
+    cx.update_window(window, |_, window, cx| {
+        let group = "library-edit-result-group";
+        window.render_frame(cx);
+        window.click("library-batch-edit-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Completed").checked(),
+            Some(true)
+        );
+        let labels = ["Unknown", "Ongoing", "Completed"];
+        for (index, label) in labels.iter().enumerate() {
+            window.within(group).click(index, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(group).find_by_label(label).checked(),
+                Some(true)
+            );
+        }
+        window.click("library-edit-match-cancel", cx);
+        window.render_frame(cx);
+        window.click("library-batch-edit-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(group).find_by_label("Completed").checked(),
+            Some(true)
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn export_dialog_has_three_one_click_radio_formats(cx: &mut gpui_kit::TestAppContext) {
     let source = Uuid::new_v4();
     let (window, _) = open_library_for_batch_action(
@@ -1603,6 +1666,10 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
         window.render_frame(cx);
         assert!(window.find("library-columns-popover").visible());
 
+        assert_eq!(
+            window.find("library-col-toggle-created_at").checked(),
+            Some(true)
+        );
         // The width controls support a pointer click followed by keyboard-only adjustments.
         let white = LibraryDataColumn::White;
         let initial_width = workspace.read(cx).columns.width_of(white);
@@ -1617,6 +1684,10 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
 
         window.click("library-col-toggle-created_at", cx);
         window.render_frame(cx);
+        assert_eq!(
+            window.find("library-col-toggle-created_at").checked(),
+            Some(false)
+        );
         assert!(window.find("library-hidden-sort-badge").visible());
         assert!(
             !cx.global::<LocalUiState>()

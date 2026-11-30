@@ -45,8 +45,8 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
     TestSupportExt, Window,
     base::StyledExt,
-    component::WindowExt,
     component::input::{Input, InputEvent, InputState},
+    component::{Disableable, WindowExt, checkbox::Checkbox, radio::RadioGroup},
     div,
     prelude::FluentBuilder,
     px,
@@ -936,69 +936,64 @@ impl DecisionSearchView {
             self.player_picker
                 .render("ds-player", &self.draft.player, locale, p, window, cx);
 
-        // Decision kind selector
-        let mut kind_row = div()
-            .h_flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(4.0))
-            .child(div().text_label().text_color(p.muted).child(ds("kind")));
-        for (opt, lbl) in [
+        let kinds = [
             (None, ds("any")),
             (Some(DecisionKind::Checker), rm("checker")),
             (Some(DecisionKind::CubeOffer), rm("cube_offer")),
             (Some(DecisionKind::CubeResponse), rm("cube_response")),
-        ] {
-            let ent_k = ent.clone();
-            kind_row = kind_row.child(
-                ActionButton::new(SharedString::from(format!("ds-kind-{opt:?}")))
-                    .label(lbl)
-                    .active(self.draft.kind == opt)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_k.update(cx, |v, cx| {
-                            v.draft.kind = opt;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
-
-        // Mistake type selector
-        let mut mistake_row = div()
+        ];
+        let kind_row = div()
             .h_flex()
-            .flex_wrap()
             .items_center()
-            .gap(px(4.0))
-            .child(div().text_label().text_color(p.muted).child(ds("mistake")))
-            .child({
-                let ent_m = ent.clone();
-                ActionButton::new("ds-mistake-any")
-                    .label(ds("any"))
-                    .active(self.draft.mistake_kind.is_none())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_m.update(cx, |v, cx| {
-                            v.draft.mistake_kind = None;
-                            cx.notify();
-                        });
-                    })
-            });
-        for &mk in ALL_MISTAKE_KINDS {
-            let ent_m = ent.clone();
-            mistake_row = mistake_row.child(
-                ActionButton::new(SharedString::from(format!("ds-mistake-{mk:?}")))
-                    .label(mistake_kind_label(locale, mk))
-                    .active(self.draft.mistake_kind == Some(mk))
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_m.update(cx, |v, cx| {
-                            v.draft.mistake_kind = Some(mk);
-                            cx.notify();
-                        });
-                    }),
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_none()
+                    .text_label()
+                    .text_color(p.muted)
+                    .child(ds("kind")),
+            )
+            .child(
+                RadioGroup::horizontal("ds-kind-group")
+                    .min_w(px(0.0))
+                    .selected_index(kinds.iter().position(|&(kind, _)| kind == self.draft.kind))
+                    .children(kinds.iter().map(|&(_, label)| label))
+                    .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                        view.draft.kind = kinds[index].0;
+                        cx.notify();
+                    })),
             );
-        }
+
+        let mistakes: Vec<_> = std::iter::once(None)
+            .chain(ALL_MISTAKE_KINDS.iter().copied().map(Some))
+            .collect();
+        let mistake_row = div()
+            .h_flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_none()
+                    .text_label()
+                    .text_color(p.muted)
+                    .child(ds("mistake")),
+            )
+            .child(
+                RadioGroup::horizontal("ds-mistake-group")
+                    .min_w(px(0.0))
+                    .selected_index(
+                        mistakes
+                            .iter()
+                            .position(|&kind| kind == self.draft.mistake_kind),
+                    )
+                    .children(mistakes.iter().map(|kind| {
+                        kind.map_or_else(|| ds("any"), |kind| mistake_kind_label(locale, kind))
+                    }))
+                    .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                        view.draft.mistake_kind = mistakes[index];
+                        cx.notify();
+                    })),
+            );
 
         let can_search = self
             .draft
@@ -1360,18 +1355,16 @@ impl DecisionSearchView {
                 .bg(p.surface_alt);
             for &col in DecisionTableColumn::ALL {
                 let shown = self.table_layout.visible_columns.contains(&col);
-                let ent_c = ent.clone();
                 row = row.child(
-                    ActionButton::new(SharedString::from(format!("ds-col-opt-{}", col.id())))
+                    Checkbox::new(SharedString::from(format!("ds-col-opt-{}", col.id())))
                         .label(ds(col.id()))
-                        .active(shown)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_c.update(cx, |v, cx| {
-                                v.table_layout.toggle_column(col, !shown);
+                        .checked(shown)
+                        .disabled(shown && self.table_layout.visible_columns.len() == 1)
+                        .on_change(cx.listener(move |view, &visible, _, cx| {
+                            if view.table_layout.toggle_column(col, visible) {
                                 cx.notify();
-                            });
-                        }),
+                            }
+                        })),
                 );
             }
             row.child({
@@ -2828,4 +2821,75 @@ fn decision_kind_label(locale: Locale, kind: &str) -> &'static str {
         _ => "checker",
     };
     I18n::t(locale, "recurring-mistakes", key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::test::TestWindowExt;
+
+    #[gpui_kit::test]
+    fn decision_and_error_type_radios_apply_together_on_search(cx: &mut gpui_kit::TestAppContext) {
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    let mut view = DecisionSearchView::new(window, cx);
+                    view.player_picker.set_players(vec!["Alice".into()]);
+                    view
+                })
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let kind = "ds-kind-group";
+            let mistake = "ds-mistake-group";
+            for group in [kind, mistake] {
+                assert_eq!(
+                    window.within(group).find_by_label("Any").checked(),
+                    Some(true)
+                );
+            }
+            window.click("ds-search-submit", cx);
+            assert!(view.read(cx).applied_query.is_none());
+            view.update(cx, |view, cx| {
+                view.draft.player = "Alice".into();
+                cx.notify();
+            });
+            window.within(kind).click(3usize, cx);
+            window.within(mistake).click(4usize, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(kind).find_by_label("Cube response").checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window.within(mistake).find_by_label("Wrong take").checked(),
+                Some(true)
+            );
+            assert!(view.read(cx).applied_query.is_none());
+
+            window.click("ds-search-submit", cx);
+            window.within(mistake).click(0usize, cx);
+            let applied = view.read(cx).applied_query.as_ref().unwrap();
+            assert_eq!(applied.kind, Some(DecisionKind::CubeResponse));
+            assert_eq!(applied.mistake_kind, Some(MistakeKind::WrongTake));
+            assert!(view.read(cx).draft.mistake_kind.is_none());
+
+            window.click("ds-clear-btn", cx);
+            window.render_frame(cx);
+            for group in [kind, mistake] {
+                assert_eq!(
+                    window.within(group).find_by_label("Any").checked(),
+                    Some(true)
+                );
+            }
+            let cleared = view.read(cx).applied_query.as_ref().unwrap();
+            assert_eq!(cleared.player, "Alice");
+            assert!(cleared.kind.is_none() && cleared.mistake_kind.is_none());
+        })
+        .unwrap();
+    }
 }

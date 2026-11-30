@@ -383,9 +383,9 @@ impl Render for PositionsWorkspace {
 #[cfg(test)]
 mod tests {
     use super::columns::{
-        DEFAULT_SAVED_VISIBLE_COLUMNS, POSITION_SELECTION_LIMIT, SavedDataColumn,
-        SavedPositionColumn, SavedTableLayout, effective_sort_direction, toggle_position_selection,
-        toggled_sort_direction,
+        DEFAULT_SAVED_VISIBLE_COLUMNS, DecisionTableColumn, POSITION_SELECTION_LIMIT,
+        SavedDataColumn, SavedPositionColumn, SavedTableLayout, effective_sort_direction,
+        toggle_position_selection, toggled_sort_direction,
     };
     use super::decision_search::{DecisionFilterDraft, DecisionHitRow};
     use super::practice_board::CheckerPracticeDraft;
@@ -1159,6 +1159,28 @@ mod tests {
             assert_eq!(window.find(cube_row).selected(), Some(true));
             window.press("enter", cx);
 
+            window.click("ds-column-picker-btn", cx);
+            window.render_frame(cx);
+            for &col in DecisionTableColumn::ALL {
+                if col != DecisionTableColumn::Loss {
+                    let id = SharedString::from(format!("ds-col-opt-{}", col.id()));
+                    assert_eq!(window.find(id.clone()).checked(), Some(true));
+                    window.click(id.clone(), cx);
+                    window.render_frame(cx);
+                    assert_eq!(window.find(id).checked(), Some(false));
+                }
+            }
+            assert_eq!(window.find("ds-col-opt-loss").disabled(), Some(true));
+            window.click("ds-col-opt-loss", cx);
+            window.render_frame(cx);
+            assert!(window.find("ds-sort-loss").visible());
+            window.click("ds-col-show-all", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("ds-col-opt-match").checked(), Some(true));
+            window.click("ds-col-opt-loss", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("ds-col-opt-loss").checked(), Some(false));
+
             let decisions_ent = ws.read(cx).decisions_view().clone();
             // A rejected page must also retire the previous player's preview and bulk references.
             for failed_page in [
@@ -1259,6 +1281,143 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn saved_position_filter_radios_apply_on_search(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(desktop_window_options(), cx, |window, cx| {
+                cx.new(|cx| PositionsWorkspace::new_with_persist_path(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("saved-filter-toggle-more", cx);
+            window.render_frame(cx);
+            let choices = [
+                (
+                    "sf-plan-group",
+                    6usize,
+                    "Anchoring",
+                    "filter-chip-remove-game_plan",
+                ),
+                ("sf-crawford-group", 2, "No", "filter-chip-remove-crawford"),
+                (
+                    "sf-analysis-group",
+                    2,
+                    "Missing",
+                    "filter-chip-remove-analysis_state",
+                ),
+            ];
+            for (group, index, label, _) in choices {
+                assert_eq!(window.within(group).find(0usize).checked(), Some(true));
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(group).find_by_label(label).checked(),
+                    Some(true)
+                );
+            }
+            for (_, _, _, chip) in choices {
+                assert!(window.try_find(chip).is_none());
+            }
+            window.click("saved-filter-search-btn", cx);
+            window.render_frame(cx);
+            for (_, _, _, chip) in choices {
+                assert!(window.find(chip).visible());
+            }
+            window.click("filter-chip-remove-crawford", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within("sf-crawford-group").find(0usize).checked(),
+                Some(true)
+            );
+            assert_eq!(
+                window
+                    .within("sf-plan-group")
+                    .find_by_label("Anchoring")
+                    .checked(),
+                Some(true)
+            );
+            window.click("saved-filter-clear-btn", cx);
+            window.render_frame(cx);
+            for (group, _, _, chip) in choices {
+                assert_eq!(window.within(group).find(0usize).checked(), Some(true));
+                assert!(window.try_find(chip).is_none());
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn saved_position_checkboxes_respect_page_selection_limit_and_preview(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, workspace) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(desktop_window_options(), cx, |window, cx| {
+                cx.new(|cx| PositionsWorkspace::new_with_persist_path(None, window, cx))
+            })
+            .unwrap()
+        });
+        let match_id = Uuid::new_v4();
+        let [first, second, third] = std::array::from_fn(|_| Uuid::new_v4());
+        let header = "saved-select-page-checkbox";
+        let row = |id| SharedString::from(format!("saved-chk-{id}"));
+        cx.update_window(window, |_, window, cx| {
+            let saved = workspace.read(cx).saved_view().clone();
+            saved.update(cx, |view, cx| {
+                view.set_items_for_test(
+                    vec![
+                        sample_saved_hit(first, match_id, false),
+                        sample_saved_hit(second, match_id, true),
+                        sample_saved_hit(third, match_id, true),
+                    ],
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert!(window.find("saved-retained-badge").visible());
+            window.click(row(second), cx);
+            window.render_frame(cx);
+            assert!(window.find("saved-retained-badge").visible());
+            assert_eq!(saved.read(cx).selected_ids(), &[second]);
+            assert_eq!(window.find(header).indeterminate(), Some(true));
+            window.click(header, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(header).checked(), Some(true));
+            window.click(header, cx);
+            window.render_frame(cx);
+            assert!(saved.read(cx).selected_ids().is_empty());
+
+            let other_page: Vec<_> = (0..POSITION_SELECTION_LIMIT - 1)
+                .map(|_| Uuid::new_v4())
+                .collect();
+            saved.update(cx, |view, cx| view.toggle_selection(&other_page, true, cx));
+            window.render_frame(cx);
+            window.click(header, cx);
+            window.render_frame(cx);
+            assert_eq!(
+                saved.read(cx).selected_ids().len(),
+                POSITION_SELECTION_LIMIT
+            );
+            assert_eq!(window.find(row(first)).checked(), Some(true));
+            assert_eq!(window.find(row(second)).disabled(), Some(true));
+            assert_eq!(window.find(header).indeterminate(), Some(true));
+            assert_eq!(window.find(header).disabled(), Some(true));
+            window.click(row(second), cx);
+            window.render_frame(cx);
+            assert!(window.find("saved-retained-badge").visible());
+            assert!(!saved.read(cx).selected_ids().contains(&second));
+            window.click(row(first), cx);
+            window.render_frame(cx);
+            window.click(row(third), cx);
+            assert!(saved.read(cx).selected_ids().contains(&third));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     async fn headless_saved_positions_column_prefs_409_conflict_undo_and_find_similar_routing(
         cx: &mut gpui_kit::TestAppContext,
     ) {
@@ -1302,16 +1461,26 @@ mod tests {
             assert_eq!(window.find(checkbox_id).checked(), Some(false));
 
             // Toggle "Show played moves" via click & verify persistence on disk
+            assert_eq!(
+                window.find("saved-show-played-toggle").checked(),
+                Some(false)
+            );
             window.click("saved-show-played-toggle", cx);
             window.render_frame(cx);
+            assert_eq!(
+                window.find("saved-show-played-toggle").checked(),
+                Some(true)
+            );
             assert!(ws.read(cx).saved_view().read(cx).table_layout().show_played);
 
             // Open column picker and toggle "Decks" column
             window.click("saved-column-picker-btn", cx);
             window.render_frame(cx);
             assert!(window.find("saved-column-picker-panel").visible());
+            assert_eq!(window.find("saved-col-opt-decks").checked(), Some(false));
             window.click("saved-col-opt-decks", cx);
             window.render_frame(cx);
+            assert_eq!(window.find("saved-col-opt-decks").checked(), Some(true));
             assert!(
                 ws.read(cx)
                     .saved_view()
@@ -1500,14 +1669,36 @@ mod tests {
             );
             assert!(window.find("similar-pending-retry-btn").visible());
 
-            // Click all 4 pip-distance toggles
-            window.click("similar-toggle-same-dice", cx);
-            window.click("similar-toggle-same-score", cx);
-            window.click("similar-toggle-same-cube", cx);
-            window.click("similar-toggle-current-match", cx);
-            window.render_frame(cx);
-            let f = ws.read(cx).similar_view().read(cx).filters();
-            assert!(f.same_dice && f.same_score && f.same_cube && f.include_current_match);
+            let filter_ids = [
+                "similar-toggle-same-dice",
+                "similar-toggle-same-score",
+                "similar-toggle-same-cube",
+                "similar-toggle-current-match",
+            ];
+            let mut expected = [false; 4];
+            for id in filter_ids {
+                assert_eq!(window.find(id).checked(), Some(false));
+            }
+            for checked in [true, false] {
+                for (i, id) in filter_ids.iter().enumerate() {
+                    window.click(*id, cx);
+                    window.render_frame(cx);
+                    expected[i] = checked;
+                    let query = ws.read(cx).similar_view().read(cx).filters().to_query();
+                    assert_eq!(
+                        [
+                            query.same_dice,
+                            query.same_score,
+                            query.same_cube,
+                            query.include_current_match
+                        ],
+                        expected
+                    );
+                    for (id, state) in filter_ids.iter().zip(expected) {
+                        assert_eq!(window.find(*id).checked(), Some(state));
+                    }
+                }
+            }
 
             // Click chart rolling-window 20 rounds button
             window.click("similar-chart-window-20", cx);

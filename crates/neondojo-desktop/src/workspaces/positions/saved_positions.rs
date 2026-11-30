@@ -32,13 +32,14 @@ use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::modal::{ModalBusyLock, open_library_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
 use crate::ui::table;
+use crate::ui::table_checkbox;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
     MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputEvent, InputState},
-    component::{WindowExt, checkbox::Checkbox},
+    component::{Disableable, WindowExt, checkbox::Checkbox, radio::RadioGroup, switch::Switch},
     div,
     prelude::FluentBuilder,
     px,
@@ -1689,51 +1690,33 @@ impl SavedPositionsView {
             );
 
             // Group 2: Position (board/match context)
-            let mut plan_row = div().h_flex().flex_wrap().gap(px(4.0)).child({
-                let ent_p = ent.clone();
-                ActionButton::new("sf-plan-any")
-                    .label(pb("any"))
-                    .active(self.draft.game_plan.is_none())
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_p.update(cx, |v, cx| {
-                            v.draft.game_plan = None;
-                            cx.notify();
-                        });
-                    })
-            });
-            for &plan in ALL_GAME_PLANS {
-                let ent_p = ent.clone();
-                plan_row = plan_row.child(
-                    ActionButton::new(SharedString::from(format!("sf-plan-{plan:?}")))
-                        .label(game_plan_label(locale, plan))
-                        .active(self.draft.game_plan == Some(plan))
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_p.update(cx, |v, cx| {
-                                v.draft.game_plan = Some(plan);
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+            let plans: Vec<_> = std::iter::once(None)
+                .chain(ALL_GAME_PLANS.iter().copied().map(Some))
+                .collect();
+            let plan_row = RadioGroup::horizontal("sf-plan-group")
+                .flex_none()
+                .selected_index(plans.iter().position(|&plan| plan == self.draft.game_plan))
+                .children(plans.iter().map(|plan| {
+                    plan.map_or_else(|| pb("any"), |plan| game_plan_label(locale, plan))
+                }))
+                .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                    view.draft.game_plan = plans[index];
+                    cx.notify();
+                }));
 
-            let mut crawford_row = div().h_flex().gap(px(4.0));
-            for (opt, key) in [(None, "any"), (Some(true), "yes"), (Some(false), "no")] {
-                let ent_c = ent.clone();
-                crawford_row = crawford_row.child(
-                    ActionButton::new(SharedString::from(format!("sf-crawford-{key}")))
-                        .label(pb(key))
-                        .active(self.draft.crawford == opt)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_c.update(cx, |v, cx| {
-                                v.draft.crawford = opt;
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+            let crawford_choices = [(None, "any"), (Some(true), "yes"), (Some(false), "no")];
+            let crawford_row = RadioGroup::horizontal("sf-crawford-group")
+                .flex_none()
+                .selected_index(
+                    crawford_choices
+                        .iter()
+                        .position(|&(value, _)| value == self.draft.crawford),
+                )
+                .children(crawford_choices.iter().map(|&(_, key)| pb(key)))
+                .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                    view.draft.crawford = crawford_choices[index].0;
+                    cx.notify();
+                }));
 
             let g_position = group_card("saved-filter-group-position", pb("groupPosition"))
                 .child(field_box(
@@ -1791,26 +1774,23 @@ impl SavedPositionsView {
                 );
 
             // Group 3: Analysis (severity/loss + local analysis readiness)
-            let mut analysis_row = div().h_flex().gap(px(4.0));
-            for (opt, key) in [
+            let analysis_choices = [
                 (None, "any"),
                 (Some(PositionAnalysisState::Ready), "ready"),
                 (Some(PositionAnalysisState::Missing), "missing"),
-            ] {
-                let ent_a = ent.clone();
-                analysis_row = analysis_row.child(
-                    ActionButton::new(SharedString::from(format!("sf-analysis-{key}")))
-                        .label(pb(key))
-                        .active(self.draft.analysis_state == opt)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_a.update(cx, |v, cx| {
-                                v.draft.analysis_state = opt;
-                                cx.notify();
-                            });
-                        }),
-                );
-            }
+            ];
+            let analysis_row = RadioGroup::horizontal("sf-analysis-group")
+                .flex_none()
+                .selected_index(
+                    analysis_choices
+                        .iter()
+                        .position(|&(state, _)| state == self.draft.analysis_state),
+                )
+                .children(analysis_choices.iter().map(|&(_, key)| pb(key)))
+                .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                    view.draft.analysis_state = analysis_choices[index].0;
+                    cx.notify();
+                }));
 
             let g_analysis = group_card("saved-filter-group-analysis", pb("groupAnalysis")).child(
                 div()
@@ -1955,8 +1935,12 @@ impl SavedPositionsView {
         let lib = |k: &'static str| I18n::t(locale, "library", k);
 
         let page_ids: Vec<Uuid> = self.items.iter().map(|h| h.position.id).collect();
-        let all_on_page_selected =
-            !page_ids.is_empty() && page_ids.iter().all(|id| self.selected_ids.contains(id));
+        let selected_on_page = page_ids
+            .iter()
+            .filter(|id| self.selected_ids.contains(id))
+            .count();
+        let all_on_page_selected = !page_ids.is_empty() && selected_on_page == page_ids.len();
+        let at_limit = self.selected_ids.len() >= POSITION_SELECTION_LIMIT;
         let sel_count = self.selected_ids.len();
         let sort_dir = effective_sort_direction(self.definition.sort, self.definition.direction);
         let active_cols = self.table_layout.active_columns();
@@ -2067,18 +2051,14 @@ impl SavedPositionsView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
-                    .child({
-                        let ent_sp = ent.clone();
-                        let next_show = !self.table_layout.show_played;
-                        ActionButton::new("saved-show-played-toggle")
-                            .icon(ActionIconName::View)
+                    .child(
+                        Switch::new("saved-show-played-toggle")
                             .label(pb("showPlayed"))
-                            .active(self.table_layout.show_played)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_sp.update(cx, |v, cx| v.set_show_played(next_show, cx));
-                            })
-                    })
+                            .checked(self.table_layout.show_played)
+                            .on_change(
+                                cx.listener(|view, &show, _, cx| view.set_show_played(show, cx)),
+                            ),
+                    )
                     .when(
                         !self.table_layout.is_sort_visible(self.definition.sort),
                         |this| {
@@ -2150,15 +2130,14 @@ impl SavedPositionsView {
 
             for &dc in SavedDataColumn::ALL {
                 let checked = self.table_layout.visible_columns.contains(&dc);
-                let ent_t = ent.clone();
                 row = row.child(
-                    ActionButton::new(SharedString::from(format!("saved-col-opt-{}", dc.id())))
+                    Checkbox::new(SharedString::from(format!("saved-col-opt-{}", dc.id())))
                         .label(data_column_label(locale, dc))
-                        .active(checked)
-                        .palette(p)
-                        .on_click(move |_, _, cx| {
-                            ent_t.update(cx, |v, cx| v.toggle_column_visibility(dc, !checked, cx));
-                        }),
+                        .checked(checked)
+                        .disabled(checked && self.table_layout.visible_columns.len() == 1)
+                        .on_change(cx.listener(move |view, &visible, _, cx| {
+                            view.toggle_column_visibility(dc, visible, cx);
+                        })),
                 );
             }
             row.child({
@@ -2210,21 +2189,16 @@ impl SavedPositionsView {
                 .text_color(p.muted);
 
             if col == SavedPositionColumn::Select {
-                let ent_sel = ent.clone();
                 let ids_for_page = page_ids.clone();
-                cell = cell.justify_center().child(
-                    Checkbox::new("saved-select-page-checkbox")
+                cell = cell.px_0().justify_center().child(
+                    table_checkbox("saved-select-page-checkbox")
                         .accessibility_label(pb("selectPage"))
                         .checked(all_on_page_selected)
-                        .indeterminate(
-                            !all_on_page_selected
-                                && page_ids.iter().any(|id| self.selected_ids.contains(id)),
-                        )
-                        .on_change(move |checked, _, cx| {
-                            ent_sel.update(cx, |v, cx| {
-                                v.toggle_selection(&ids_for_page, *checked, cx)
-                            });
-                        }),
+                        .indeterminate(selected_on_page > 0 && !all_on_page_selected)
+                        .disabled(page_ids.is_empty() || (at_limit && !all_on_page_selected))
+                        .on_change(cx.listener(move |view, &checked, _, cx| {
+                            view.toggle_selection(&ids_for_page, checked, cx);
+                        })),
                 );
             } else if col == SavedPositionColumn::Actions {
                 cell = cell.aria_label(lib("actions"));
@@ -2358,27 +2332,31 @@ impl SavedPositionsView {
 
                 match col {
                     SavedPositionColumn::Select => {
-                        let ent_chk = ent.clone();
-                        let label = I18n::format(
-                            locale,
-                            "position-browser",
-                            "selectRow",
-                            &[
-                                ("game", Param::from(i64::from(hit.position.game_no))),
-                                ("ply", Param::from(i64::from(hit.position.ply))),
-                                ("player", Param::from(player.as_str())),
-                            ],
-                        );
-                        cell = cell.h_flex().justify_center().child(
-                            Checkbox::new(SharedString::from(format!("saved-chk-{hit_id}")))
-                                .accessibility_label(label)
+                        let checkbox =
+                            table_checkbox(SharedString::from(format!("saved-chk-{hit_id}")))
+                                .accessibility_label(I18n::format(
+                                    locale,
+                                    "position-browser",
+                                    "selectRow",
+                                    &[
+                                        ("game", Param::from(i64::from(hit.position.game_no))),
+                                        ("ply", Param::from(i64::from(hit.position.ply))),
+                                        ("player", Param::from(player.as_str())),
+                                    ],
+                                ))
                                 .checked(is_selected)
-                                .on_change(move |checked, _, cx| {
-                                    cx.stop_propagation();
-                                    ent_chk.update(cx, |v, cx| {
-                                        v.toggle_selection(&[hit_id], *checked, cx)
-                                    });
-                                }),
+                                .disabled(at_limit && !is_selected)
+                                .on_change(cx.listener(move |view, &checked, _, cx| {
+                                    view.toggle_selection(&[hit_id], checked, cx);
+                                }));
+                        // Disabled checkboxes also bubble clicks to the preview row.
+                        cell = cell.px_0().child(
+                            div()
+                                .id("select-cell")
+                                .h_flex()
+                                .justify_center()
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(checkbox),
                         );
                     }
                     SavedPositionColumn::Origin => {

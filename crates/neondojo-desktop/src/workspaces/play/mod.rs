@@ -40,14 +40,15 @@ use crate::keybindings::{
     ReturnToLiveGame, ShowFinalBoard, ShowInitialBoard, StartPlayMatch, UndoCheckerStep,
 };
 use crate::local_state::LocalUiState;
-use crate::settings::draft_guard::SettingsCategory;
+use crate::settings::{SavedPlayDefaults, draft_guard::SettingsCategory};
 use crate::shell::{AppNotice, AppNoticeText};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::ui::action_button::{ActionButton, ActionButtonVariant};
+use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
 use crate::ui::icons::ActionIconName;
+use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::animation::{PlayAnimationEntity, PlayAnimationEvent};
 use crate::workspaces::play::board_dialog::{
     PlayBoardDialogProps, PlayBoardDialogState, render_play_board_dialog,
@@ -70,7 +71,7 @@ use crate::workspaces::play::interruption::{
 };
 use crate::workspaces::play::session::{AcceptedSession, PlaySessionEntity, PlaySessionEvent};
 use crate::workspaces::play::setup_dialog::{
-    PLAY_MODES, PlaySetupCallbacks, PlaySetupChoices, render_play_setup_form,
+    PlaySetupCallbacks, PlaySetupChoices, render_play_setup_form,
 };
 use crate::workspaces::play::turn::PlayTurnEntity;
 use gpui_kit::{
@@ -78,7 +79,10 @@ use gpui_kit::{
     InteractiveElement, IntoElement, KeyContext, ParentElement, Render, SharedString, Styled,
     Subscription, TestSupportExt, Window,
     base::StyledExt,
-    component::input::{InputEvent, InputState},
+    component::{
+        input::{InputEvent, InputState},
+        switch::Switch,
+    },
     div,
     prelude::FluentBuilder,
     px,
@@ -226,7 +230,13 @@ impl PlayWorkspace {
             bv
         });
 
-        let setup_choices = PlaySetupChoices::default();
+        let setup_choices = PlaySetupChoices {
+            saved: cx
+                .try_global::<DesktopAppContext>()
+                .is_none()
+                .then_some(SavedPlayDefaults::default()),
+            ..PlaySetupChoices::default()
+        };
         let setup_name_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(I18n::t(locale, "play", "you"))
@@ -399,8 +409,7 @@ impl PlayWorkspace {
         if self.is_ui_busy(cx) {
             return;
         }
-        self.setup_focus_on_open = true;
-        self.setup_open = true;
+        self.show_setup(true);
         self.pause_warning_open = false;
         self.forfeit_open = false;
         self.more_menu_open = false;
@@ -408,6 +417,17 @@ impl PlayWorkspace {
         self.load_setup_metadata(window, cx);
         self.push_stage_snapshot(cx);
         cx.notify();
+    }
+
+    fn show_setup(&mut self, focus_on_open: bool) {
+        if !self.setup_open {
+            self.setup_choices.mode_override = None;
+            self.setup_choices.training_auto_analysis_override = None;
+            self.setup_choices.human_player_override = None;
+            self.setup_choices.match_length_override = None;
+        }
+        self.setup_focus_on_open = focus_on_open;
+        self.setup_open = true;
     }
 
     pub fn is_setup_open(&self) -> bool {
@@ -461,6 +481,22 @@ impl PlayWorkspace {
 
     pub fn render_count(&self) -> u64 {
         self.render_count
+    }
+
+    pub(crate) fn set_play_defaults(
+        &mut self,
+        defaults: SavedPlayDefaults,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .setup_choices
+            .saved
+            .is_none_or(|saved| defaults.revision >= saved.revision)
+        {
+            self.setup_choices.saved = Some(defaults);
+            self.push_stage_snapshot(cx);
+            cx.notify();
+        }
     }
 
     /// Updates the active board/checker/cube/dice artwork configuration live
@@ -532,23 +568,19 @@ impl PlayWorkspace {
             let _ = this.update_in(cx, |ws, window, cx| {
                 ws.engines = engines;
                 if let Some(cfg) = cfg_state {
-                    let next_choices =
-                        PlaySetupChoices::from_configuration(&cfg.current_configuration);
+                    ws.set_play_defaults(
+                        SavedPlayDefaults::from_profile(
+                            &cfg.current_configuration.play,
+                            cfg.revision,
+                        ),
+                        cx,
+                    );
+                    ws.setup_choices.refresh_profile(&cfg.current_configuration);
                     if !ws.setup_choices.name_edited {
-                        ws.setup_choices.player_name = next_choices.player_name.clone();
                         ws.setup_name_input.update(cx, |inp, cx| {
-                            inp.set_value(next_choices.player_name.clone(), window, cx);
+                            inp.set_value(ws.setup_choices.player_name.clone(), window, cx);
                         });
                     }
-                    if !ws.setup_choices.engine_edited && !ws.setup_choices.plies_edited {
-                        ws.setup_choices.bot_engine = next_choices.bot_engine;
-                        ws.setup_choices.bot_plies = next_choices.bot_plies;
-                        ws.setup_choices.bot_top_two = next_choices.bot_top_two;
-                    }
-                    ws.setup_choices.analysis_engine = next_choices.analysis_engine;
-                    ws.setup_choices.analysis_plies = next_choices.analysis_plies;
-                    ws.setup_choices.tutor_threshold = next_choices.tutor_threshold;
-                    ws.setup_choices.bearoff_direction = next_choices.bearoff_direction;
                     ws.theme_config = BoardThemeConfig {
                         board_theme: cfg.current_configuration.appearance.board_theme.clone(),
                         checker_theme: cfg.current_configuration.appearance.checker_theme.clone(),
@@ -556,6 +588,7 @@ impl PlayWorkspace {
                         dice_theme: cfg.current_configuration.appearance.dice_theme.clone(),
                     };
                 }
+                ws.setup_choices.reconcile_strength(&ws.engines);
                 ws.push_stage_snapshot(cx);
                 cx.notify();
             });
@@ -577,8 +610,7 @@ impl PlayWorkspace {
                 cx.notify();
             }
             PlaySessionEvent::StoredSessionMissing => {
-                self.setup_open = true;
-                self.setup_focus_on_open = false;
+                self.show_setup(false);
                 self.push_stage_snapshot(cx);
                 cx.notify();
             }
@@ -985,13 +1017,12 @@ impl PlayWorkspace {
         cx.notify();
     }
 
-    fn toggle_mute(&mut self, cx: &mut Context<Self>) {
-        let next = !self.animation_entity.read(cx).is_sounds_enabled();
+    fn set_sounds_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.animation_entity.update(cx, |anim, cx| {
-            anim.set_sounds_enabled(next, cx);
+            anim.set_sounds_enabled(enabled, cx);
         });
         if let Some(mut state) = cx.try_global::<LocalUiState>().cloned() {
-            state.play_sounds = next;
+            state.play_sounds = enabled;
             cx.set_global(state);
         }
         cx.notify();
@@ -1276,9 +1307,7 @@ impl PlayWorkspace {
 
         let snapshot = PlayStageSnapshot {
             session,
-            idle_human: u8::try_from(self.setup_choices.human_player)
-                .unwrap_or(0)
-                .min(1),
+            idle_human: self.setup_choices.human_player().unwrap_or(0) as u8,
             idle_direction,
             theme_config: self.theme_config.clone(),
             paused,
@@ -1302,8 +1331,11 @@ impl PlayWorkspace {
     }
 
     fn start_setup_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.visible && self.setup_open && !self.is_ui_busy(cx) {
-            let request = self.setup_choices.to_create_request();
+        if self.visible
+            && self.setup_open
+            && !self.is_ui_busy(cx)
+            && let Some(request) = self.setup_choices.to_create_request(&self.engines)
+        {
             self.session_entity.update(cx, |session, cx| {
                 session.create_session(request, window, cx);
             });
@@ -1565,19 +1597,15 @@ impl PlayWorkspace {
             || money_finished
             || interruption.is_some();
 
-        let mut mode_buttons = div().h_flex().items_center().gap(px(4.0));
-        for &(mode, key, _) in PLAY_MODES {
-            mode_buttons = mode_buttons.child(
-                ActionButton::new(SharedString::from(format!("play-live-mode-{key}")))
-                    .label(I18n::t(locale, "play-mode", key))
-                    .active(session.play_mode == mode)
-                    .disabled(mode_disabled)
-                    .palette(p)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.switch_mode(mode, window, cx);
-                    })),
-            );
-        }
+        let mode_group = play_mode_radios(
+            "play-live-mode-group",
+            session.play_mode,
+            ModeDescriptions::LabelsOnly,
+            locale,
+            p,
+            mode_disabled,
+            cx.processor(Self::switch_mode),
+        );
 
         let can_resign = !paused
             && !matches!(session.phase, PlayPhase::GameOver | PlayPhase::MatchOver)
@@ -1590,12 +1618,6 @@ impl PlayWorkspace {
             && interruption.is_none();
         let can_forfeit =
             session.match_length > 0 && !paused && !matches!(session.phase, PlayPhase::MatchOver);
-
-        let sound_label = if sounds_on {
-            format!("{} ✓", I18n::t(locale, "play", "sounds"))
-        } else {
-            format!("{} ×", I18n::t(locale, "play", "sounds"))
-        };
 
         div()
             .id("play-match-header")
@@ -1661,7 +1683,7 @@ impl PlayWorkspace {
                     .items_center()
                     .flex_wrap()
                     .gap(px(8.0))
-                    .child(mode_buttons)
+                    .child(mode_group)
                     .when(session.play_mode == PlayMode::Tutor, |this| {
                         this.child(
                             div()
@@ -1700,13 +1722,11 @@ impl PlayWorkspace {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        ActionButton::new("play-sound-toggle")
-                            .label(sound_label)
-                            .active(sounds_on)
-                            .variant(ActionButtonVariant::Ghost)
-                            .palette(p)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.toggle_mute(cx);
+                        Switch::new("play-sound-toggle")
+                            .label(I18n::t(locale, "play", "sounds"))
+                            .checked(sounds_on)
+                            .on_change(cx.listener(|this, &enabled, _window, cx| {
+                                this.set_sounds_enabled(enabled, cx);
                             })),
                     )
                     .when(can_resign, |this| {
@@ -1921,34 +1941,16 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |eng, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_engine(eng);
+                            ws.setup_choices.select_engine(eng, &ws.engines);
                             cx.notify();
                         });
                     })
                 },
-                on_ply: {
+                on_strength: {
                     let w = weak.clone();
-                    Rc::new(move |ply, _win, cx| {
+                    Rc::new(move |strength, _, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_ply(ply);
-                            cx.notify();
-                        });
-                    })
-                },
-                on_top_two: {
-                    let w = weak.clone();
-                    Rc::new(move |_win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_top_two();
-                            cx.notify();
-                        });
-                    })
-                },
-                on_difficulty: {
-                    let w = weak.clone();
-                    Rc::new(move |diff, _win, cx| {
-                        let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.select_difficulty(diff);
+                            ws.setup_choices.select_strength(strength, &ws.engines);
                             cx.notify();
                         });
                     })
@@ -1957,7 +1959,7 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |human, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.human_player = human;
+                            ws.setup_choices.human_player_override = Some(human);
                             ws.push_stage_snapshot(cx);
                             cx.notify();
                         });
@@ -1967,7 +1969,7 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |len, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.match_length = len;
+                            ws.setup_choices.match_length_override = Some(len);
                             cx.notify();
                         });
                     })
@@ -1976,7 +1978,7 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |mode, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.mode = mode;
+                            ws.setup_choices.mode_override = Some(mode);
                             cx.notify();
                         });
                     })
@@ -1985,7 +1987,7 @@ impl PlayWorkspace {
                     let w = weak.clone();
                     Rc::new(move |auto, _win, cx| {
                         let _ = w.update(cx, |ws, cx| {
-                            ws.setup_choices.training_auto_analysis = auto;
+                            ws.setup_choices.training_auto_analysis_override = Some(auto);
                             cx.notify();
                         });
                     })
@@ -3366,32 +3368,43 @@ mod tests {
 
     #[test]
     fn setup_choices_enforce_preset_and_top_two_mutual_exclusion() {
+        use crate::ui::engine_choices::PlyStrength;
+        use neondojo::api::MatchAnalysisEngine;
+        use setup_dialog::MatchStrength;
+        let engines = [EngineInfo {
+            id: "bgsage".into(),
+            name: "NeonGammon".into(),
+            available: true,
+            plies: vec![1, 2, 3, 4],
+            difficulty_presets: Some(true),
+            version: None,
+            fork: None,
+            max_parallel_threads: None,
+        }];
         let mut choices = PlaySetupChoices::default();
-        choices.select_engine("bgsage");
-        choices.select_top_two();
-        assert!(choices.bot_top_two);
-        assert_eq!(choices.bot_plies, 2);
-        assert_eq!(choices.bot_difficulty, None);
-        let req1 = choices.to_create_request();
-        assert_eq!(req1.play_engine.as_deref(), Some("bgsage"));
-        assert_eq!(req1.play_plies, Some(2));
-        assert_eq!(req1.play_top_two, Some(true));
-        assert_eq!(req1.play_difficulty, None);
+        choices.select_engine(MatchAnalysisEngine::Bgsage, &engines);
+        let top_two = MatchStrength::Depth(PlyStrength::TopTwo);
+        choices.select_strength(top_two, &engines);
+        let req = choices.to_create_request(&engines).unwrap();
+        assert_eq!(req.play_engine.as_deref(), Some("bgsage"));
+        assert_eq!(
+            (req.play_plies, req.play_top_two, req.play_difficulty),
+            (Some(2), Some(true), None)
+        );
 
-        // Selecting a named difficulty clears `top_two` and `play_plies`.
-        choices.select_difficulty(SageDifficulty::Intermediate);
-        assert!(!choices.bot_top_two);
-        assert_eq!(choices.bot_difficulty, Some(SageDifficulty::Intermediate));
-        let req2 = choices.to_create_request();
-        assert_eq!(req2.play_engine.as_deref(), Some("bgsage"));
-        assert_eq!(req2.play_plies, None);
-        assert_eq!(req2.play_top_two, None);
-        assert_eq!(req2.play_difficulty, Some(SageDifficulty::Intermediate));
+        choices.select_strength(
+            MatchStrength::Preset(SageDifficulty::Intermediate),
+            &engines,
+        );
+        let req = choices.to_create_request(&engines).unwrap();
+        assert_eq!(req.play_engine.as_deref(), Some("bgsage"));
+        assert_eq!(
+            (req.play_plies, req.play_top_two, req.play_difficulty),
+            (None, None, Some(SageDifficulty::Intermediate))
+        );
 
-        // Selecting 2-ply + Top-2 clears the named difficulty preset.
-        choices.select_top_two();
-        assert!(choices.bot_top_two);
-        assert_eq!(choices.bot_difficulty, None);
+        choices.select_strength(top_two, &engines);
+        assert_eq!(choices.strength, top_two);
     }
 
     #[test]
@@ -3581,6 +3594,11 @@ mod tests {
                 Some(PlayInterruption::Cube)
             );
             assert!(window.find("play-cube-dialog").visible());
+            let radios = window
+                .within("play-live-mode-group")
+                .find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), 4);
+            assert!(radios.iter().all(|radio| radio.disabled() == Some(true)));
             assert!(
                 window.try_find("play-cube-dialog-close").is_none(),
                 "non-dismissible Cube dialog must not expose a Close button"
@@ -3662,18 +3680,32 @@ mod tests {
             });
         });
 
-        // Stage 1 uncommitted step (`8/5`) synchronously.
+        // Reverse the dice and play just the 1 (`6/5`).
         cx.update_window(window, |_, window, cx| {
             let turn_ent = play.read(cx).turn_entity().clone();
             turn_ent.update(cx, |t, cx| {
-                let frame = t.click_point(8, &base_board, 0, true, false, cx);
+                assert!(t.swap_dice(true, false, false, cx));
+                let frame = t.click_point(6, &base_board, 0, true, false, cx);
                 assert!(frame.is_some());
             });
             window.render_frame(cx);
+            let group = window.within("play-live-mode-group");
+            let radios = group.find_all_by_role(gpui_kit::Role::RadioButton);
+            assert_eq!(radios.len(), 4);
+            for (radio, label) in radios
+                .iter()
+                .zip(["Competition", "Training", "Coach", "Tutor"])
+            {
+                assert!(radio.visible());
+                assert_eq!(radio.label(), Some(label));
+                assert_eq!(radio.checked(), Some(label == "Coach"));
+                assert_ne!(radio.disabled(), Some(true));
+            }
+            window.within("play-live-mode-group").click(3usize, cx);
         })
-        .expect("stage local checker step");
+        .expect("select Tutor with a checker step staged");
 
-        // Live mode edit (`preserve_steps = true`) MUST preserve staged steps!
+        // Deliver the confirmed mode change to the headless workspace.
         let mut tutor_session = move_session;
         tutor_session.version += 1;
         tutor_session.play_mode = PlayMode::Tutor;
@@ -3686,10 +3718,17 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(
-                play.read(cx).turn_entity().read(cx).steps().len(),
-                1,
-                "live PlayMode update with preserve_steps=true must retain uncommitted steps"
+                window
+                    .within("play-live-mode-group")
+                    .find_by_label("Tutor")
+                    .checked(),
+                Some(true)
             );
+            let turn = play.read(cx).turn_entity().read(cx);
+            assert_eq!(turn.step_pairs(), [(6, 5)]);
+            assert_eq!(turn.dice(), [1, 3]);
+            assert_eq!(turn.used_dice(), [DieUsage::Used, DieUsage::Unused]);
+            assert!(turn.sources(true).contains(&8));
 
             // Enter history review and return to live board -> uncommitted step survives!
             play.update(cx, |ws, cx| {
@@ -3776,9 +3815,13 @@ mod tests {
         );
 
         // Silencing audio on mute toggle & set_visible(false) increments audio generation & cancels animation.
-        cx.update(|cx| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
             let gen0 = play.read(cx).animation_entity().read(cx).audio_generation();
-            play.update(cx, |ws, cx| ws.toggle_mute(cx));
+            assert_eq!(window.find("play-sound-toggle").checked(), Some(true));
+            window.click("play-sound-toggle", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("play-sound-toggle").checked(), Some(false));
             let gen1 = {
                 let anim_ref = play.read(cx).animation_entity().read(cx);
                 assert!(!anim_ref.is_sounds_enabled());
@@ -3790,7 +3833,8 @@ mod tests {
             let anim_ref = play.read(cx).animation_entity().read(cx);
             assert!(!anim_ref.is_animating());
             assert!(anim_ref.audio_generation() > gen1);
-        });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

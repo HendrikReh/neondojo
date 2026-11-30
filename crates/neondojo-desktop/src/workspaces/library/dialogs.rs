@@ -6,12 +6,12 @@ use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::engine_choices::{
+    EnginePurpose, analysis_engine, depth_radios, engine_radios, supported_depth_or_first,
+};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
-};
-use crate::workspaces::analysis_choices::{
-    depth_radios, engine_available, engine_radios, supported_depths,
 };
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::library::destination_picker::{
@@ -512,26 +512,19 @@ impl Render for EditMatchMetadataView {
                 .child(Input::new(input).id(id))
         };
 
-        let mut state_row = div().h_flex().flex_wrap().gap(px(4.0));
-        for val in METADATA_RESULT_STATES {
-            let label = I18n::t(locale, "library", val);
-            let ent = ent.clone();
-            let val_s = val.to_string();
-            state_row = state_row.child(
-                ActionButton::new(SharedString::from(format!("library-edit-result-{val}")))
-                    .label(label)
-                    .active(self.result_state == val)
-                    .disabled(busy)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        let v = val_s.clone();
-                        ent.update(cx, |view, cx| {
-                            view.result_state = v;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let state_row = RadioGroup::horizontal("library-edit-result-group")
+            .flex_none()
+            .selected_index(
+                METADATA_RESULT_STATES
+                    .iter()
+                    .position(|&value| value == self.result_state),
+            )
+            .children(METADATA_RESULT_STATES.map(|key| I18n::t(locale, "library", key)))
+            .disabled(busy)
+            .on_change(cx.listener(move |view, &index: &usize, _, cx| {
+                view.result_state = METADATA_RESULT_STATES[index].to_owned();
+                cx.notify();
+            }));
 
         div()
             .id("library-edit-match-modal")
@@ -1120,17 +1113,9 @@ impl BulkAnalysisModalView {
                 match res {
                     Ok(Ok((engines, cfg))) => {
                         if let Some(cfg) = cfg {
-                            let default_eng = match cfg.active_profile.configuration.analysis.engine
-                            {
-                                neondojo::configuration::ConfigurationEngine::OpenSage => {
-                                    MatchAnalysisEngine::Bgsage
-                                }
-                                neondojo::configuration::ConfigurationEngine::Gnubg => {
-                                    MatchAnalysisEngine::Gnubg
-                                }
-                            };
-                            view.selected_engine = default_eng;
-                            view.selected_plies = cfg.active_profile.configuration.analysis.plies;
+                            let defaults = &cfg.active_profile.configuration.analysis;
+                            view.selected_engine = analysis_engine(&defaults.engine);
+                            view.selected_plies = defaults.plies;
                         }
                         view.engines = engines;
                         view.clamp_depth_for_engine();
@@ -1151,11 +1136,9 @@ impl BulkAnalysisModalView {
     }
 
     fn clamp_depth_for_engine(&mut self) {
-        let depths = supported_depths(&self.engines, self.selected_engine);
-        if !depths.contains(&self.selected_plies)
-            && let Some(&fallback) = depths.first()
-        {
-            self.selected_plies = fallback;
+        let depths = EnginePurpose::Analysis.supported_depths(&self.engines, self.selected_engine);
+        if let Some(depth) = supported_depth_or_first(&depths, self.selected_plies) {
+            self.selected_plies = depth;
         }
     }
 
@@ -1168,12 +1151,15 @@ impl BulkAnalysisModalView {
         if self.busy.is_busy() || targets.is_empty() || self.loading_engines {
             return;
         }
-        if !engine_available(&self.engines, self.selected_engine) {
+        if !EnginePurpose::Analysis.engine_available(&self.engines, self.selected_engine) {
             self.error = Some("Selected analysis engine is unavailable.".into());
             cx.notify();
             return;
         }
-        if !supported_depths(&self.engines, self.selected_engine).contains(&self.selected_plies) {
+        if !EnginePurpose::Analysis
+            .supported_depths(&self.engines, self.selected_engine)
+            .contains(&self.selected_plies)
+        {
             return;
         }
         let facade = self.facade.clone();
@@ -1243,13 +1229,14 @@ impl Render for BulkAnalysisModalView {
         let locale = current_locale(cx);
         let busy = self.busy.is_busy();
         let ent = cx.entity();
-        let depths = supported_depths(&self.engines, self.selected_engine);
+        let depths = EnginePurpose::Analysis.supported_depths(&self.engines, self.selected_engine);
         let can_submit = !busy
             && !self.loading_engines
-            && engine_available(&self.engines, self.selected_engine)
+            && EnginePurpose::Analysis.engine_available(&self.engines, self.selected_engine)
             && depths.contains(&self.selected_plies);
         let engine_group = engine_radios(
             "library-bulk-engine-group",
+            EnginePurpose::Analysis,
             &self.engines,
             self.selected_engine,
             locale,

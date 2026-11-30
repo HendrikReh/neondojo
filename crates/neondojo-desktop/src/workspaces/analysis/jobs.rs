@@ -8,9 +8,7 @@
 use super::state::{MonotonicRemainingTimer, TimerPhase, format_eta_ms};
 use crate::app_context::DesktopAppContext;
 use crate::tokio_bridge::TokioBridge;
-use crate::workspaces::analysis_choices::{
-    depth_radios, engine_available, engine_id, engine_radios, supported_depths,
-};
+use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_id, engine_radios};
 use futures_util::StreamExt;
 use gpui_kit::{App, Context, EventEmitter, Task, Window};
 use neondojo::{
@@ -82,9 +80,10 @@ fn supported_depth_or_highest(requested: i32, depths: &[i32]) -> Option<i32> {
 
 impl AnalysisLaunchOptions {
     fn clamp_depth(&mut self, engines: &[EngineInfo]) {
-        if let Some(depth) =
-            supported_depth_or_highest(self.plies, &supported_depths(engines, self.engine))
-        {
+        if let Some(depth) = supported_depth_or_highest(
+            self.plies,
+            &EnginePurpose::Analysis.supported_depths(engines, self.engine),
+        ) {
             self.plies = depth;
         }
     }
@@ -210,11 +209,11 @@ impl MatchAnalysisJobEntity {
     /// Returns verified plies for `engine` (respecting unified ply convention:
     /// GNUbg 1..=5, NeonGammon 1..=4).
     pub fn allowed_plies(&self, engine: MatchAnalysisEngine) -> Vec<i32> {
-        supported_depths(&self.engines, engine)
+        EnginePurpose::Analysis.supported_depths(&self.engines, engine)
     }
 
     pub fn engine_available(&self, engine: MatchAnalysisEngine) -> bool {
-        engine_available(&self.engines, engine)
+        EnginePurpose::Analysis.engine_available(&self.engines, engine)
     }
 
     fn supports_match_analysis(&self, engine: MatchAnalysisEngine, plies: i32) -> bool {
@@ -769,6 +768,7 @@ impl MatchAnalysisJobEntity {
                             )
                             .child(engine_radios(
                                 "recalc-engine-group",
+                                EnginePurpose::Analysis,
                                 &jobs.engines,
                                 cur.engine,
                                 current_locale(cx),

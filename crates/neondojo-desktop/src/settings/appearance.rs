@@ -6,14 +6,13 @@
 
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonPaletteId, NeonTypographyExt, ResolvedMode, ThemeMode};
-use crate::ui::action_button::ActionButton;
 use crate::ui::table::{
     self,
     ColumnWidth::{Fill, Fixed},
 };
 use gpui_kit::{
-    App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    TestSupportExt, Window, base::StyledExt, div, px,
+    App, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled, TestSupportExt,
+    Window, base::StyledExt, component::radio::RadioGroup, div, px,
 };
 use neondojo_i18n::{I18n, Param, format_equity};
 use std::rc::Rc;
@@ -187,37 +186,29 @@ pub fn render_appearance_section(
     let resolved_preview_mode: ResolvedMode = selected_mode.resolve(system_dark);
     let preview_palette = NeonPalette::resolve(selected_palette, resolved_preview_mode);
 
-    let mut theme_row = div().h_flex().gap(px(8.0));
-    for &pid in NeonPaletteId::ALL {
-        let on_palette = on_palette.clone();
-        theme_row = theme_row.child(
-            ActionButton::new(SharedString::from(format!(
-                "settings-palette-{}",
-                pid.as_str()
-            )))
-            .label(I18n::t(locale, "ui-appearance", pid.as_str()))
-            .active(selected_palette == pid)
-            .disabled(disabled)
-            .palette(active_palette)
-            .on_click(move |_, window, cx| on_palette(pid, window, cx)),
-        );
-    }
+    let palettes = NeonPaletteId::ALL;
+    let theme_row = RadioGroup::horizontal("settings-palette-group")
+        .flex_none()
+        .selected_index(palettes.iter().position(|&id| id == selected_palette))
+        .children(
+            palettes
+                .iter()
+                .map(|id| I18n::t(locale, "ui-appearance", id.as_str())),
+        )
+        .disabled(disabled)
+        .on_change(move |&index, window, cx| on_palette(palettes[index], window, cx));
 
-    let mut mode_row = div().h_flex().gap(px(8.0));
-    for &mode in ThemeMode::ALL {
-        let on_mode = on_mode.clone();
-        mode_row = mode_row.child(
-            ActionButton::new(SharedString::from(format!(
-                "settings-mode-{}",
-                mode.as_str()
-            )))
-            .label(I18n::t(locale, "ui-appearance", mode.as_str()))
-            .active(selected_mode == mode)
-            .disabled(disabled)
-            .palette(active_palette)
-            .on_click(move |_, window, cx| on_mode(mode, window, cx)),
-        );
-    }
+    let modes = ThemeMode::ALL;
+    let mode_row = RadioGroup::horizontal("settings-display-mode-group")
+        .flex_none()
+        .selected_index(modes.iter().position(|&mode| mode == selected_mode))
+        .children(
+            modes
+                .iter()
+                .map(|mode| I18n::t(locale, "ui-appearance", mode.as_str())),
+        )
+        .disabled(disabled)
+        .on_change(move |&index, window, cx| on_mode(modes[index], window, cx));
 
     div()
         .id("settings-section-appearance")

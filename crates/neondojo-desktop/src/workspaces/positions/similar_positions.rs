@@ -34,7 +34,12 @@ use chrono::{DateTime, Utc};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    TestSupportExt, Window, base::StyledExt, component::WindowExt, div, prelude::FluentBuilder, px,
+    TestSupportExt, Window,
+    base::StyledExt,
+    component::{WindowExt, checkbox::Checkbox},
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
@@ -371,16 +376,7 @@ impl SimilarPositionsView {
         cx.notify();
     }
 
-    pub fn toggle_filter(&mut self, which: &'static str, cx: &mut Context<Self>) {
-        match which {
-            "same_dice" => self.filters.same_dice = !self.filters.same_dice,
-            "same_score" => self.filters.same_score = !self.filters.same_score,
-            "same_cube" => self.filters.same_cube = !self.filters.same_cube,
-            "include_current_match" => {
-                self.filters.include_current_match = !self.filters.include_current_match;
-            }
-            _ => return,
-        }
+    fn filters_changed(&mut self, cx: &mut Context<Self>) {
         self.page = 1;
         self.run_search(cx);
         cx.notify();
@@ -864,48 +860,42 @@ impl Render for SimilarPositionsView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
-                    .child({
-                        let ent_f = ent.clone();
-                        ActionButton::new("similar-toggle-same-dice")
+                    .child(
+                        Checkbox::new("similar-toggle-same-dice")
                             .label(pb("sameDice"))
-                            .active(self.filters.same_dice)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_f.update(cx, |v, cx| v.toggle_filter("same_dice", cx));
-                            })
-                    })
-                    .child({
-                        let ent_f = ent.clone();
-                        ActionButton::new("similar-toggle-same-score")
+                            .checked(self.filters.same_dice)
+                            .on_change(cx.listener(|view, &checked, _, cx| {
+                                view.filters.same_dice = checked;
+                                view.filters_changed(cx);
+                            })),
+                    )
+                    .child(
+                        Checkbox::new("similar-toggle-same-score")
                             .label(same_score_label)
-                            .active(self.filters.same_score)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_f.update(cx, |v, cx| v.toggle_filter("same_score", cx));
-                            })
-                    })
-                    .child({
-                        let ent_f = ent.clone();
-                        ActionButton::new("similar-toggle-same-cube")
+                            .checked(self.filters.same_score)
+                            .on_change(cx.listener(|view, &checked, _, cx| {
+                                view.filters.same_score = checked;
+                                view.filters_changed(cx);
+                            })),
+                    )
+                    .child(
+                        Checkbox::new("similar-toggle-same-cube")
                             .label(pb("sameCube"))
-                            .active(self.filters.same_cube)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_f.update(cx, |v, cx| v.toggle_filter("same_cube", cx));
-                            })
-                    })
-                    .child({
-                        let ent_f = ent.clone();
-                        ActionButton::new("similar-toggle-current-match")
+                            .checked(self.filters.same_cube)
+                            .on_change(cx.listener(|view, &checked, _, cx| {
+                                view.filters.same_cube = checked;
+                                view.filters_changed(cx);
+                            })),
+                    )
+                    .child(
+                        Checkbox::new("similar-toggle-current-match")
                             .label(pb("includeCurrentMatch"))
-                            .active(self.filters.include_current_match)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_f.update(cx, |v, cx| {
-                                    v.toggle_filter("include_current_match", cx);
-                                });
-                            })
-                    })
+                            .checked(self.filters.include_current_match)
+                            .on_change(cx.listener(|view, &checked, _, cx| {
+                                view.filters.include_current_match = checked;
+                                view.filters_changed(cx);
+                            })),
+                    )
                     .child({
                         let ent_p = ent.clone();
                         ActionButton::new("similar-practice-results-btn")
