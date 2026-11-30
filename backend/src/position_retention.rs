@@ -63,13 +63,13 @@ pub(crate) async fn preserve(tx: &mut Transaction<'_, Postgres>, source: Uuid) -
         .execute(&mut **tx)
         .await?;
     // Stable move IDs keep move annotations; unrelated source events cascade.
-    sqlx::query(
-        "UPDATE match_moves SET match_uuid=$2 WHERE match_uuid=$1 AND position_uuid=ANY($3)",
+    let retained_moves: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE match_moves SET match_uuid=$2 WHERE match_uuid=$1 AND position_uuid=ANY($3) RETURNING id",
     )
     .bind(source)
     .bind(host)
     .bind(&positions)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
     sqlx::query(
         "UPDATE imported_analyses SET match_uuid=$2 WHERE match_uuid=$1 AND position_uuid=ANY($3)",
@@ -77,6 +77,28 @@ pub(crate) async fn preserve(tx: &mut Transaction<'_, Postgres>, source: Uuid) -
     .bind(source)
     .bind(host)
     .bind(&positions)
+    .execute(&mut **tx)
+    .await?;
+
+    let retained_occurrences: Vec<String> = positions
+        .iter()
+        .chain(retained_moves.iter())
+        .map(Uuid::to_string)
+        .collect();
+    sqlx::query(
+        "UPDATE jobs
+         SET match_uuid=$2,
+             result=CASE WHEN jsonb_typeof(result)='object'
+                 THEN jsonb_set(result, '{match_uuid}', to_jsonb($2::text))
+                 ELSE result END
+         WHERE match_uuid=$1
+           AND kind='rollout'
+           AND status='completed'
+           AND result->>'occurrence_id'=ANY($3)",
+    )
+    .bind(source)
+    .bind(host)
+    .bind(&retained_occurrences)
     .execute(&mut **tx)
     .await?;
 

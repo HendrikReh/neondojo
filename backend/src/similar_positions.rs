@@ -198,7 +198,7 @@ pub(crate) async fn find_similar(
     Ok(SimilarPositions { items })
 }
 
-#[utoipa::path(get, path="/api/positions/{id}/similar",
+#[utoipa::path(get, path="/api/positions/{id}/similar", operation_id="search_similar_positions",
     params(("id"=Uuid, Path, description="Target checker occurrence"), SimilarQuery),
     responses((status=200,body=SimilarPositions),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),
     tag="Positions")]
@@ -220,7 +220,7 @@ pub(crate) async fn reveal_practice_answer(
     Ok(answer)
 }
 
-#[utoipa::path(post, path="/api/positions/{id}/practice-answer",
+#[utoipa::path(post, path="/api/positions/{id}/practice-answer", operation_id="reveal_practice_answer",
     params(("id"=Uuid, Path, description="Checker occurrence to reveal")),
     responses((status=200,body=CheckerPracticeAnswer),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=500,body=ErrorBody)),
     tag="Positions")]

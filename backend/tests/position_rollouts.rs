@@ -365,3 +365,213 @@ async fn checker_comparison_issue_54(pool: PgPool) {
     let (_, history) = send(&app, "GET", &path, Value::Null).await;
     assert_eq!(history["jobs"].as_array().unwrap().len(), 4);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_attachments(
+    pool: PgPool,
+) {
+    let (state, mat, saved_pos, _) = fixture(&pool).await;
+    let unsaved_pos: Uuid = sqlx::query_scalar(
+        "SELECT id FROM positions WHERE match_uuid=$1 AND id<>$2 ORDER BY ordinal LIMIT 1",
+    )
+    .bind(mat)
+    .bind(saved_pos)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let saved_move: Uuid =
+        sqlx::query_scalar("SELECT id FROM match_moves WHERE position_uuid=$1 LIMIT 1")
+            .bind(saved_pos)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // Mark source as XG with non-empty original bytes and attach XG rollout metadata.
+    sqlx::query("UPDATE matches SET format='xg', original=$2 WHERE id=$1")
+        .bind(mat)
+        .bind(&b"synthetic-xg-bytes"[..])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let xg_checker = json!({
+        "game_no": 1,
+        "source_move_no": 1,
+        "checker_ply": null,
+        "kind": "checker",
+        "player": 1,
+        "played": "8/5 6/5",
+        "engine": "eXtreme Gammon",
+        "engine_version": null,
+        "method": "rollout",
+        "depth": "Rollout",
+        "depth_plies": null,
+        "candidates": [{
+            "rank": 1,
+            "notation": "8/5 6/5",
+            "equity": 0.2,
+            "equity_kind": "cubeful",
+            "probabilities": {},
+            "depth": "Rollout",
+            "raw": {"rollout_index": 0}
+        }],
+        "cube": null,
+        "raw": {}
+    });
+    let xg_cube = json!({
+        "game_no": 1,
+        "source_move_no": 1,
+        "checker_ply": null,
+        "kind": "cube",
+        "player": 1,
+        "played": "Double",
+        "engine": "eXtreme Gammon",
+        "engine_version": null,
+        "method": "rollout",
+        "depth": "Rollout",
+        "depth_plies": null,
+        "candidates": [],
+        "cube": {},
+        "raw": {"raw": {"rollout_index": 1}}
+    });
+    sqlx::query(
+        "INSERT INTO imported_analyses(match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data)
+         VALUES($1,$2,0,1,1,'checker',$3),($1,$2,1,1,1,'cube',$4)",
+    )
+    .bind(mat)
+    .bind(saved_pos)
+    .bind(&xg_checker)
+    .bind(&xg_cube)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Bookmark the saved position.
+    sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1)")
+        .bind(saved_pos)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Insert completed local rollouts: one for saved_pos, one keyed by saved_move, and one for unsaved_pos.
+    let saved_pos_job: Uuid = sqlx::query_scalar(
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
+         VALUES(gen_random_uuid(),$1,'rollout',2,'completed',$2) RETURNING id",
+    )
+    .bind(mat)
+    .bind(json!({"subject":"checker","occurrence_id":saved_pos,"match_uuid":mat,"lines":[]}))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let saved_move_job: Uuid = sqlx::query_scalar(
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
+         VALUES(gen_random_uuid(),$1,'rollout',1,'completed',$2) RETURNING id",
+    )
+    .bind(mat)
+    .bind(json!({"subject":"cube","occurrence_id":saved_move,"match_uuid":mat,"lines":[]}))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let unsaved_job: Uuid = sqlx::query_scalar(
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
+         VALUES(gen_random_uuid(),$1,'rollout',2,'completed',$2) RETURNING id",
+    )
+    .bind(mat)
+    .bind(json!({"subject":"checker","occurrence_id":unsaved_pos,"match_uuid":mat,"lines":[]}))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let app = api::router(state);
+
+    // Before deleting the source match, XG rollout attachments are advertised.
+    let before_records = neondojo::imported_analysis::position_records(&pool, saved_pos)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(before_records.len(), 2);
+    assert_eq!(before_records[0].rollout_slots, vec![0]);
+    assert!(before_records[1].cube_rollout);
+
+    // Delete the source match via library actions.
+    let (code, action) = send(
+        &app,
+        "POST",
+        "/api/library/actions",
+        json!({"action":"delete","match_ids":[mat]}),
+    )
+    .await;
+    assert_eq!(code, 200, "{action}");
+    assert_eq!(action["results"][0]["status"], "deleted");
+
+    let host: Uuid = sqlx::query_scalar("SELECT match_uuid FROM positions WHERE id=$1")
+        .bind(saved_pos)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_ne!(host, mat);
+
+    // Both completed local rollouts attached to retained occurrences survive on host,
+    // while the unsaved position's rollout cascaded away.
+    for job_id in [saved_pos_job, saved_move_job] {
+        let (job_match, result_match): (Uuid, String) =
+            sqlx::query_as("SELECT match_uuid, result->>'match_uuid' FROM jobs WHERE id=$1")
+                .bind(job_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(job_match, host);
+        assert_eq!(result_match, host.to_string());
+    }
+    let unsaved_exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1)")
+        .bind(unsaved_job)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(!unsaved_exists);
+
+    // Rollout history API returns the preserved rollout on the retained position.
+    let (code, target) = send(
+        &app,
+        "GET",
+        &format!("/api/rollouts?position_id={saved_pos}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 200, "{target}");
+    assert_eq!(target["jobs"].as_array().unwrap().len(), 1);
+    assert_eq!(target["jobs"][0]["id"], saved_pos_job.to_string());
+
+    // After retention clears original bytes, XG rollout attachments are no longer advertised.
+    let after_records = neondojo::imported_analysis::position_records(&pool, saved_pos)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_records.len(), 2);
+    assert!(after_records[0].rollout_slots.is_empty());
+    assert!(!after_records[1].cube_rollout);
+
+    // Attempting a new local rollout on a retained XG position with empty original bytes
+    // returns a clean 422 message rather than an RGMH parse error.
+    let choices = target["choices"].as_array().unwrap();
+    let (code, body) = send(
+        &app,
+        "POST",
+        "/api/rollouts",
+        json!({
+            "position_id": saved_pos,
+            "subject": "checker",
+            "boards": [choices[0]["board"], choices[1]["board"]],
+            "trials": 36,
+            "seed": 1
+        }),
+    )
+    .await;
+    assert_eq!(code, 422, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("Original source rules are unavailable"),
+        "unexpected error: {body}"
+    );
+}

@@ -511,11 +511,16 @@ where
     let trials = payload["trials"]
         .as_u64()
         .context("Invalid rollout trials")?;
+    let min_threads = u32::try_from(super::EngineId::NeonGammon.min_threads()).unwrap_or(2);
+    let mut rollout_profile = profile.clone();
+    rollout_profile.threads = HostCpuBudget::host()
+        .await
+        .clamp_background_threads(profile.threads, min_threads);
     crate::engine::with_shared_access_timeout(Duration::from_secs(1800), async {
         let mut cache = GENERAL.lock().await;
-        let _threads = acquire_threads(profile, Workload::Background).await?;
+        let _threads = acquire_threads(&rollout_profile, Workload::Background).await?;
         reap_other_runtime(&mut cache).await?;
-        let mut worker = Worker::checkout(&mut cache, profile).await?;
+        let mut worker = Worker::checkout(&mut cache, &rollout_profile).await?;
         let (result, _) = worker.exchange_reporting(payload, progress).await?;
         let result: super::RolloutEvaluation = serde_json::from_value(result)?;
         ensure!(

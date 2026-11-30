@@ -547,7 +547,7 @@ pub(crate) async fn reveal_card_service(
     Ok(reviews::reveal_card(&state.pool, id, expected_version).await?)
 }
 
-#[utoipa::path(post,path="/api/cards/{id}/reveal",params(("id"=Uuid,Path)),request_body=RevealCard,responses((status=200,body=RevealedCard),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
+#[utoipa::path(post,path="/api/cards/{id}/reveal",operation_id="reveal_card",params(("id"=Uuid,Path)),request_body=RevealCard,responses((status=200,body=RevealedCard),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn reveal(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -583,7 +583,7 @@ pub(crate) async fn review_card_service(
     Ok(reviews::rate_card(&state.pool, id, body).await?)
 }
 
-#[utoipa::path(post,path="/api/cards/{id}/review",params(("id"=Uuid,Path)),request_body=ReviewCard,responses((status=200,body=ReviewResult),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
+#[utoipa::path(post,path="/api/cards/{id}/review",operation_id="review_card",params(("id"=Uuid,Path)),request_body=ReviewCard,responses((status=200,body=ReviewResult),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn review(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

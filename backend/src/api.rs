@@ -429,3 +429,53 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<Health>) {
         Json(body),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ApiDoc;
+    use std::collections::HashMap;
+    use utoipa::OpenApi;
+
+    #[test]
+    fn openapi_operation_ids_are_present_and_unique() {
+        let doc = ApiDoc::openapi();
+        let mut seen: HashMap<String, String> = HashMap::new();
+        let mut duplicates = Vec::new();
+        let mut missing = Vec::new();
+
+        for (path, item) in &doc.paths.paths {
+            for (method, operation) in [
+                ("GET", &item.get),
+                ("POST", &item.post),
+                ("PUT", &item.put),
+                ("DELETE", &item.delete),
+                ("PATCH", &item.patch),
+                ("OPTIONS", &item.options),
+                ("HEAD", &item.head),
+                ("TRACE", &item.trace),
+            ] {
+                let Some(operation) = operation else {
+                    continue;
+                };
+                let endpoint = format!("{method} {path}");
+                match operation.operation_id.as_deref() {
+                    Some(id) if !id.is_empty() => {
+                        if let Some(previous) = seen.insert(id.to_owned(), endpoint.clone()) {
+                            duplicates.push(format!("{id}: {previous} vs {endpoint}"));
+                        }
+                    }
+                    _ => missing.push(endpoint),
+                }
+            }
+        }
+
+        assert!(
+            missing.is_empty(),
+            "OpenAPI endpoints missing operationId: {missing:?}"
+        );
+        assert!(
+            duplicates.is_empty(),
+            "Duplicate OpenAPI operationIds: {duplicates:?}"
+        );
+    }
+}

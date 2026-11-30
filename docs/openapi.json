@@ -188,7 +188,7 @@
         "tags": [
           "Benchmark"
         ],
-        "operationId": "history",
+        "operationId": "list_benchmarks",
         "responses": {
           "200": {
             "description": "",
@@ -206,7 +206,7 @@
         "tags": [
           "Benchmark"
         ],
-        "operationId": "create",
+        "operationId": "create_benchmark",
         "requestBody": {
           "content": {
             "application/json": {
@@ -356,7 +356,7 @@
           "Benchmark"
         ],
         "summary": "Deletes one finished run from the history. Queued and running runs must be\ncancelled first so the worker never loses the row it is measuring. Analysis\ntimings that used the run keep their copied average (`ON DELETE SET NULL`).",
-        "operationId": "remove",
+        "operationId": "delete_benchmark",
         "parameters": [
           {
             "name": "id",
@@ -400,7 +400,7 @@
         "tags": [
           "Benchmark"
         ],
-        "operationId": "cancel",
+        "operationId": "cancel_benchmark",
         "parameters": [
           {
             "name": "id",
@@ -989,7 +989,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "preview",
+        "operationId": "preview_card",
         "parameters": [
           {
             "name": "id",
@@ -1040,7 +1040,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "reveal",
+        "operationId": "reveal_card",
         "parameters": [
           {
             "name": "id",
@@ -1111,7 +1111,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "review",
+        "operationId": "review_card",
         "parameters": [
           {
             "name": "id",
@@ -2556,7 +2556,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "act",
+        "operationId": "anki_auto_sync_action",
         "parameters": [
           {
             "name": "id",
@@ -2670,7 +2670,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "history",
+        "operationId": "anki_auto_sync_history",
         "parameters": [
           {
             "name": "id",
@@ -2714,7 +2714,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "preview",
+        "operationId": "preview_card_suggestions",
         "parameters": [
           {
             "name": "id",
@@ -3741,7 +3741,7 @@
         "tags": [
           "Engine matches"
         ],
-        "operationId": "list",
+        "operationId": "list_engine_matches",
         "parameters": [
           {
             "name": "before",
@@ -3780,7 +3780,7 @@
         "tags": [
           "Engine matches"
         ],
-        "operationId": "create",
+        "operationId": "create_engine_match",
         "requestBody": {
           "content": {
             "application/json": {
@@ -3879,7 +3879,7 @@
           "Engine matches"
         ],
         "summary": "Remove a stopped series. Played games stay in the match database.",
-        "operationId": "remove",
+        "operationId": "delete_engine_match",
         "parameters": [
           {
             "name": "id",
@@ -3923,7 +3923,7 @@
         "tags": [
           "Engine matches"
         ],
-        "operationId": "cancel",
+        "operationId": "cancel_engine_match",
         "parameters": [
           {
             "name": "id",
@@ -4501,7 +4501,7 @@
         "tags": [
           "Library"
         ],
-        "operationId": "upload",
+        "operationId": "upload_import",
         "parameters": [
           {
             "name": "database_id",
@@ -5025,7 +5025,7 @@
         "tags": [
           "Match analysis"
         ],
-        "operationId": "statistics",
+        "operationId": "get_job_statistics",
         "parameters": [
           {
             "name": "id",
@@ -6020,7 +6020,7 @@
         "tags": [
           "Match analysis"
         ],
-        "operationId": "statistics",
+        "operationId": "get_match_analysis_statistics",
         "parameters": [
           {
             "name": "id",
@@ -6604,7 +6604,7 @@
         "tags": [
           "Imported analysis"
         ],
-        "operationId": "get_match",
+        "operationId": "get_match_imported_analysis",
         "parameters": [
           {
             "name": "id",
@@ -6849,7 +6849,7 @@
         "tags": [
           "Match analysis"
         ],
-        "operationId": "review",
+        "operationId": "list_match_review_decisions",
         "parameters": [
           {
             "name": "id",
@@ -7254,7 +7254,7 @@
         "tags": [
           "Imported analysis"
         ],
-        "operationId": "get_move",
+        "operationId": "get_move_imported_analysis",
         "parameters": [
           {
             "name": "id",
@@ -7318,7 +7318,7 @@
         "tags": [
           "Opening book"
         ],
-        "operationId": "get_settings",
+        "operationId": "get_opening_book_settings",
         "responses": {
           "200": {
             "description": "",
@@ -7336,7 +7336,7 @@
         "tags": [
           "Opening book"
         ],
-        "operationId": "put_settings",
+        "operationId": "put_opening_book_settings",
         "requestBody": {
           "content": {
             "application/json": {
@@ -7711,7 +7711,7 @@
         "tags": [
           "Playing"
         ],
-        "operationId": "act",
+        "operationId": "play_session_action",
         "parameters": [
           {
             "name": "id",
@@ -7985,7 +7985,7 @@
         "tags": [
           "Playing"
         ],
-        "operationId": "review",
+        "operationId": "play_session_review",
         "parameters": [
           {
             "name": "id",
@@ -8097,7 +8097,7 @@
         "tags": [
           "Players"
         ],
-        "operationId": "list",
+        "operationId": "list_players",
         "parameters": [
           {
             "name": "q",
@@ -8185,7 +8185,7 @@
         "tags": [
           "Players"
         ],
-        "operationId": "detail",
+        "operationId": "get_player",
         "parameters": [
           {
             "name": "id",
@@ -8417,7 +8417,7 @@
         "tags": [
           "Positions"
         ],
-        "operationId": "search",
+        "operationId": "search_position_browser",
         "parameters": [
           {
             "name": "filters",
@@ -9223,7 +9223,7 @@
         "tags": [
           "Imported analysis"
         ],
-        "operationId": "get_position",
+        "operationId": "get_position_imported_analysis",
         "parameters": [
           {
             "name": "id",
@@ -9465,7 +9465,7 @@
         "tags": [
           "Positions"
         ],
-        "operationId": "reveal",
+        "operationId": "reveal_practice_answer",
         "parameters": [
           {
             "name": "id",
@@ -9629,7 +9629,7 @@
         "tags": [
           "Positions"
         ],
-        "operationId": "search",
+        "operationId": "search_similar_positions",
         "parameters": [
           {
             "name": "id",
@@ -10190,7 +10190,7 @@
         "tags": [
           "Analysis"
         ],
-        "operationId": "create",
+        "operationId": "create_rollout",
         "requestBody": {
           "content": {
             "application/json": {
@@ -10341,7 +10341,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "upload",
+        "operationId": "upload_anki_import",
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -10474,7 +10474,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "start",
+        "operationId": "start_card_round",
         "parameters": [
           {
             "name": "after",
@@ -10641,7 +10641,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "read",
+        "operationId": "get_card_round",
         "parameters": [
           {
             "name": "id",
@@ -11071,7 +11071,7 @@
         "tags": [
           "Study"
         ],
-        "operationId": "search",
+        "operationId": "search_study_decisions",
         "parameters": [
           {
             "name": "player",
@@ -11242,7 +11242,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "read",
+        "operationId": "get_learning_preferences",
         "responses": {
           "200": {
             "description": "",
@@ -11320,7 +11320,7 @@
         "tags": [
           "Study"
         ],
-        "operationId": "list",
+        "operationId": "list_recurring_mistakes",
         "parameters": [
           {
             "name": "player",
@@ -11494,7 +11494,7 @@
         "tags": [
           "Study"
         ],
-        "operationId": "list",
+        "operationId": "list_mistake_practice_history",
         "responses": {
           "200": {
             "description": "",
@@ -11554,7 +11554,7 @@
         "tags": [
           "Study"
         ],
-        "operationId": "reveal",
+        "operationId": "reveal_recurring_mistake",
         "requestBody": {
           "content": {
             "application/json": {
@@ -12018,7 +12018,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "history",
+        "operationId": "list_transfer_rounds",
         "responses": {
           "200": {
             "description": "",
@@ -12039,7 +12039,7 @@
         "tags": [
           "Learning"
         ],
-        "operationId": "start",
+        "operationId": "start_transfer_round",
         "requestBody": {
           "content": {
             "application/json": {
@@ -12170,7 +12170,7 @@
         "tags": [
           "Players"
         ],
-        "operationId": "list",
+        "operationId": "list_virtual_players",
         "responses": {
           "200": {
             "description": "",
@@ -12188,7 +12188,7 @@
         "tags": [
           "Players"
         ],
-        "operationId": "create",
+        "operationId": "create_virtual_player",
         "requestBody": {
           "content": {
             "application/json": {
@@ -12296,7 +12296,7 @@
         "tags": [
           "Players"
         ],
-        "operationId": "detail",
+        "operationId": "get_virtual_player",
         "parameters": [
           {
             "name": "id",
@@ -12404,7 +12404,7 @@
         "tags": [
           "Players"
         ],
-        "operationId": "remove",
+        "operationId": "delete_virtual_player",
         "parameters": [
           {
             "name": "id",

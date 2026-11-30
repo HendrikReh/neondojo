@@ -127,7 +127,7 @@ pub(crate) async fn import_match_from_path(
     import_match_bytes(state, filename, Bytes::from(bytes), database_id).await
 }
 
-#[utoipa::path(post, path="/api/imports", params(ImportQuery), request_body(content=UploadForm, content_type="multipart/form-data"), responses((status=201, body=ImportResponse), (status=200, body=ImportResponse, description="Previously imported file"), (status=409, body=ErrorBody, description="Target is reserved for paused sessions"), (status=422, body=ErrorBody), (status=413, description="Upload too large"), (status=429, body=ErrorBody)), tag="Library")]
+#[utoipa::path(post, path="/api/imports", operation_id="upload_import", params(ImportQuery), request_body(content=UploadForm, content_type="multipart/form-data"), responses((status=201, body=ImportResponse), (status=200, body=ImportResponse, description="Previously imported file"), (status=409, body=ErrorBody, description="Target is reserved for paused sessions"), (status=422, body=ErrorBody), (status=413, description="Upload too large"), (status=429, body=ErrorBody)), tag="Library")]
 pub(super) async fn upload(
     State(state): State<AppState>,
     Query(query): Query<ImportQuery>,

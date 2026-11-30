@@ -43,9 +43,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["history"];
+        get: operations["list_benchmarks"];
         put?: never;
-        post: operations["create"];
+        post: operations["create_benchmark"];
         delete?: never;
         options?: never;
         head?: never;
@@ -115,7 +115,7 @@ export interface paths {
          *     cancelled first so the worker never loses the row it is measuring. Analysis
          *     timings that used the run keep their copied average (`ON DELETE SET NULL`).
          */
-        delete: operations["remove"];
+        delete: operations["delete_benchmark"];
         options?: never;
         head?: never;
         patch?: never;
@@ -130,7 +130,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["cancel"];
+        post: operations["cancel_benchmark"];
         delete?: never;
         options?: never;
         head?: never;
@@ -256,7 +256,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["preview"];
+        get: operations["preview_card"];
         put?: never;
         post?: never;
         delete?: never;
@@ -274,7 +274,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["reveal"];
+        post: operations["reveal_card"];
         delete?: never;
         options?: never;
         head?: never;
@@ -290,7 +290,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["review"];
+        post: operations["review_card"];
         delete?: never;
         options?: never;
         head?: never;
@@ -583,7 +583,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["act"];
+        post: operations["anki_auto_sync_action"];
         delete?: never;
         options?: never;
         head?: never;
@@ -597,7 +597,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["history"];
+        get: operations["anki_auto_sync_history"];
         put?: never;
         post?: never;
         delete?: never;
@@ -613,7 +613,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["preview"];
+        get: operations["preview_card_suggestions"];
         put?: never;
         post: operations["save"];
         delete?: never;
@@ -789,9 +789,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list"];
+        get: operations["list_engine_matches"];
         put?: never;
-        post: operations["create"];
+        post: operations["create_engine_match"];
         delete?: never;
         options?: never;
         head?: never;
@@ -809,7 +809,7 @@ export interface paths {
         put?: never;
         post?: never;
         /** Remove a stopped series. Played games stay in the match database. */
-        delete: operations["remove"];
+        delete: operations["delete_engine_match"];
         options?: never;
         head?: never;
         patch?: never;
@@ -824,7 +824,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["cancel"];
+        post: operations["cancel_engine_match"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1006,7 +1006,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["upload"];
+        post: operations["upload_import"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1137,7 +1137,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["statistics"];
+        get: operations["get_job_statistics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1313,7 +1313,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["statistics"];
+        get: operations["get_match_analysis_statistics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1442,7 +1442,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_match"];
+        get: operations["get_match_imported_analysis"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1490,7 +1490,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["review"];
+        get: operations["list_match_review_decisions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1571,7 +1571,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_move"];
+        get: operations["get_move_imported_analysis"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1587,8 +1587,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_settings"];
-        put: operations["put_settings"];
+        get: operations["get_opening_book_settings"];
+        put: operations["put_opening_book_settings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1717,7 +1717,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["act"];
+        post: operations["play_session_action"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1781,7 +1781,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["review"];
+        post: operations["play_session_review"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1811,7 +1811,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list"];
+        get: operations["list_players"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1827,7 +1827,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["detail"];
+        get: operations["get_player"];
         put: operations["update"];
         post?: never;
         delete?: never;
@@ -1875,7 +1875,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["search"];
+        get: operations["search_position_browser"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2019,7 +2019,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["get_position"];
+        get: operations["get_position_imported_analysis"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2089,7 +2089,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["reveal"];
+        post: operations["reveal_practice_answer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2119,7 +2119,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["search"];
+        get: operations["search_similar_positions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2217,7 +2217,7 @@ export interface paths {
         };
         get: operations["read_target"];
         put?: never;
-        post: operations["create"];
+        post: operations["create_rollout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2265,7 +2265,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["upload"];
+        post: operations["upload_anki_import"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2297,7 +2297,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["start"];
+        post: operations["start_card_round"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2311,7 +2311,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["read"];
+        get: operations["get_card_round"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2423,7 +2423,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["search"];
+        get: operations["search_study_decisions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2439,7 +2439,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["read"];
+        get: operations["get_learning_preferences"];
         put: operations["write"];
         post?: never;
         delete?: never;
@@ -2471,7 +2471,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list"];
+        get: operations["list_recurring_mistakes"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2503,7 +2503,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list"];
+        get: operations["list_mistake_practice_history"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2537,7 +2537,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: operations["reveal"];
+        post: operations["reveal_recurring_mistake"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2631,9 +2631,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["history"];
+        get: operations["list_transfer_rounds"];
         put?: never;
-        post: operations["start"];
+        post: operations["start_transfer_round"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2679,9 +2679,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["list"];
+        get: operations["list_virtual_players"];
         put?: never;
-        post: operations["create"];
+        post: operations["create_virtual_player"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2711,10 +2711,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["detail"];
+        get: operations["get_virtual_player"];
         put: operations["rename"];
         post?: never;
-        delete: operations["remove"];
+        delete: operations["delete_virtual_player"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6942,7 +6942,7 @@ export interface operations {
             };
         };
     };
-    history: {
+    list_benchmarks: {
         parameters: {
             query?: never;
             header?: never;
@@ -6961,7 +6961,7 @@ export interface operations {
             };
         };
     };
-    create: {
+    create_benchmark: {
         parameters: {
             query?: never;
             header?: never;
@@ -7077,7 +7077,7 @@ export interface operations {
             };
         };
     };
-    remove: {
+    delete_benchmark: {
         parameters: {
             query?: never;
             header?: never;
@@ -7112,7 +7112,7 @@ export interface operations {
             };
         };
     };
-    cancel: {
+    cancel_benchmark: {
         parameters: {
             query?: never;
             header?: never;
@@ -7480,7 +7480,7 @@ export interface operations {
             };
         };
     };
-    preview: {
+    preview_card: {
         parameters: {
             query?: never;
             header?: never;
@@ -7517,7 +7517,7 @@ export interface operations {
             };
         };
     };
-    reveal: {
+    reveal_card: {
         parameters: {
             query?: never;
             header?: never;
@@ -7566,7 +7566,7 @@ export interface operations {
             };
         };
     };
-    review: {
+    review_card: {
         parameters: {
             query?: never;
             header?: never;
@@ -8657,7 +8657,7 @@ export interface operations {
             };
         };
     };
-    act: {
+    anki_auto_sync_action: {
         parameters: {
             query?: never;
             header?: never;
@@ -8744,7 +8744,7 @@ export interface operations {
             };
         };
     };
-    history: {
+    anki_auto_sync_history: {
         parameters: {
             query?: never;
             header?: never;
@@ -8773,7 +8773,7 @@ export interface operations {
             };
         };
     };
-    preview: {
+    preview_card_suggestions: {
         parameters: {
             query: {
                 match_id: string;
@@ -9411,7 +9411,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    list_engine_matches: {
         parameters: {
             query?: {
                 before?: string;
@@ -9440,7 +9440,7 @@ export interface operations {
             };
         };
     };
-    create: {
+    create_engine_match: {
         parameters: {
             query?: never;
             header?: never;
@@ -9510,7 +9510,7 @@ export interface operations {
             };
         };
     };
-    remove: {
+    delete_engine_match: {
         parameters: {
             query?: never;
             header?: never;
@@ -9545,7 +9545,7 @@ export interface operations {
             };
         };
     };
-    cancel: {
+    cancel_engine_match: {
         parameters: {
             query?: never;
             header?: never;
@@ -9963,7 +9963,7 @@ export interface operations {
             };
         };
     };
-    upload: {
+    upload_import: {
         parameters: {
             query?: {
                 /** @description Target logical database. Omitted: default database. */
@@ -10315,7 +10315,7 @@ export interface operations {
             };
         };
     };
-    statistics: {
+    get_job_statistics: {
         parameters: {
             query?: never;
             header?: never;
@@ -10836,7 +10836,7 @@ export interface operations {
             };
         };
     };
-    statistics: {
+    get_match_analysis_statistics: {
         parameters: {
             query?: {
                 analysis_id?: string;
@@ -11205,7 +11205,7 @@ export interface operations {
             };
         };
     };
-    get_match: {
+    get_match_imported_analysis: {
         parameters: {
             query?: never;
             header?: never;
@@ -11362,7 +11362,7 @@ export interface operations {
             };
         };
     };
-    review: {
+    list_match_review_decisions: {
         parameters: {
             query?: {
                 /** @description Legacy pinned job identity. Does not fall back to other evaluations. */
@@ -11607,7 +11607,7 @@ export interface operations {
             };
         };
     };
-    get_move: {
+    get_move_imported_analysis: {
         parameters: {
             query?: never;
             header?: never;
@@ -11652,7 +11652,7 @@ export interface operations {
             };
         };
     };
-    get_settings: {
+    get_opening_book_settings: {
         parameters: {
             query?: never;
             header?: never;
@@ -11671,7 +11671,7 @@ export interface operations {
             };
         };
     };
-    put_settings: {
+    put_opening_book_settings: {
         parameters: {
             query?: never;
             header?: never;
@@ -11962,7 +11962,7 @@ export interface operations {
             };
         };
     };
-    act: {
+    play_session_action: {
         parameters: {
             query?: never;
             header?: never;
@@ -12149,7 +12149,7 @@ export interface operations {
             };
         };
     };
-    review: {
+    play_session_review: {
         parameters: {
             query?: never;
             header?: never;
@@ -12227,7 +12227,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    list_players: {
         parameters: {
             query?: {
                 q?: string;
@@ -12266,7 +12266,7 @@ export interface operations {
             };
         };
     };
-    detail: {
+    get_player: {
         parameters: {
             query?: never;
             header?: never;
@@ -12426,7 +12426,7 @@ export interface operations {
             };
         };
     };
-    search: {
+    search_position_browser: {
         parameters: {
             query?: {
                 /**
@@ -12965,7 +12965,7 @@ export interface operations {
             };
         };
     };
-    get_position: {
+    get_position_imported_analysis: {
         parameters: {
             query?: never;
             header?: never;
@@ -13133,7 +13133,7 @@ export interface operations {
             };
         };
     };
-    reveal: {
+    reveal_practice_answer: {
         parameters: {
             query?: never;
             header?: never;
@@ -13253,7 +13253,7 @@ export interface operations {
             };
         };
     };
-    search: {
+    search_similar_positions: {
         parameters: {
             query?: {
                 /** @description Include other occurrences from the source match and its copies. Defaults to false. */
@@ -13619,7 +13619,7 @@ export interface operations {
             };
         };
     };
-    create: {
+    create_rollout: {
         parameters: {
             query?: never;
             header?: never;
@@ -13743,7 +13743,7 @@ export interface operations {
             };
         };
     };
-    upload: {
+    upload_anki_import: {
         parameters: {
             query?: never;
             header?: never;
@@ -13845,7 +13845,7 @@ export interface operations {
             };
         };
     };
-    start: {
+    start_card_round: {
         parameters: {
             query?: {
                 after?: string;
@@ -13902,7 +13902,7 @@ export interface operations {
             };
         };
     };
-    read: {
+    get_card_round: {
         parameters: {
             query?: never;
             header?: never;
@@ -14212,7 +14212,7 @@ export interface operations {
             };
         };
     };
-    search: {
+    search_study_decisions: {
         parameters: {
             query: {
                 /** @description Exact player name, ignoring case and surrounding spaces. */
@@ -14272,7 +14272,7 @@ export interface operations {
             };
         };
     };
-    read: {
+    get_learning_preferences: {
         parameters: {
             query?: never;
             header?: never;
@@ -14341,7 +14341,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    list_recurring_mistakes: {
         parameters: {
             query?: {
                 player?: string;
@@ -14455,7 +14455,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    list_mistake_practice_history: {
         parameters: {
             query?: never;
             header?: never;
@@ -14505,7 +14505,7 @@ export interface operations {
             };
         };
     };
-    reveal: {
+    reveal_recurring_mistake: {
         parameters: {
             query?: never;
             header?: never;
@@ -14819,7 +14819,7 @@ export interface operations {
             };
         };
     };
-    history: {
+    list_transfer_rounds: {
         parameters: {
             query?: never;
             header?: never;
@@ -14838,7 +14838,7 @@ export interface operations {
             };
         };
     };
-    start: {
+    start_transfer_round: {
         parameters: {
             query?: never;
             header?: never;
@@ -14920,7 +14920,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    list_virtual_players: {
         parameters: {
             query?: never;
             header?: never;
@@ -14939,7 +14939,7 @@ export interface operations {
             };
         };
     };
-    create: {
+    create_virtual_player: {
         parameters: {
             query?: never;
             header?: never;
@@ -15028,7 +15028,7 @@ export interface operations {
             };
         };
     };
-    detail: {
+    get_virtual_player: {
         parameters: {
             query?: never;
             header?: never;
@@ -15106,7 +15106,7 @@ export interface operations {
             };
         };
     };
-    remove: {
+    delete_virtual_player: {
         parameters: {
             query: {
                 /** @description Expected revision of the virtual profile. */

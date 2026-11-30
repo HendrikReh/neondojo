@@ -72,11 +72,27 @@ def checker_dice(request):
     return dice
 
 
-def take_or_beaver_error(result):
+def take_or_beaver_error(result, *, beaver_se_scaled=False):
     # In 4.0.0 a beaver doubles the sampled take equity, but the exposed
-    # standard error is still in ordinary double/take units.
+    # standard error is still in ordinary double/take units. On 4.1.0+
+    # runtime_info()['beaver_se_scaled'] reports that equity_dt_se is
+    # already scaled to beaver units.
     error = result.equity_dt_se
-    return 2 * error if result.is_beaver and error is not None else error
+    if not result.is_beaver or error is None:
+        return error
+    return error if beaver_se_scaled else 2 * error
+
+
+def runtime_info(sage):
+    info_fn = getattr(sage, 'runtime_info', None)
+    if not callable(info_fn):
+        runtime_mod = getattr(sage, 'runtime', None)
+        info_fn = getattr(runtime_mod, 'runtime_info', None)
+    if callable(info_fn):
+        info = info_fn()
+        if isinstance(info, dict):
+            return info
+    return {}
 
 
 class Runtime:
@@ -118,6 +134,7 @@ class Runtime:
 
         opening, observed = integrity['observe_thread_budgets'](neongammon, build_and_check)
         self.models = None
+        self.rollout_models = None
         if self.release['shared_models']:
             self.models = neongammon.BatchModels.from_analyzer(self.analyzer)
         self.policy_analyzers[profile['plies']] = self.analyzer
@@ -369,9 +386,10 @@ class Runtime:
             # Only the no-double equity matters; skip cube_action's probability search.
             continuation = self.analyzer.cube_decision(before, **kwargs).equity_nd
         # Independent terminal outcome for the offered single/gammon/
-        # backgammon. Sage performs its own match-equity conversion.
+        # backgammon. Place gammon checkers on point 7 (outside the 6-point
+        # bearoff table) so NeonGammon 4.0.0 evaluates p_gammon_loss as 1.0.
         terminal = [0] * 26
-        terminal[25 if level == 3 else 6] = 1 if level == 1 else 15
+        terminal[25 if level == 3 else (7 if level == 2 else 6)] = 1 if level == 1 else 15
         offered = self.analyzer.post_move_analytics(
             terminal, **{key: value for key, value in kwargs.items() if key != 'beaver'})
         self.integrity['validate_result'](offered, probabilities)
@@ -417,11 +435,21 @@ class Runtime:
                 or type(seed) is not int or not 0 <= seed <= 2147483647):
             raise ValueError('Invalid fixed rollout settings')
         cubeful = request.get('cube_enabled', True)
+        if bearoff:
+            models = getattr(self, 'models', None)
+            if models is None:
+                models = self.sage.BatchModels(bearoff_db=True)
+                self.models = models
+        else:
+            models = getattr(self, 'rollout_models', None)
+            if models is None:
+                models = self.sage.BatchModels(bearoff_db=False)
+                self.rollout_models = models
         analyzer = self.sage.BgBotAnalyzer(
             eval_level='rollout', n_trials=trials, truncation_depth=depth,
             decision_ply=plies, truncation_ply=plies, late_ply=plies, target_se=0.0,
-            parallel_threads=self.profile['threads'], seed=seed, bearoff_db=bearoff,
-            cubeful=cubeful, cubeful_trial_moves=cubeful)
+            parallel_threads=self.profile['threads'], seed=seed, models=models,
+            prefilter_threshold=0.0, cubeful=cubeful, cubeful_trial_moves=cubeful)
         last = 0
         emitted_at = 0.0
 
@@ -440,20 +468,22 @@ class Runtime:
                       progress_callback=callback)
         may_beaver = (kwargs['beaver'] and kwargs['away1'] == 0
                       and 4 * kwargs['cube_value'] <= kwargs['max_cube_value'])
+        beaver_se_scaled = bool(runtime_info(self.sage).get('beaver_se_scaled', False))
         before = board(request['board'])
         terminal = checker and not any(x > 0 for x in before[1:])
-        # post_move_analytics rolls out the opponent's optimal cube action but
-        # does not identify it. In beaver-eligible money games request the same
-        # pre-roll decision directly so its SE uses the selected action's scale.
-        opponent_cube = (checker and not terminal and cubeful and may_beaver
-                         and kwargs['cube_owner'] != 'player')
+        # On 4.0.0 post_move_analytics rolls out the opponent's optimal cube
+        # action without scaling beaver SE or identifying the action. Request
+        # the pre-roll decision directly unless runtime_info reports scaled SE.
+        opponent_cube = (not beaver_se_scaled and checker and not terminal and cubeful
+                         and may_beaver and kwargs['cube_owner'] != 'player')
         if opponent_cube:
             kwargs['cube_owner'] = 'player' if kwargs['cube_owner'] == 'opponent' else 'centered'
             result = analyzer.cube_action(self.sage.flip_board(before), **kwargs)
             equities = [-result.optimal_equity]
             error = result.equity_nd_se
             if result.should_double:
-                error = take_or_beaver_error(result) if result.should_take else 0.0
+                error = (take_or_beaver_error(result, beaver_se_scaled=beaver_se_scaled)
+                         if result.should_take else 0.0)
             errors = [error]
         elif checker:
             result = analyzer.post_move_analytics(before, **kwargs)
@@ -468,7 +498,9 @@ class Runtime:
                     raise ValueError('Unexpected NeonGammon beaver context')
                 equities[1] = result.equity_dt / 2
                 equities.append(result.equity_dt)
-                errors.append(take_or_beaver_error(result))
+                if beaver_se_scaled and errors[1] is not None:
+                    errors[1] = result.equity_dt_se / 2
+                errors.append(take_or_beaver_error(result, beaver_se_scaled=beaver_se_scaled))
         if (last != trials and not (terminal and last == 0)) or result.eval_level != 'Rollout':
             raise ValueError('NeonGammon did not complete the requested rollout')
         if not all(math.isfinite(x) for x in equities) or not all(
@@ -489,10 +521,12 @@ class Runtime:
             try:
                 before = list(self.sage.possible_moves(start, 3, 1)[0]) if subject == 'checker' else start
                 settings = self.integrity['ROLLOUT_SETTINGS'][subject]
-                output = self.rollout(dict(check, operation='rollout_' + subject, board=before,
-                                           decision_plies=settings['decision_plies'],
-                                           bearoff_db=settings['bearoff_db']),
-                                      lambda *_: None)
+                request = dict(check, operation='rollout_' + subject, board=before,
+                               decision_plies=settings['decision_plies'],
+                               bearoff_db=settings['bearoff_db'])
+                output, observed = self.integrity['observe_thread_budgets'](
+                    self.sage, lambda req=request: self.rollout(req, lambda *_: None))
+                self.integrity['validate_thread_budget'](self.profile['threads'], observed)
                 capabilities[subject] = output['errors'][0] is not None
             except Exception:
                 capabilities[subject] = False

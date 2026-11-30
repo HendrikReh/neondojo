@@ -138,12 +138,12 @@ pub(crate) async fn install_xg_book_path(
         .map_err(|error| DomainError::invalid(format!("Cannot install XG opening book: {error:#}")))
 }
 
-#[utoipa::path(get,path="/api/opening-book",responses((status=200,body=BookSettings)),tag="Opening book")]
+#[utoipa::path(get,path="/api/opening-book",operation_id="get_opening_book_settings",responses((status=200,body=BookSettings)),tag="Opening book")]
 pub(super) async fn get_settings(State(state): State<AppState>) -> ApiResult<Json<BookSettings>> {
     Ok(Json(read_settings(&state).await?))
 }
 
-#[utoipa::path(put,path="/api/opening-book",request_body=BookConfigWrite,responses((status=200,body=BookSettings),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Opening book")]
+#[utoipa::path(put,path="/api/opening-book",operation_id="put_opening_book_settings",request_body=BookConfigWrite,responses((status=200,body=BookSettings),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Opening book")]
 pub(super) async fn put_settings(
     State(state): State<AppState>,
     Json(config): Json<BookConfigWrite>,

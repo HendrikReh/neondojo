@@ -28,7 +28,12 @@ pub async fn worker(state: AppState) {
                 else {
                     return Ok(false);
                 };
-                run_one_with_updates(&state.pool, Some(&state.engine_match_updates)).await
+                run_one_with_updates(
+                    &state.pool,
+                    state.engine.binary(),
+                    Some(&state.engine_match_updates),
+                )
+                .await
             } => match result {
                 Ok(true) => { state.browse_wake.notify_one(); continue; },
                 Ok(false) => {}
@@ -44,11 +49,13 @@ pub async fn worker(state: AppState) {
 
 #[cfg(test)]
 pub(super) async fn run_one(pool: &PgPool) -> Result<bool> {
-    run_one_with_updates(pool, None).await
+    let default_gnubg = std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into());
+    run_one_with_updates(pool, &default_gnubg, None).await
 }
 
 async fn run_one_with_updates(
     pool: &PgPool,
+    default_gnubg: &str,
     updates: Option<&broadcast::Sender<Uuid>>,
 ) -> Result<bool> {
     let token = Uuid::new_v4();
@@ -59,7 +66,7 @@ async fn run_one_with_updates(
         let _ = tx.send(series.id);
     }
     let result = tokio::select! {
-        result = execute(pool, &series, token, updates) => result,
+        result = execute(pool, &series, default_gnubg, token, updates) => result,
         lost = crate::worker_lease::watch(crate::worker_lease::Owner::EngineDuel, pool, series.id, token, claimed_at) => match lost {
             Ok(()) => {
                 if let Some(tx) = updates {
@@ -106,9 +113,61 @@ async fn claim(pool: &PgPool, token: Uuid) -> Result<Option<(Series, tokio::time
     Ok(series.map(|series| (series, claimed_at)))
 }
 
+async fn verify_host_paths(pool: &PgPool, series: &Series, default_gnubg: &str) -> Result<()> {
+    let configured_gnubg: String =
+        sqlx::query_scalar("SELECT gnubg_path FROM app_settings WHERE singleton=true")
+            .fetch_optional(pool)
+            .await?
+            .filter(|path: &String| !path.is_empty())
+            .unwrap_or_else(|| default_gnubg.to_owned());
+    let resolved_gnubg = crate::engine::resolve_binary_async(&configured_gnubg)
+        .await
+        .ok();
+    for side in [&series.engines.a, &series.engines.b] {
+        ensure!(
+            !side.gnubg_path.is_empty(),
+            "Saved duel is missing a host GNUbg path"
+        );
+        let matches_gnubg = side.gnubg_path == configured_gnubg
+            || resolved_gnubg.as_deref() == Some(side.gnubg_path.as_str())
+            || (resolved_gnubg.is_some()
+                && crate::engine::resolve_binary_async(&side.gnubg_path)
+                    .await
+                    .ok()
+                    .as_deref()
+                    == resolved_gnubg.as_deref());
+        ensure!(
+            matches_gnubg,
+            "Saved duel GNUbg executable does not match the configured host installation"
+        );
+    }
+    let needs_sage = series.engines.a.open_sage.is_some() || series.engines.b.open_sage.is_some();
+    if needs_sage {
+        let installation = crate::settings::open_sage::load(pool)
+            .await
+            .context("Loading verified host NeonGammon installation")?;
+        let verified = installation
+            .snapshot
+            .as_ref()
+            .context("NeonGammon is not verified on this host")?;
+        for side in [&series.engines.a, &series.engines.b] {
+            if let Some(sage) = side.open_sage.as_ref() {
+                ensure!(
+                    !sage.python.is_empty()
+                        && (sage.python == installation.python_path
+                            || sage.python == verified.python),
+                    "Saved duel NeonGammon Python path does not match the verified host installation"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn execute(
     pool: &PgPool,
     series: &Series,
+    default_gnubg: &str,
     token: Uuid,
     updates: Option<&broadcast::Sender<Uuid>>,
 ) -> Result<()> {
@@ -116,6 +175,7 @@ async fn execute(
         series.dice_version == dice::VERSION,
         "Unsupported saved dice version"
     );
+    verify_host_paths(pool, series, default_gnubg).await?;
     let rules = Engine::new(series.engines.a.gnubg_path.clone())
         .with_threads(
             series

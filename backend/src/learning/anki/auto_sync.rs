@@ -255,7 +255,7 @@ pub struct AnkiSyncHistoryEntry {
     pub resolved_at: Option<DateTime<Utc>>,
 }
 
-#[utoipa::path(get, path="/api/decks/{id}/anki-auto-sync/history", params(("id"=Uuid,Path)),
+#[utoipa::path(get, path="/api/decks/{id}/anki-auto-sync/history", operation_id="anki_auto_sync_history", params(("id"=Uuid,Path)),
     responses((status=200,body=Vec<AnkiSyncHistoryEntry>),(status=404,body=ErrorBody)),tag="Learning")]
 pub(in crate::learning) async fn history(
     State(state): State<AppState>,
@@ -356,7 +356,7 @@ impl FinishedSync {
     }
 }
 
-#[utoipa::path(post, path="/api/decks/{id}/anki-auto-sync/action", params(("id"=Uuid,Path)),
+#[utoipa::path(post, path="/api/decks/{id}/anki-auto-sync/action", operation_id="anki_auto_sync_action", params(("id"=Uuid,Path)),
     request_body=SyncActionRequest,
     responses((status=200,body=SyncAttemptResult),(status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody),
     (status=422,body=ErrorBody),(status=429,body=ErrorBody),(status=502,body=ErrorBody),

@@ -216,7 +216,7 @@ pub(crate) async fn read_status(pool: &PgPool) -> Result<BenchmarkStatus, Domain
 async fn get_reference() -> Json<BenchmarkReference> {
     Json(reference())
 }
-#[utoipa::path(get, path="/api/benchmarks", responses((status=200,body=BenchmarkHistory)),tag="Benchmark")]
+#[utoipa::path(get, path="/api/benchmarks", operation_id="list_benchmarks", responses((status=200,body=BenchmarkHistory)),tag="Benchmark")]
 async fn history(State(state): State<AppState>) -> ApiResult<Json<BenchmarkHistory>> {
     Ok(Json(list_history(&state.pool).await?))
 }
@@ -320,7 +320,7 @@ pub(crate) async fn start_play_benchmark(
     Ok(run)
 }
 
-#[utoipa::path(post, path="/api/benchmarks",request_body=BenchmarkRequest,responses((status=202,body=Vec<BenchmarkRun>),(status=422,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
+#[utoipa::path(post, path="/api/benchmarks", operation_id="create_benchmark", request_body=BenchmarkRequest,responses((status=202,body=Vec<BenchmarkRun>),(status=422,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
 async fn create(
     State(state): State<AppState>,
     Json(request): Json<BenchmarkRequest>,
@@ -493,7 +493,7 @@ pub(crate) async fn remove_benchmark(state: &AppState, id: Uuid) -> Result<(), D
     })
 }
 
-#[utoipa::path(post,path="/api/benchmarks/{id}/cancel",params(("id"=Uuid,Path)),responses((status=200,body=BenchmarkRun),(status=404,body=ErrorBody)),tag="Benchmark")]
+#[utoipa::path(post,path="/api/benchmarks/{id}/cancel",operation_id="cancel_benchmark",params(("id"=Uuid,Path)),responses((status=200,body=BenchmarkRun),(status=404,body=ErrorBody)),tag="Benchmark")]
 async fn cancel(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -503,7 +503,7 @@ async fn cancel(
 /// Deletes one finished run from the history. Queued and running runs must be
 /// cancelled first so the worker never loses the row it is measuring. Analysis
 /// timings that used the run keep their copied average (`ON DELETE SET NULL`).
-#[utoipa::path(delete,path="/api/benchmarks/{id}",params(("id"=Uuid,Path)),responses((status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
+#[utoipa::path(delete,path="/api/benchmarks/{id}",operation_id="delete_benchmark",params(("id"=Uuid,Path)),responses((status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Benchmark")]
 async fn remove(State(state): State<AppState>, Path(id): Path<Uuid>) -> ApiResult<StatusCode> {
     remove_benchmark(&state, id).await?;
     Ok(StatusCode::NO_CONTENT)

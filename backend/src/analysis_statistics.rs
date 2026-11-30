@@ -93,7 +93,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/jobs/{id}/statistics", get(statistics))
 }
 
-#[utoipa::path(get, path="/api/jobs/{id}/statistics", params(("id"=Uuid, Path)), responses((status=200, body=JobAnalysisStatistics), (status=404, body=ErrorBody), (status=422, body=ErrorBody)), tag="Match analysis")]
+#[utoipa::path(get, path="/api/jobs/{id}/statistics", operation_id="get_job_statistics", params(("id"=Uuid, Path)), responses((status=200, body=JobAnalysisStatistics), (status=404, body=ErrorBody), (status=422, body=ErrorBody)), tag="Match analysis")]
 async fn statistics(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

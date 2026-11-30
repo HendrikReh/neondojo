@@ -203,6 +203,11 @@ async fn submit(state: &AppState, request: CreateRolloutRequest) -> Result<Job, 
     let sage = snapshot.open_sage.as_mut().ok_or_else(|| {
         DomainError::invalid("Verify the NeonGammon 4.0.0 installation in Settings")
     })?;
+    let min_threads =
+        u32::try_from(crate::engines::EngineId::NeonGammon.min_threads()).unwrap_or(2);
+    sage.threads = crate::engine::cpu::HostCpuBudget::host()
+        .await
+        .clamp_background_threads(sage.threads, min_threads);
     let installed = crate::settings::open_sage::load(&state.pool)
         .await?
         .snapshot;
@@ -287,7 +292,7 @@ async fn read_target(
     Ok(Json(target(&state, query).await?))
 }
 
-#[utoipa::path(post,path="/api/rollouts",request_body=CreateRolloutRequest,responses((status=202,body=Job),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis")]
+#[utoipa::path(post,path="/api/rollouts",operation_id="create_rollout",request_body=CreateRolloutRequest,responses((status=202,body=Job),(status=404,body=ErrorBody),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Analysis")]
 async fn create(
     State(state): State<AppState>,
     Json(request): Json<CreateRolloutRequest>,

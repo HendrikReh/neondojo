@@ -47,7 +47,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/api/study/transfer-rounds", get(history).post(start))
 }
 
-#[utoipa::path(post,path="/api/study/transfer-rounds",request_body=TransferRequest,responses((status=201,body=rounds::PracticeRound),(status=422,body=ErrorBody)),tag="Learning")]
+#[utoipa::path(post,path="/api/study/transfer-rounds",operation_id="start_transfer_round",request_body=TransferRequest,responses((status=201,body=rounds::PracticeRound),(status=422,body=ErrorBody)),tag="Learning")]
 pub(super) async fn start(
     State(state): State<AppState>,
     Json(mut body): Json<TransferRequest>,
@@ -185,7 +185,7 @@ pub(super) async fn start(
     ))
 }
 
-#[utoipa::path(get,path="/api/study/transfer-rounds",responses((status=200,body=Vec<TransferSummary>)),tag="Learning")]
+#[utoipa::path(get,path="/api/study/transfer-rounds",operation_id="list_transfer_rounds",responses((status=200,body=Vec<TransferSummary>)),tag="Learning")]
 pub(super) async fn history(
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<TransferSummary>>> {

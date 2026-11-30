@@ -272,6 +272,7 @@ fn review_bounds(query: &ReviewQuery, max_limit: i64) -> ApiResult<(i64, Option<
 
 struct ReviewScope {
     format: MatchFormat,
+    has_original: bool,
     analysis_id: Option<String>,
     imported: bool,
     job: Option<Box<Job>>,
@@ -285,12 +286,13 @@ async fn resolve_review_scope(
     id: Uuid,
     query: &ReviewQuery,
 ) -> ApiResult<ReviewScope> {
-    let (format, revision): (MatchFormat, i64) =
-        sqlx::query_as("SELECT format,source_revision FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(anyhow::Error::from)?;
+    let (format, revision, has_original): (MatchFormat, i64, bool) = sqlx::query_as(
+        "SELECT format,source_revision,octet_length(original)>0 FROM matches WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(anyhow::Error::from)?;
     let legacy = query.job_id.map(|id| format!("job:{id}"));
     if query.analysis_id.is_some()
         && legacy
@@ -364,6 +366,7 @@ async fn resolve_review_scope(
     .map_err(anyhow::Error::from)?;
     Ok(ReviewScope {
         format,
+        has_original,
         analysis_id,
         imported,
         job,
@@ -487,6 +490,7 @@ async fn try_load_hit_page(
             job_id,
             imported: resolved.imported,
             format: resolved.format,
+            has_original: resolved.has_original,
             job: resolved.job.as_deref(),
             game: resolved.game,
             query,
@@ -536,7 +540,11 @@ async fn scan_review_pages(
             .map_err(anyhow::Error::from)?;
         let job = resolved.job.clone();
         let scope = resolved.scope.clone();
-        let format = resolved.format;
+        let context = projection::MatchContext {
+            id,
+            format: resolved.format,
+            has_original: resolved.has_original,
+        };
         let thresholds = resolved.thresholds;
         let severity = query.severity;
         let errors_only = query.errors_only;
@@ -560,8 +568,7 @@ async fn scan_review_pages(
                 });
                 let Some(result) = filtered_decision(
                     row,
-                    id,
-                    format,
+                    context,
                     job.as_deref(),
                     errors_only,
                     severity,

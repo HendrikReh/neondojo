@@ -351,12 +351,12 @@ pub(crate) async fn set_my_profile_service(
     Ok(MyPlayerProfile { profile })
 }
 
-#[utoipa::path(get,path="/api/virtual-players",responses((status=200,body=VirtualPlayerList)),tag="Players")]
+#[utoipa::path(get,path="/api/virtual-players",operation_id="list_virtual_players",responses((status=200,body=VirtualPlayerList)),tag="Players")]
 async fn list(State(state): State<AppState>) -> ApiResult<Json<VirtualPlayerList>> {
     Ok(Json(list_virtual_service(&state.pool).await?))
 }
 
-#[utoipa::path(post,path="/api/virtual-players",request_body=VirtualPlayerCreate,responses((status=201,body=VirtualPlayerDetails),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Players")]
+#[utoipa::path(post,path="/api/virtual-players",operation_id="create_virtual_player",request_body=VirtualPlayerCreate,responses((status=201,body=VirtualPlayerDetails),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Players")]
 async fn create(
     State(state): State<AppState>,
     Json(body): Json<VirtualPlayerCreate>,
@@ -367,7 +367,7 @@ async fn create(
     ))
 }
 
-#[utoipa::path(get,path="/api/virtual-players/{id}",params(("id"=Uuid,Path)),responses((status=200,body=VirtualPlayerDetails),(status=404,body=ErrorBody)),tag="Players")]
+#[utoipa::path(get,path="/api/virtual-players/{id}",operation_id="get_virtual_player",params(("id"=Uuid,Path)),responses((status=200,body=VirtualPlayerDetails),(status=404,body=ErrorBody)),tag="Players")]
 async fn detail(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -421,7 +421,7 @@ async fn rename(
     ))
 }
 
-#[utoipa::path(delete,path="/api/virtual-players/{id}",params(("id"=Uuid,Path),VirtualPlayerVersion),responses((status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Players")]
+#[utoipa::path(delete,path="/api/virtual-players/{id}",operation_id="delete_virtual_player",params(("id"=Uuid,Path),VirtualPlayerVersion),responses((status=204),(status=404,body=ErrorBody),(status=409,body=ErrorBody)),tag="Players")]
 async fn remove(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,

@@ -218,7 +218,16 @@ pub(super) async fn build_hits(
                         row.id.clone(),
                         row.player,
                     );
-                    let decision = project(row, match_id, format, job.as_ref())?.decision;
+                    let decision = project(
+                        row,
+                        projection::MatchContext {
+                            id: match_id,
+                            format,
+                            has_original: false,
+                        },
+                        job.as_ref(),
+                    )?
+                    .decision;
                     Some(Hit {
                         game_no,
                         decision_no,
@@ -280,6 +289,7 @@ pub(super) struct HitPage<'a> {
     pub(super) job_id: Option<Uuid>,
     pub(super) imported: bool,
     pub(super) format: MatchFormat,
+    pub(super) has_original: bool,
     pub(super) job: Option<&'a Job>,
     pub(super) game: Option<i32>,
     pub(super) query: &'a ReviewQuery,
@@ -351,7 +361,12 @@ impl HitPage<'_> {
                 .fetch_all(&mut *connection)
                 .await
                 .map_err(anyhow::Error::from)?;
-            let (match_id, format, job) = (self.match_id, self.format, self.job.cloned());
+            let context = projection::MatchContext {
+                id: self.match_id,
+                format: self.format,
+                has_original: self.has_original,
+            };
+            let job = self.job.cloned();
             let (errors_only, severity, thresholds) =
                 (self.query.errors_only, self.query.severity, self.thresholds);
             items = tokio::task::spawn_blocking(move || {
@@ -359,8 +374,7 @@ impl HitPage<'_> {
                     .filter_map(|row| {
                         filtered_decision(
                             row,
-                            match_id,
-                            format,
+                            context,
                             job.as_ref(),
                             errors_only,
                             severity,
