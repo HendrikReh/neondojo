@@ -1,3 +1,4 @@
+use crate::support::migrate_through;
 use axum::{
     body::{Body, Bytes, to_bytes},
     http::{Request, StatusCode, header},
@@ -38,15 +39,6 @@ async fn check_result(
         status,
         serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
     )
-}
-
-async fn migrate_through(pool: &PgPool, version: i64) {
-    let mut migrations = sqlx::migrate!("./migrations");
-    migrations
-        .migrations
-        .to_mut()
-        .retain(|m| m.version <= version);
-    migrations.run(pool).await.unwrap();
 }
 
 async fn export_archive(app: &axum::Router) -> Bytes {
@@ -246,7 +238,13 @@ async fn restores_pre_cube_rule_archive_using_each_games_sgf(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn restores_selected_import_from_before_selection_indexes(pool: PgPool) {
     migrate_through(&pool, 95).await;
-    let (match_id, _) = crate::support::foreign_analysis(&pool).await;
+    let match_id = crate::support::insert_historical_match(
+        &pool,
+        "foreign.sgf",
+        crate::support::FOREIGN_SOURCE,
+    )
+    .await;
+    crate::support::add_foreign_analysis(&pool, match_id).await;
     let selected = format!("imported:{match_id}");
     sqlx::query(
         "INSERT INTO analysis_selections(match_id, analysis_id, source_revision)
@@ -292,28 +290,13 @@ async fn restores_and_repairs_legacy_neongammon_labels(pool: PgPool) {
     use serde_json::json;
     migrate_through(&pool, 96).await;
     let sgf = "(;GM[6]RU[NoCube];W[31hefe])";
-    let imported = neondojo::import::parse_sgf(sgf).unwrap();
-    let id = neondojo::store::import_match(
-        &pool,
-        "legacy-duel.sgf",
-        "sgf",
-        sgf.as_bytes(),
-        sgf,
-        &imported,
-    )
-    .await
-    .unwrap()
-    .r#match
-    .id;
+    let id = crate::support::insert_historical_match(&pool, "legacy-duel.sgf", sgf).await;
     let legacy = json!({
         "engine": "NeonGammon", "method": "evaluation", "depth": "2-ply cubeful", "depth_plies": 2,
         "raw": {"version": 1, "native_id": "4HPwATDgc/ABMA:MIEFAAAAAAAE"},
         "candidates": [{"equity": 0.125, "equity_kind": "cubeful", "depth": "2-ply cubeful"}]
     });
-    let analysis: uuid::Uuid = sqlx::query_scalar(
-        "INSERT INTO imported_analyses(match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data)
-         SELECT match_uuid,id,0,game_no,1,'checker',$2 FROM positions WHERE match_uuid=$1 RETURNING imported_analyses.id")
-        .bind(id).bind(&legacy).fetch_one(&pool).await.unwrap();
+    let analysis = crate::support::insert_opening_checker(&pool, id, 1, &legacy).await;
     let app = router(AppState::new(pool.clone(), Engine::new("unused".into())));
     let archive = export_archive(&app).await;
     neondojo::schema_migrations::MIGRATOR

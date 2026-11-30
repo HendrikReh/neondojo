@@ -11,6 +11,9 @@ pub mod engines;
 mod export_file;
 pub mod facade;
 pub mod game_plan;
+#[cfg(test)]
+#[path = "../tests/support/historical_schema.rs"]
+mod historical_schema;
 pub mod import;
 pub mod jobs;
 mod json_errors;

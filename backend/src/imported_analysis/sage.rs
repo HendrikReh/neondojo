@@ -256,48 +256,29 @@ mod tests {
 
     #[sqlx::test(migrations = false)]
     async fn upgrading_repairs_only_legacy_cubeless_retained_labels(pool: sqlx::PgPool) {
-        use sqlx::migrate::Migrate;
-        let mut db = pool.acquire().await.unwrap();
-        db.ensure_migrations_table().await.unwrap();
-        for migration in crate::schema_migrations::MIGRATOR
-            .iter()
-            .filter(|m| m.version <= 96)
-        {
-            db.apply(migration).await.unwrap();
-        }
-        drop(db);
+        use crate::historical_schema::{
+            insert_historical_match, insert_opening_checker, migrate_through,
+        };
+        migrate_through(&pool, 96).await;
         let (cube, _) = legacy_source(SOURCE);
         let (cubeless, _) = legacy_source(CUBELESS_SOURCE);
         let sgf = format!("{cube}{cubeless}{cubeless}");
-        let imported = crate::import::parse_sgf(&sgf).unwrap();
-        let id = crate::store::import_match(
-            &pool,
-            "older-duel.sgf",
-            "sgf",
-            sgf.as_bytes(),
-            &sgf,
-            &imported,
-        )
-        .await
-        .unwrap()
-        .r#match
-        .id;
+        let id = insert_historical_match(&pool, "older-duel.sgf", &sgf).await;
+        for record in crate::imported_analysis::extract(&sgf).unwrap() {
+            let game = record.game_no;
+            let mut legacy = serde_json::to_value(record).unwrap();
+            // The old decoder labeled all retained checker decisions cubeful.
+            legacy["depth"] = json!("2-ply cubeful");
+            legacy["candidates"][0]["depth"] = json!("2-ply cubeful");
+            legacy["candidates"][0]["equity_kind"] = json!("cubeful");
+            insert_opening_checker(&pool, id, game, &legacy).await;
+        }
         // Model a cube rule that migration 0095 marked for replay.
         sqlx::query("UPDATE match_games SET cube_enabled=NULL WHERE match_uuid=$1 AND game_no=3")
             .bind(id)
             .execute(&pool)
             .await
             .unwrap();
-        // Reproduce the old catalog labels even after the decoder is fixed.
-        sqlx::query(
-            "UPDATE imported_analyses SET data=jsonb_set(jsonb_set(jsonb_set(
-            data, '{depth}', '\"2-ply cubeful\"'), '{candidates,0,depth}', '\"2-ply cubeful\"'),
-            '{candidates,0,equity_kind}', '\"cubeful\"') WHERE match_uuid=$1",
-        )
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
         sqlx::query(
             "INSERT INTO imported_analysis_projections (imported_analysis_id,revision,projection)
             SELECT id,2,'{}' FROM imported_analyses WHERE match_uuid=$1",
@@ -313,6 +294,17 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
+
+        // 0097 only invalidates the resolved cubeless game's projection.
+        migrate_through(&pool, 97).await;
+        let cached: Vec<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT p.imported_analysis_id FROM imported_analysis_projections p
+             JOIN imported_analyses a ON a.id=p.imported_analysis_id ORDER BY a.game_no",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cached, vec![before[0].0, before[2].0]);
 
         crate::schema_migrations::run(&pool).await.unwrap();
         let after: Vec<(uuid::Uuid, serde_json::Value)> = sqlx::query_as(
@@ -331,12 +323,12 @@ mod tests {
             expected["candidates"][0]["equity_kind"] = json!("cubeless");
             assert_eq!(repaired, &(original_id, expected));
         }
-        let cached: Vec<uuid::Uuid> =
-            sqlx::query_scalar("SELECT imported_analysis_id FROM imported_analysis_projections")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert_eq!(cached, vec![before[0].0]);
+        // 0102 invalidates every projection for a match with a NoCube game.
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM imported_analysis_projections")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
         let original: Vec<u8> = sqlx::query_scalar("SELECT original FROM matches WHERE id=$1")
             .bind(id)
             .fetch_one(&pool)

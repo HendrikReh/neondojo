@@ -1,6 +1,9 @@
 //! Shared helpers for the integration test targets. Each target that uses them
 //! declares `mod support;`; not every target needs every helper.
 #![allow(dead_code)]
+mod historical_schema;
+pub use historical_schema::{insert_historical_match, insert_opening_checker, migrate_through};
+
 use axum::{Router, body::Body, http::Request};
 use http_body_util::BodyExt;
 use neondojo::{
@@ -99,6 +102,10 @@ pub async fn foreign_analysis(pool: &PgPool) -> (Uuid, Vec<Uuid>) {
     .unwrap()
     .r#match
     .id;
+    (id, add_foreign_analysis(pool, id).await)
+}
+
+pub async fn add_foreign_analysis(pool: &PgPool, id: Uuid) -> Vec<Uuid> {
     sqlx::query("UPDATE matches SET format='xg',imported_analysis_loaded=true WHERE id=$1")
         .bind(id)
         .execute(pool)
@@ -106,13 +113,18 @@ pub async fn foreign_analysis(pool: &PgPool) -> (Uuid, Vec<Uuid>) {
         .unwrap();
     let mut ids = vec![];
     for game in 1..=2 {
-        let (position,position_id,gnubg_match_id):(Uuid,String,String)=sqlx::query_as("SELECT id,position_id,gnubg_match_id FROM positions WHERE match_uuid=$1 AND game_no=$2").bind(id).bind(game).fetch_one(pool).await.unwrap();
+        let (position_id, gnubg_match_id): (String, String) = sqlx::query_as(
+            "SELECT position_id,gnubg_match_id FROM positions WHERE match_uuid=$1 AND game_no=$2",
+        )
+        .bind(id)
+        .bind(game)
+        .fetch_one(pool)
+        .await
+        .unwrap();
         let record = json!({"game_no":game,"source_move_no":1,"checker_ply":1,"position_id":position_id,"gnubg_match_id":gnubg_match_id,"dice":[3,1],"kind":"checker","player":0,"played":"8/5 6/5","engine":"eXtreme Gammon","engine_version":"2.19","method":"evaluation","depth":"XGRoller++","depth_plies":null,"candidates":[{"rank":1,"notation":"6/3 6/5","equity":0.2,"equity_kind":"cubeful","probabilities":{},"depth":"XGRoller++","raw":{}},{"rank":2,"notation":"8/5 6/5","equity":0.0,"equity_kind":"cubeful","probabilities":{},"raw":{}}],"cube":null,"raw":{}});
-        let row = Uuid::new_v4();
-        sqlx::query("INSERT INTO imported_analyses(id,match_uuid,position_uuid,source_ordinal,game_no,source_move_no,kind,data) VALUES($1,$2,$3,$4,$5,1,'checker',$6)").bind(row).bind(id).bind(position).bind(game-1).bind(game).bind(record).execute(pool).await.unwrap();
-        ids.push(row);
+        ids.push(insert_opening_checker(pool, id, game, &record).await);
     }
-    (id, ids)
+    ids
 }
 
 /// Keeps the `progress` events of jobs that finish in this test database.
