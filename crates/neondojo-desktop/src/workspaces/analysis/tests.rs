@@ -1768,6 +1768,24 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             window.find("candidate-equity-0").role(),
             Some(gpui_kit::Role::Cell)
         );
+        let filters = "analysis-move-filter-bar";
+        assert_eq!(
+            window
+                .within(filters)
+                .find_all_by_role(Role::RadioButton)
+                .len(),
+            6
+        );
+        window.within(filters).click(4usize, cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).move_filter, MoveHistoryFilter::Blunder);
+        assert_eq!(
+            window.within(filters).find_by_label("Blunder").checked(),
+            Some(true)
+        );
+        window.within(filters).click(0usize, cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).move_filter, MoveHistoryFilter::All);
         window.click("catalog-dropdown-trigger", cx);
         window.click("catalog-del-job:1", cx);
         for (locale, cancel, delete) in [

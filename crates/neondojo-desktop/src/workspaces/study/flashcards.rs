@@ -740,12 +740,10 @@ pub fn render_flashcards_browser(
                 )))
                 .child({
                     let on_toggle = cb.on_toggle_create_deck.clone();
-                    ActionButton::new("deck-create-toggle")
+                    gpui_kit::component::button::Toggle::new("deck-create-toggle")
                         .icon(ActionIconName::Add)
+                        .checked(state.show_create_deck)
                         .tooltip(I18n::t(locale, "learning", "newDeck"))
-                        .variant(ActionButtonVariant::Ghost)
-                        .dense_nav()
-                        .palette(palette)
                         .on_click(move |_, window, cx| on_toggle(window, cx))
                 }),
         );

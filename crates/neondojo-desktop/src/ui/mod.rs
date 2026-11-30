@@ -84,6 +84,15 @@ pub(crate) fn radios_by_id<V: 'static, R: Into<Radio>>(
         }))
 }
 
+pub(crate) fn disclosure_toggle(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    open: bool,
+) -> Toggle {
+    use icons::ActionIconName::{Collapse, Expand};
+    panel_toggle(id, label, Some(if open { Collapse } else { Expand }), open)
+}
+
 pub(crate) fn panel_toggle(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

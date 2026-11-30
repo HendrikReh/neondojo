@@ -1549,21 +1549,19 @@ impl SavedPositionsView {
                 lbl.push_str(&format!(" · {}", pb("missing")));
             }
             saved_bar = saved_bar.child(
-                ActionButton::new(SharedString::from(format!("saved-search-{item_id}")))
-                    .label(lbl)
-                    .active(self.saved_searches.active_id == Some(item_id))
-                    .disabled(self.saved_searches.busy)
-                    .palette(p)
-                    .on_click(move |_, window, cx| {
-                        ent_pick.update(cx, |v, cx| {
-                            let next = if v.saved_searches.active_id == Some(item_id) {
-                                None
-                            } else {
-                                Some(item_id)
-                            };
-                            v.choose_saved_search(next, window, cx);
-                        });
-                    }),
+                crate::ui::panel_toggle(
+                    SharedString::from(format!("saved-search-{item_id}")),
+                    lbl,
+                    None,
+                    self.saved_searches.active_id == Some(item_id),
+                )
+                .disabled(self.saved_searches.busy)
+                .on_click(move |&checked, window, cx| {
+                    ent_pick.update(cx, |v, cx| {
+                        let next = checked.then_some(item_id);
+                        v.choose_saved_search(next, window, cx);
+                    });
+                }),
             );
         }
 
@@ -2727,21 +2725,17 @@ impl SavedPositionsView {
         // Collapsible source & position metadata
         pane = pane
             .child(
-                ActionButton::new("saved-preview-details-toggle")
-                    .icon(if self.preview_details_expanded {
-                        ActionIconName::Collapse
-                    } else {
-                        ActionIconName::Expand
-                    })
-                    .label(pb("previewDetails"))
-                    .variant(ActionButtonVariant::Ghost)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_det.update(cx, |v, cx| {
-                            v.preview_details_expanded = !v.preview_details_expanded;
-                            cx.notify();
-                        });
-                    }),
+                crate::ui::disclosure_toggle(
+                    "saved-preview-details-toggle",
+                    pb("previewDetails"),
+                    self.preview_details_expanded,
+                )
+                .on_click(move |&next, _, cx| {
+                    ent_det.update(cx, |v, cx| {
+                        v.preview_details_expanded = next;
+                        cx.notify();
+                    });
+                }),
             )
             .when(self.preview_details_expanded, |this| {
                 this.child(

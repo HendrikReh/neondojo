@@ -1874,21 +1874,17 @@ impl Render for BenchmarkWorkspace {
                                 )
                             )))
                             .child(
-                                ActionButton::new("bench-methodology-toggle")
-                                    .icon(if open {
-                                        ActionIconName::Collapse
-                                    } else {
-                                        ActionIconName::Expand
-                                    })
-                                    .label(I18n::t(locale, "benchmark", "methodology"))
-                                    .ghost()
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
-                                        ent.update(cx, |ws, cx| {
-                                            ws.methodology_open = !ws.methodology_open;
-                                            cx.notify();
-                                        });
-                                    }),
+                                crate::ui::disclosure_toggle(
+                                    "bench-methodology-toggle",
+                                    I18n::t(locale, "benchmark", "methodology"),
+                                    open,
+                                )
+                                .on_click(move |&next, _, cx| {
+                                    ent.update(cx, |ws, cx| {
+                                        ws.methodology_open = next;
+                                        cx.notify();
+                                    });
+                                }),
                             ),
                     )
                     .when(open, |this| {

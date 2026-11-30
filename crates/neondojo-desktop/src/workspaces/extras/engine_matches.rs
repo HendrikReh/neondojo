@@ -713,21 +713,17 @@ impl Render for EngineSeriesSetupDialog {
                     .v_flex()
                     .gap(px(6.0))
                     .child(
-                        ActionButton::new("duel-advanced-toggle")
-                            .icon(if self.advanced_open {
-                                ActionIconName::Collapse
-                            } else {
-                                ActionIconName::Expand
-                            })
-                            .label(I18n::t(locale, "engine-match", "advanced"))
-                            .ghost()
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                adv_ent.update(cx, |dlg, cx| {
-                                    dlg.advanced_open = !dlg.advanced_open;
-                                    cx.notify();
-                                });
-                            }),
+                        crate::ui::disclosure_toggle(
+                            "duel-advanced-toggle",
+                            I18n::t(locale, "engine-match", "advanced"),
+                            self.advanced_open,
+                        )
+                        .on_click(move |&next, _, cx| {
+                            adv_ent.update(cx, |dlg, cx| {
+                                dlg.advanced_open = next;
+                                cx.notify();
+                            });
+                        }),
                     )
                     .when(self.advanced_open, |this| {
                         this.child(
@@ -1789,21 +1785,17 @@ impl EngineMatchWorkspace {
                     .border_color(p.border)
                     .bg(p.surface)
                     .child(
-                        ActionButton::new("duel-settings-toggle")
-                            .icon(if open {
-                                ActionIconName::Collapse
-                            } else {
-                                ActionIconName::Expand
-                            })
-                            .label(I18n::t(locale, "engine-match", "seriesSettings"))
-                            .ghost()
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent.update(cx, |ws, cx| {
-                                    ws.settings_expanded = !ws.settings_expanded;
-                                    cx.notify();
-                                });
-                            }),
+                        crate::ui::disclosure_toggle(
+                            "duel-settings-toggle",
+                            I18n::t(locale, "engine-match", "seriesSettings"),
+                            open,
+                        )
+                        .on_click(move |&next, _, cx| {
+                            ent.update(cx, |ws, cx| {
+                                ws.settings_expanded = next;
+                                cx.notify();
+                            });
+                        }),
                     )
                     .when(open, |this| {
                         this.child(

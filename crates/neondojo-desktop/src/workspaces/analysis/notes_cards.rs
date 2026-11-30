@@ -1362,19 +1362,23 @@ fn render_suggestion_card_row(
     let r = item.reference;
     let on_toggle = callbacks.on_toggle_suggestion.clone();
 
-    div()
-        .id(SharedString::from(format!("card-suggestion-{ix}")))
-        .test_support()
+    let caption = format!(
+        "{} · {}",
+        I18n::format(
+            locale,
+            "card-suggestion",
+            "decision",
+            &[
+                ("game", r.game_no.into()),
+                ("decision", r.decision_no.into())
+            ]
+        ),
+        item.player_name
+    );
+    let content = div()
         .h_flex()
         .items_center()
         .gap(px(10.0))
-        .p(px(8.0))
-        .rounded(px(6.0))
-        .bg(if checked { p.selected } else { p.surface_alt })
-        .border_1()
-        .border_color(if checked { p.accent } else { p.border })
-        .cursor_pointer()
-        .on_click(move |_, w, cx| on_toggle(r, w, cx))
         .when_some(mini_board, |el, bv| {
             el.child(
                 div()
@@ -1403,19 +1407,7 @@ fn render_suggestion_card_row(
                                 .text_label()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text)
-                                .child(format!(
-                                    "{} · {}",
-                                    I18n::format(
-                                        locale,
-                                        "card-suggestion",
-                                        "decision",
-                                        &[
-                                            ("game", r.game_no.into()),
-                                            ("decision", r.decision_no.into())
-                                        ]
-                                    ),
-                                    item.player_name
-                                )),
+                                .child(caption.clone()),
                         )
                         .child(
                             div()
@@ -1437,16 +1429,18 @@ fn render_suggestion_card_row(
                         labels.push(I18n::t(locale, "card-suggestion", "inDeck"));
                     }
                     labels.join(" · ")
-                }))
-                .child(
-                    div()
-                        .text_micro()
-                        .text_color(if checked { p.accent } else { p.muted })
-                        .child(if checked {
-                            I18n::t(locale, "settings", "selected")
-                        } else {
-                            I18n::t(locale, "card-suggestion", "select")
-                        }),
-                ),
-        )
+                })),
+        );
+    gpui_kit::component::checkbox::Checkbox::new(SharedString::from(format!(
+        "card-suggestion-{ix}"
+    )))
+    .accessibility_label(caption)
+    .checked(checked)
+    .p(px(8.0))
+    .rounded(px(6.0))
+    .bg(if checked { p.selected } else { p.surface_alt })
+    .border_1()
+    .border_color(if checked { p.accent } else { p.border })
+    .on_change(move |_, w, cx| on_toggle(r, w, cx))
+    .child(content)
 }

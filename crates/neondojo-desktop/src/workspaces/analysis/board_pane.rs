@@ -13,6 +13,7 @@ use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
+use gpui_kit::component::{Disableable, button::Toggle};
 use gpui_kit::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
@@ -76,7 +77,7 @@ pub struct BoardPaneCallbacks {
     pub on_next_error: ClickCb,
     pub on_view_mode: ActionCb<BoardViewMode>,
     pub on_reset_preview: ClickCb,
-    pub on_toggle_bookmark: ClickCb,
+    pub on_toggle_bookmark: ActionCb<bool>,
     pub on_search_position: ActionCb<String>,
     pub on_copy_position_id: ActionCb<String>,
     pub on_return_to_checker: ClickCb,
@@ -428,22 +429,20 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                 let c_cb = on_copy.clone();
                 let b_cb = on_bookmark.clone();
                 el.child(
-                    ActionButton::new("board-bookmark-btn")
+                    Toggle::new("board-bookmark-btn")
                         .icon(if props.bookmarked {
                             ActionIconName::Unbookmark
                         } else {
                             ActionIconName::Bookmark
                         })
-                        .dense_nav()
-                        .active(props.bookmarked)
+                        .checked(props.bookmarked)
                         .disabled(props.bookmark_busy || props.position.is_none())
                         .tooltip(if props.bookmarked {
                             I18n::t(locale, "position-bookmark", "remove")
                         } else {
                             I18n::t(locale, "position-bookmark", "save")
                         })
-                        .palette(p)
-                        .on_click(move |ev, w, cx| b_cb(ev, w, cx)),
+                        .on_click(move |&checked, w, cx| b_cb(checked, w, cx)),
                 )
                 .child(
                     ActionButton::new("board-search-pos-btn")

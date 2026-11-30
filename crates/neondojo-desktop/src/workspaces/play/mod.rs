@@ -75,6 +75,7 @@ use crate::workspaces::play::setup_dialog::{
     PlaySetupCallbacks, PlaySetupChoices, render_play_setup_form,
 };
 use crate::workspaces::play::turn::PlayTurnEntity;
+use gpui_kit::component::Disableable as _;
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyContext, ParentElement, Render, SharedString, Styled,
@@ -1915,15 +1916,13 @@ impl PlayWorkspace {
                         )
                     })
                     .child(
-                        ActionButton::new("play-header-more")
+                        gpui_kit::component::button::Toggle::new("play-header-more")
                             .icon(ActionIconName::More)
                             .tooltip(I18n::t(locale, "play", "moreActions"))
-                            .compact()
-                            .active(self.more_menu_open)
+                            .checked(self.more_menu_open)
                             .disabled(ui_busy)
-                            .palette(p)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.more_menu_open = !this.more_menu_open;
+                            .on_click(cx.listener(|this, &open, _window, cx| {
+                                this.more_menu_open = open;
                                 cx.notify();
                             })),
                     )

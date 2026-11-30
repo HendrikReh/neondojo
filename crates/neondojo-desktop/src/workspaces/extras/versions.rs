@@ -563,21 +563,17 @@ impl Render for VersionInfoView {
                     .border_color(p.border)
                     .bg(p.surface)
                     .child(
-                        ActionButton::new("version-details-toggle")
-                            .icon(if self.details_open {
-                                ActionIconName::Collapse
-                            } else {
-                                ActionIconName::Expand
-                            })
-                            .label(I18n::t(locale, "version-info", "details"))
-                            .ghost()
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_details.update(cx, |v, cx| {
-                                    v.details_open = !v.details_open;
-                                    cx.notify();
-                                });
-                            }),
+                        crate::ui::disclosure_toggle(
+                            "version-details-toggle",
+                            I18n::t(locale, "version-info", "details"),
+                            self.details_open,
+                        )
+                        .on_click(move |&next, _, cx| {
+                            ent_details.update(cx, |v, cx| {
+                                v.details_open = next;
+                                cx.notify();
+                            });
+                        }),
                     )
                     .when(self.details_open, |this| {
                         this.child(
