@@ -512,10 +512,16 @@ async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mu
             cx.notify();
         });
     });
-    let remove = format!("settings-remove-{id}");
+    let remove = "settings-remove-bgblitz:synthetic-board";
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click(remove.as_str(), cx);
+        window.scroll(
+            "settings-board-gallery-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1800.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click(remove, cx);
         assert!(
             settings
                 .read(cx)
@@ -529,7 +535,13 @@ async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mu
             cx.notify();
         });
         window.render_frame(cx);
-        window.click(remove.as_str(), cx);
+        window.scroll(
+            "settings-board-gallery-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1800.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click(remove, cx);
     })
     .unwrap();
     assert!(
