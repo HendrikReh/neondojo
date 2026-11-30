@@ -646,13 +646,98 @@ unsafe fn apply_simple_fullscreen_plan(
     }
 }
 
-/// What paces a window's frames. The choice depends only on the OS version,
-/// so it is made once per window.
+/// What paces a window's frames. A Metal window can temporarily use Core Video
+/// while an `AnimationPacing` guard is alive.
 enum FrameSource {
     /// macOS 14+: a `CAMetalDisplayLink` that hands out each frame's drawable.
     Metal(Rc<MetalFrames>),
-    /// Earlier systems: the shared `CVDisplayLink` registry, joined on first start.
+    /// The shared `CVDisplayLink` registry, also used by earlier systems.
     DisplayLink(Option<WindowFrameSource>),
+}
+
+/// Paces an animation with Core Video, then restores this window's Metal link.
+/// Acquire once at the start of a batch and drop when it settles or is cancelled.
+#[must_use]
+pub struct AnimationPacing {
+    window: Weak<Mutex<MacWindowState>>,
+    // MacWindow owns this for its lifetime. Do not restart a torn-down window
+    // even if AppKit still retains a view (and thus its MacWindowState).
+    metal: Weak<MetalFrames>,
+}
+
+impl AnimationPacing {
+    /// Returns `None` for headless windows, inactive links, or a window that
+    /// already uses Core Video. The existing link keeps pacing on failure.
+    pub fn start(window: &gpui::Window) -> Option<Self> {
+        crate::main_thread_marker()?;
+        let handle = rwh::HasWindowHandle::window_handle(window).ok()?;
+        let rwh::RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+            return None;
+        };
+        // SAFETY: the borrowed AppKit handle identifies a live NSView. Only
+        // GPUI's registered view class owns the windowState ivar read below.
+        let window = unsafe {
+            let view = handle.ns_view.cast::<AnyObject>().as_ref();
+            let is_gpui: bool = msg_send![view, isKindOfClass: VIEW_CLASS];
+            if !is_gpui {
+                return None;
+            }
+            window_state_if_set(view)?
+        };
+        let mut state = window.lock();
+        let FrameSource::Metal(metal) = &state.frame_source else {
+            return None;
+        };
+        if !metal.is_attached() || state.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        let metal = Rc::downgrade(metal);
+        // Detach Metal before subscribing to Core Video. An overlapping
+        // handoff can skip an opening drawable after the window has been idle.
+        state.stop_display_link();
+        let mut cv = None;
+        if !start_cv_display_link(state.native_window, state.native_view, &mut cv) {
+            state.start_display_link(&window);
+            return None;
+        }
+        state.frame_source = FrameSource::DisplayLink(cv);
+        Some(Self {
+            window: Rc::downgrade(&window),
+            metal,
+        })
+    }
+}
+
+impl Drop for AnimationPacing {
+    fn drop(&mut self) {
+        let (Some(window), Some(metal)) = (self.window.upgrade(), self.metal.upgrade()) else {
+            return;
+        };
+        let mut state = window.lock();
+        if state.closed.load(Ordering::Acquire) {
+            return;
+        }
+        state.stop_display_link();
+        state.frame_source = FrameSource::Metal(metal);
+        state.start_display_link(&window);
+    }
+}
+
+fn start_cv_display_link(
+    native_window: *mut AnyObject,
+    native_view: NonNull<AnyObject>,
+    source: &mut Option<WindowFrameSource>,
+) -> bool {
+    let screen: *mut AnyObject = unsafe { msg_send![native_window, screen] };
+    let Some(display_id) = display_id_for_screen(screen) else {
+        // AppKit may temporarily return no screen during display reconfiguration.
+        return false;
+    };
+    source
+        .get_or_insert_with(|| WindowFrameSource::new(native_view.as_ptr().cast(), step))
+        .start(display_id)
+        .log_err()
+        .is_some()
 }
 
 struct MacWindowState {
@@ -908,16 +993,7 @@ impl MacWindowState {
                 }
             }
             FrameSource::DisplayLink(frame_source) => {
-                let screen: *mut AnyObject = unsafe { msg_send![self.native_window, screen] };
-                let Some(display_id) = display_id_for_screen(screen) else {
-                    // AppKit can temporarily report no screen while displays are being reconfigured.
-                    return;
-                };
-                let data = self.native_view.as_ptr() as *mut c_void;
-                frame_source
-                    .get_or_insert_with(|| WindowFrameSource::new(data, step))
-                    .start(display_id)
-                    .log_err();
+                start_cv_display_link(self.native_window, self.native_view, frame_source);
             }
         }
     }

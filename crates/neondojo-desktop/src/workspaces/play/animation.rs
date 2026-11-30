@@ -30,6 +30,8 @@ pub enum PlayAnimationEvent {
 
 /// Isolated GPUI entity owning `BoardAnimationState` and `PlayAudioEngine`.
 pub struct PlayAnimationEntity {
+    #[cfg(target_os = "macos")]
+    checker_pacing: Option<gpui_macos::AnimationPacing>,
     state: BoardAnimationState,
     audio: PlayAudioEngine,
     visible: bool,
@@ -60,6 +62,8 @@ impl PlayAnimationEntity {
 
     fn with_audio(audio: PlayAudioEngine) -> Self {
         Self {
+            #[cfg(target_os = "macos")]
+            checker_pacing: None,
             state: BoardAnimationState::default(),
             audio,
             visible: true,
@@ -157,10 +161,7 @@ impl PlayAnimationEntity {
             }
         } else if !self.state.is_active() {
             self.current_visual = None;
-            if self.notified_active {
-                self.notified_active = false;
-                cx.emit(PlayAnimationEvent::Settled);
-            }
+            self.settle(cx);
         }
         cx.notify();
     }
@@ -177,6 +178,15 @@ impl PlayAnimationEntity {
     ) {
         if frames.is_empty() || !self.visible {
             return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.checker_pacing.is_none()
+            && frames
+                .iter()
+                .any(|frame| matches!(frame, PlayFrame::Checker(_)))
+            && let Some(win) = window.as_deref()
+        {
+            self.checker_pacing = gpui_macos::AnimationPacing::start(win);
         }
         let now = Instant::now();
         self.batch_seq = self.batch_seq.wrapping_add(1);
@@ -196,9 +206,8 @@ impl PlayAnimationEntity {
             if let Some(win) = window {
                 self.ensure_frame_loop(win, cx);
             }
-        } else if self.notified_active {
-            self.notified_active = false;
-            cx.emit(PlayAnimationEvent::Settled);
+        } else {
+            self.settle(cx);
         }
         cx.notify();
     }
@@ -218,10 +227,7 @@ impl PlayAnimationEntity {
         self.last_enqueued_batch.clear();
         self.batch_seq = self.batch_seq.wrapping_add(1);
         self.frame_scheduled = false;
-        if self.notified_active {
-            self.notified_active = false;
-            cx.emit(PlayAnimationEvent::Settled);
-        }
+        self.settle(cx);
         if was_busy {
             cx.notify();
         }
@@ -238,13 +244,19 @@ impl PlayAnimationEntity {
 
         if !tick.needs_next_frame && !self.state.is_active() {
             self.current_visual = None;
-            if self.notified_active {
-                self.notified_active = false;
-                cx.emit(PlayAnimationEvent::Settled);
-            }
+            self.settle(cx);
             return false;
         }
         true
+    }
+
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        self.checker_pacing.take();
+        if self.notified_active {
+            self.notified_active = false;
+            cx.emit(PlayAnimationEvent::Settled);
+        }
     }
 
     fn dispatch_tick_sounds(&self, sounds: &[PlaySoundKind]) {

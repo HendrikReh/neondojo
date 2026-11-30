@@ -6,6 +6,10 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS, Playing now paces checker animations with Core Video while a move is in flight. The window returns to its normal idle pacing when the animation settles or is cancelled.
+
 ## [1.5.1] - 2026-11-27
 
 - Pin the official NeonGammon 4.0.0 wheel for Apple Silicon. The engine fingerprint stays consistent across virtualenv paths. Existing 3.2.2 jobs and sessions keep their saved interpreter and fingerprint. [Installation and verification](docs/open-sage-local.md#neongammon-400--november-27-2026)

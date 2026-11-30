@@ -43,6 +43,7 @@ pub(crate) use platform::*;
 pub(crate) use window::*;
 
 pub use platform::MacPlatform;
+pub use window::AnimationPacing;
 
 trait BoolExt {
     fn to_objc(self) -> Bool;
