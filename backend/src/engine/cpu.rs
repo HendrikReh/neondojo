@@ -12,19 +12,32 @@ pub(crate) enum Workload {
 pub(crate) struct HostCpuBudget {
     capacity: u32,
     background_capacity: u32,
-    all: Semaphore,
+    foreground_reserve: u32,
     background: Semaphore,
+    foreground: Semaphore,
 }
 
 impl HostCpuBudget {
     fn new(capacity: u32) -> Self {
         let capacity = capacity.max(1);
         let background_capacity = capacity.saturating_sub(2).max(1);
+        let foreground_reserve = capacity.saturating_sub(background_capacity);
         Self {
             capacity,
             background_capacity,
-            all: Semaphore::new(capacity as usize),
+            foreground_reserve,
             background: Semaphore::new(background_capacity as usize),
+            foreground: Semaphore::new(foreground_reserve as usize),
+        }
+    }
+
+    /// Reserve at least one performance core for UI/DB/Tokio on multi-core hosts
+    /// (`>= 4` P-cores) so engine subprocesses never saturate every host core.
+    fn host_capacity(cores: u32) -> u32 {
+        if cores >= 4 {
+            cores.saturating_sub(1).max(1)
+        } else {
+            cores.max(1)
         }
     }
 
@@ -42,46 +55,69 @@ impl HostCpuBudget {
                     .parse::<u32>()
                 && n > 0
             {
-                return Self::new(n);
+                return Self::new(Self::host_capacity(n));
             }
-            Self::new(
-                std::thread::available_parallelism()
-                    .ok()
-                    .and_then(|n| u32::try_from(n.get()).ok())
-                    .unwrap_or(1),
-            )
+            let cores = std::thread::available_parallelism()
+                .ok()
+                .and_then(|n| u32::try_from(n.get()).ok())
+                .unwrap_or(1);
+            Self::new(Self::host_capacity(cores))
         })
         .await
     }
 
     pub(crate) async fn acquire(&self, threads: u32, workload: Workload) -> Result<CpuPermit<'_>> {
-        let mut count = threads.clamp(1, self.capacity);
-        let background = match workload {
+        match workload {
             Workload::Background => {
-                // Saved profiles retain their thread count. If the profile
-                // needs the foreground reserve, run its exchange alone.
-                let seats = count.min(self.background_capacity);
-                if count > self.background_capacity {
-                    count = self.capacity;
-                }
-                Some(
-                    self.background
-                        .acquire_many(seats)
-                        .await
-                        .context("Engine CPU budget closed")?,
-                )
+                // Background work is always bounded to `background_capacity` and
+                // never touches the dedicated foreground reserve.
+                let seats = threads.clamp(1, self.background_capacity);
+                let background = self
+                    .background
+                    .acquire_many(seats)
+                    .await
+                    .context("Engine CPU budget closed")?;
+                Ok(CpuPermit {
+                    _foreground: None,
+                    _background: Some(background),
+                })
             }
-            Workload::Foreground => None,
-        };
-        let total = self
-            .all
-            .acquire_many(count)
-            .await
-            .context("Engine CPU budget closed")?;
-        Ok(CpuPermit {
-            _total: total,
-            _background: background,
-        })
+            Workload::Foreground => {
+                let desired = threads.clamp(1, self.capacity);
+                if self.foreground_reserve == 0 {
+                    // Single-core host: foreground shares the sole seat.
+                    let background = self
+                        .background
+                        .acquire_many(1)
+                        .await
+                        .context("Engine CPU budget closed")?;
+                    return Ok(CpuPermit {
+                        _foreground: None,
+                        _background: Some(background),
+                    });
+                }
+                let fg_seats = desired.min(self.foreground_reserve);
+                let foreground = self
+                    .foreground
+                    .acquire_many(fg_seats)
+                    .await
+                    .context("Engine CPU budget closed")?;
+                let extra = desired.saturating_sub(fg_seats);
+                // Opportunistically borrow idle background seats without ever
+                // queueing behind saturated background permits (prevents FIFO HOL starvation).
+                let background = if extra > 0 {
+                    self.background
+                        .try_acquire_many(extra.min(self.background_capacity))
+                        .ok()
+                } else {
+                    None
+                };
+                Ok(CpuPermit {
+                    _foreground: Some(foreground),
+                    _background: background,
+                })
+            }
+        }
     }
 
     pub(crate) fn capacity(&self) -> u32 {
@@ -92,7 +128,11 @@ impl HostCpuBudget {
         self.background_capacity
     }
 
-    /// Clamp a background rollout's thread budget to `background_capacity()`
+    pub(crate) fn foreground_reserve(&self) -> u32 {
+        self.foreground_reserve
+    }
+
+    /// Clamp a background job's thread budget to `background_capacity()`
     /// so foreground Play/Hints/Coach/GPUI retain reserved seats, while
     /// keeping at least `min_threads` when `capacity >= min_threads`.
     pub(crate) fn clamp_background_threads(&self, requested: u32, min_threads: u32) -> u32 {
@@ -107,7 +147,7 @@ impl HostCpuBudget {
 }
 
 pub(crate) struct CpuPermit<'a> {
-    _total: SemaphorePermit<'a>,
+    _foreground: Option<SemaphorePermit<'a>>,
     _background: Option<SemaphorePermit<'a>>,
 }
 
@@ -115,6 +155,16 @@ pub(crate) struct CpuPermit<'a> {
 mod tests {
     use super::*;
     use futures_util::poll;
+
+    #[test]
+    fn host_capacity_reserves_one_core_on_multicore_hosts() {
+        assert_eq!(HostCpuBudget::host_capacity(1), 1);
+        assert_eq!(HostCpuBudget::host_capacity(2), 2);
+        assert_eq!(HostCpuBudget::host_capacity(3), 3);
+        assert_eq!(HostCpuBudget::host_capacity(4), 3);
+        assert_eq!(HostCpuBudget::host_capacity(10), 9);
+    }
+
     #[tokio::test]
     async fn background_jobs_share_capacity_and_leave_two_seats_for_play() {
         let budget = HostCpuBudget::new(10);
@@ -129,23 +179,40 @@ mod tests {
         assert!(poll!(&mut next_play).is_pending());
         drop(sage);
         let _more = more.await.unwrap();
+        drop(play);
         let _next_play = next_play.await.unwrap();
-        drop((gnubg, play));
+        drop(gnubg);
     }
 
     #[tokio::test]
-    async fn wide_profiles_keep_their_configured_search_and_run_alone() {
-        for capacity in [1, 2, 10] {
+    async fn wide_background_profiles_never_starve_foreground_on_multicore_hosts() {
+        for capacity in [2, 4, 9, 10] {
             let budget = HostCpuBudget::new(capacity);
-            let play = budget.acquire(1, Workload::Foreground).await.unwrap();
-            let wide = budget.acquire(capacity + 2, Workload::Background);
-            tokio::pin!(wide);
-            assert!(poll!(&mut wide).is_pending());
-            drop(play);
-            let wide = wide.await.unwrap();
-            assert!(poll!(Box::pin(budget.acquire(1, Workload::Foreground))).is_pending());
+            let wide = budget
+                .acquire(capacity + 2, Workload::Background)
+                .await
+                .unwrap();
+            // Even when background saturates its full pool, foreground requests
+            // (including those asking for > foreground_reserve) are admitted immediately
+            // without FIFO head-of-line blocking behind queued background work.
+            let queued_bg = budget.acquire(2, Workload::Background);
+            tokio::pin!(queued_bg);
+            assert!(poll!(&mut queued_bg).is_pending());
+
+            let play = budget.acquire(4, Workload::Foreground);
+            tokio::pin!(play);
+            assert!(poll!(&mut play).is_ready());
             drop(wide);
+            let _queued_bg = queued_bg.await.unwrap();
         }
+        // Single-core host has no separate foreground reserve and serializes work.
+        let single = HostCpuBudget::new(1);
+        let bg = single.acquire(2, Workload::Background).await.unwrap();
+        let fg = single.acquire(1, Workload::Foreground);
+        tokio::pin!(fg);
+        assert!(poll!(&mut fg).is_pending());
+        drop(bg);
+        let _fg = fg.await.unwrap();
     }
 
     #[tokio::test]

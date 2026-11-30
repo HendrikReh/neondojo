@@ -12,7 +12,8 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, Entity, ParentElement, Styled, Window,
+    AnyElement, App, AppContext, ClickEvent, Entity, InteractiveElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window,
     base::StyledExt,
     component::{WindowExt, dialog::DialogEntrance},
     div,
@@ -24,6 +25,10 @@ use std::rc::Rc;
 
 /// Callback invoked when a modal dialog closes.
 pub type ModalCloseCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Callback invoked when the user confirms a modal dialog (e.g. via Enter).
+/// Returns `true` to close the dialog or `false` to keep it open.
+pub type ModalConfirmCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static>;
 
 /// Shared handle locking modal dismissal while an async mutation (import,
 /// backup restore, delete, analysis start) is in flight.
@@ -94,6 +99,7 @@ pub struct ModalConfig {
     pub busy: Option<ModalBusyLock>,
     pub palette: Option<NeonPalette>,
     on_request_close: Option<ModalCloseCallback>,
+    on_confirm: Option<ModalConfirmCallback>,
 }
 
 impl ModalConfig {
@@ -109,6 +115,7 @@ impl ModalConfig {
             busy: None,
             palette: None,
             on_request_close: None,
+            on_confirm: None,
         }
     }
 
@@ -150,6 +157,13 @@ impl ModalConfig {
     /// Delegate Escape, backdrop and header close to a view with unsaved edits.
     pub fn on_request_close(mut self, callback: ModalCloseCallback) -> Self {
         self.on_request_close = Some(callback);
+        self
+    }
+
+    /// Explicit submit handler for dialog confirmation (Enter).
+    /// Without this callback, Enter does not dismiss the modal.
+    pub fn on_confirm(mut self, callback: ModalConfirmCallback) -> Self {
+        self.on_confirm = Some(callback);
         self
     }
 
@@ -202,7 +216,14 @@ pub fn open_modal_dialog<B, F>(
             true
         };
         let close_header = allow_close.clone();
-        let confirm = allow_close.clone();
+        let on_confirm = config.on_confirm.clone();
+        let busy_for_confirm = modal_busy.clone();
+        let confirm = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if busy_for_confirm.is_busy_cx(cx) {
+                return false;
+            }
+            on_confirm.as_ref().is_some_and(|cb| cb(event, window, cx))
+        };
 
         let header = div()
             .h_flex()
@@ -269,6 +290,9 @@ pub fn open_modal_dialog<B, F>(
             .on_cancel(allow_close)
             .child(
                 div()
+                    .id("modal-dialog-content")
+                    .role(gpui_kit::accesskit::Role::Dialog)
+                    .aria_label(config.title.resolve(cx))
                     .v_flex()
                     .gap(px(16.0))
                     .child(header)

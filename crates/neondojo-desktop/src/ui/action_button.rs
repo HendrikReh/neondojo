@@ -238,6 +238,11 @@ impl RenderOnce for ActionButton {
             self.size,
             ActionButtonSize::Compact | ActionButtonSize::DenseNav
         );
+        debug_assert!(
+            !is_icon_only || self.icon.is_some(),
+            "icon-only ActionButton ({:?}) requires .icon(...)",
+            self.id
+        );
 
         let (bg, fg, border_color, hover_bg, hover_border) = match self.variant {
             ActionButtonVariant::Default => {
@@ -388,8 +393,27 @@ impl RenderOnce for ActionButton {
                 el = el.opacity(0.62);
             }
         } else {
+            let high_contrast_ring = matches!(
+                self.variant,
+                ActionButtonVariant::Primary | ActionButtonVariant::DangerSolid
+            );
             el = el
-                .focus_visible(move |style| style.border_2().border_color(p.accent))
+                .focus_visible(move |style| {
+                    if high_contrast_ring {
+                        style
+                            .border_2()
+                            .border_color(p.surface)
+                            .shadow(vec![gpui_kit::BoxShadow {
+                                color: p.text,
+                                offset: gpui_kit::point(px(0.0), px(0.0)),
+                                blur_radius: px(0.0),
+                                spread_radius: px(2.0),
+                                inset: false,
+                            }])
+                    } else {
+                        style.border_2().border_color(p.accent)
+                    }
+                })
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover_bg).border_color(hover_border));
             if let Some(handler) = self.on_click {

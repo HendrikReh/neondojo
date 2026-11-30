@@ -8,7 +8,7 @@ use serde_json::Value;
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
-pub(crate) const REVISION: i32 = 2;
+pub(crate) const REVISION: i32 = 3;
 const BATCH: usize = 2_000;
 
 const LEGACY: &str = "FROM saved_positions saved JOIN positions p ON p.id=saved.position_uuid

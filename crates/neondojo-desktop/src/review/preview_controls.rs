@@ -7,6 +7,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
+use gpui_kit::component::radio::RadioGroup;
 use gpui_kit::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt, div,
@@ -18,6 +19,27 @@ use std::rc::Rc;
 
 type ModeSelectHandler = Rc<dyn Fn(BoardViewMode, &mut Window, &mut App) + 'static>;
 type ResetPreviewHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// Tracks which move arrows are previewed after checking/revealing an answer.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ArrowComparisonTarget {
+    #[default]
+    BestPlay,
+    YourMove,
+}
+
+pub(crate) fn move_preview_radios(
+    id: &'static str,
+    selected: ArrowComparisonTarget,
+    choices: [(ArrowComparisonTarget, &'static str); 2],
+    on_change: impl Fn(ArrowComparisonTarget, &mut Window, &mut App) + 'static,
+) -> RadioGroup {
+    RadioGroup::horizontal(id)
+        .flex_none()
+        .selected_index(choices.iter().position(|&(target, _)| target == selected))
+        .children(choices.map(|(_, label)| label))
+        .on_change(move |&index, window, cx| on_change(choices[index].0, window, cx))
+}
 
 /// Canonical identifier string for a [`BoardViewMode`] inside `TextNavBar`.
 pub const fn view_mode_id(mode: BoardViewMode) -> &'static str {

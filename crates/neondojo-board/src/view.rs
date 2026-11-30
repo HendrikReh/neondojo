@@ -17,19 +17,45 @@ use crate::geometry::{
 use crate::themes::{
     BgBlitzThemeEntry, BoardThemeConfig, BuiltInThemeId, ThemeAtlasCache, builtin_gallery_assets,
     parsed_builtin_surface_tree, quantize_surface_dim, rasterize_surface_tree,
+    warm_builtin_surface_trees,
 };
 use gpui_kit::{
-    App, BorderStyle, Bounds, BoxShadow, Context, Corners, ElementId, EventEmitter, Font,
-    FontFeatures, FontWeight, Hsla, InteractiveElement, IntoElement, LineCap, LineJoin,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder,
-    PathStyle, Pixels, Point, Render, RenderImage, SharedString, StrokeOptions, Styled,
-    TestSupportExt, TextAlign, TextRun, Window, canvas, div, fill, img, linear_color_stop,
+    App, BorderStyle, BorrowAppContext, Bounds, BoxShadow, Context, Corners, ElementId,
+    EventEmitter, Font, FontFeatures, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
+    LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    PathBuilder, PathStyle, Pixels, Point, Render, RenderImage, SharedString, StrokeOptions,
+    Styled, TestSupportExt, TextAlign, TextRun, Window, canvas, div, fill, img, linear_color_stop,
     linear_gradient, point, px, quad, rgb, rgba, size,
 };
 use neondojo_rules::backgammon::initial_board;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+/// Monotonic generation bumped whenever the shared `ThemeAtlasCache` receives
+/// newly discovered BGBlitz theme entries. `BoardView::render` reads this
+/// global so `gpui-fast`'s `EntityAccessLog` automatically invalidates every
+/// live `BoardView` across all workspaces and dialogs.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BoardAtlasGeneration(pub u64);
+
+impl Global for BoardAtlasGeneration {}
+
+impl BoardAtlasGeneration {
+    /// Increments the global atlas generation (or initializes it to `1`),
+    /// invalidating any `BoardView` that read it during render.
+    pub fn bump(cx: &mut App) {
+        if cx.has_global::<Self>() {
+            cx.update_global::<Self, _>(|state, _| {
+                state.0 = state.0.wrapping_add(1);
+            });
+        } else {
+            cx.set_global(Self(1));
+        }
+    }
+}
+
+static SURFACE_TREES_WARM_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// Board position snapshot rendered by `BoardView`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -656,6 +682,17 @@ impl Render for BoardView {
             dice_inter.map_or([DieUsage::Unused, DieUsage::Unused], |d| d.used)
         };
 
+        // Register with gpui-fast's global access log so async BGBlitz theme
+        // discovery invalidates every mounted BoardView automatically.
+        let _atlas_generation = cx.try_global::<BoardAtlasGeneration>().map(|g| g.0);
+        if !SURFACE_TREES_WARM_STARTED.swap(true, Ordering::AcqRel) {
+            cx.background_executor()
+                .spawn(async {
+                    warm_builtin_surface_trees();
+                })
+                .detach();
+        }
+
         let board_theme_builtin =
             BuiltInThemeId::parse(&self.theme_config.board_theme).unwrap_or(BuiltInThemeId::Forest);
         let checker_theme_id = self.theme_config.resolved_checker_id().to_string();
@@ -669,15 +706,15 @@ impl Render for BoardView {
             let mut atlas = self.atlas.lock().expect("atlas lock");
             atlas.flush_evictions(Some(window), cx);
 
-            let mut bgblitz_loads: Vec<(String, std::path::PathBuf)> = Vec::new();
+            let mut bgblitz_loads = Vec::new();
             for id in [
                 self.theme_config.board_theme.as_str(),
                 checker_theme_id.as_str(),
                 cube_theme_id.as_str(),
                 dice_theme_id.as_str(),
             ] {
-                if let Some(zip_path) = atlas.take_bgblitz_load_request(id) {
-                    bgblitz_loads.push((id.to_string(), zip_path));
+                if let Some(entry) = atlas.take_bgblitz_load_request(id) {
+                    bgblitz_loads.push(entry);
                 }
             }
 
@@ -763,14 +800,8 @@ impl Render for BoardView {
                 };
                 let (cached, request) =
                     atlas.lookup_or_request_builtin_surface(board_theme_builtin, req_w, req_h);
-                if cached.is_none() && request.is_some() {
-                    // Cold first frame: rasterize once from pre-parsed tree so frame 0 is never blank.
-                    textures.builtin_surface =
-                        atlas.builtin_surface(board_theme_builtin, req_w, req_h);
-                } else {
-                    textures.builtin_surface = cached;
-                    surface_load = request;
-                }
+                textures.builtin_surface = cached;
+                surface_load = request;
             }
 
             let white_bar_sprite = textures
@@ -806,20 +837,20 @@ impl Render for BoardView {
 
         // Decode any requested BGBlitz ZIP themes off the UI thread and commit via
         // `ThemeAtlasCache::insert_bgblitz_decoded`.
-        for (theme_id, zip_path) in bgblitz_loads {
+        for entry in bgblitz_loads {
             let atlas = Arc::clone(&self.atlas);
             let bg = cx.background_executor().spawn(async move {
-                let res = ThemeAtlasCache::decode_bgblitz_background(&zip_path);
-                (theme_id, zip_path, res)
+                let res = ThemeAtlasCache::decode_bgblitz_background(&entry.zip_path);
+                (entry, res)
             });
             cx.spawn(async move |this, cx| {
-                let (theme_id, zip_path, res) = bg.await;
+                let (entry, res) = bg.await;
                 if let Ok(mut guard) = atlas.lock() {
                     match res {
-                        Ok(decoded) => guard.insert_bgblitz_decoded(decoded, zip_path),
+                        Ok(decoded) => guard.insert_bgblitz_decoded(decoded, &entry),
                         Err(err) => {
-                            tracing::warn!("failed to decode BGBlitz theme {theme_id}: {err:#}");
-                            guard.mark_bgblitz_load_failed(&theme_id);
+                            tracing::warn!("failed to decode BGBlitz theme {}: {err:#}", entry.id);
+                            guard.mark_bgblitz_load_failed(&entry.id);
                         }
                     }
                 }
@@ -981,8 +1012,9 @@ impl Render for BoardView {
                 .child(right_label)
         };
 
+        let weak_board = cx.entity().downgrade();
         let board_canvas = canvas(
-            move |bounds, window, _cx| {
+            move |bounds, window, cx| {
                 let (lw, lh) = snapshot.geom.dimensions();
                 let transform =
                     BoardTransform::fit(bounds, lw, lh, snapshot.flip_x, snapshot.flip_y);
@@ -997,9 +1029,13 @@ impl Render for BoardView {
                     let bh = quantize_surface_dim(
                         (f32::from(field_bounds.size.height) * scale).ceil() as u32,
                     );
-                    snapshot
-                        .last_surface_bucket
-                        .store(pack_surface_bucket(bw, bh), Ordering::Release);
+                    let packed = pack_surface_bucket(bw, bh);
+                    if snapshot.last_surface_bucket.swap(packed, Ordering::AcqRel) != packed {
+                        let weak = weak_board.clone();
+                        cx.defer(move |cx| {
+                            let _ = weak.update(cx, |_, cx| cx.notify());
+                        });
+                    }
                 }
                 let dice = dice_placements(
                     &snapshot.geom,

@@ -6,42 +6,19 @@
 //! clicking dice to swap die order, half-used doubles die masks, `Z` undo with
 //! silent reverse animation, forced pass detection, and turn confirmation.
 
+pub use crate::review::checker_turn::{
+    CheckerStepWithDie, checker_turn_from_rules_path as checker_turn_from_path,
+    matching_checker_turns, next_checker_steps,
+};
 use crate::workspaces::play::interruption::board_array;
 use gpui_kit::Context;
-use neondojo::play::{CheckerTurn, LiveCheckerTurn, PlaySession, PlayStep};
+use neondojo::play::{LiveCheckerTurn, PlaySession};
 use neondojo_board::{
     CheckerFrame, DieUsage, apply_absolute_steps, checker_frame, relative_point, reverse_frame,
 };
 use neondojo_i18n::{I18n, Locale};
 use neondojo_rules::backgammon::checker_paths;
 use std::collections::BTreeMap;
-
-/// A single local checker step along with the die face it consumed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CheckerStepWithDie {
-    pub from: i32,
-    pub to: i32,
-    pub die: u8,
-}
-
-/// Converts a mover-relative `CheckerPath` from `neondojo_rules` into absolute
-/// board coordinates matching [`CheckerTurn`].
-pub fn checker_turn_from_path(
-    path: &neondojo_rules::backgammon::CheckerPath,
-    player: i32,
-) -> CheckerTurn {
-    let absolute = |point: i32| if player == 0 { point } else { 25 - point };
-    let mut steps = Vec::with_capacity(path.steps.len());
-    let mut dice = Vec::with_capacity(path.steps.len());
-    for &(from, to, die) in &path.steps {
-        steps.push(PlayStep {
-            from: absolute(from as i32),
-            to: absolute(if to == 0 { -1 } else { to as i32 }),
-        });
-        dice.push(die);
-    }
-    CheckerTurn { steps, dice }
-}
 
 /// Computes live checker turns synchronously for `session`, preferring the
 /// server's pre-matched `legal_turns` catalog and falling back to
@@ -113,57 +90,6 @@ pub fn synchronous_checker_turns(
         });
     }
     out
-}
-
-/// Filters `turns` to those matching every step and die in `prefix`.
-pub fn matching_checker_turns<'a>(
-    turns: &'a [LiveCheckerTurn],
-    prefix: &[CheckerStepWithDie],
-) -> Vec<&'a LiveCheckerTurn> {
-    turns
-        .iter()
-        .filter(|live| {
-            if live.turn.steps.len() < prefix.len() || live.turn.dice.len() < prefix.len() {
-                return false;
-            }
-            prefix.iter().enumerate().all(|(idx, step)| {
-                live.turn.steps[idx].from == step.from
-                    && live.turn.steps[idx].to == step.to
-                    && live.turn.dice[idx] == i32::from(step.die)
-            })
-        })
-        .collect()
-}
-
-/// Computes the next clickable source → step map at step `index`, prioritizing
-/// `preferred_die` when a checker can legally move with either remaining die
-/// (`play-state.ts::nextCheckerSteps`).
-pub fn next_checker_steps(
-    turns: &[&LiveCheckerTurn],
-    index: usize,
-    preferred_die: Option<u8>,
-) -> BTreeMap<i32, CheckerStepWithDie> {
-    let mut choices: BTreeMap<i32, CheckerStepWithDie> = BTreeMap::new();
-    for live in turns {
-        let Some(step) = live.turn.steps.get(index) else {
-            continue;
-        };
-        let Some(&die_i32) = live.turn.dice.get(index) else {
-            continue;
-        };
-        let die = u8::try_from(die_i32).unwrap_or(0);
-        if !choices.contains_key(&step.from) || preferred_die == Some(die) {
-            choices.insert(
-                step.from,
-                CheckerStepWithDie {
-                    from: step.from,
-                    to: step.to,
-                    die,
-                },
-            );
-        }
-    }
-    choices
 }
 
 /// GPUI entity managing the human player's local uncommitted checker turn.
@@ -314,15 +240,20 @@ impl PlayTurnEntity {
         self.choices(can_move).keys().copied().collect()
     }
 
-    /// Destination dot(s) for the currently hovered checker source.
-    pub fn destinations(&self, can_move: bool) -> Vec<i32> {
-        let Some(src) = self.hovered else {
+    /// Destination dot(s) for an explicit hovered source point.
+    pub fn destinations_for(&self, can_move: bool, source: Option<i32>) -> Vec<i32> {
+        let Some(src) = source else {
             return Vec::new();
         };
         self.choices(can_move)
             .get(&src)
             .map(|step| vec![step.to])
             .unwrap_or_default()
+    }
+
+    /// Destination dot(s) for the currently hovered checker source.
+    pub fn destinations(&self, can_move: bool) -> Vec<i32> {
+        self.destinations_for(can_move, self.hovered)
     }
 
     /// Returns the matching legal move index once all required dice have been played.

@@ -158,7 +158,11 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
     tx.commit().await?;
     state.running_jobs.cancel(id);
     state.wake.notify_one();
-    state.browse_wake.notify_one();
+    if let Some(match_id) = job.match_uuid {
+        state.wake_browse_match(match_id);
+    } else {
+        state.wake_browse_full();
+    }
     Ok(Some((true, job)))
 }
 
@@ -192,7 +196,7 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
                 }
             }
             _ = state.wake.notified() => {},
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+            _ = tokio::time::sleep(Duration::from_secs(5)) => {},
         }
     }
     running.shutdown().await;
@@ -211,8 +215,11 @@ async fn fill(
     }
     let slots = crate::settings::load_analysis_job_slots(&state.pool).await?;
     if crate::benchmarks::needs_worker(&state.pool).await? {
+        // Wait for all in-flight analysis/rollout jobs to drain before spawning
+        // the exclusive benchmark so it does not contend with active jobs.
+        // Returning early prevents new analysis jobs from claiming slots.
         if !stop.is_cancelled()
-            && running.len() < slots
+            && running.is_empty()
             && let Some(access) = state
                 .backup
                 .try_background(crate::database_backup::BackgroundWork::Benchmark)
@@ -328,7 +335,7 @@ async fn claim(state: &AppState) -> Result<Option<Claimed>> {
     }
     tx.commit().await?;
     if recovered {
-        state.browse_wake.notify_one();
+        state.wake_browse_full();
     }
     Ok(job.map(|job| Claimed { job, token }))
 }
@@ -350,7 +357,11 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     }
     tx.commit().await?;
     if job.kind == "match" && changed.rows_affected() == 1 {
-        state.browse_wake.notify_one();
+        if let Some(match_id) = job.match_uuid {
+            state.wake_browse_match(match_id);
+        } else {
+            state.wake_browse_full();
+        }
     }
     Ok(true)
 }
@@ -502,7 +513,27 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     })?)
 }
 
+pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<sqlx::Error>().is_some_and(transient)
+}
+
 pub(crate) async fn progress(pool: &PgPool, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
+    match progress_once(pool, id, token, progress).await {
+        Ok(()) => Ok(()),
+        Err(error) if is_transient_error(&error) => {
+            tracing::warn!(
+                job = %id,
+                progress,
+                %error,
+                "Ignoring transient database error in job progress update"
+            );
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn progress_once(pool: &PgPool, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
     let mut tx = pool.begin().await?;
     let result = sqlx::query("UPDATE jobs SET progress=$3,updated_at=now(),lease_until=now()+make_interval(secs=>$4) WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
         .bind(id)

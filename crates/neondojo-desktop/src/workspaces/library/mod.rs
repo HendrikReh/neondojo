@@ -100,6 +100,7 @@ pub struct LibraryWorkspace {
     pub(super) load_error: Option<SharedString>,
 
     match_table: Entity<TableState<match_grid::MatchGrid>>,
+    match_table_host: Entity<match_grid::MatchTableHost>,
 
     // Column preferences & picker popover
     pub(super) columns: ColumnLayoutState,
@@ -140,6 +141,7 @@ pub struct LibraryWorkspace {
     _matches_task: Option<ReadTask<()>>,
     _notes_task: Option<ReadTask<()>>,
     _duplicates_task: Option<ReadTask<()>>,
+    restore_watch: Option<gpui_kit::Task<()>>,
     job_watch: Option<job_watch::LibraryJobWatch>,
     _subscriptions: Vec<Subscription>,
 }
@@ -202,7 +204,14 @@ impl LibraryWorkspace {
         };
 
         let match_table = match_grid::MatchGrid::new_table(window, cx);
-        let mut subscriptions = vec![cx.subscribe(&match_table, Self::on_match_table_event)];
+        let match_table_host =
+            cx.new(|cx| match_grid::MatchTableHost::new(match_table.clone(), cx));
+        let mut subscriptions = vec![
+            cx.subscribe(&match_table, Self::on_match_table_event),
+            cx.observe_global::<crate::i18n::LocaleGlobal>(|this, cx| {
+                this.sync_match_table(current_locale(cx), cx);
+            }),
+        ];
         Self::subscribe_filter_input(
             &mut subscriptions,
             &inputs.q,
@@ -355,6 +364,7 @@ impl LibraryWorkspace {
             load_error: None,
             columns,
             match_table,
+            match_table_host,
             show_column_picker: false,
             active_search_panel: None,
             filters: LibraryFilterState::default(),
@@ -380,9 +390,12 @@ impl LibraryWorkspace {
             _matches_task: None,
             _notes_task: None,
             _duplicates_task: None,
+            restore_watch: None,
             job_watch: None,
             _subscriptions: subscriptions,
         };
+
+        workspace.sync_match_table(current_locale(cx), cx);
 
         if workspace.facade.is_some() {
             workspace.reload_all(cx);
@@ -433,11 +446,13 @@ impl LibraryWorkspace {
         self.refresh_facade_from_global(cx);
         if visible {
             self.dirty_while_hidden = false;
+            self.sync_match_table(current_locale(cx), cx);
             if self.facade.is_some() {
                 self.reload_all(cx);
                 self.sync_job_watcher(cx);
             }
         } else {
+            self.restore_watch = None;
             self.job_watch = None;
         }
         cx.notify();
@@ -462,6 +477,7 @@ impl LibraryWorkspace {
             self.position_error = None;
             self.filters.position_id.clear();
             self.page = 1;
+            self.sync_match_table(current_locale(cx), cx);
             self.load_matches(cx);
             cx.notify();
             return;
@@ -481,6 +497,7 @@ impl LibraryWorkspace {
         self.position_error = None;
         self.filters.position_id = trimmed;
         self.page = 1;
+        self.sync_match_table(current_locale(cx), cx);
         self.load_matches(cx);
         cx.notify();
     }
@@ -515,6 +532,7 @@ impl LibraryWorkspace {
         }
         self.dirty_while_hidden = false;
         self.refresh_facade_from_global(cx);
+        self.sync_match_table(current_locale(cx), cx);
         if self.facade.is_some() {
             self.reload_all(cx);
             if self.active_search_panel == Some(SearchPanelKind::Duplicates)
@@ -566,6 +584,7 @@ impl LibraryWorkspace {
             .map(|id| id.to_string())
             .unwrap_or_default();
         self.columns.write_to_prefs(&mut state.library);
+        self.sync_match_table(current_locale(cx), cx);
         self.bulk_tracker.write_to_prefs(&mut state.library);
         cx.set_global(state.clone());
 
@@ -644,6 +663,7 @@ impl LibraryWorkspace {
             self.pending_position_input_sync = Some(String::new());
         }
         self.page = 1;
+        self.sync_match_table(current_locale(cx), cx);
         self.load_matches(cx);
         cx.notify();
     }
@@ -669,6 +689,7 @@ impl LibraryWorkspace {
             self.pending_position_input_sync = Some(String::new());
         }
         self.page = 1;
+        self.sync_match_table(current_locale(cx), cx);
         self.load_matches(cx);
         cx.notify();
     }
@@ -712,6 +733,7 @@ impl LibraryWorkspace {
             self.direction = SortDirection::Desc;
         }
         self.page = 1;
+        self.sync_match_table(current_locale(cx), cx);
         self.load_matches(cx);
         cx.notify();
     }
@@ -781,6 +803,29 @@ impl LibraryWorkspace {
     // ── Backend Async Queries (TokioBridge + Epoch Guards) ───────────────────
 
     pub(super) fn reload_all(&mut self, cx: &mut Context<Self>) {
+        if self.visible
+            && self.restore_watch.is_none()
+            && let Some(facade) = self.facade.clone()
+        {
+            let subscribed = TokioBridge::read(cx, move || async move {
+                facade.state().subscribe_database_restores()
+            });
+            self.restore_watch = Some(cx.spawn(async move |this, cx| {
+                let Ok(mut restores) = subscribed.await else {
+                    return;
+                };
+                // Cover a restore committed between the initial query and subscription.
+                restores.mark_changed();
+                while restores.changed().await.is_ok() {
+                    if this
+                        .update(cx, |ws, cx| ws.refresh_on_library_mutated(cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
         self.load_databases(cx);
         self.load_matches(cx);
     }
@@ -815,6 +860,8 @@ impl LibraryWorkspace {
                         {
                             ws.selected_database_id = None;
                             ws.persist_library_prefs(cx);
+                            ws.page = 1;
+                            ws.load_matches(cx);
                         }
                         ws.databases = dbs;
                         cx.notify();
@@ -872,6 +919,7 @@ impl LibraryWorkspace {
                         ws.total_matches = page.total;
                         ws.load_error = None;
                         ws.sync_job_watcher(cx);
+                        ws.match_table_host.update(cx, |_, cx| cx.notify());
                     }
                     Err(err) => {
                         ws.load_error = Some(SharedString::from(format_domain_error(locale, &err)));
@@ -1363,7 +1411,7 @@ impl Render for LibraryWorkspace {
             .min_h(px(0.0))
             .bg(p.bg)
             .text_color(p.text)
-            .child(self.render_database_sidebar(p, locale, cx))
+            .child(self.render_database_sidebar(p, locale, window, cx))
             .child(
                 div()
                     .id("library-main-pane")

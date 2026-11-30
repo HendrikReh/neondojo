@@ -331,6 +331,29 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
         .await
         .context("Preparing target backup tables")?;
     copy_tables(&mut tx, &mut input.file, input.lengths, layout).await?;
+    if matches!(
+        layout,
+        ArchiveLayout::AssessmentPreview
+            | ArchiveLayout::BeforeGamesCataloged
+            | ArchiveLayout::BeforeDuelGameCheckpoints
+            | ArchiveLayout::BeforeGameCubeRules
+    ) {
+        sqlx::query(
+            "UPDATE public.matches m SET games_cataloged = true
+             WHERE EXISTS (SELECT 1 FROM public.match_games g WHERE g.match_uuid = m.id)",
+        )
+        .execute(&mut *tx)
+        .await
+        .context("Backfilling games_cataloged for restored matches")?;
+    }
+    sqlx::query(
+        "DELETE FROM public.match_players mp USING public.matches m
+         WHERE mp.match_id = m.id AND m.database_id = $1",
+    )
+    .bind(crate::engine_matches::ENGINE_DUELS_DATABASE_ID)
+    .execute(&mut *tx)
+    .await
+    .context("Cleaning restored Engine Duels match_players")?;
     if layout == ArchiveLayout::BeforeGameCubeRules {
         sqlx::query("SELECT mark_legacy_game_cube_rules()")
             .execute(&mut *tx)
@@ -394,6 +417,11 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
     }
     preserve_host_settings(&mut tx, state.engine.binary()).await?;
     retire_source_work(&mut tx).await?;
+    sqlx::query("SELECT pg_notify($1, '')")
+        .bind(crate::job_events::RESTORE_CHANNEL)
+        .execute(&mut *tx)
+        .await
+        .context("Signalling restored database")?;
     tx.commit().await.context("Committing restored database")?;
     Ok(())
 }

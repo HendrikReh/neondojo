@@ -100,7 +100,7 @@ pub(crate) async fn update_metadata_service(
         return Err(DomainError::invalid("Invalid match metadata"));
     }
     write_match_metadata(&state.pool, id, w).await?;
-    state.browse_wake.notify_one();
+    state.wake_browse_match(id);
     Ok(database_match(&state.pool, id).await?)
 }
 
@@ -139,7 +139,12 @@ pub(crate) async fn apply_actions_service(
         }
         results.push(action_one(&state.pool, &a, id).await?)
     }
-    state.browse_wake.notify_one();
+    state.wake_browse_matches(
+        results
+            .iter()
+            .flat_map(|item| [Some(item.match_id), item.created_id])
+            .flatten(),
+    );
     Ok(ActionResponse { results })
 }
 
@@ -203,18 +208,19 @@ async fn build_export_service(
     let first = files.next().ok_or_else(DomainError::missing)?;
     let (filename, bytes, content_type) = if files.len() == 0 {
         let (id, name, data) = first;
+        if data.len() > MAX_EXPORT_UNCOMPRESSED_BYTES {
+            return Err(DomainError::invalid(format!(
+                "Export exceeds maximum uncompressed size of {} MiB",
+                MAX_EXPORT_UNCOMPRESSED_BYTES / (1024 * 1024)
+            )));
+        }
         (safe_name(id, &name), data, "application/octet-stream")
     } else {
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        for (id, name, data) in std::iter::once(first).chain(files) {
-            zip.start_file(
-                safe_name(id, &name),
-                zip::write::SimpleFileOptions::default(),
-            )
-            .map_err(anyhow::Error::from)?;
-            zip.write_all(&data).map_err(anyhow::Error::from)?;
-        }
-        let bytes = zip.finish().map_err(anyhow::Error::from)?.into_inner();
+        let entries: Vec<(String, Vec<u8>)> = std::iter::once(first)
+            .chain(files)
+            .map(|(id, name, data)| (safe_name(id, &name), data))
+            .collect();
+        let bytes = build_zip_archive(entries, MAX_EXPORT_UNCOMPRESSED_BYTES).await?;
         ("matches.zip".into(), bytes, "application/zip")
     };
     Ok(ExportArtifact {
@@ -222,6 +228,70 @@ async fn build_export_service(
         content_type,
         bytes,
     })
+}
+
+const MAX_EXPORT_UNCOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
+
+async fn build_zip_archive(
+    entries: Vec<(String, Vec<u8>)>,
+    max_uncompressed_bytes: usize,
+) -> Result<Vec<u8>, DomainError> {
+    let (bytes, _thread_id) = build_zip_archive_off_worker(entries, max_uncompressed_bytes).await?;
+    Ok(bytes)
+}
+
+async fn build_zip_archive_off_worker(
+    entries: Vec<(String, Vec<u8>)>,
+    max_uncompressed_bytes: usize,
+) -> Result<(Vec<u8>, std::thread::ThreadId), DomainError> {
+    let total_bytes = entries
+        .iter()
+        .try_fold(0usize, |acc, (_, data)| acc.checked_add(data.len()))
+        .ok_or_else(|| DomainError::invalid("Export size overflow"))?;
+    if total_bytes > max_uncompressed_bytes {
+        return Err(DomainError::invalid(format!(
+            "Export exceeds maximum uncompressed size of {} MiB",
+            max_uncompressed_bytes / (1024 * 1024)
+        )));
+    }
+    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let thread_id = std::thread::current().id();
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in entries {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+            zip.write_all(&data)?;
+        }
+        let bytes = zip.finish()?.into_inner();
+        Ok((bytes, thread_id))
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(result)
+}
+
+async fn write_file_atomically(target: &FsPath, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| FsPath::new("."));
+    let temp = parent.join(format!(".neondojo-export-{}.tmp", Uuid::new_v4()));
+    let write_res = async {
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .await?;
+        tokio::io::AsyncWriteExt::write_all(&mut file, bytes).await?;
+        file.sync_all().await?;
+        drop(file);
+        tokio::fs::rename(&temp, target).await?;
+        Ok(())
+    }
+    .await;
+    if write_res.is_err() {
+        let _ = tokio::fs::remove_file(&temp).await;
+    }
+    write_res
 }
 
 pub(crate) async fn export_to_path_service(
@@ -238,7 +308,7 @@ pub(crate) async fn export_to_path_service(
     } else {
         destination.to_path_buf()
     };
-    tokio::fs::write(&target, &artifact.bytes)
+    write_file_atomically(&target, &artifact.bytes)
         .await
         .map_err(anyhow::Error::from)?;
     Ok(target)
@@ -349,3 +419,66 @@ pub(super) async fn export(
 #[derive(OpenApi)]
 #[openapi(paths(list_databases,create_database,update_database,delete_database,clear_database,library_matches,get_metadata,update_metadata,actions,export),components(schemas(Database,DatabaseWrite,DatabaseMatch,LibraryOccurrence,LibraryPage,MetadataWrite,LibraryAction,LibraryActionErrorCode,ActionItem,ActionResponse,ExportRequest,ExportFormat)),tags((name="Databases",description="Independent match databases and library management")))]
 pub struct DatabaseDoc;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn zip_building_runs_off_tokio_async_worker_thread() {
+        let async_thread = std::thread::current().id();
+        let entries = vec![
+            ("match-1.sgf".to_string(), b"(;FF[4]GM[6])".to_vec()),
+            (
+                "match-2.sgf".to_string(),
+                b"(;FF[4]GM[6]MI[length:5])".to_vec(),
+            ),
+        ];
+        let (zip_bytes, zip_thread) =
+            build_zip_archive_off_worker(entries, MAX_EXPORT_UNCOMPRESSED_BYTES)
+                .await
+                .unwrap();
+        assert_ne!(
+            zip_thread, async_thread,
+            "ZIP compression must run on Tokio's blocking pool, not the async worker thread"
+        );
+        // Verify the produced archive is valid and contains both files.
+        let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes)).unwrap();
+        assert_eq!(archive.len(), 2);
+        assert_eq!(archive.by_index(0).unwrap().name(), "match-1.sgf");
+        assert_eq!(archive.by_index(1).unwrap().name(), "match-2.sgf");
+    }
+
+    #[tokio::test]
+    async fn zip_building_enforces_uncompressed_byte_cap() {
+        let entries = vec![
+            ("a.sgf".to_string(), vec![b'x'; 600]),
+            ("b.sgf".to_string(), vec![b'y'; 600]),
+        ];
+        let err = build_zip_archive(entries, 1024).await.unwrap_err();
+        assert_eq!(
+            err.kind,
+            crate::domain_error::ErrorKind::UnprocessableEntity
+        );
+        assert!(
+            err.body.error.contains("maximum uncompressed size"),
+            "unexpected error body: {:?}",
+            err.body
+        );
+    }
+
+    #[tokio::test]
+    async fn atomic_export_writes_via_sibling_temp_file_without_leaving_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("matches.zip");
+        write_file_atomically(&target, b"zip-payload")
+            .await
+            .unwrap();
+        assert_eq!(tokio::fs::read(&target).await.unwrap(), b"zip-payload");
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["matches.zip".to_string()]);
+    }
+}

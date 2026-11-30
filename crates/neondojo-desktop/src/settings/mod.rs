@@ -51,7 +51,7 @@ use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog}
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{InputEvent, InputState},
@@ -146,8 +146,8 @@ pub struct SettingsDialogView {
     profile_differences: Vec<ConfigurationDifference>,
     bgblitz_themes: Vec<BgBlitzThemeEntry>,
 
-    theme_import_status: Option<String>,
-    importing_themes: bool,
+    theme_file_status: Option<String>,
+    changing_theme_files: bool,
 
     // Persistent GPUI inputs & board preview
     player_name_input: Entity<InputState>,
@@ -175,6 +175,12 @@ pub struct SettingsDialogView {
 
     on_applied: Option<OnSettingsApplied>,
     _subscriptions: Vec<Subscription>,
+    _load_task: Option<Task<()>>,
+    load_generation: u64,
+    _gnubg_check_task: Option<Task<()>>,
+    gnubg_check_generation: u64,
+    _verify_sage_task: Option<Task<()>>,
+    verify_sage_generation: u64,
 }
 
 impl SettingsDialogView {
@@ -334,6 +340,7 @@ impl SettingsDialogView {
             if let Ok(mut guard) = atlas.lock() {
                 guard.merge_bgblitz_entries(entries.clone());
             }
+            neondojo_board::BoardAtlasGeneration::bump(cx);
             bgblitz_themes = entries;
         }
 
@@ -373,6 +380,7 @@ impl SettingsDialogView {
                     guard.merge_bgblitz_entries(entries.clone());
                 }
                 let _ = this.update_in(cx, |view, _, cx| {
+                    neondojo_board::BoardAtlasGeneration::bump(cx);
                     view.bgblitz_themes = atlas_for_scan
                         .lock()
                         .map(|atlas| atlas.bgblitz_entries().into_iter().cloned().collect())
@@ -416,6 +424,21 @@ impl SettingsDialogView {
                 }
             },
         ));
+        subscriptions.push(cx.subscribe_in(
+            &sage_path_input,
+            window,
+            |this, state, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let val = state.read(cx).value().to_string();
+                    if val != this.draft.draft_sage_path {
+                        this.draft.draft_sage_path = val;
+                        this.sage_error = None;
+                        this.save_error = None;
+                        cx.notify();
+                    }
+                }
+            },
+        ));
 
         let mut view = Self {
             facade,
@@ -431,8 +454,8 @@ impl SettingsDialogView {
             active_profile_revision: 1,
             profile_differences: Vec::new(),
             bgblitz_themes,
-            theme_import_status: None,
-            importing_themes: false,
+            theme_file_status: None,
+            changing_theme_files: false,
             player_name_input,
             gnubg_path_input,
             sage_path_input,
@@ -455,6 +478,12 @@ impl SettingsDialogView {
             profile_conflict: false,
             on_applied,
             _subscriptions: subscriptions,
+            _load_task: None,
+            load_generation: 0,
+            _gnubg_check_task: None,
+            gnubg_check_generation: 0,
+            _verify_sage_task: None,
+            verify_sage_generation: 0,
         };
 
         if view.facade.is_some() {
@@ -483,6 +512,10 @@ impl SettingsDialogView {
         let gnubg_path = self.draft.draft_host.gnubg_path.clone();
         self.gnubg_path_input
             .update(cx, |s, cx| s.set_value(gnubg_path, window, cx));
+
+        let sage_path = self.draft.draft_sage_path.clone();
+        self.sage_path_input
+            .update(cx, |s, cx| s.set_value(sage_path, window, cx));
 
         let q = self.draft.thresholds.questionable.clone();
         let e = self.draft.thresholds.error.clone();
@@ -516,6 +549,8 @@ impl SettingsDialogView {
         let Some(facade) = self.facade.clone() else {
             return;
         };
+        self.load_generation = self.load_generation.wrapping_add(1);
+        let generation = self.load_generation;
         self.loading = true;
         self.save_error = None;
         self.conflict = false;
@@ -535,22 +570,26 @@ impl SettingsDialogView {
             (cfg, settings, engines, sage, profiles, virtuals, my_profile)
         });
 
-        cx.spawn_in(window, async move |this, cx| {
+        self._load_task = Some(cx.spawn_in(window, async move |this, cx| {
             let Ok((cfg_res, host_res, eng_res, sage_res, prof_res, vp_res, my_res)) = task.await
             else {
                 return;
             };
             let _ = this.update_in(cx, |view, window, cx| {
+                if view.load_generation != generation {
+                    return;
+                }
                 view.loading = false;
                 if let Ok(engines) = eng_res {
                     view.engines = engines;
                 }
-                if let Ok(sage) = sage_res {
-                    view.sage_path_input.update(cx, |inp, cx| {
-                        inp.set_value(sage.python_path.clone(), window, cx);
-                    });
+                let loaded_sage_path = if let Ok(sage) = sage_res {
+                    let path = sage.python_path.clone();
                     view.sage_installation = Some(sage);
-                }
+                    Some(path)
+                } else {
+                    None
+                };
                 if let Ok(profs) = prof_res {
                     view.profiles = profs;
                 }
@@ -572,17 +611,27 @@ impl SettingsDialogView {
                             host_settings,
                             my_id,
                         );
+                        if let Some(path) = loaded_sage_path {
+                            view.draft.saved_sage_path = path.clone();
+                            view.draft.draft_sage_path = path;
+                        }
                         view.sync_inputs_from_draft(window, cx);
                     }
                     (Err(err), _) | (_, Err(err)) => {
+                        if let Some(path) = loaded_sage_path {
+                            view.draft.saved_sage_path = path.clone();
+                            view.draft.draft_sage_path = path.clone();
+                            view.sage_path_input.update(cx, |inp, cx| {
+                                inp.set_value(path, window, cx);
+                            });
+                        }
                         let locale = current_locale(cx);
                         view.save_error = Some(format_domain_error(locale, &err).into());
                     }
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// Requests switching category or closing Settings; opens stacked
@@ -632,6 +681,14 @@ impl SettingsDialogView {
         );
     }
 
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.draft.dirty_destinations().any()
+    }
+
+    pub fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.request_destination(GuardedDestination::Close, window, cx);
+    }
+
     fn continue_to(
         &mut self,
         destination: GuardedDestination,
@@ -639,7 +696,7 @@ impl SettingsDialogView {
         cx: &mut Context<Self>,
     ) {
         match destination {
-            GuardedDestination::Close | GuardedDestination::Benchmark => {
+            GuardedDestination::Close => {
                 window.close_dialog(cx);
             }
             GuardedDestination::Profiles => {
@@ -696,6 +753,16 @@ impl SettingsDialogView {
             let host_payload = destinations
                 .host_engines
                 .then(|| self.draft.host_settings_payload());
+            let sage_update = (self.draft.draft_sage_path.trim()
+                != self.draft.saved_sage_path.trim())
+            .then(|| {
+                let version = self
+                    .sage_installation
+                    .as_ref()
+                    .map(|s| s.version)
+                    .unwrap_or(1);
+                (version, self.draft.draft_sage_path.clone())
+            });
             let my_profile_update = destinations
                 .my_player_profile
                 .then_some(self.draft.draft_my_player_profile);
@@ -711,12 +778,19 @@ impl SettingsDialogView {
                 } else {
                     None
                 };
+                let saved_sage = if let Some((version, path)) = sage_update {
+                    Some(facade.verify_open_sage(version, path).await?)
+                } else {
+                    None
+                };
                 let saved_my = if let Some(id) = my_profile_update {
                     Some(facade.set_my_player_profile(id).await?)
                 } else {
                     None
                 };
-                Ok::<_, neondojo::domain_error::DomainError>((saved_cfg, saved_host, saved_my))
+                Ok::<_, neondojo::domain_error::DomainError>((
+                    saved_cfg, saved_host, saved_sage, saved_my,
+                ))
             });
 
             cx.spawn_in(window, async move |this, cx| {
@@ -727,7 +801,7 @@ impl SettingsDialogView {
                     view.saving = false;
                     view.busy.set_busy_cx(false, cx);
                     match res {
-                        Ok((saved_cfg, saved_host, saved_my)) => {
+                        Ok((saved_cfg, saved_host, saved_sage, saved_my)) => {
                             if let Some(cfg_state) = saved_cfg {
                                 view.active_profile_id = Some(cfg_state.active_profile.id);
                                 view.active_profile_name =
@@ -743,6 +817,11 @@ impl SettingsDialogView {
                                 view.draft.saved_host = host.clone();
                                 view.draft.draft_host = host;
                                 view.draft.gnubg_edited = false;
+                            }
+                            if let Some(inst) = saved_sage {
+                                view.draft.saved_sage_path = inst.python_path.clone();
+                                view.draft.draft_sage_path = inst.python_path.clone();
+                                view.sage_installation = Some(inst);
                             }
                             if let Some(my) = saved_my {
                                 let id = my.profile.map(|p| p.id);
@@ -772,6 +851,7 @@ impl SettingsDialogView {
             // Offline / headless test commit: rebase locally and apply live UI changes.
             self.draft.saved_config = self.draft.draft_config.clone();
             self.draft.saved_host = self.draft.draft_host.clone();
+            self.draft.saved_sage_path = self.draft.draft_sage_path.clone();
             self.draft.saved_my_player_profile = self.draft.draft_my_player_profile;
             self.draft.gnubg_edited = false;
             self.commit_live_ui_effects(window, cx);
@@ -848,6 +928,8 @@ impl SettingsDialogView {
         let Some(facade) = self.facade.clone() else {
             return;
         };
+        self.gnubg_check_generation = self.gnubg_check_generation.wrapping_add(1);
+        let generation = self.gnubg_check_generation;
         let path = self.draft.draft_host.gnubg_path.clone();
         let threads = self.draft.draft_host.gnubg_threads;
         self.checking_gnubg = true;
@@ -856,11 +938,14 @@ impl SettingsDialogView {
 
         let task =
             TokioBridge::spawn_read(cx, async move { facade.check_gnubg(path, threads).await });
-        cx.spawn_in(window, async move |this, cx| {
+        self._gnubg_check_task = Some(cx.spawn_in(window, async move |this, cx| {
             let Ok(res) = task.await else {
                 return;
             };
             let _ = this.update_in(cx, |view, _, cx| {
+                if view.gnubg_check_generation != generation {
+                    return;
+                }
                 view.checking_gnubg = false;
                 match res {
                     Ok(ok) => {
@@ -874,14 +959,15 @@ impl SettingsDialogView {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn verify_sage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(facade) = self.facade.clone() else {
             return;
         };
+        self.verify_sage_generation = self.verify_sage_generation.wrapping_add(1);
+        let generation = self.verify_sage_generation;
         let path = self.sage_path_input.read(cx).value().to_string();
         let version = self
             .sage_installation
@@ -898,15 +984,22 @@ impl SettingsDialogView {
                 cx,
                 async move { facade.verify_open_sage(version, path).await },
             );
-        cx.spawn_in(window, async move |this, cx| {
+        self._verify_sage_task = Some(cx.spawn_in(window, async move |this, cx| {
             let Ok(res) = task.await else {
                 return;
             };
             let _ = this.update_in(cx, |view, _, cx| {
+                if view.verify_sage_generation != generation {
+                    return;
+                }
                 view.verifying_sage = false;
                 view.busy.set_busy_cx(false, cx);
                 match res {
-                    Ok(inst) => view.sage_installation = Some(inst),
+                    Ok(inst) => {
+                        view.draft.saved_sage_path = inst.python_path.clone();
+                        view.draft.draft_sage_path = inst.python_path.clone();
+                        view.sage_installation = Some(inst);
+                    }
                     Err(err) => {
                         let locale = current_locale(cx);
                         view.sage_error = Some(format_domain_error(locale, &err).into());
@@ -914,8 +1007,7 @@ impl SettingsDialogView {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn create_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -985,6 +1077,38 @@ impl SettingsDialogView {
     }
 
     fn overwrite_profile(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.profiles.iter().find(|p| p.id == id) else {
+            return;
+        };
+        let locale = current_locale(cx);
+        let message = I18n::format(
+            locale,
+            "profile",
+            "overwriteMessage",
+            &[("name", neondojo_i18n::Param::from(target.name.as_str()))],
+        );
+        let ent = cx.entity();
+        profiles::open_profile_confirm_dialog(
+            window,
+            cx,
+            self.busy.clone(),
+            "overwriteTitle",
+            message,
+            "overwrite",
+            Rc::new(move |window, cx| {
+                ent.update(cx, |view, cx| {
+                    view.overwrite_profile_confirmed(id, window, cx);
+                });
+            }),
+        );
+    }
+
+    fn overwrite_profile_confirmed(
+        &mut self,
+        id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(facade) = self.facade.clone() else {
             return;
         };
@@ -1002,13 +1126,31 @@ impl SettingsDialogView {
     }
 
     fn rename_profile(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.profile_name_input.read(cx).value().trim().to_string();
-        if name.is_empty() || name.chars().count() > 80 {
-            let locale = current_locale(cx);
-            self.profile_error = Some(I18n::t(locale, "profile", "invalidName").into());
-            cx.notify();
+        let Some(target) = self.profiles.iter().find(|p| p.id == id) else {
             return;
-        }
+        };
+        let current_name = target.name.clone();
+        let ent = cx.entity();
+        profiles::open_profile_rename_dialog(
+            window,
+            cx,
+            self.busy.clone(),
+            current_name,
+            Rc::new(move |new_name, window, cx| {
+                ent.update(cx, |view, cx| {
+                    view.rename_profile_confirmed(id, new_name, window, cx);
+                });
+            }),
+        );
+    }
+
+    fn rename_profile_confirmed(
+        &mut self,
+        id: Uuid,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(facade) = self.facade.clone() else {
             return;
         };
@@ -1028,6 +1170,33 @@ impl SettingsDialogView {
     }
 
     fn delete_profile(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.profiles.iter().find(|p| p.id == id) else {
+            return;
+        };
+        let locale = current_locale(cx);
+        let message = I18n::format(
+            locale,
+            "profile",
+            "deleteMessage",
+            &[("name", neondojo_i18n::Param::from(target.name.as_str()))],
+        );
+        let ent = cx.entity();
+        profiles::open_profile_confirm_dialog(
+            window,
+            cx,
+            self.busy.clone(),
+            "deleteTitle",
+            message,
+            "delete",
+            Rc::new(move |window, cx| {
+                ent.update(cx, |view, cx| {
+                    view.delete_profile_confirmed(id, window, cx);
+                });
+            }),
+        );
+    }
+
+    fn delete_profile_confirmed(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let Some(facade) = self.facade.clone() else {
             return;
         };
@@ -1046,6 +1215,33 @@ impl SettingsDialogView {
     }
 
     fn restore_active_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let locale = current_locale(cx);
+        let message = I18n::format(
+            locale,
+            "profile",
+            "discardMessage",
+            &[(
+                "name",
+                neondojo_i18n::Param::from(self.active_profile_name.as_ref()),
+            )],
+        );
+        let ent = cx.entity();
+        profiles::open_profile_confirm_dialog(
+            window,
+            cx,
+            self.busy.clone(),
+            "discardTitle",
+            message,
+            "discard",
+            Rc::new(move |window, cx| {
+                ent.update(cx, |view, cx| {
+                    view.restore_active_profile_confirmed(window, cx);
+                });
+            }),
+        );
+    }
+
+    fn restore_active_profile_confirmed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(facade) = self.facade.clone() else {
             return;
         };
@@ -1392,11 +1588,19 @@ impl Render for SettingsDialogView {
                 disabled,
                 p,
                 BoardSectionCallbacks {
-                    import_status: self.theme_import_status.clone(),
-                    importing: self.importing_themes,
+                    theme_file_status: self.theme_file_status.clone(),
+                    changing_theme_files: self.changing_theme_files,
                     on_import: Rc::new({
                         let ent = entity.clone();
                         move |_, cx| ent.update(cx, |view, cx| view.import_themes(cx))
+                    }),
+                    on_remove: Rc::new({
+                        let ent = entity.clone();
+                        move |id, window, cx| {
+                            ent.update(cx, |view, cx| {
+                                view.remove_theme(id, window, cx, board::trash_theme_zip)
+                            })
+                        }
                     }),
                     on_board_theme: Rc::new({
                         let ent = entity.clone();
@@ -1727,6 +1931,7 @@ pub fn open_settings_dialog(
     persist_path: Option<PathBuf>,
     busy: ModalBusyLock,
     on_applied: Option<OnSettingsApplied>,
+    on_close: Option<crate::ui::modal::ModalCloseCallback>,
 ) -> Entity<SettingsDialogView> {
     let view = cx.new(|cx| {
         SettingsDialogView::new(
@@ -1758,7 +1963,7 @@ pub fn open_settings_dialog(
         config,
         move |_, _| view_for_body.clone().into_any_element(),
         None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
-        None,
+        on_close,
     );
 
     view

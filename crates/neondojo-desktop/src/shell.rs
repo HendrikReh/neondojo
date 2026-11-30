@@ -14,18 +14,19 @@
 //!   across tab switches, full [`crate::events::WorkspaceEvent`] cross-workspace
 //!   routing, plus an `AppResetEvent` hook for backup restores.
 
-use crate::app_context::{BackendConnectionState, DesktopAppContext};
+use crate::app_context::{BackendConnectionState, DesktopAppContext, shutdown_core_runtime};
 use crate::command_palette::{CommandPaletteView, PaletteCommand, open_command_palette_dialog};
 use crate::events::WorkspaceEvent;
 use crate::i18n::{LocaleGlobal, current_locale};
 use crate::keybindings::{
-    AnalyzeGame, AnalyzeMatch, CTX_APP, CopyPositionId, FocusSearch, GoHome, ImportMatchFiles,
-    ImportMatchFolder, ManageProfiles, MenuState, NewPlayMatch, NextError, NextPosition, OpenAbout,
-    OpenCommandPalette, OpenDatabaseBackup, OpenNeonGammonManual, OpenSettings, OpenUserGuide,
-    PrevError, PrevPosition, ResetPaneWidths, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
-    SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions,
-    SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub,
-    SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
+    AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, FocusSearch, GoHome,
+    ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState, NewPlayMatch, NextError,
+    NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup, OpenNeonGammonManual,
+    OpenSettings, OpenUserGuide, PrevError, PrevPosition, Quit, ResetPaneWidths, RolloutChecker,
+    RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras, SelectWorkspaceLibrary,
+    SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions, SelectWorkspaceStudy,
+    SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub, SetPaletteGraphite, SetPalettePaper,
+    ShowProfileChanges, ToggleDiceEquity, install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -50,9 +51,9 @@ use crate::workspaces::players::PlayersWorkspace;
 use crate::workspaces::positions::PositionsWorkspace;
 use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    PathPromptOptions, Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    AnyElement, App, AppContext, BorrowAppContext, Context, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, PathPromptOptions, Render, SharedString, StyleRefinement, Styled,
     TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
@@ -79,9 +80,13 @@ type BootSnapshot = (
 );
 
 async fn boot_core_and_snapshot(
+    prior_runtime: Option<Arc<CoreRuntime>>,
     core_config: neondojo::runtime::CoreConfig,
     desktop_defaults: neondojo::configuration::ProfileConfiguration,
 ) -> anyhow::Result<BootSnapshot> {
+    if let Some(prior) = prior_runtime {
+        shutdown_core_runtime(prior).await;
+    }
     let runtime = CoreRuntime::start(core_config).await?;
     let facade = runtime.facade();
     let config_state = facade.configuration_for_startup(desktop_defaults).await?;
@@ -417,11 +422,13 @@ pub struct AppShell {
     view: AppView,
     workspaces: WorkspaceEntities,
     reset_generation: u64,
+    boot_generation: u64,
     notices: Vec<AppNotice>,
     benchmark_busy: bool,
     profile: ProfileHeaderSummary,
     play_defaults: Option<SavedPlayDefaults>,
     engine_status: FooterEngineStatus,
+    active_jobs: usize,
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
     active_settings_view: Option<Entity<SettingsDialogView>>,
@@ -473,7 +480,15 @@ impl AppShell {
             palette_id: initial_palette.id,
             mode: initial_palette.mode,
         };
-        let footer_view = cx.new(|cx| ShellFooterView::new(shell_weak, initial_footer_state, cx));
+        let footer_view =
+            cx.new(|cx| ShellFooterView::new(shell_weak.clone(), initial_footer_state, cx));
+
+        let shell_for_close = shell_weak;
+        window.on_window_should_close(cx, move |window, cx| {
+            shell_for_close
+                .update(cx, |shell, cx| shell.can_close_or_quit(window, cx))
+                .unwrap_or(true)
+        });
 
         let shell = Self {
             focus_handle,
@@ -483,11 +498,13 @@ impl AppShell {
             view: AppView::Home,
             workspaces: WorkspaceEntities::default(),
             reset_generation: 0,
+            boot_generation: 0,
             notices: Vec::new(),
             benchmark_busy: false,
             profile: ProfileHeaderSummary::default(),
             play_defaults: None,
             engine_status: FooterEngineStatus::default(),
+            active_jobs: 0,
             open_popover: None,
             settings_modal_busy: ModalBusyLock::new_entity(false, cx),
             active_settings_view: None,
@@ -497,8 +514,36 @@ impl AppShell {
             last_dropped_files: Vec::new(),
             state_persist_path,
         };
+        shell.sync_window_title(window, cx);
         shell.sync_menus(cx);
         shell
+    }
+
+    fn sync_window_title(&self, window: &mut Window, cx: &App) {
+        let title = match self.view {
+            AppView::Home => "NeonDojo".to_owned(),
+            AppView::Workspace(id) => {
+                format!("NeonDojo — {}", id.localized_label(current_locale(cx)))
+            }
+        };
+        window.set_window_title(&title);
+    }
+
+    /// Returns `true` if the window may close or the app may quit immediately.
+    /// Blocks while a modal operation is busy, and triggers the unsaved-changes
+    /// confirmation prompt if the Settings dialog has dirty drafts.
+    fn can_close_or_quit(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings_modal_busy.is_busy_cx(cx) {
+            return false;
+        }
+        if window.has_active_dialog(cx)
+            && let Some(settings) = self.active_settings_view.clone()
+            && settings.read(cx).has_unsaved_changes()
+        {
+            settings.update(cx, |view, cx| view.request_close(window, cx));
+            return false;
+        }
+        true
     }
 
     /// Asynchronously starts [`CoreRuntime`] via [`TokioBridge`] using the
@@ -507,14 +552,28 @@ impl AppShell {
     /// Never panics if PostgreSQL is unreachable; records the failure in
     /// `DesktopAppContext` so `AppShell` renders a native retry & URL-config banner.
     pub fn boot_backend_async(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut app_ctx) = cx.try_global::<DesktopAppContext>().cloned() else {
+        if !cx.has_global::<DesktopAppContext>() {
             return;
-        };
-        let core_config = match app_ctx.bootstrap.to_core_config() {
+        }
+        self.boot_generation = self.boot_generation.wrapping_add(1);
+        let generation = self.boot_generation;
+
+        let core_config = match cx.global::<DesktopAppContext>().bootstrap.to_core_config() {
             Ok(cfg) => cfg,
             Err(err) => {
-                app_ctx.set_failed(err.to_string());
-                cx.set_global(app_ctx);
+                let message = err.to_string();
+                let prior = cx.update_global::<DesktopAppContext, _>(|app_ctx, _| {
+                    let prior = app_ctx.take_runtime_for_shutdown();
+                    app_ctx.set_failed(message);
+                    prior
+                });
+                if let Some(prior) = prior {
+                    if cx.try_global::<TokioBridge>().is_some() {
+                        drop(TokioBridge::handle(cx).spawn(shutdown_core_runtime(prior)));
+                    } else {
+                        prior.shutdown_token().cancel();
+                    }
+                }
                 self.engine_status.gnubg_health = EngineHealth::Unavailable;
                 self.engine_status.neongammon_health = EngineHealth::Unavailable;
                 cx.notify();
@@ -522,10 +581,13 @@ impl AppShell {
             }
         };
 
-        app_ctx.set_connecting();
-        let themes_dir_for_scan = app_ctx.bootstrap.custom_themes_dir.clone();
-        let atlas_for_scan = Arc::clone(&app_ctx.board_atlas);
-        cx.set_global(app_ctx);
+        let (prior_runtime, themes_dir_for_scan, atlas_for_scan) = cx
+            .update_global::<DesktopAppContext, _>(|app_ctx, _| {
+                let prior = app_ctx.take_runtime_for_connecting();
+                let themes_dir = app_ctx.bootstrap.custom_themes_dir.clone();
+                let atlas = Arc::clone(&app_ctx.board_atlas);
+                (prior, themes_dir, atlas)
+            });
         self.engine_status.gnubg_health = EngineHealth::Busy;
         self.engine_status.neongammon_health = EngineHealth::Busy;
         cx.notify();
@@ -548,16 +610,8 @@ impl AppShell {
                 if let Ok(mut guard) = atlas_for_scan.lock() {
                     guard.merge_bgblitz_entries(entries);
                 }
-                let _ = this.update_in(cx, |shell, _, cx| {
-                    if let Some(play) = shell.workspaces.play.clone() {
-                        play.update(cx, |_, cx| cx.notify());
-                    }
-                    if let Some(analysis) = shell.workspaces.analysis.clone() {
-                        analysis.update(cx, |_, cx| cx.notify());
-                    }
-                    if let Some(study) = shell.workspaces.study.clone() {
-                        study.update(cx, |_, cx| cx.notify());
-                    }
+                let _ = this.update_in(cx, |_, _, cx| {
+                    neondojo_board::BoardAtlasGeneration::bump(cx);
                     cx.notify();
                 });
             })
@@ -584,7 +638,7 @@ impl AppShell {
                     Some(neondojo::match_assessment::AssessmentProvider::unavailable())
                 }
             };
-            boot_core_and_snapshot(core_config, defaults).await
+            boot_core_and_snapshot(prior_runtime, core_config, defaults).await
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -593,6 +647,18 @@ impl AppShell {
                 .map_err(anyhow::Error::from)
                 .and_then(|result| result);
             let _ = this.update_in(cx, |shell, window, cx| {
+                if shell.boot_generation != generation {
+                    if let Ok((stale_runtime, _, _)) = result {
+                        if cx.try_global::<TokioBridge>().is_some() {
+                            drop(
+                                TokioBridge::handle(cx).spawn(shutdown_core_runtime(stale_runtime)),
+                            );
+                        } else {
+                            stale_runtime.shutdown_token().cancel();
+                        }
+                    }
+                    return;
+                }
                 if let Some(mut app_ctx) = cx.try_global::<DesktopAppContext>().cloned() {
                     match result {
                         Ok((runtime, facade, cfg)) => {
@@ -766,6 +832,9 @@ impl AppShell {
             },
             Some(move |_: &mut Window, cx: &mut App| {
                 let p = NeonTheme::current_palette(cx);
+                let connecting = cx
+                    .try_global::<DesktopAppContext>()
+                    .is_some_and(|ctx| ctx.connection.is_connecting());
                 let shell_ref = shell_entity.clone();
                 let inp_ref = input_for_footer.clone();
                 div()
@@ -782,8 +851,15 @@ impl AppShell {
                             .icon(ActionIconName::Refresh)
                             .label(I18n::t(current_locale(cx), "workspace", "retry"))
                             .primary()
+                            .disabled(connecting)
                             .palette(p)
                             .on_click(move |_, window, cx| {
+                                if cx
+                                    .try_global::<DesktopAppContext>()
+                                    .is_some_and(|ctx| ctx.connection.is_connecting())
+                                {
+                                    return;
+                                }
                                 let new_url = inp_ref.read(cx).value().trim().to_string();
                                 if !new_url.is_empty()
                                     && let Some(mut ctx) =
@@ -877,13 +953,23 @@ impl AppShell {
 
     pub fn set_profile_summary(&mut self, profile: ProfileHeaderSummary, cx: &mut Context<Self>) {
         self.profile = profile;
+        self.sync_header_chrome(cx);
         self.sync_menus(cx);
         cx.notify();
     }
 
     pub fn set_engine_status(&mut self, status: FooterEngineStatus, cx: &mut Context<Self>) {
         self.engine_status = status;
+        self.sync_footer_chrome(cx);
         cx.notify();
+    }
+
+    fn set_open_popover(&mut self, popover: Option<HeaderPopover>, cx: &mut Context<Self>) {
+        if self.open_popover != popover {
+            self.open_popover = popover;
+            self.sync_header_chrome(cx);
+            cx.notify();
+        }
     }
 
     pub fn push_notice(&mut self, notice: AppNotice, cx: &mut Context<Self>) {
@@ -1059,9 +1145,16 @@ impl AppShell {
                     });
                 }
             }
-            WorkspaceEvent::LibraryMutated
-            | WorkspaceEvent::AnalysisJobChanged { .. }
-            | WorkspaceEvent::AnnotationSaved { .. } => {
+            WorkspaceEvent::AnalysisJobChanged { active_jobs, .. } => {
+                if self.active_jobs != active_jobs {
+                    self.active_jobs = active_jobs;
+                    self.sync_footer_chrome(cx);
+                }
+                if let Some(library) = self.workspaces.library.clone() {
+                    library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
+                }
+            }
+            WorkspaceEvent::LibraryMutated | WorkspaceEvent::AnnotationSaved { .. } => {
                 if let Some(library) = self.workspaces.library.clone() {
                     library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
                 }
@@ -1121,6 +1214,7 @@ impl AppShell {
         }
         self.open_popover = None;
         self.view = AppView::Home;
+        self.sync_header_chrome(cx);
         self.sync_menus(cx);
         cx.notify();
     }
@@ -1130,6 +1224,7 @@ impl AppShell {
             .active_workspace_focus_handle(cx)
             .is_some_and(|handle| handle.contains_focused(window, cx));
         self.go_home(cx);
+        self.sync_window_title(window, cx);
         if prev_workspace_had_focus && !window.has_active_dialog(cx) {
             window.focus(&self.focus_handle, cx);
         }
@@ -1187,7 +1282,7 @@ impl AppShell {
 
         if let AppView::Workspace(prev) = self.view {
             if prev == target {
-                self.open_popover = None;
+                self.set_open_popover(None, cx);
                 self.focus_active_workspace(window, cx);
                 cx.notify();
                 return;
@@ -1200,11 +1295,13 @@ impl AppShell {
 
         self.open_popover = None;
         self.view = AppView::Workspace(target);
+        self.sync_header_chrome(cx);
         if self.active_workspace_focus_handle(cx).is_some() {
             self.focus_active_workspace(window, cx);
         } else if prev_workspace_had_focus && !window.has_active_dialog(cx) {
             window.focus(&self.focus_handle, cx);
         }
+        self.sync_window_title(window, cx);
         self.sync_menus(cx);
         cx.notify();
     }
@@ -1217,9 +1314,12 @@ impl AppShell {
         self.workspaces.clear_all();
         self.play_defaults = None;
         self.has_open_match = false;
+        self.active_jobs = 0;
         self.notices.clear();
         self.open_popover = None;
         self.view = AppView::Home;
+        self.sync_header_chrome(cx);
+        self.sync_footer_chrome(cx);
         if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
             ctx.reset_generation = self.reset_generation;
             cx.set_global(ctx);
@@ -1263,7 +1363,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_popover = None;
+        self.set_open_popover(None, cx);
+        if self.settings_modal_busy.is_busy_cx(cx) || window.has_active_dialog(cx) {
+            return;
+        }
         if let Some(app) = cx.try_global::<DesktopAppContext>() {
             if app.connection.is_connecting() {
                 self.pending_settings_category = Some(category);
@@ -1279,6 +1382,7 @@ impl AppShell {
             .try_global::<DesktopAppContext>()
             .and_then(|ctx| ctx.facade());
         let shell_entity = cx.entity();
+        let shell_on_close = shell_entity.clone();
 
         let view = open_settings_dialog(
             window,
@@ -1287,36 +1391,40 @@ impl AppShell {
             facade,
             self.state_persist_path.clone(),
             self.settings_modal_busy.clone(),
-            Some(Rc::new(
-                move |applied: AppliedSettingsEvent, _window, cx| {
-                    shell_entity.update(cx, |shell, cx| {
-                        shell.set_play_defaults(applied.play_defaults, cx);
-                        shell.profile.name = applied.active_profile_name;
-                        shell.profile.modified = applied.profile_modified;
-                        if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
-                            ctx.board_config = applied.board_config.clone();
-                            cx.set_global(ctx);
-                        }
-                        if let Some(play) = shell.workspaces.play.clone() {
-                            play.update(cx, |ws, cx| {
-                                ws.set_theme_config(applied.board_config.clone(), cx);
-                            });
-                        }
-                        if let Some(analysis) = shell.workspaces.analysis.clone() {
-                            analysis.update(cx, |ws, cx| {
-                                ws.set_theme_config(applied.board_config.clone(), cx);
-                            });
-                        }
-                        if let Some(study) = shell.workspaces.study.clone() {
-                            study.update(cx, |ws, cx| {
-                                ws.set_theme_config(applied.board_config.clone(), cx);
-                            });
-                        }
-                        shell.sync_menus(cx);
-                        cx.notify();
-                    });
-                },
-            )),
+            Some(Rc::new(move |applied: AppliedSettingsEvent, window, cx| {
+                shell_entity.update(cx, |shell, cx| {
+                    shell.set_play_defaults(applied.play_defaults, cx);
+                    shell.profile.name = applied.active_profile_name;
+                    shell.profile.modified = applied.profile_modified;
+                    if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
+                        ctx.board_config = applied.board_config.clone();
+                        cx.set_global(ctx);
+                    }
+                    if let Some(play) = shell.workspaces.play.clone() {
+                        play.update(cx, |ws, cx| {
+                            ws.set_theme_config(applied.board_config.clone(), cx);
+                        });
+                    }
+                    if let Some(analysis) = shell.workspaces.analysis.clone() {
+                        analysis.update(cx, |ws, cx| {
+                            ws.set_theme_config(applied.board_config.clone(), cx);
+                        });
+                    }
+                    if let Some(study) = shell.workspaces.study.clone() {
+                        study.update(cx, |ws, cx| {
+                            ws.set_theme_config(applied.board_config.clone(), cx);
+                        });
+                    }
+                    shell.sync_window_title(window, cx);
+                    shell.sync_menus(cx);
+                    cx.notify();
+                });
+            })),
+            Some(Rc::new(move |_, _, cx| {
+                shell_on_close.update(cx, |shell, _| {
+                    shell.active_settings_view = None;
+                });
+            })),
         );
         self.active_settings_view = Some(view);
         cx.notify();
@@ -1458,9 +1566,16 @@ impl AppShell {
         self.active_command_palette.as_ref()
     }
 
+    pub(crate) fn clear_active_command_palette(&mut self) {
+        self.active_command_palette = None;
+    }
+
     /// Opens the `⌘K` Command Palette modal dialog.
     pub fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_popover = None;
+        self.set_open_popover(None, cx);
+        if self.settings_modal_busy.is_busy_cx(cx) || window.has_active_dialog(cx) {
+            return;
+        }
         let active_workspace = match self.view {
             AppView::Home => None,
             AppView::Workspace(id) => Some(id),
@@ -1554,6 +1669,8 @@ impl AppShell {
             | PaletteCommand::PrevError
             | PaletteCommand::NextError
             | PaletteCommand::ToggleDiceEquity
+            | PaletteCommand::RolloutChecker
+            | PaletteCommand::RolloutCube
             | PaletteCommand::CopyPositionId
             | PaletteCommand::ResetPaneWidths => {
                 if self.view != AppView::Workspace(WorkspaceId::Analysis) {
@@ -1576,6 +1693,10 @@ impl AppShell {
                         PaletteCommand::ToggleDiceEquity => {
                             ws.on_toggle_dice_equity(&ToggleDiceEquity, window, cx)
                         }
+                        PaletteCommand::RolloutChecker => {
+                            ws.on_rollout_checker(&RolloutChecker, window, cx)
+                        }
+                        PaletteCommand::RolloutCube => ws.on_rollout_cube(&RolloutCube, window, cx),
                         PaletteCommand::CopyPositionId => {
                             ws.on_copy_position_id(&CopyPositionId, window, cx)
                         }
@@ -1595,7 +1716,7 @@ impl AppShell {
         cx: &mut Context<Self>,
         action: impl FnOnce(&mut AnalysisWorkspace, &mut Window, &mut Context<AnalysisWorkspace>),
     ) {
-        if self.view != AppView::Workspace(WorkspaceId::Analysis) {
+        if self.view != AppView::Workspace(WorkspaceId::Analysis) || window.has_active_dialog(cx) {
             return;
         }
         if let Some(analysis) = self.workspaces.analysis.clone() {
@@ -1603,7 +1724,9 @@ impl AppShell {
         }
     }
 
-    fn sync_cached_chrome(&self, p: NeonPalette, locale: Locale, cx: &mut Context<Self>) {
+    fn sync_header_chrome(&self, cx: &mut Context<Self>) {
+        let locale = current_locale(cx);
+        let p = NeonTheme::current_palette(cx);
         let header_state = ShellHeaderState {
             view: self.view,
             profile: self.profile.clone(),
@@ -1614,16 +1737,14 @@ impl AppShell {
         };
         self.header_view
             .update(cx, |header, cx| header.sync(header_state, cx));
+    }
 
-        let active_jobs = self
-            .workspaces
-            .analysis
-            .as_ref()
-            .map(|a| a.read(cx).active_job_count(cx))
-            .unwrap_or(0);
+    fn sync_footer_chrome(&self, cx: &mut Context<Self>) {
+        let locale = current_locale(cx);
+        let p = NeonTheme::current_palette(cx);
         let footer_state = ShellFooterState {
             engine_status: self.engine_status.clone(),
-            active_jobs,
+            active_jobs: self.active_jobs,
             release: SharedString::from(self.version.release),
             locale,
             palette_id: p.id,
@@ -1672,8 +1793,7 @@ impl AppShell {
                             move |_, _, cx| {
                                 cx.open_url(USER_GUIDE_URL);
                                 shell.update(cx, |s, cx| {
-                                    s.open_popover = None;
-                                    cx.notify();
+                                    s.set_open_popover(None, cx);
                                 });
                             }
                         }),
@@ -1690,8 +1810,7 @@ impl AppShell {
                         .on_click(move |_, _, cx| {
                             cx.open_url(NEONGAMMON_MANUAL_URL);
                             shell.update(cx, |s, cx| {
-                                s.open_popover = None;
-                                cx.notify();
+                                s.set_open_popover(None, cx);
                             });
                         }),
                 ),
@@ -1740,8 +1859,7 @@ impl AppShell {
             .inset_0()
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 shell_backdrop.update(cx, |s, cx| {
-                    s.open_popover = None;
-                    cx.notify();
+                    s.set_open_popover(None, cx);
                 });
             })
             .child(card)
@@ -2021,7 +2139,7 @@ impl ShellHeaderView {
 }
 
 impl Render for ShellHeaderView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = self.state.locale;
         let p = NeonTheme::current_palette(cx);
         let active_ws_id = match self.state.view {
@@ -2068,6 +2186,17 @@ impl Render for ShellHeaderView {
         let shell_for_help = self.shell.clone();
         let shell_for_profile = self.shell.clone();
 
+        let home_focus = window
+            .use_keyed_state("header-brand-home-focus", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let profile_focus = window
+            .use_keyed_state("header-profile-selector-focus", cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+
         div()
             .id("app-header")
             .test_support()
@@ -2088,13 +2217,22 @@ impl Render for ShellHeaderView {
                     .items_center()
                     .gap(px(20.0))
                     .child(
-                        div()
-                            .id("header-brand-home")
-                            .test_support()
+                        gpui_kit::base::Button::new("header-brand-home")
+                            .tab_stop(true)
+                            .track_focus(&home_focus)
+                            .accessibility_label(SharedString::from(format!(
+                                "NeonDojo · {}",
+                                I18n::t(locale, "workspace", "welcomeTitle")
+                            )))
                             .h_flex()
                             .items_center()
                             .gap(px(8.0))
+                            .px(px(4.0))
                             .py(px(4.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .on_click(move |_, window, cx| {
                                 let _ = shell_for_home.update(cx, |shell, cx| {
@@ -2126,20 +2264,24 @@ impl Render for ShellHeaderView {
                             .palette(p)
                             .on_click(move |_, _, cx| {
                                 let _ = shell_for_help.update(cx, |shell, cx| {
-                                    shell.open_popover =
-                                        if shell.open_popover == Some(HeaderPopover::Help) {
-                                            None
-                                        } else {
-                                            Some(HeaderPopover::Help)
-                                        };
-                                    cx.notify();
+                                    let next = if shell.open_popover == Some(HeaderPopover::Help) {
+                                        None
+                                    } else {
+                                        Some(HeaderPopover::Help)
+                                    };
+                                    shell.set_open_popover(next, cx);
                                 });
                             }),
                     )
                     .child(
-                        div()
-                            .id("header-profile-selector")
-                            .test_support()
+                        gpui_kit::base::Button::new("header-profile-selector")
+                            .tab_stop(true)
+                            .selected(profile_open)
+                            .track_focus(&profile_focus)
+                            .accessibility_label(SharedString::from(format!(
+                                "{}: {profile_label}",
+                                I18n::t(locale, "profile", "activeProfile")
+                            )))
                             .h_flex()
                             .items_center()
                             .gap(px(6.0))
@@ -2156,17 +2298,18 @@ impl Render for ShellHeaderView {
                             .bg(if profile_open { p.selected } else { p.surface })
                             .text_label()
                             .text_color(p.text)
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.selected))
                             .on_click(move |_, _, cx| {
                                 let _ = shell_for_profile.update(cx, |shell, cx| {
-                                    shell.open_popover =
-                                        if shell.open_popover == Some(HeaderPopover::Profile) {
-                                            None
-                                        } else {
-                                            Some(HeaderPopover::Profile)
-                                        };
-                                    cx.notify();
+                                    let next = if shell.open_popover == Some(HeaderPopover::Profile)
+                                    {
+                                        None
+                                    } else {
+                                        Some(HeaderPopover::Profile)
+                                    };
+                                    shell.set_open_popover(next, cx);
                                 });
                             })
                             .child(profile_label)
@@ -2249,7 +2392,7 @@ impl ShellFooterView {
 }
 
 impl Render for ShellFooterView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = self.state.locale;
         let p = NeonTheme::current_palette(cx);
         let gnubg_label = FooterEngineStatus::engine_label(
@@ -2268,11 +2411,38 @@ impl Render for ShellFooterView {
             "ui-appearance",
             if p.mode.is_dark() { "dark" } else { "light" },
         );
+        let appearance_label = format!("{palette_label} · {mode_label}");
         let active_jobs = self.state.active_jobs;
+        let jobs_label = format!(
+            "{} · {active_jobs}",
+            I18n::t(locale, "analysis-catalog", "running")
+        );
         let shell_engines_a = self.shell.clone();
         let shell_engines_b = self.shell.clone();
         let shell_appearance = self.shell.clone();
         let shell_jobs = self.shell.clone();
+
+        let gnubg_focus = window
+            .use_keyed_state("footer-gnubg-trigger-focus", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let sage_focus = window
+            .use_keyed_state("footer-neongammon-trigger-focus", cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let jobs_focus = window
+            .use_keyed_state("footer-active-jobs-focus", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let appearance_focus = window
+            .use_keyed_state("footer-appearance-trigger-focus", cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
 
         div()
             .id("app-footer")
@@ -2293,11 +2463,16 @@ impl Render for ShellFooterView {
                     .items_center()
                     .gap(px(10.0))
                     .child(
-                        div()
-                            .id("footer-gnubg-trigger")
+                        gpui_kit::base::Button::new("footer-gnubg-trigger")
+                            .tab_stop(true)
+                            .track_focus(&gnubg_focus)
+                            .accessibility_label(gnubg_label.clone())
                             .px(px(6.0))
                             .py(px(2.0))
                             .rounded(px(4.0))
+                            .border_1()
+                            .border_color(transparent)
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_alt))
                             .on_click(move |_, window, cx| {
@@ -2315,11 +2490,16 @@ impl Render for ShellFooterView {
                             ),
                     )
                     .child(
-                        div()
-                            .id("footer-neongammon-trigger")
+                        gpui_kit::base::Button::new("footer-neongammon-trigger")
+                            .tab_stop(true)
+                            .track_focus(&sage_focus)
+                            .accessibility_label(sage_label.clone())
                             .px(px(6.0))
                             .py(px(2.0))
                             .rounded(px(4.0))
+                            .border_1()
+                            .border_color(transparent)
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_alt))
                             .on_click(move |_, window, cx| {
@@ -2338,16 +2518,20 @@ impl Render for ShellFooterView {
                     )
                     .when(active_jobs > 0, |this| {
                         this.child(
-                            div()
-                                .id("footer-active-jobs")
-                                .test_support()
+                            gpui_kit::base::Button::new("footer-active-jobs")
+                                .tab_stop(true)
+                                .track_focus(&jobs_focus)
+                                .accessibility_label(SharedString::from(jobs_label.clone()))
                                 .px(px(8.0))
                                 .py(px(2.0))
                                 .rounded(px(4.0))
+                                .border_1()
+                                .border_color(transparent)
                                 .bg(p.selected)
                                 .text_micro()
                                 .tabular_nums()
                                 .text_color(p.accent)
+                                .focus_visible(move |s| s.border_2().border_color(p.accent))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(p.surface_alt))
                                 .on_click(move |_, window, cx| {
@@ -2355,10 +2539,7 @@ impl Render for ShellFooterView {
                                         s.select_workspace(WorkspaceId::Analysis, window, cx);
                                     });
                                 })
-                                .child(format!(
-                                    "{} · {active_jobs}",
-                                    I18n::t(locale, "analysis-catalog", "running")
-                                )),
+                                .child(jobs_label),
                         )
                     }),
             )
@@ -2371,12 +2552,16 @@ impl Render for ShellFooterView {
                     .tabular_nums()
                     .text_color(p.muted)
                     .child(
-                        div()
-                            .id("footer-appearance-trigger")
-                            .test_support()
+                        gpui_kit::base::Button::new("footer-appearance-trigger")
+                            .tab_stop(true)
+                            .track_focus(&appearance_focus)
+                            .accessibility_label(SharedString::from(appearance_label.clone()))
                             .px(px(6.0))
                             .py(px(2.0))
                             .rounded(px(4.0))
+                            .border_1()
+                            .border_color(transparent)
+                            .focus_visible(move |s| s.border_2().border_color(p.accent))
                             .cursor_pointer()
                             .hover(move |s| s.bg(p.surface_alt).text_color(p.text))
                             .on_click(move |_, window, cx| {
@@ -2388,7 +2573,7 @@ impl Render for ShellFooterView {
                                     );
                                 });
                             })
-                            .child(format!("{palette_label} · {mode_label}")),
+                            .child(appearance_label),
                     )
                     .child(format!("NeonDojo {}", self.state.release)),
             )
@@ -2405,7 +2590,6 @@ impl Render for AppShell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
-        self.sync_cached_chrome(p, locale, cx);
         let shell_for_dismiss = cx.entity();
         let shell_for_db_retry = cx.entity();
 
@@ -2468,33 +2652,60 @@ impl Render for AppShell {
             .size_full()
             .bg(p.bg)
             .text_color(p.text)
+            .on_action(cx.listener(|this, _: &Quit, window, cx| {
+                if this.can_close_or_quit(window, cx) {
+                    LocalUiState::flush_pending_saves();
+                    cx.quit();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                if this.can_close_or_quit(window, cx) {
+                    window.remove_window();
+                }
+            }))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| {
-                this.go_home_and_restore_focus(window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.go_home_and_restore_focus(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SelectWorkspacePlay, window, cx| {
-                this.select_workspace(WorkspaceId::Play, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Play, window, cx);
+                }
             }))
             .on_action(
                 cx.listener(|this, _: &SelectWorkspaceAnalysis, window, cx| {
-                    this.select_workspace(WorkspaceId::Analysis, window, cx);
+                    if !window.has_active_dialog(cx) {
+                        this.select_workspace(WorkspaceId::Analysis, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|this, _: &SelectWorkspaceStudy, window, cx| {
-                this.select_workspace(WorkspaceId::Study, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Study, window, cx);
+                }
             }))
             .on_action(
                 cx.listener(|this, _: &SelectWorkspacePositions, window, cx| {
-                    this.select_workspace(WorkspaceId::Positions, window, cx);
+                    if !window.has_active_dialog(cx) {
+                        this.select_workspace(WorkspaceId::Positions, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|this, _: &SelectWorkspaceLibrary, window, cx| {
-                this.select_workspace(WorkspaceId::Library, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Library, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SelectWorkspacePlayers, window, cx| {
-                this.select_workspace(WorkspaceId::Players, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Players, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SelectWorkspaceExtras, window, cx| {
-                this.select_workspace(WorkspaceId::Extras, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Extras, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_settings_modal(window, cx);
@@ -2503,19 +2714,25 @@ impl Render for AppShell {
                 this.open_command_palette(window, cx);
             }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.focus_active_search(window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.focus_active_search(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenAbout, window, cx| {
-                this.open_about_modal(window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.open_about_modal(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &OpenDatabaseBackup, window, cx| {
-                this.handle_workspace_event(
-                    WorkspaceEvent::OpenExtrasTool {
-                        tool: "backup".into(),
-                    },
-                    window,
-                    cx,
-                );
+                if !window.has_active_dialog(cx) {
+                    this.handle_workspace_event(
+                        WorkspaceEvent::OpenExtrasTool {
+                            tool: "backup".into(),
+                        },
+                        window,
+                        cx,
+                    );
+                }
             }))
             .on_action(cx.listener(|this, _: &ManageProfiles, window, cx| {
                 this.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
@@ -2524,15 +2741,21 @@ impl Render for AppShell {
                 this.open_settings_modal_at(SettingsCategory::Profiles, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ImportMatchFiles, window, cx| {
-                this.prompt_import_paths(false, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.prompt_import_paths(false, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ImportMatchFolder, window, cx| {
-                this.prompt_import_paths(true, window, cx);
+                if !window.has_active_dialog(cx) {
+                    this.prompt_import_paths(true, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &NewPlayMatch, window, cx| {
-                this.select_workspace(WorkspaceId::Play, window, cx);
-                if let Some(play) = this.workspaces.play.clone() {
-                    play.update(cx, |ws, cx| ws.open_new_match_setup(window, cx));
+                if !window.has_active_dialog(cx) {
+                    this.select_workspace(WorkspaceId::Play, window, cx);
+                    if let Some(play) = this.workspaces.play.clone() {
+                        play.update(cx, |ws, cx| ws.open_new_match_setup(window, cx));
+                    }
                 }
             }))
             .on_action(cx.listener(|this, _: &SetPaletteGraphite, window, cx| {
@@ -2618,6 +2841,16 @@ impl Render for AppShell {
                     ws.on_toggle_dice_equity(action, window, cx);
                 });
             }))
+            .on_action(cx.listener(|this, action: &RolloutChecker, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_rollout_checker(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &RolloutCube, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_rollout_cube(action, window, cx);
+                });
+            }))
             .on_action(cx.listener(|this, action: &CopyPositionId, window, cx| {
                 this.forward_analysis_action(window, cx, |ws, window, cx| {
                     ws.on_copy_position_id(action, window, cx);
@@ -2630,7 +2863,7 @@ impl Render for AppShell {
             }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" && this.open_popover.is_some() {
-                    this.open_popover = None;
+                    this.set_open_popover(None, cx);
                     cx.notify();
                 }
             }))
@@ -2717,7 +2950,8 @@ mod tests {
                 local.appearance.mode,
                 &local,
             );
-            let (runtime, facade, state) = boot_core_and_snapshot(core, defaults).await.unwrap();
+            let (runtime, facade, state) =
+                boot_core_and_snapshot(None, core, defaults).await.unwrap();
             assert_eq!(state.current_configuration.general.locale, expected);
             assert_eq!(state.active_profile.name, "Standard");
             assert_eq!(

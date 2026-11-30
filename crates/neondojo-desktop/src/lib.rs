@@ -16,15 +16,16 @@ pub mod tokio_bridge;
 pub mod ui;
 pub mod workspaces;
 
-use app_context::{DesktopAppContext, resolve_bootstrap_config};
+use app_context::{DesktopAppContext, resolve_bootstrap_config, shutdown_core_runtime};
 use assets::NeonAssets;
 use gpui_kit::{
-    App, AppContext, BorrowAppContext, Bounds, Pixels, WindowBounds, WindowOptions, point, px, size,
+    App, AppContext, BorrowAppContext, Bounds, Pixels, TitlebarOptions, WindowBounds,
+    WindowOptions, point, px, size,
 };
 use i18n::init_locale;
 use keybindings::{
-    CloseWindow, MenuState, MinimizeWindow, Quit, ZoomWindow, install_app_menus,
-    register_keybindings,
+    CloseWindow, Hide, HideOthers, MenuState, MinimizeWindow, NewWindow, Quit, ShowAll, ZoomWindow,
+    install_app_menus, register_keybindings,
 };
 use local_state::{LocalUiState, WindowBoundsPref};
 use neondojo_i18n::Locale;
@@ -44,12 +45,22 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
     let mut app_ctx = DesktopAppContext::new(bootstrap);
     app_ctx.board_config.board_theme = state.board_theme.clone();
     cx.set_global(app_ctx);
+    cx.set_global(neondojo_board::BoardAtlasGeneration::default());
     cx.set_global(state);
     NeonTheme::init(palette_id, mode, system_dark, cx);
     register_keybindings(cx);
     cx.on_action(|_: &Quit, cx| {
         LocalUiState::flush_pending_saves();
         cx.quit();
+    });
+    cx.on_action(|_: &Hide, cx| {
+        cx.hide();
+    });
+    cx.on_action(|_: &HideOthers, cx| {
+        cx.hide_other_apps();
+    });
+    cx.on_action(|_: &ShowAll, cx| {
+        cx.unhide_other_apps();
     });
     cx.on_action(|_: &CloseWindow, cx| {
         if let Some(win) = cx.active_window() {
@@ -66,6 +77,28 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
             let _ = win.update(cx, |_, window, _| window.zoom_window());
         }
     });
+    cx.on_app_quit(|cx| {
+        LocalUiState::flush_pending_saves();
+        let runtime = cx
+            .has_global::<DesktopAppContext>()
+            .then(|| {
+                cx.update_global::<DesktopAppContext, _>(|ctx, _| ctx.take_runtime_for_shutdown())
+            })
+            .flatten();
+        let tokio_handle = cx
+            .try_global::<TokioBridge>()
+            .map(|_| TokioBridge::handle(cx));
+        async move {
+            if let Some(runtime) = runtime {
+                if let Some(handle) = tokio_handle {
+                    let _ = handle.spawn(shutdown_core_runtime(runtime)).await;
+                } else {
+                    runtime.shutdown_token().cancel();
+                }
+            }
+        }
+    })
+    .detach();
     install_app_menus(
         cx,
         &MenuState {
@@ -86,13 +119,40 @@ fn initial_window_bounds(usable: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::centered_at(usable.center(), preferred.min(&usable.size))
 }
 
+/// GPUI reports outer frames but creates titled macOS windows with content sizes.
+fn saved_window_content_size(saved: WindowBoundsPref) -> gpui_kit::Size<Pixels> {
+    #[cfg(target_os = "macos")]
+    if let Some(main_thread) = objc2::MainThreadMarker::new() {
+        use objc2_app_kit::{NSWindow, NSWindowStyleMask};
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+        let frame = NSRect::new(
+            NSPoint::ZERO,
+            NSSize::new(saved.width.into(), saved.height.into()),
+        );
+        let content = NSWindow::contentRectForFrameRect_styleMask(
+            frame,
+            NSWindowStyleMask::Titled
+                | NSWindowStyleMask::Closable
+                | NSWindowStyleMask::Resizable
+                | NSWindowStyleMask::Miniaturizable,
+            main_thread,
+        );
+        return size(
+            px(content.size.width as f32),
+            px(content.size.height as f32),
+        );
+    }
+    size(px(saved.width), px(saved.height))
+}
+
 /// Resolves the initial [`WindowBounds`] from persisted [`LocalUiState::window_bounds`],
 /// using the primary display’s usable area for a first launch.
 pub fn resolve_initial_window_bounds(state: &LocalUiState, cx: &App) -> WindowBounds {
     if let Some(saved) = state.window_bounds.and_then(WindowBoundsPref::sanitized) {
         let rect = Bounds::new(
             point(px(saved.x), px(saved.y)),
-            size(px(saved.width), px(saved.height)),
+            saved_window_content_size(saved),
         );
         if saved.maximized {
             WindowBounds::Maximized(rect)
@@ -108,72 +168,100 @@ pub fn resolve_initial_window_bounds(state: &LocalUiState, cx: &App) -> WindowBo
     }
 }
 
+/// Opens the primary NeonDojo desktop window, reusing the active [`LocalUiState`]
+/// and [`DesktopAppContext`] when reopening after `⌘W` / red-button close.
+fn open_main_window(persist_path: std::path::PathBuf, cx: &mut App) {
+    let state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
+    let window_bounds = resolve_initial_window_bounds(&state, cx);
+    let options = WindowOptions {
+        window_bounds: Some(window_bounds),
+        titlebar: Some(TitlebarOptions {
+            title: Some("NeonDojo".into()),
+            ..TitlebarOptions::default()
+        }),
+        window_min_size: Some(size(px(1200.), px(720.))),
+        ..WindowOptions::default()
+    };
+
+    let appearance = state.appearance;
+    let should_boot = cx
+        .try_global::<DesktopAppContext>()
+        .is_none_or(|ctx| !ctx.connection.is_connected() && !ctx.connection.is_connecting());
+
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        let system_dark = ResolvedMode::from_window_appearance(window.appearance()).is_dark();
+        NeonTheme::set(appearance.theme, appearance.mode, system_dark, cx);
+        cx.new(|cx| {
+            let bounds_path = persist_path.clone();
+            cx.observe_window_bounds(window, move |_, window, cx| {
+                let (bounds, maximized) = match window.window_bounds() {
+                    WindowBounds::Windowed(b) => (b, false),
+                    WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
+                };
+                let pref = WindowBoundsPref {
+                    x: f32::from(bounds.origin.x),
+                    y: f32::from(bounds.origin.y),
+                    width: f32::from(bounds.size.width),
+                    height: f32::from(bounds.size.height),
+                    maximized,
+                };
+                if let Some(sanitized) = pref.sanitized()
+                    && cx.has_global::<LocalUiState>()
+                {
+                    let mut updated = None;
+                    cx.update_global::<LocalUiState, _>(|state, _| {
+                        if state.window_bounds != Some(sanitized) {
+                            state.window_bounds = Some(sanitized);
+                            updated = Some(state.clone());
+                        }
+                    });
+                    if let Some(state) = updated {
+                        state.save_debounced(&bounds_path);
+                    }
+                }
+            })
+            .detach();
+
+            let mut shell = AppShell::new(Some(persist_path), window, cx);
+            if should_boot {
+                shell.boot_backend_async(window, cx);
+            }
+            shell
+        })
+    })
+    .expect("open NeonDojo desktop window");
+}
+
 /// Launches the NeonDojo native GPUI desktop application.
 pub fn run() {
     let state_path = LocalUiState::default_path();
     let initial_state = LocalUiState::load_or_default(&state_path);
 
-    gpui_kit::application()
-        .with_assets(NeonAssets)
-        .run(move |cx: &mut App| {
-            gpui_kit::init(cx);
-            TokioBridge::init(cx).expect("initialize Tokio runtime for NeonDojo");
-            configure_app(initial_state.clone(), false, cx);
+    let reopen_path = state_path.clone();
+    let app = gpui_kit::application().with_assets(NeonAssets);
+    app.on_reopen(move |cx| {
+        if cx.windows().is_empty() {
+            open_main_window(reopen_path.clone(), cx);
+        } else {
+            cx.activate(true);
+        }
+    });
+    app.run(move |cx: &mut App| {
+        gpui_kit::init(cx);
+        TokioBridge::init(cx).expect("initialize Tokio runtime for NeonDojo");
+        configure_app(initial_state.clone(), false, cx);
 
-            let window_bounds = resolve_initial_window_bounds(&initial_state, cx);
-            let options = WindowOptions {
-                window_bounds: Some(window_bounds),
-                ..WindowOptions::default()
-            };
-
-            let persist_path = state_path.clone();
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                let system_dark =
-                    ResolvedMode::from_window_appearance(window.appearance()).is_dark();
-                NeonTheme::set(
-                    initial_state.appearance.theme,
-                    initial_state.appearance.mode,
-                    system_dark,
-                    cx,
-                );
-                cx.new(|cx| {
-                    let bounds_path = persist_path.clone();
-                    cx.observe_window_bounds(window, move |_, window, cx| {
-                        let (bounds, maximized) = match window.window_bounds() {
-                            WindowBounds::Windowed(b) => (b, false),
-                            WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
-                        };
-                        let pref = WindowBoundsPref {
-                            x: f32::from(bounds.origin.x),
-                            y: f32::from(bounds.origin.y),
-                            width: f32::from(bounds.size.width),
-                            height: f32::from(bounds.size.height),
-                            maximized,
-                        };
-                        if let Some(sanitized) = pref.sanitized()
-                            && cx.has_global::<LocalUiState>()
-                        {
-                            let mut updated = None;
-                            cx.update_global::<LocalUiState, _>(|state, _| {
-                                if state.window_bounds != Some(sanitized) {
-                                    state.window_bounds = Some(sanitized);
-                                    updated = Some(state.clone());
-                                }
-                            });
-                            if let Some(state) = updated {
-                                state.save_debounced(&bounds_path);
-                            }
-                        }
-                    })
-                    .detach();
-
-                    let mut shell = AppShell::new(Some(persist_path), window, cx);
-                    shell.boot_backend_async(window, cx);
-                    shell
-                })
-            })
-            .expect("open NeonDojo desktop window");
+        let new_window_path = state_path.clone();
+        cx.on_action(move |_: &NewWindow, cx| {
+            if cx.windows().is_empty() {
+                open_main_window(new_window_path.clone(), cx);
+            } else {
+                cx.activate(true);
+            }
         });
+
+        open_main_window(state_path.clone(), cx);
+    });
 }
 
 #[cfg(test)]

@@ -471,7 +471,7 @@ async fn board_import_installs_valid_selection_and_keeps_existing_files(cx: &mut
                 .iter()
                 .any(|t| t.id == "bgblitz:synthetic-board")
         );
-        let status = view.theme_import_status.as_ref().unwrap();
+        let status = view.theme_file_status.as_ref().unwrap();
         assert!(
             status.contains("broken.zip") && status.contains("already installed"),
             "{status}"
@@ -487,6 +487,84 @@ async fn board_import_installs_valid_selection_and_keeps_existing_files(cx: &mut
         discover_bgblitz_themes(&installed).unwrap()[0].id,
         "bgblitz:synthetic-board"
     );
+}
+
+#[gpui_kit::test]
+async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let installed = tmp.path().join("installed");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
+    let entry = neondojo_board::import_bgblitz_theme(&source, &installed).unwrap();
+    let id = entry.id.clone();
+    let (window, settings) = open_settings(cx, SettingsCategory::Board);
+    cx.update(|cx| {
+        let mut app = cx.global::<DesktopAppContext>().clone();
+        app.bootstrap.custom_themes_dir = Some(installed.clone());
+        app.board_atlas
+            .lock()
+            .unwrap()
+            .install_bgblitz_entry(entry.clone());
+        cx.set_global(app);
+        settings.update(cx, |v, cx| {
+            v.bgblitz_themes.push(entry.clone());
+            v.draft.saved_config.appearance.dice_theme = Some(id.clone());
+            cx.notify();
+        });
+    });
+    let remove = format!("settings-remove-{id}");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(remove.as_str(), cx);
+        assert!(
+            settings
+                .read(cx)
+                .theme_file_status
+                .as_ref()
+                .unwrap()
+                .contains("Apply")
+        );
+        settings.update(cx, |v, cx| {
+            v.draft.saved_config.appearance.dice_theme = None;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click(remove.as_str(), cx);
+    })
+    .unwrap();
+    assert!(
+        cx.pending_prompt()
+            .unwrap()
+            .1
+            .contains("synthetic-board.zip")
+    );
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(entry.zip_path.exists());
+    let trash = tmp.path().join("test-trash.zip");
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |v, cx| {
+            v.remove_theme(id.clone(), window, cx, move |path| {
+                std::fs::rename(path, trash)?;
+                Ok(())
+            })
+        });
+    })
+    .unwrap();
+    cx.simulate_prompt_answer("Move to Trash");
+    cx.run_until_parked();
+    assert!(!entry.zip_path.exists());
+    assert!(source.exists());
+    cx.update(|cx| {
+        assert!(settings.read(cx).bgblitz_themes.is_empty());
+        let mut atlas = cx.global::<DesktopAppContext>().board_atlas.lock().unwrap();
+        atlas.merge_bgblitz_entries(vec![entry]);
+        assert!(atlas.bgblitz_entry(&id).is_none());
+        atlas.install_bgblitz_entry(
+            neondojo_board::import_bgblitz_theme(&source, &installed).unwrap(),
+        );
+        assert!(atlas.bgblitz_entry(&id).is_some());
+    });
 }
 
 #[gpui_kit::test]

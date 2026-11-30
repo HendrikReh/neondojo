@@ -61,7 +61,7 @@ use crate::local_state::{LocalUiState, WorkspaceSelection};
 use crate::review::preview_controls::step_preview_mode;
 use crate::shell::AppNotice;
 use crate::theme::NeonTheme;
-use crate::tokio_bridge::{ReadTask, TokioBridge};
+use crate::tokio_bridge::TokioBridge;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::drop_zone::MatchDropZone;
 use gpui_kit::{
@@ -256,13 +256,14 @@ pub struct AnalysisWorkspace {
     game_load_task: Option<gpui_kit::Task<()>>,
     position_load_task: Option<gpui_kit::Task<()>>,
     comparison: comparison_load::ComparisonLoad,
-    stats_load_task: Option<ReadTask<()>>,
+    stats_load_task: Option<gpui_kit::Task<()>>,
+    compare_stats_tasks: [Option<gpui_kit::Task<()>>; 2],
     cube_load_task: Option<gpui_kit::Task<()>>,
     history_cube_load_task: Option<gpui_kit::Task<()>>,
-    rolls_load_task: Option<ReadTask<()>>,
+    rolls_load_task: Option<gpui_kit::Task<()>>,
     last_emitted_job_status: HashMap<Uuid, String>,
     interleaved_rows_cache:
-        std::cell::RefCell<Option<(InterleavedRowsKey, Vec<InterleavedMoveRow>)>>,
+        std::cell::RefCell<Option<(InterleavedRowsKey, std::rc::Rc<[InterleavedMoveRow]>)>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -453,6 +454,7 @@ impl AnalysisWorkspace {
             position_load_task: None,
             comparison: Default::default(),
             stats_load_task: None,
+            compare_stats_tasks: [None, None],
             cube_load_task: None,
             history_cube_load_task: None,
             rolls_load_task: None,
@@ -530,6 +532,7 @@ impl AnalysisWorkspace {
             self.position_load_task = None;
             self.comparison = Default::default();
             self.stats_load_task = None;
+            self.compare_stats_tasks = [None, None];
             self.cube_load_task = None;
             self.history_cube_load_task = None;
             self.rolls_load_task = None;
@@ -569,6 +572,8 @@ impl AnalysisWorkspace {
             self.calculated_chances.clear();
             self.statistics = None;
             self.stats_drilldown = None;
+            self.compare_stats_a_id = None;
+            self.compare_stats_b_id = None;
             self.compare_stats_a = None;
             self.compare_stats_b = None;
             self.notes_drafts.as_mut(cx).retain_unsaved();
@@ -616,6 +621,7 @@ impl AnalysisWorkspace {
         self.position_load_task = None;
         self.comparison = Default::default();
         self.stats_load_task = None;
+        self.compare_stats_tasks = [None, None];
         self.cube_load_task = None;
         self.history_cube_load_task = None;
         self.rolls_load_task = None;
@@ -692,6 +698,7 @@ impl AnalysisWorkspace {
                 if self.record_job_status_transition(job) {
                     cx.emit(WorkspaceEvent::AnalysisJobChanged {
                         match_id: Some(*match_id),
+                        active_jobs: self.active_job_count(cx),
                     });
                 }
                 if self.match_id == Some(*match_id)
@@ -713,6 +720,7 @@ impl AnalysisWorkspace {
                 if self.record_job_status_transition(job) {
                     cx.emit(WorkspaceEvent::AnalysisJobChanged {
                         match_id: self.match_id,
+                        active_jobs: self.active_job_count(cx),
                     });
                 }
                 if self.active_checker_position_id() == Some(*position_id)
@@ -732,6 +740,7 @@ impl AnalysisWorkspace {
                 if self.record_job_status_transition(job) {
                     cx.emit(WorkspaceEvent::AnalysisJobChanged {
                         match_id: self.match_id,
+                        active_jobs: self.active_job_count(cx),
                     });
                 }
                 if self.active_checker_position_id() == Some(*position_id)
@@ -848,7 +857,7 @@ impl AnalysisWorkspace {
         changed
     }
 
-    pub(crate) fn interleaved_rows(&self) -> Vec<InterleavedMoveRow> {
+    pub(crate) fn interleaved_rows(&self) -> std::rc::Rc<[InterleavedMoveRow]> {
         let key = InterleavedRowsKey {
             current_game_no: self.current_game_no,
             move_filter: self.move_filter,
@@ -864,7 +873,7 @@ impl AnalysisWorkspace {
         if let Some((cached_key, cached_rows)) = self.interleaved_rows_cache.borrow().as_ref()
             && *cached_key == key
         {
-            return cached_rows.clone();
+            return std::rc::Rc::clone(cached_rows);
         }
         let mut current_game_cubes: Vec<&ReviewDecision> = self
             .cube_decisions
@@ -876,14 +885,15 @@ impl AnalysisWorkspace {
         {
             current_game_cubes.push(row);
         }
-        let rows = build_interleaved_move_rows(
+        let rows: std::rc::Rc<[InterleavedMoveRow]> = build_interleaved_move_rows(
             &self.positions,
             &self.source_moves,
             &self.assessments,
             &current_game_cubes,
             self.move_filter,
-        );
-        *self.interleaved_rows_cache.borrow_mut() = Some((key, rows.clone()));
+        )
+        .into();
+        *self.interleaved_rows_cache.borrow_mut() = Some((key, std::rc::Rc::clone(&rows)));
         rows
     }
 
@@ -1925,6 +1935,7 @@ impl AnalysisWorkspace {
         };
         self.statistics_loading = true;
         let analysis_id = self.catalog_selected_id.clone();
+        let analysis_id_check = analysis_id.clone();
         let read = TokioBridge::read(cx, move || async move {
             facade
                 .get_match_statistics(
@@ -1936,25 +1947,20 @@ impl AnalysisWorkspace {
                 )
                 .await
         });
-        self.stats_load_task = Some(TokioBridge::read(cx, move || async move {}));
 
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(stats)) = read.await else {
-                let _ = this.update(cx, |ws, cx| {
-                    ws.statistics_loading = false;
-                    cx.notify();
-                });
-                return;
-            };
+        self.stats_load_task = Some(cx.spawn(async move |this, cx| {
+            let res = read.await;
             let _ = this.update(cx, |ws, cx| {
+                if ws.match_id != Some(match_id) || ws.catalog_selected_id != analysis_id_check {
+                    return;
+                }
                 ws.statistics_loading = false;
-                if ws.match_id == Some(match_id) {
+                if let Ok(Ok(stats)) = res {
                     ws.statistics = Some(stats);
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn load_compare_statistics(
@@ -1977,6 +1983,7 @@ impl AnalysisWorkspace {
         } else {
             self.compare_stats_b_id = Some(analysis_id.clone());
         }
+        let analysis_id_check = analysis_id.clone();
         let read = TokioBridge::read(cx, move || async move {
             facade
                 .get_match_statistics(
@@ -1988,20 +1995,29 @@ impl AnalysisWorkspace {
                 )
                 .await
         });
-        cx.spawn(async move |this, cx| {
+        let slot_idx = if slot_a { 0 } else { 1 };
+        self.compare_stats_tasks[slot_idx] = Some(cx.spawn(async move |this, cx| {
             let Ok(Ok(stats)) = read.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.match_id != Some(match_id) {
+                    return;
+                }
                 if slot_a {
+                    if ws.compare_stats_a_id.as_deref() != Some(analysis_id_check.as_str()) {
+                        return;
+                    }
                     ws.compare_stats_a = Some(stats);
                 } else {
+                    if ws.compare_stats_b_id.as_deref() != Some(analysis_id_check.as_str()) {
+                        return;
+                    }
                     ws.compare_stats_b = Some(stats);
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn load_observed_rolls(&mut self, match_id: Uuid, cx: &mut Context<Self>) {
@@ -2020,9 +2036,8 @@ impl AnalysisWorkspace {
         let read = TokioBridge::read(cx, move || async move {
             facade.match_dice(match_id, game_no).await
         });
-        self.rolls_load_task = Some(TokioBridge::read(cx, move || async move {}));
 
-        cx.spawn(async move |this, cx| {
+        self.rolls_load_task = Some(cx.spawn(async move |this, cx| {
             let res = read.await;
             let _ = this.update(cx, |ws, cx| {
                 if ws.match_id != Some(match_id)
@@ -2044,8 +2059,7 @@ impl AnalysisWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     // ── Notes Persistence & 409 Conflict Preservation ────────────────────────
@@ -2972,6 +2986,40 @@ impl AnalysisWorkspace {
         cx.notify();
     }
 
+    pub(crate) fn on_rollout_checker(
+        &mut self,
+        _: &crate::keybindings::RolloutChecker,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pos) = self.active_position().cloned() else {
+            return;
+        };
+        let entity = cx.entity().clone();
+        let preview: state::ActionCb<String> = Rc::new(move |notation, _, cx| {
+            entity.update(cx, |ws, cx| {
+                ws.preview_candidate(CandidatePreview::move_only(notation), cx);
+            });
+        });
+        rollouts::open_checker(pos, Vec::new(), preview, window, cx);
+    }
+
+    pub(crate) fn on_rollout_cube(
+        &mut self,
+        _: &crate::keybindings::RolloutCube,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dec) = self.active_cube_decision() else {
+            return;
+        };
+        let Some(move_id) = dec.move_id else {
+            return;
+        };
+        let pos = dec.review_position.clone();
+        rollouts::open_cube(move_id, pos, window, cx);
+    }
+
     pub(crate) fn on_analyze_game(
         &mut self,
         _: &AnalyzeGame,
@@ -3515,8 +3563,16 @@ impl Render for AnalysisWorkspace {
         let splitter = div()
             .id("analysis-board-splitter")
             .test_support()
+            .role(gpui_kit::accesskit::Role::Splitter)
+            .aria_orientation(gpui_kit::accesskit::Orientation::Vertical)
+            .aria_label(neondojo_i18n::I18n::t(
+                locale,
+                "card-search",
+                "resizePreview",
+            ))
             .key_context(CTX_SPLITTER)
-            .track_focus(&self.splitter_focus)
+            .track_focus(&self.splitter_focus.clone().tab_stop(true))
+            .tab_index(0)
             .w(px(BOARD_SPLITTER_WIDTH))
             .h_full()
             .flex_shrink_0()
@@ -3526,6 +3582,7 @@ impl Render for AnalysisWorkspace {
             } else {
                 p.border
             })
+            .focus_visible(move |s| s.bg(p.accent).border_2().border_color(p.text))
             .hover(move |s| s.bg(p.accent))
             .on_action(cx.listener(Self::on_splitter_shrink))
             .on_action(cx.listener(Self::on_splitter_grow))
@@ -3545,6 +3602,10 @@ impl Render for AnalysisWorkspace {
                 MouseButton::Left,
                 cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
                     ws.splitter_focus.focus(window, cx);
+                    if ev.click_count >= 2 {
+                        ws.on_splitter_reset(&SplitterReset, window, cx);
+                        return;
+                    }
                     ws.board_widths.begin_edit(ws.active_tab);
                     ws.dragging_splitter = true;
                     ws.drag_start_x = f32::from(ev.position.x);

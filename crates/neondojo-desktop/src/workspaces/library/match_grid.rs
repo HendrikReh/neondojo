@@ -8,6 +8,7 @@ use super::state::{
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
 use crate::ui::table_checkbox;
+use gpui_kit::component::Sizable;
 use gpui_kit::{
     App, AppContext, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, TestSupportExt,
@@ -236,6 +237,53 @@ impl MatchGrid {
     }
 }
 
+/// Dedicated child view hosting `DataTable<MatchGrid>` so filter keystrokes in
+/// `LibraryWorkspace` never invoke `DataTable::render` (and its `written_at` stamp)
+/// under `gpui-fast`.
+pub(super) struct MatchTableHost {
+    match_table: Entity<TableState<MatchGrid>>,
+    _subscriptions: Vec<gpui_kit::Subscription>,
+}
+
+impl MatchTableHost {
+    pub(super) fn new(match_table: Entity<TableState<MatchGrid>>, cx: &mut Context<Self>) -> Self {
+        let sub_table = cx.observe(&match_table, |_, _, cx| cx.notify());
+        let sub_locale = cx.observe_global::<crate::i18n::LocaleGlobal>(|_, cx| cx.notify());
+        let sub_theme = cx.observe_global::<NeonTheme>(|_, cx| cx.notify());
+        Self {
+            match_table,
+            _subscriptions: vec![sub_table, sub_locale, sub_theme],
+        }
+    }
+}
+
+impl gpui_kit::Render for MatchTableHost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = NeonTheme::current_palette(cx);
+        let locale = crate::i18n::current_locale(cx);
+        div()
+            .id("library-table-scroll-container")
+            .test_support()
+            .v_flex()
+            .flex_1()
+            .min_h(px(0.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .overflow_hidden()
+            .child(
+                gpui_kit::component::table::DataTable::new(&self.match_table)
+                    // Keep the last row's checkbox center above the overlay scrollbar.
+                    .with_size(px(36.0))
+                    .header_row_height(px(32.0))
+                    .accessibility_label(I18n::t(locale, "workspace", "database"))
+                    .bordered(false)
+                    .stripe(true),
+            )
+    }
+}
+
 impl LibraryWorkspace {
     pub(super) fn sync_match_table(&self, locale: Locale, cx: &mut Context<Self>) {
         let occurrence_cols = OccurrenceColumn::ALL
@@ -314,6 +362,7 @@ impl LibraryWorkspace {
                 owner.update(cx, |ws, cx| {
                     let show_toolbar = *checked && ws.selection.is_empty();
                     ws.selection.set_many(std::slice::from_ref(&item), *checked);
+                    ws.match_table_host.update(cx, |_, cx| cx.notify());
                     if show_toolbar && let Some(row_ix) = row_ix {
                         ws.match_table
                             .update(cx, |table, cx| table.scroll_to_row(row_ix, cx));

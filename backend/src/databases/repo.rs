@@ -40,6 +40,9 @@ pub(crate) async fn require_library_destination(pool: &PgPool, id: Uuid) -> ApiR
             "Only paused sessions can be added to Paused Matches",
         ));
     }
+    if id == ENGINE_DUELS_DATABASE_ID {
+        return Err(conflict("Only engine duels can be added to Engine Duels"));
+    }
     require_library_database(pool, id).await
 }
 

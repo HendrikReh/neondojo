@@ -97,9 +97,6 @@ mkdir -p "$macos_dir" "$resources_dir"
 cp "$binary" "$macos_dir/neondojo-desktop"
 chmod 755 "$macos_dir/neondojo-desktop"
 cp "$logo_svg" "$resources_dir/neondojo-logo.svg"
-# Finder launches can have / as their working directory. Record the location
-# of the local checkout's settings so a copied bundle can still read them.
-printf '%s' "$root/.env" > "$resources_dir/assessment-env-path"
 
 # Optional .icns generation when sips and iconutil (plus an SVG rasterizer or
 # explicit NEONDOJO_ICON_PNG) are available.

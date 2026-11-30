@@ -66,6 +66,7 @@ pub(super) fn open(
             busy: false,
             busy_lock: dialog_lock,
             error: None,
+            validation_error: None,
             load_task: None,
             watchers: HashMap::new(),
             trials: input(&settings.default_trials.to_string(), cx),
@@ -101,6 +102,7 @@ struct LocalDialog {
     busy: bool,
     busy_lock: ModalBusyLock,
     error: Option<String>,
+    validation_error: Option<String>,
     load_task: Option<Task<()>>,
     watchers: HashMap<Uuid, Task<()>>,
     trials: Entity<InputState>,
@@ -373,7 +375,7 @@ impl LocalDialog {
             } else {
                 RolloutSubject::Checker
             };
-            self.error = Some(I18n::format(
+            self.validation_error = Some(I18n::format(
                 locale,
                 "rollouts",
                 "invalid",
@@ -387,6 +389,7 @@ impl LocalDialog {
         self.busy = true;
         self.busy_lock.set_busy_cx(true, cx);
         self.error = None;
+        self.validation_error = None;
         let task = TokioBridge::write(cx, move || async move {
             match cancel {
                 Some(id) => facade.cancel_job(id).await,
@@ -504,6 +507,9 @@ impl Render for LocalDialog {
                         })),
                 );
         }
+        if let Some(err) = &self.validation_error {
+            body = body.child(div().text_color(p.danger_text).child(err.clone()));
+        }
         if !self.loaded {
             return body.when(self.error.is_none(), |el| {
                 el.child(label(locale, "loading"))
@@ -572,6 +578,7 @@ impl Render for LocalDialog {
             .child(
                 ActionButton::new("rollout-start")
                     .label(label(locale, "start"))
+                    .primary()
                     .tab_stop()
                     .disabled(
                         self.busy
@@ -657,6 +664,7 @@ impl Render for LocalDialog {
                         .child(
                             div()
                                 .id("rollout-model-fingerprint")
+                                .tab_index(0)
                                 .mono_font()
                                 .tooltip(move |w, cx| Tooltip::new(full_fp.clone()).build(w, cx))
                                 .child(field(locale, "model", short_display)),

@@ -13,15 +13,17 @@
 
 use super::common::{
     ALL_GAME_PLANS, CheckerExerciseController, UiAction, UiCallback, UiCallback2, UiCallback3,
-    card_kind_label, cube_eval_to_view_data, format_interval, game_plan_label,
-    position_to_board_position, preview_for_notation, rating_label, verdict_label,
+    card_kind_label, cube_eval_to_view_data, cube_offer_radios, cube_response_radios,
+    format_interval, game_plan_label, position_to_board_position, preview_for_notation,
+    rating_label, verdict_label,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::current_locale;
 use crate::keybindings::CTX_STUDY_EXERCISE;
 use crate::review::cube_details::CubeDecisionDetailsView;
 use crate::review::move_explanation::{MoveExplanationView, explain_checker_plays};
-use crate::review::preview_controls::PreviewBoardControls;
+pub use crate::review::preview_controls::ArrowComparisonTarget;
+use crate::review::preview_controls::{PreviewBoardControls, move_preview_radios};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
@@ -53,14 +55,6 @@ use neondojo_i18n::{
 };
 use std::rc::Rc;
 use uuid::Uuid;
-
-/// Tracks which move arrows are previewed after checking/revealing an answer.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum ArrowComparisonTarget {
-    #[default]
-    BestPlay,
-    YourMove,
-}
 
 /// Idempotent request-ID tracker for FSRS review submissions (`review_card`).
 ///
@@ -193,7 +187,7 @@ impl FsrsReviewState {
             "checker" => {
                 let ctrl = self.checker.as_ref()?;
                 ctrl.is_complete().then(|| PracticeAnswer::Checker {
-                    steps: ctrl.chosen_steps.clone(),
+                    steps: ctrl.play_steps(),
                 })
             }
             "cube_offer" => self
@@ -330,6 +324,7 @@ impl FsrsReviewState {
         if !is_revealed && card.kind == "checker" {
             if let Some(ctrl) = &self.checker {
                 bp.board = ctrl.current_board();
+                bp.dice = ctrl.displayed_dice();
                 let interaction = ctrl.interaction_state();
                 self.board_view.update(cx, |bv, cx| {
                     bv.set_players(white, black, cx);
@@ -567,34 +562,24 @@ pub fn render_fsrs_review(
     } else {
         left_col = left_col.child(div().h(px(420.0)).w_full().child(state.board_view.clone()));
         if revealed.is_some() && card.kind == "checker" {
-            let on_target_best = cb.on_arrow_target.clone();
-            let on_target_yours = cb.on_arrow_target.clone();
+            let on_target = cb.on_arrow_target;
             let on_mode = cb.on_preview_mode.clone();
             left_col = left_col
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            ActionButton::new("fsrs-arrow-best")
-                                .label(I18n::t(locale, "learning", "best"))
-                                .active(state.arrow_target == ArrowComparisonTarget::BestPlay)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_target_best(ArrowComparisonTarget::BestPlay, window, cx)
-                                }),
-                        )
-                        .child(
-                            ActionButton::new("fsrs-arrow-yours")
-                                .label(I18n::t(locale, "learning", "chosenAnswer"))
-                                .active(state.arrow_target == ArrowComparisonTarget::YourMove)
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_target_yours(ArrowComparisonTarget::YourMove, window, cx)
-                                }),
+                .child(move_preview_radios(
+                    "fsrs-arrow-target",
+                    state.arrow_target,
+                    [
+                        (
+                            ArrowComparisonTarget::BestPlay,
+                            I18n::t(locale, "learning", "best"),
                         ),
-                )
+                        (
+                            ArrowComparisonTarget::YourMove,
+                            I18n::t(locale, "learning", "chosenAnswer"),
+                        ),
+                    ],
+                    move |target, window, cx| on_target(target, window, cx),
+                ))
                 .child(
                     PreviewBoardControls::new("fsrs-preview-controls", state.preview_mode)
                         .palette(palette)
@@ -635,7 +620,7 @@ pub fn render_fsrs_review(
                 let can_undo = state
                     .checker
                     .as_ref()
-                    .is_some_and(|c| !c.chosen_steps.is_empty());
+                    .is_some_and(CheckerExerciseController::has_steps);
                 let can_check = state.build_pending_answer().is_some() && !state.attempt_busy;
                 let on_undo = cb.on_undo_checker.clone();
                 let on_check = cb.on_check_answer.clone();
@@ -666,43 +651,15 @@ pub fn render_fsrs_review(
                 );
             }
             "cube_offer" => {
-                let on_nd = cb.on_select_cube_offer.clone();
-                let on_d = cb.on_select_cube_offer.clone();
                 let on_check = cb.on_check_answer.clone();
                 let can_check = state.selected_cube_offer.is_some() && !state.attempt_busy;
                 right_col = right_col
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap(px(8.0))
-                            .child(
-                                ActionButton::new("fsrs-cube-no-double")
-                                    .label(localize_decision(locale, "no double"))
-                                    .shortcut("N")
-                                    .active(matches!(
-                                        state.selected_cube_offer,
-                                        Some(CubeOfferAction::NoDouble)
-                                    ))
-                                    .palette(palette)
-                                    .on_click(move |_, window, cx| {
-                                        on_nd(CubeOfferAction::NoDouble, window, cx)
-                                    }),
-                            )
-                            .child(
-                                ActionButton::new("fsrs-cube-double")
-                                    .icon(ActionIconName::Double)
-                                    .label(localize_decision(locale, "double"))
-                                    .shortcut("D")
-                                    .active(matches!(
-                                        state.selected_cube_offer,
-                                        Some(CubeOfferAction::Double)
-                                    ))
-                                    .palette(palette)
-                                    .on_click(move |_, window, cx| {
-                                        on_d(CubeOfferAction::Double, window, cx)
-                                    }),
-                            ),
-                    )
+                    .child(cube_offer_radios(
+                        locale,
+                        state.selected_cube_offer,
+                        true,
+                        cb.on_select_cube_offer,
+                    ))
                     .child(
                         ActionButton::new("fsrs-check-cube-offer")
                             .icon(ActionIconName::Confirm)
@@ -715,44 +672,15 @@ pub fn render_fsrs_review(
                     );
             }
             "cube_response" => {
-                let on_take = cb.on_select_cube_response.clone();
-                let on_drop = cb.on_select_cube_response.clone();
                 let on_check = cb.on_check_answer.clone();
                 let can_check = state.selected_cube_response.is_some() && !state.attempt_busy;
                 right_col = right_col
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap(px(8.0))
-                            .child(
-                                ActionButton::new("fsrs-cube-take")
-                                    .icon(ActionIconName::Take)
-                                    .label(localize_decision(locale, "take"))
-                                    .shortcut("T")
-                                    .active(matches!(
-                                        state.selected_cube_response,
-                                        Some(CubeResponseAction::Take)
-                                    ))
-                                    .palette(palette)
-                                    .on_click(move |_, window, cx| {
-                                        on_take(CubeResponseAction::Take, window, cx)
-                                    }),
-                            )
-                            .child(
-                                ActionButton::new("fsrs-cube-drop")
-                                    .icon(ActionIconName::Drop)
-                                    .label(localize_decision(locale, "drop"))
-                                    .shortcut("P")
-                                    .active(matches!(
-                                        state.selected_cube_response,
-                                        Some(CubeResponseAction::Drop)
-                                    ))
-                                    .palette(palette)
-                                    .on_click(move |_, window, cx| {
-                                        on_drop(CubeResponseAction::Drop, window, cx)
-                                    }),
-                            ),
-                    )
+                    .child(cube_response_radios(
+                        locale,
+                        state.selected_cube_response,
+                        true,
+                        cb.on_select_cube_response,
+                    ))
                     .child(
                         ActionButton::new("fsrs-check-cube-response")
                             .icon(ActionIconName::Confirm)
@@ -1150,7 +1078,7 @@ impl PracticeRoundState {
                     .as_ref()
                     .filter(|c| c.is_complete())
                     .map(|c| PracticeAnswer::Checker {
-                        steps: c.chosen_steps.clone(),
+                        steps: c.play_steps(),
                     })
             }
             "cube_offer" => self
@@ -1193,6 +1121,7 @@ impl PracticeRoundState {
             let interaction = if round.result.is_none() && card.kind == "checker" {
                 if let Some(ctrl) = &self.checker {
                     bp.board = ctrl.current_board();
+                    bp.dice = ctrl.displayed_dice();
                     Some(ctrl.interaction_state())
                 } else {
                     None
@@ -1538,74 +1467,20 @@ pub fn render_practice_round(
 
         match card.kind.as_str() {
             "cube_offer" => {
-                let on_nd = cb.on_select_cube_offer.clone();
-                let on_d = cb.on_select_cube_offer.clone();
-                right_col = right_col.child(
-                    div()
-                        .h_flex()
-                        .gap(px(8.0))
-                        .child(
-                            ActionButton::new("round-cube-no-double")
-                                .label(localize_decision(locale, "no double"))
-                                .shortcut("N")
-                                .active(matches!(
-                                    state.selected_cube_offer,
-                                    Some(CubeOfferAction::NoDouble)
-                                ))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_nd(CubeOfferAction::NoDouble, window, cx)
-                                }),
-                        )
-                        .child(
-                            ActionButton::new("round-cube-double")
-                                .label(localize_decision(locale, "double"))
-                                .shortcut("D")
-                                .active(matches!(
-                                    state.selected_cube_offer,
-                                    Some(CubeOfferAction::Double)
-                                ))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_d(CubeOfferAction::Double, window, cx)
-                                }),
-                        ),
-                );
+                right_col = right_col.child(cube_offer_radios(
+                    locale,
+                    state.selected_cube_offer,
+                    true,
+                    cb.on_select_cube_offer,
+                ));
             }
             "cube_response" => {
-                let on_t = cb.on_select_cube_response.clone();
-                let on_p = cb.on_select_cube_response.clone();
-                right_col = right_col.child(
-                    div()
-                        .h_flex()
-                        .gap(px(8.0))
-                        .child(
-                            ActionButton::new("round-cube-take")
-                                .label(localize_decision(locale, "take"))
-                                .shortcut("T")
-                                .active(matches!(
-                                    state.selected_cube_response,
-                                    Some(CubeResponseAction::Take)
-                                ))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_t(CubeResponseAction::Take, window, cx)
-                                }),
-                        )
-                        .child(
-                            ActionButton::new("round-cube-drop")
-                                .label(localize_decision(locale, "drop"))
-                                .shortcut("P")
-                                .active(matches!(
-                                    state.selected_cube_response,
-                                    Some(CubeResponseAction::Drop)
-                                ))
-                                .palette(palette)
-                                .on_click(move |_, window, cx| {
-                                    on_p(CubeResponseAction::Drop, window, cx)
-                                }),
-                        ),
-                );
+                right_col = right_col.child(cube_response_radios(
+                    locale,
+                    state.selected_cube_response,
+                    true,
+                    cb.on_select_cube_response,
+                ));
             }
             "checker" => {
                 let on_undo = cb.on_undo_checker.clone();
@@ -1614,12 +1489,7 @@ pub fn render_practice_round(
                         .icon(ActionIconName::Undo)
                         .label(I18n::t(locale, "play", "undo"))
                         .shortcut("Z")
-                        .disabled(
-                            state
-                                .checker
-                                .as_ref()
-                                .is_none_or(|c| c.chosen_steps.is_empty()),
-                        )
+                        .disabled(state.checker.as_ref().is_none_or(|c| !c.has_steps()))
                         .palette(palette)
                         .on_click(move |_, window, cx| on_undo(window, cx)),
                 );
@@ -2261,6 +2131,9 @@ pub struct TimedPreviewModalState {
     pub current_answer: Option<CardAnswer>,
     pub board_view: Entity<BoardView>,
     pub anki_face_view: Entity<AnkiCardFaceView>,
+    pub timer_task: Option<gpui_kit::Task<()>>,
+    pub preview_task: Option<gpui_kit::Task<()>>,
+    pub preview_gen: u64,
 }
 
 impl TimedPreviewModalState {
@@ -2458,6 +2331,8 @@ pub fn open_timed_preview_modal(
         Some(Rc::new(move |_, _, cx| {
             state_close.update(cx, |s, cx| {
                 s.running = false;
+                s.timer_task = None;
+                s.preview_task = None;
                 s.anki_face_view.update(cx, |v, cx| v.set_request(None, cx));
             });
         })),

@@ -47,9 +47,42 @@ pub(crate) async fn preserve(tx: &mut Transaction<'_, Postgres>, source: Uuid) -
     // land on the old game after the annotation move and disappear in its cascade.
     sqlx::query("SELECT id FROM match_games WHERE match_uuid=$1 AND game_no IN (SELECT game_no FROM positions WHERE id=ANY($2)) ORDER BY game_no FOR UPDATE")
         .bind(source).bind(&positions).fetch_all(&mut **tx).await?;
+    // Preserve rollout rules before the retained host drops `original`.
+    let (format, mut beaver_enabled, mut max_cube_value): (
+        crate::import::MatchFormat,
+        Option<bool>,
+        Option<i32>,
+    ) = sqlx::query_as("SELECT format,beaver_enabled,max_cube_value FROM matches WHERE id=$1")
+        .bind(source)
+        .fetch_one(&mut **tx)
+        .await?;
+    if beaver_enabled.is_none() || max_cube_value.is_none() {
+        let original: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=33554432",
+        )
+        .bind(source)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let (derived_beaver, derived_max_cube) = match original {
+            Some(bytes) if !bytes.is_empty() => {
+                tokio::task::spawn_blocking(move || format.extract_rollout_rules(&bytes))
+                    .await?
+                    .unwrap_or((None, None))
+            }
+            _ => match format {
+                crate::import::MatchFormat::Sgf | crate::import::MatchFormat::Bgf => {
+                    (Some(false), Some(32768))
+                }
+                crate::import::MatchFormat::Mat => (None, Some(32768)),
+                crate::import::MatchFormat::Xg | crate::import::MatchFormat::Ogxm => (None, None),
+            },
+        };
+        beaver_enabled = beaver_enabled.or(derived_beaver);
+        max_cube_value = max_cube_value.or(derived_max_cube);
+    }
     let host = Uuid::new_v4();
-    sqlx::query("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,created_at,database_id,display_name,played_on,tournament,round,place,result_state,white_score,black_score,metadata_version,moves_cataloged,source_metadata_loaded,imported_analysis_loaded,collection_only,source_match_id,source_match_no,source_database_id,source_database_name,play_mode,play_assisted,play_human_side,source_revision,import_warnings) SELECT $2,m.filename,m.format,$3,m.white,m.black,m.match_length,$4,''::bytea,'',m.created_at,$5,m.display_name,m.played_on,m.tournament,m.round,m.place,m.result_state,m.white_score,m.black_score,m.metadata_version,true,true,true,true,m.id,m.match_no,m.database_id,d.name,m.play_mode,m.play_assisted,m.play_human_side,m.source_revision,m.import_warnings FROM matches m JOIN databases d ON d.id=m.database_id WHERE m.id=$1")
-        .bind(source).bind(host).bind(format!("saved:{host}")).bind(positions.len() as i32).bind(COLLECTION_DATABASE_ID).execute(&mut **tx).await?;
+    sqlx::query("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,created_at,database_id,display_name,played_on,tournament,round,place,result_state,white_score,black_score,metadata_version,moves_cataloged,games_cataloged,source_metadata_loaded,imported_analysis_loaded,collection_only,source_match_id,source_match_no,source_database_id,source_database_name,play_mode,play_assisted,play_human_side,source_revision,import_warnings,beaver_enabled,max_cube_value) SELECT $2,m.filename,m.format,$3,m.white,m.black,m.match_length,$4,''::bytea,'',m.created_at,$5,m.display_name,m.played_on,m.tournament,m.round,m.place,m.result_state,m.white_score,m.black_score,m.metadata_version,true,true,true,true,true,m.id,m.match_no,m.database_id,d.name,m.play_mode,m.play_assisted,m.play_human_side,m.source_revision,m.import_warnings,$6,$7 FROM matches m JOIN databases d ON d.id=m.database_id WHERE m.id=$1")
+        .bind(source).bind(host).bind(format!("saved:{host}")).bind(positions.len() as i32).bind(COLLECTION_DATABASE_ID).bind(beaver_enabled).bind(max_cube_value).execute(&mut **tx).await?;
 
     // Clone just the games needed by the retained occurrences. Legacy rows with
     // no game catalog still have their exact score/cube context in GNU IDs.

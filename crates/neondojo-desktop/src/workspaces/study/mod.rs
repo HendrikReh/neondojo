@@ -59,11 +59,11 @@ use crate::keybindings::{
 };
 use crate::local_state::LocalUiState;
 use crate::theme::{NeonTheme, NeonTypographyExt};
-use crate::tokio_bridge::ReadTask;
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{RovingStep, TextNavBar, TextNavDensity, TextNavItem, next_roving_index};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
     IntoElement, KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString,
@@ -117,28 +117,49 @@ pub struct StudyWorkspace {
     fsrs: FsrsReviewState,
     practice_round: PracticeRoundState,
     reports: StudyReportsState,
+    report_find_input: Entity<gpui_kit::component::input::InputState>,
+    report_find_open: bool,
+    report_find_query: Option<regex::Regex>,
+    report_find_current: usize,
+    report_find_count: usize,
     mistakes: RecurringMistakesState,
     history: PracticeHistoryState,
 
     // Active modal handle for live AnkiSyncOverview push updates
     anki_sync_modal: Option<Entity<AnkiSyncOverviewModalState>>,
-    // Active modal handle for interactive mistake practice board clicks
-    active_mistake_modal: Option<Entity<MistakePracticeModalState>>,
+    // Live board subscription for the currently open mistake-practice modal (cleared on close)
+    mistake_practice_board_sub: Option<Subscription>,
 
     // Resizable Flashcards preview pane drag state
     dragging_preview_splitter: bool,
     preview_drag_start_x: f32,
     preview_drag_start_width: u32,
 
-    // Abortable read guards & live push tasks
+    // Broadcast dirty flags set while workspace is hidden and flushed on set_visible(true)
+    assessment_dirty_while_hidden: bool,
+    anki_sync_dirty_while_hidden: bool,
+
+    // Abortable read/write task slots, monotonic generation counters & live push tasks
     _board_subs: Vec<Subscription>,
     _push_tasks: Vec<Task<()>>,
     overview_read: Option<Task<()>>,
-    _cards_read: Option<ReadTask<()>>,
-    _reports_read: Option<ReadTask<()>>,
+    cards_load_task: Option<Task<()>>,
+    cards_load_gen: u64,
+    auto_sync_task: Option<Task<()>>,
+    auto_sync_gen: u64,
+    reports_load_task: Option<Task<()>>,
+    reports_load_gen: u64,
+    open_report_task: Option<Task<()>>,
+    assessment_task: Option<Task<()>>,
+    assessment_gen: u64,
     mistakes_read: Option<Task<()>>,
     unanalyzed_read: Option<Task<()>>,
-    _history_read: Option<ReadTask<()>>,
+    history_load_task: Option<Task<()>>,
+    history_load_gen: u64,
+    pub(super) fsrs_next_task: Option<Task<()>>,
+    pub(super) fsrs_next_gen: u64,
+    pub(super) fsrs_action_task: Option<Task<()>>,
+    pub(super) fsrs_action_gen: u64,
     initialized_backend: bool,
 }
 
@@ -192,16 +213,61 @@ impl StudyWorkspace {
             bv
         });
 
-        let fsrs_sub = cx.subscribe(&fsrs_board, |this, _, event: &BoardEvent, cx| {
-            if let BoardEvent::PointClicked(pt) = event {
-                this.handle_fsrs_board_click(*pt, cx);
+        let fsrs_sub = cx.subscribe(&fsrs_board, |this, _, event: &BoardEvent, cx| match event {
+            BoardEvent::PointClicked(pt) => this.handle_fsrs_board_click(*pt, cx),
+            BoardEvent::DiceClicked => {
+                if this.fsrs.active
+                    && this.fsrs.effective_revealed().is_none()
+                    && let Some(ctrl) = this.fsrs.checker.as_mut()
+                    && ctrl.swap_dice()
+                {
+                    this.fsrs.sync_visuals(cx);
+                    cx.notify();
+                }
             }
-        });
-        let round_sub = cx.subscribe(&round_board, |this, _, event: &BoardEvent, cx| {
-            if let BoardEvent::PointClicked(pt) = event {
-                this.handle_round_board_click(*pt, cx);
+            BoardEvent::SourceHovered(src) => {
+                if this.fsrs.active
+                    && this.fsrs.effective_revealed().is_none()
+                    && let Some(ctrl) = this.fsrs.checker.as_mut()
+                    && ctrl.set_hover(*src)
+                {
+                    this.fsrs.sync_visuals(cx);
+                }
             }
+            BoardEvent::CubeClicked => {}
         });
+        let round_sub = cx.subscribe(
+            &round_board,
+            |this, _, event: &BoardEvent, cx| match event {
+                BoardEvent::PointClicked(pt) => this.handle_round_board_click(*pt, cx),
+                BoardEvent::DiceClicked => {
+                    if this
+                        .practice_round
+                        .round
+                        .as_ref()
+                        .is_some_and(|r| r.result.is_none())
+                        && let Some(ctrl) = this.practice_round.checker.as_mut()
+                        && ctrl.swap_dice()
+                    {
+                        this.practice_round.sync_visuals(cx);
+                        cx.notify();
+                    }
+                }
+                BoardEvent::SourceHovered(src) => {
+                    if this
+                        .practice_round
+                        .round
+                        .as_ref()
+                        .is_some_and(|r| r.result.is_none())
+                        && let Some(ctrl) = this.practice_round.checker.as_mut()
+                        && ctrl.set_hover(*src)
+                    {
+                        this.practice_round.sync_visuals(cx);
+                    }
+                }
+                BoardEvent::CubeClicked => {}
+            },
+        );
 
         let resumable_round_id = local
             .study
@@ -223,6 +289,33 @@ impl StudyWorkspace {
         let mistakes = RecurringMistakesState::new(window, cx);
         let history = PracticeHistoryState::new(cx);
 
+        use gpui_kit::component::input::{InputEvent, InputState};
+        let report_find_input = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(
+            &report_find_input,
+            window,
+            |this, input, event: &InputEvent, _, cx| {
+                match event {
+                    InputEvent::Change => {
+                        let query = input.read(cx).value();
+                        this.report_find_query = if query.is_empty() {
+                            None
+                        } else {
+                            regex::RegexBuilder::new(&regex::escape(&query))
+                                .case_insensitive(true)
+                                .build()
+                                .ok()
+                        };
+                        this.report_find_current = 0;
+                    }
+                    InputEvent::PressEnter { shift, .. } => this.step_report_find(*shift),
+                    _ => return,
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+
         let mut ws = Self {
             visible: true,
             active_tab: StudyTab::Overview,
@@ -239,21 +332,40 @@ impl StudyWorkspace {
             fsrs,
             practice_round,
             reports,
+            report_find_input,
+            report_find_open: false,
+            report_find_query: None,
+            report_find_current: 0,
+            report_find_count: 0,
             mistakes,
             history,
             anki_sync_modal: None,
-            active_mistake_modal: None,
+            mistake_practice_board_sub: None,
             dragging_preview_splitter: false,
             preview_drag_start_x: 0.0,
             preview_drag_start_width: DEFAULT_CARD_PREVIEW_WIDTH,
+            assessment_dirty_while_hidden: false,
+            anki_sync_dirty_while_hidden: false,
             _board_subs: vec![fsrs_sub, round_sub],
             _push_tasks: Vec::new(),
             overview_read: None,
-            _cards_read: None,
-            _reports_read: None,
+            cards_load_task: None,
+            cards_load_gen: 0,
+            auto_sync_task: None,
+            auto_sync_gen: 0,
+            reports_load_task: None,
+            reports_load_gen: 0,
+            open_report_task: None,
+            assessment_task: None,
+            assessment_gen: 0,
             mistakes_read: None,
             unanalyzed_read: None,
-            _history_read: None,
+            history_load_task: None,
+            history_load_gen: 0,
+            fsrs_next_task: None,
+            fsrs_next_gen: 0,
+            fsrs_action_task: None,
+            fsrs_action_gen: 0,
             initialized_backend: false,
         };
 
@@ -261,10 +373,24 @@ impl StudyWorkspace {
         ws
     }
 
-    /// Shows or hides the Study workspace, keeping any native `WKWebView` hidden when inactive.
+    /// Shows or hides the Study workspace, keeping any native `WKWebView` hidden when inactive
+    /// and flushing any broadcast updates received while hidden.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         self.sync_anki_webview_visibility(cx);
+        if visible {
+            if std::mem::take(&mut self.assessment_dirty_while_hidden)
+                && self.reports.open_report_id.is_some()
+            {
+                self.load_assessment_for_open_report(cx);
+            }
+            if std::mem::take(&mut self.anki_sync_dirty_while_hidden) {
+                self.refresh_anki_sync_modal(cx);
+                if let Some(deck_id) = self.flashcards.selected_deck_uuid() {
+                    self.load_deck_auto_sync(deck_id, cx);
+                }
+            }
+        }
         cx.notify();
     }
 
@@ -312,9 +438,72 @@ impl StudyWorkspace {
         self.visible
     }
 
-    /// Focuses the flashcard search input (`⌘F`), switching to the Flashcards tab
-    /// when not in the middle of an active FSRS or practice session.
+    fn render_report_find(
+        &self,
+        palette: crate::theme::NeonPalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let locale = current_locale(cx);
+        let mut bar = div()
+            .h_flex()
+            .items_center()
+            .gap(px(8.))
+            .child(I18n::t(locale, "study", "findInReport"))
+            .child(div().w(px(240.)).child(
+                gpui_kit::component::input::Input::new(&self.report_find_input).id("report-find"),
+            ));
+        if self.report_find_query.is_some() {
+            bar = bar.child(format!(
+                "{} / {}",
+                if self.report_find_count == 0 {
+                    0
+                } else {
+                    self.report_find_current + 1
+                },
+                self.report_find_count
+            ));
+        }
+        for (id, previous) in [("previousMatch", true), ("nextMatch", false)] {
+            bar = bar.child(
+                ActionButton::new(id)
+                    .label(I18n::t(locale, "study", id))
+                    .disabled(self.report_find_count == 0)
+                    .palette(palette)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.step_report_find(previous);
+                        cx.notify();
+                    })),
+            );
+        }
+        bar.child(
+            ActionButton::new("close-report-find")
+                .label(I18n::t(locale, "study", "closeFind"))
+                .palette(palette)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.report_find_open = false;
+                    this.focus_handle.focus(window, cx);
+                    cx.notify();
+                })),
+        )
+    }
+
+    fn step_report_find(&mut self, backwards: bool) {
+        let count = self.report_find_count;
+        if count > 0 {
+            let step = if backwards { count - 1 } else { 1 };
+            self.report_find_current = (self.report_find_current + step) % count;
+        }
+    }
+
+    /// Search the current report or focus the flashcard catalog search.
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_tab == StudyTab::Reports {
+            self.report_find_open = true;
+            self.report_find_input
+                .update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
+            return;
+        }
         if self.active_tab != StudyTab::Flashcards && !self.fsrs.active {
             self.select_tab(StudyTab::Flashcards, window, cx);
         }
@@ -383,29 +572,32 @@ impl StudyWorkspace {
     fn start_push_subscriptions(&mut self, facade: BackendFacade, cx: &mut Context<Self>) {
         // 1. Live AI Match Assessment updates
         let mut assess_rx = facade.subscribe_assessment_updates();
-        let assess_task = cx.spawn(async move |this, cx| {
-            loop {
-                let changed_report = match assess_rx.recv().await {
-                    Ok(report) => report,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                };
-                if this
-                    .update(cx, |ws, cx| {
-                        if ws.visible
-                            && ws.reports.open_report_id.is_some_and(|id| {
+        let assess_task =
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let changed_report = match assess_rx.recv().await {
+                        Ok(report) => report,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    };
+                    if this
+                        .update(cx, |ws, cx| {
+                            if ws.reports.open_report_id.is_some_and(|id| {
                                 changed_report.is_none_or(|changed| id == changed)
-                            })
-                        {
-                            ws.load_assessment_for_open_report(cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
+                            }) {
+                                if ws.visible {
+                                    ws.load_assessment_for_open_report(cx);
+                                } else {
+                                    ws.assessment_dirty_while_hidden = true;
+                                }
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
-            }
-        });
+            });
 
         // 2. Live Anki Auto-Sync updates
         let mut anki_rx = facade.subscribe_anki_sync_updates();
@@ -421,6 +613,8 @@ impl StudyWorkspace {
                             if let Some(deck_id) = ws.flashcards.selected_deck_uuid() {
                                 ws.load_deck_auto_sync(deck_id, cx);
                             }
+                        } else {
+                            ws.anki_sync_dirty_while_hidden = true;
                         }
                     })
                     .is_err()
@@ -648,6 +842,8 @@ impl StudyWorkspace {
         };
         self.flashcards.decks_loading = true;
         self.flashcards.cards_loading = true;
+        self.cards_load_gen = self.cards_load_gen.wrapping_add(1);
+        let seq = self.cards_load_gen;
         let locale = current_locale(cx);
         let deck_sel = self.flashcards.selected_deck.clone();
         let query = self
@@ -669,11 +865,14 @@ impl StudyWorkspace {
             (decks, cards, topics, tags, transfer_hist, auto_sync)
         });
 
-        cx.spawn(async move |this, cx| {
+        self.cards_load_task = Some(cx.spawn(async move |this, cx| {
             let Ok((decks, cards, topics, tags, transfer_hist, auto_sync)) = read.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.cards_load_gen != seq {
+                    return;
+                }
                 ws.flashcards.decks_loading = false;
                 ws.flashcards.cards_loading = false;
                 match decks {
@@ -697,7 +896,9 @@ impl StudyWorkspace {
                 }
                 ws.flashcards.saved_topics = topics;
                 ws.flashcards.suggested_tags = tags;
-                ws.flashcards.deck_auto_sync = auto_sync;
+                if ws.flashcards.selected_deck_uuid() == deck_uuid {
+                    ws.flashcards.deck_auto_sync = auto_sync;
+                }
                 ws.practice_round.transfer_history = transfer_hist;
                 ws.flashcards.sync_preview_visuals(
                     ws.visible && ws.active_tab == StudyTab::Flashcards && !ws.fsrs.active,
@@ -705,8 +906,7 @@ impl StudyWorkspace {
                 );
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn load_cards_only(&mut self, cx: &mut Context<Self>) {
@@ -715,6 +915,8 @@ impl StudyWorkspace {
         };
         self.flashcards.cards_loading = true;
         self.flashcards.cards_error = None;
+        self.cards_load_gen = self.cards_load_gen.wrapping_add(1);
+        let seq = self.cards_load_gen;
         let locale = current_locale(cx);
         let deck_sel = self.flashcards.selected_deck.clone();
         let query = self
@@ -726,11 +928,14 @@ impl StudyWorkspace {
         let read = TokioBridge::read(cx, move || async move {
             facade.search_cards(deck_uuid, query).await
         });
-        cx.spawn(async move |this, cx| {
+        self.cards_load_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = read.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.cards_load_gen != seq {
+                    return;
+                }
                 ws.flashcards.cards_loading = false;
                 match res {
                     Ok(page) => {
@@ -747,28 +952,30 @@ impl StudyWorkspace {
                 );
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn load_deck_auto_sync(&mut self, deck_id: Uuid, cx: &mut Context<Self>) {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
+        self.auto_sync_gen = self.auto_sync_gen.wrapping_add(1);
+        let seq = self.auto_sync_gen;
         let read = TokioBridge::read(cx, move || async move {
             facade.get_anki_auto_sync(deck_id).await.ok()
         });
-        cx.spawn(async move |this, cx| {
+        self.auto_sync_task = Some(cx.spawn(async move |this, cx| {
             if let Ok(settings) = read.await {
                 let _ = this.update(cx, |ws, cx| {
-                    if ws.flashcards.selected_deck_uuid() == Some(deck_id) {
+                    if ws.auto_sync_gen == seq
+                        && ws.flashcards.selected_deck_uuid() == Some(deck_id)
+                    {
                         ws.flashcards.deck_auto_sync = settings;
                         cx.notify();
                     }
                 });
             }
-        })
-        .detach();
+        }));
     }
 
     // ── Non-FSRS Practice Round & Transfer Practice ─────────────────────────
@@ -1353,15 +1560,20 @@ impl StudyWorkspace {
         let Some(facade) = Self::facade(cx) else {
             return;
         };
+        self.auto_sync_gen = self.auto_sync_gen.wrapping_add(1);
+        let seq = self.auto_sync_gen;
         let locale = current_locale(cx);
         let task = TokioBridge::write(cx, move || async move {
             facade.update_anki_auto_sync(deck_id, enabled).await
         });
-        cx.spawn(async move |this, cx| {
+        self.auto_sync_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = task.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.auto_sync_gen != seq || ws.flashcards.selected_deck_uuid() != Some(deck_id) {
+                    return;
+                }
                 match res {
                     Ok(settings) => ws.flashcards.deck_auto_sync = Some(settings),
                     Err(err) => {
@@ -1370,8 +1582,7 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     // ── Modals: AnkiSyncOverview, DeckManagement, Duplicates, Batch Actions, Special Practice
@@ -1856,6 +2067,8 @@ impl StudyWorkspace {
             busy: false,
             error: None,
             keep_choice: Default::default(),
+            load_gen: 0,
+            load_task: None,
         });
 
         let load_page = Rc::new(
@@ -1870,12 +2083,6 @@ impl StudyWorkspace {
                     });
                     return;
                 };
-                st.update(cx, |s, cx| {
-                    s.page = page;
-                    s.loading = true;
-                    s.error = None;
-                    cx.notify();
-                });
                 let locale = current_locale(cx);
                 let read = TokioBridge::read(cx, move || async move {
                     facade
@@ -1885,10 +2092,18 @@ impl StudyWorkspace {
                         })
                         .await
                 });
-                cx.spawn(async move |cx| {
-                    let res = read.await;
-                    cx.update(|cx| {
-                        st.update(cx, |s, cx| {
+                st.update(cx, |s, cx| {
+                    s.page = page;
+                    s.loading = true;
+                    s.error = None;
+                    s.load_gen = s.load_gen.wrapping_add(1);
+                    let seq = s.load_gen;
+                    s.load_task = Some(cx.spawn(async move |this, cx| {
+                        let res = read.await;
+                        let _ = this.update(cx, |s, cx| {
+                            if s.load_gen != seq {
+                                return;
+                            }
                             s.loading = false;
                             match res {
                                 Ok(Ok(data)) => s.data = Some(data),
@@ -1897,9 +2112,9 @@ impl StudyWorkspace {
                             }
                             cx.notify();
                         });
-                    });
-                })
-                .detach();
+                    }));
+                    cx.notify();
+                });
             },
         );
 
@@ -2427,65 +2642,71 @@ impl StudyWorkspace {
             current_answer: None,
             board_view,
             anki_face_view,
+            timer_task: None,
+            preview_task: None,
+            preview_gen: 0,
         });
         state.update(cx, |s, cx| s.sync_visuals(cx));
 
-        let step_next =
-            Rc::new(
-                move |st: Entity<TimedPreviewModalState>, _: &mut Window, cx: &mut App| {
-                    let need_preview_id = st.update(cx, |s, cx| {
-                        if s.cards.is_empty() {
-                            return None;
-                        }
-                        if !s.showing_answer {
-                            s.showing_answer = true;
-                            s.sync_visuals(cx);
-                            cx.notify();
-                            s.cards.get(s.index).map(|c| c.card.id)
-                        } else {
-                            s.index = (s.index + 1) % s.cards.len();
-                            s.showing_answer = false;
-                            s.current_answer = None;
-                            s.viewed_count += 1;
-                            s.sync_visuals(cx);
-                            cx.notify();
-                            None
-                        }
-                    });
-                    if let (Some(card_id), Some(facade)) = (need_preview_id, Self::facade(cx)) {
-                        let read = TokioBridge::read(cx, move || async move {
-                            facade.preview_card(card_id).await
-                        });
-                        let st2 = st.clone();
-                        cx.spawn(async move |cx| {
-                            if let Ok(Ok(ans)) = read.await {
-                                cx.update(|cx| {
-                                    st2.update(cx, |s, cx| {
+        let step_next = Rc::new(
+            move |st: Entity<TimedPreviewModalState>, _: &mut Window, cx: &mut App| {
+                let facade = Self::facade(cx);
+                st.update(cx, |s, cx| {
+                    if s.cards.is_empty() {
+                        return;
+                    }
+                    if !s.showing_answer {
+                        s.showing_answer = true;
+                        s.sync_visuals(cx);
+                        if let (Some(card_id), Some(facade)) =
+                            (s.cards.get(s.index).map(|c| c.card.id), facade)
+                        {
+                            s.preview_gen = s.preview_gen.wrapping_add(1);
+                            let seq = s.preview_gen;
+                            let read = TokioBridge::read(cx, move || async move {
+                                facade.preview_card(card_id).await
+                            });
+                            s.preview_task = Some(cx.spawn(async move |this, cx| {
+                                if let Ok(Ok(ans)) = read.await {
+                                    let _ = this.update(cx, |s, cx| {
+                                        if s.preview_gen != seq
+                                            || !s.showing_answer
+                                            || s.cards.get(s.index).map(|c| c.card.id)
+                                                != Some(card_id)
+                                        {
+                                            return;
+                                        }
                                         s.current_answer = Some(ans);
                                         s.sync_visuals(cx);
                                         cx.notify();
                                     });
-                                });
-                            }
-                        })
-                        .detach();
+                                }
+                            }));
+                        }
+                        cx.notify();
+                    } else {
+                        s.index = (s.index + 1) % s.cards.len();
+                        s.showing_answer = false;
+                        s.current_answer = None;
+                        s.preview_gen = s.preview_gen.wrapping_add(1);
+                        s.preview_task = None;
+                        s.viewed_count += 1;
+                        s.sync_visuals(cx);
+                        cx.notify();
                     }
-                },
-            );
+                });
+            },
+        );
 
         let step_for_timer = step_next.clone();
         let on_toggle = Rc::new(
             move |st: Entity<TimedPreviewModalState>, window: &mut Window, cx: &mut App| {
-                let now_running = st.update(cx, |s, cx| {
+                let st_loop = st.clone();
+                let step_cb = step_for_timer.clone();
+                st.update(cx, |s, cx| {
                     s.running = !s.running;
-                    cx.notify();
-                    s.running
-                });
-                if now_running {
-                    let st_loop = st.clone();
-                    let step_cb = step_for_timer.clone();
-                    st.update(cx, |_, cx| {
-                        cx.spawn_in(window, async move |this, cx| {
+                    if s.running {
+                        s.timer_task = Some(cx.spawn_in(window, async move |this, cx| {
                             loop {
                                 let (running, delay_secs) = this
                                     .read_with(cx, |s, _| {
@@ -2518,10 +2739,12 @@ impl StudyWorkspace {
                                     break;
                                 }
                             }
-                        })
-                        .detach();
-                    });
-                }
+                        }));
+                    } else {
+                        s.timer_task = None;
+                    }
+                    cx.notify();
+                });
             },
         );
 
@@ -2545,6 +2768,8 @@ impl StudyWorkspace {
             None
         };
         self.reports.error = None;
+        self.reports_load_gen = self.reports_load_gen.wrapping_add(1);
+        let seq = self.reports_load_gen;
         let locale = current_locale(cx);
         cx.notify();
 
@@ -2558,11 +2783,14 @@ impl StudyWorkspace {
                 .await
         });
 
-        cx.spawn(async move |this, cx| {
+        self.reports_load_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = read.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.reports_load_gen != seq {
+                    return;
+                }
                 ws.reports.loading = false;
                 ws.reports.loading_more = false;
                 match res {
@@ -2586,14 +2814,15 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn open_report_by_id(&mut self, report_id: Uuid, cx: &mut Context<Self>) {
         self.reports.close_open_report();
         self.reports.open_report_id = Some(report_id);
         self.reports.open_loading = true;
+        self.assessment_gen = self.assessment_gen.wrapping_add(1);
+        self.assessment_task = None;
         let Some(facade) = Self::facade(cx) else {
             self.reports.open_loading = false;
             cx.notify();
@@ -2615,7 +2844,7 @@ impl StudyWorkspace {
             Ok::<_, neondojo::domain_error::DomainError>((session, assessment))
         });
 
-        cx.spawn(async move |this, cx| {
+        self.open_report_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = read.await else {
                 return;
             };
@@ -2640,8 +2869,7 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn load_assessment_for_open_report(&mut self, cx: &mut Context<Self>) {
@@ -2653,18 +2881,20 @@ impl StudyWorkspace {
         };
         self.reports.assessment_loading = true;
         self.reports.assessment_error = None;
+        self.assessment_gen = self.assessment_gen.wrapping_add(1);
+        let seq = self.assessment_gen;
         let locale = current_locale(cx);
         let cfg_locale = locale_to_config_locale(locale);
 
         let read = TokioBridge::read(cx, move || async move {
             facade.get_match_assessment(report_id, cfg_locale).await
         });
-        cx.spawn(async move |this, cx| {
+        self.assessment_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = read.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
-                if ws.reports.open_report_id != Some(report_id) {
+                if ws.assessment_gen != seq || ws.reports.open_report_id != Some(report_id) {
                     return;
                 }
                 ws.reports.assessment_loading = false;
@@ -2676,8 +2906,7 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn start_assessment_for_open_report(&mut self, cx: &mut Context<Self>) {
@@ -2694,6 +2923,8 @@ impl StudyWorkspace {
         let cfg_locale = locale_to_config_locale(locale);
         self.reports.assessment_loading = true;
         self.reports.assessment_error = None;
+        self.assessment_gen = self.assessment_gen.wrapping_add(1);
+        let seq = self.assessment_gen;
         cx.notify();
 
         let task = TokioBridge::write(cx, move || async move {
@@ -2701,11 +2932,14 @@ impl StudyWorkspace {
                 .start_match_assessment(report_id, cfg_locale, version)
                 .await
         });
-        cx.spawn(async move |this, cx| {
+        self.assessment_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = task.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.assessment_gen != seq || ws.reports.open_report_id != Some(report_id) {
+                    return;
+                }
                 ws.reports.assessment_loading = false;
                 match res {
                     Ok(state) => ws.reports.assessment = Some(state),
@@ -2715,8 +2949,7 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn ensure_report_history_positions(&mut self, cx: &mut Context<Self>) {
@@ -2856,7 +3089,7 @@ impl StudyWorkspace {
         mistake_kind: MistakeKind,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Entity<MistakePracticeModalState> {
         let locale = current_locale(cx);
         let title = format!(
             "{} · {}",
@@ -2882,21 +3115,36 @@ impl StudyWorkspace {
         // Subscribe board clicks directly to modal_state
         let ms_board = modal_state.clone();
         let sub = cx.subscribe(&board_view, move |_, _, event: &BoardEvent, cx| {
-            if let BoardEvent::PointClicked(pt) = event {
-                ms_board.update(cx, |s, cx| {
-                    if s.attempt.is_none()
-                        && s.revealed.is_none()
-                        && let Some(ctrl) = s.checker.as_mut()
-                        && ctrl.handle_point_click(*pt)
-                    {
-                        s.sync_board(cx);
-                        cx.notify();
+            ms_board.update(cx, |s, cx| {
+                if s.attempt.is_some() || s.revealed.is_some() {
+                    return;
+                }
+                let Some(ctrl) = s.checker.as_mut() else {
+                    return;
+                };
+                match event {
+                    BoardEvent::PointClicked(pt) => {
+                        if ctrl.handle_point_click(*pt) {
+                            s.sync_board(cx);
+                            cx.notify();
+                        }
                     }
-                });
-            }
+                    BoardEvent::DiceClicked => {
+                        if ctrl.swap_dice() {
+                            s.sync_board(cx);
+                            cx.notify();
+                        }
+                    }
+                    BoardEvent::SourceHovered(src) => {
+                        if ctrl.set_hover(*src) {
+                            s.sync_board(cx);
+                        }
+                    }
+                    BoardEvent::CubeClicked => {}
+                }
+            });
         });
-        self._board_subs.push(sub);
-        self.active_mistake_modal = Some(modal_state.clone());
+        self.mistake_practice_board_sub = Some(sub);
 
         if let Some(facade) = Self::facade(cx) {
             let req = MistakePracticeRequest {
@@ -3031,7 +3279,26 @@ impl StudyWorkspace {
             },
         );
 
-        open_mistake_practice_modal(modal_state, on_check, on_reveal, on_next, window, cx);
+        let ws_close = cx.entity().downgrade();
+        let on_close = Some(Rc::new(
+            move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = ws_close.update(cx, |ws, _| {
+                    ws.mistake_practice_board_sub = None;
+                });
+            },
+        )
+            as Rc<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut App)>);
+
+        open_mistake_practice_modal(
+            modal_state.clone(),
+            on_check,
+            on_reveal,
+            on_next,
+            on_close,
+            window,
+            cx,
+        );
+        modal_state
     }
 
     // ── Practice History Loader ─────────────────────────────────────────────
@@ -3042,6 +3309,8 @@ impl StudyWorkspace {
         };
         self.history.loading = true;
         self.history.error = None;
+        self.history_load_gen = self.history_load_gen.wrapping_add(1);
+        let seq = self.history_load_gen;
         let locale = current_locale(cx);
 
         let read = TokioBridge::read(cx, move || async move {
@@ -3050,11 +3319,14 @@ impl StudyWorkspace {
             let transfer = facade.transfer_practice_history().await;
             (mistakes, similar, transfer)
         });
-        cx.spawn(async move |this, cx| {
+        self.history_load_task = Some(cx.spawn(async move |this, cx| {
             let Ok((mistakes, similar, transfer)) = read.await else {
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
+                if ws.history_load_gen != seq {
+                    return;
+                }
                 ws.history.loading = false;
                 match mistakes {
                     Ok(h) => ws.history.mistake_days = h.items,
@@ -3068,8 +3340,7 @@ impl StudyWorkspace {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn load_more_similar_history(&mut self, cx: &mut Context<Self>) {
@@ -3117,9 +3388,19 @@ impl StudyWorkspace {
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.active_tab == StudyTab::Reports
+            && self.report_find_open
+            && event.keystroke.key == "escape"
+        {
+            self.report_find_open = false;
+            self.focus_handle.focus(window, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.active_tab == StudyTab::Reports && self.reports.open_report_id.is_some() {
             match event.keystroke.key.as_str() {
                 "escape" => {
@@ -3222,7 +3503,7 @@ impl Render for StudyWorkspace {
                     on_practice_mistake: Rc::new({
                         let ws = ws_entity.clone();
                         move |gp, mk, window, cx| {
-                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx))
+                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx));
                         }
                     }),
                     on_save_new_cards_per_day: Rc::new({
@@ -4133,7 +4414,23 @@ impl Render for StudyWorkspace {
                         }
                     }),
                 };
-                render_study_reports(&self.reports, palette, cb, cx).into_any_element()
+                let mut text = reports::ReportText {
+                    query: self
+                        .report_find_query
+                        .as_ref()
+                        .filter(|_| self.report_find_open),
+                    current: self.report_find_current,
+                    count: 0,
+                    palette,
+                };
+                let report = render_study_reports(&self.reports, palette, cb, &mut text, cx)
+                    .into_any_element();
+                self.report_find_count = text.count;
+                if self.report_find_current >= text.count && self.report_find_current != 0 {
+                    self.report_find_current = 0;
+                    cx.notify();
+                }
+                report
             }
             StudyTab::Mistakes => {
                 let cb = MistakesCallbacks {
@@ -4168,7 +4465,7 @@ impl Render for StudyWorkspace {
                     on_practice_group: Rc::new({
                         let ws = ws_entity.clone();
                         move |gp, mk, window, cx| {
-                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx))
+                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx));
                         }
                     }),
                     on_toggle_unanalyzed: Rc::new({
@@ -4418,6 +4715,10 @@ impl Render for StudyWorkspace {
                 )),
             ))
             .child(tab_bar)
+            .when(
+                self.active_tab == StudyTab::Reports && self.report_find_open,
+                |root| root.child(self.render_report_find(palette, cx)),
+            )
             .child(
                 div()
                     .id("study-workspace-scroll-body")
@@ -4693,10 +4994,252 @@ mod tests {
         }
     }
 
+    fn study_card_question(kind: &str) -> CardQuestion {
+        CardQuestion {
+            id: Uuid::new_v4(),
+            version: 1,
+            kind: kind.into(),
+            position: None,
+            players: Default::default(),
+            prompt: String::new(),
+            source: None,
+            due_at: Utc::now(),
+            review_count: 0,
+            tags_version: 1,
+        }
+    }
+
+    fn cube_practice_round(kind: &str) -> neondojo::learning::PracticeRound {
+        use neondojo::learning::{PracticeRound, RoundSummary};
+        PracticeRound {
+            id: Uuid::new_v4(),
+            version: 1,
+            pass: 1,
+            index: 0,
+            total: 1,
+            transfer: false,
+            missing: false,
+            marked: false,
+            card: Some(study_card_question(kind)),
+            result: None,
+            summary: RoundSummary {
+                errors: 0,
+                correct: 0,
+                revealed: 0,
+                skipped: 0,
+                retry_count: 0,
+            },
+        }
+    }
+
+    #[gpui_kit::test]
+    fn recurring_mistake_cube_radios_keep_the_answer_pending(cx: &mut gpui_kit::TestAppContext) {
+        use neondojo::recurring_mistakes::{MistakePracticeQuestion, MistakeReference};
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-mistakes", cx);
+            let modal = study.update(cx, |ws, cx| {
+                ws.launch_mistake_practice(GamePlan::Opening, MistakeKind::MissedDouble, window, cx)
+            });
+            for (kind, group, labels) in [
+                ("cube_offer", "study-cube-offer", ["No double", "Double"]),
+                ("cube_response", "study-cube-response", ["Take", "Pass"]),
+            ] {
+                modal.update(cx, |s, cx| {
+                    s.items = vec![MistakePracticeQuestion {
+                        reference: MistakeReference {
+                            job_id: Some(Uuid::new_v4()),
+                            imported_analysis_id: None,
+                            game_no: 1,
+                            decision_no: 1,
+                        },
+                        kind: kind.into(),
+                        position: Position {
+                            cube_enabled: Some(true),
+                            id: Uuid::new_v4(),
+                            match_uuid: Uuid::new_v4(),
+                            ordinal: 1,
+                            game_no: 1,
+                            ply: 1,
+                            player: 0,
+                            dice: vec![],
+                            board: initial_board().to_vec(),
+                            position_id: "4HPwATDgc/ABMA".into(),
+                            gnubg_match_id: "cAgAAAAAAAAA".into(),
+                            notation: String::new(),
+                        },
+                        players: ["White".into(), "Black".into()],
+                        engine: "gnubg".into(),
+                        plies: Some(2),
+                        depth: None,
+                        method: None,
+                        source: None,
+                    }];
+                    s.load_current_question(None, cx);
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert!(modal.read(cx).build_pending_answer().is_none());
+                for label in labels {
+                    assert_eq!(
+                        window.within(group).find_by_label(label).checked(),
+                        Some(false)
+                    );
+                }
+                for (index, label) in labels.into_iter().enumerate() {
+                    window.within(group).click(index, cx);
+                    window.render_frame(cx);
+                    assert_eq!(
+                        window.within(group).find_by_label(label).checked(),
+                        Some(true)
+                    );
+                    let state = modal.read(cx);
+                    assert!(matches!(
+                        (label, state.build_pending_answer()),
+                        (
+                            "No double",
+                            Some(PracticeAnswer::CubeOffer {
+                                action: CubeOfferAction::NoDouble
+                            })
+                        ) | (
+                            "Double",
+                            Some(PracticeAnswer::CubeOffer {
+                                action: CubeOfferAction::Double
+                            })
+                        ) | (
+                            "Take",
+                            Some(PracticeAnswer::CubeResponse {
+                                action: CubeResponseAction::Take
+                            })
+                        ) | (
+                            "Pass",
+                            Some(PracticeAnswer::CubeResponse {
+                                action: CubeResponseAction::Drop
+                            })
+                        )
+                    ));
+                    assert!(state.attempt.is_none() && state.revealed.is_none());
+                }
+            }
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn cube_answer_radios_follow_clicks_and_shortcuts_in_both_reviews(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-flashcards", cx);
+            for fsrs in [true, false] {
+                for (kind, group, labels, keys) in [
+                    (
+                        "cube_offer",
+                        "study-cube-offer",
+                        ["No double", "Double"],
+                        ["n", "d"],
+                    ),
+                    (
+                        "cube_response",
+                        "study-cube-response",
+                        ["Take", "Pass"],
+                        ["t", "p"],
+                    ),
+                ] {
+                    study.update(cx, |ws, cx| {
+                        let round = cube_practice_round(kind);
+                        ws.fsrs.active = fsrs;
+                        if fsrs {
+                            ws.fsrs.apply_next_card(
+                                NextCard {
+                                    card: round.card,
+                                    counts: ReviewCounts {
+                                        total: 1,
+                                        due: 1,
+                                        new: 0,
+                                        new_available: 0,
+                                    },
+                                    active_attempt: None,
+                                },
+                                None,
+                                cx,
+                            );
+                        } else {
+                            ws.practice_round.apply_round(round, None, window, cx);
+                        }
+                        window.focus(&ws.focus_handle, cx);
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                    for label in labels {
+                        assert_eq!(
+                            window.within(group).find_by_label(label).checked(),
+                            Some(false)
+                        );
+                    }
+                    for (index, label) in labels.into_iter().enumerate() {
+                        window.within(group).click(index, cx);
+                        window.render_frame(cx);
+                        assert_eq!(
+                            window.within(group).find_by_label(label).checked(),
+                            Some(true)
+                        );
+                    }
+                    for (key, label) in keys.into_iter().zip(labels) {
+                        window.press(key, cx);
+                        assert_eq!(
+                            window.within(group).find_by_label(label).checked(),
+                            Some(true)
+                        );
+                    }
+                    let ws = study.read(cx);
+                    let answer = if fsrs {
+                        assert!(ws.fsrs.effective_revealed().is_none());
+                        ws.fsrs.build_pending_answer()
+                    } else {
+                        assert!(ws.practice_round.round.as_ref().unwrap().result.is_none());
+                        ws.practice_round.build_pending_answer()
+                    };
+                    assert!(matches!(
+                        (kind, answer),
+                        (
+                            "cube_offer",
+                            Some(PracticeAnswer::CubeOffer {
+                                action: CubeOfferAction::Double
+                            })
+                        ) | (
+                            "cube_response",
+                            Some(PracticeAnswer::CubeResponse {
+                                action: CubeResponseAction::Drop
+                            })
+                        )
+                    ));
+                }
+            }
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn practice_round_confidence_and_diagnosis_are_optional(cx: &mut gpui_kit::TestAppContext) {
         use super::fsrs_review::RoundDiagnosis;
-        use neondojo::learning::{PracticeRound, RoundResult, RoundSummary};
+        use neondojo::learning::RoundResult;
 
         let (window, study) = cx.update(|cx| {
             gpui_kit::init(cx);
@@ -4709,36 +5252,7 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.click("study-tab-flashcards", cx);
             study.update(cx, |ws, cx| {
-                ws.practice_round.round = Some(PracticeRound {
-                    id: Uuid::new_v4(),
-                    version: 1,
-                    pass: 1,
-                    index: 0,
-                    total: 1,
-                    transfer: false,
-                    missing: false,
-                    marked: false,
-                    card: Some(CardQuestion {
-                        id: Uuid::new_v4(),
-                        version: 1,
-                        kind: "cube_offer".into(),
-                        position: None,
-                        players: Default::default(),
-                        prompt: String::new(),
-                        source: None,
-                        due_at: Utc::now(),
-                        review_count: 0,
-                        tags_version: 1,
-                    }),
-                    result: None,
-                    summary: RoundSummary {
-                        errors: 0,
-                        correct: 0,
-                        revealed: 0,
-                        skipped: 0,
-                        retry_count: 0,
-                    },
-                });
+                ws.practice_round.round = Some(cube_practice_round("cube_offer"));
                 cx.notify();
             });
             window.render_frame(cx);
@@ -5461,6 +5975,19 @@ mod tests {
             assert!(window.find("assessment-training").visible());
             assert!(window.find("assessment-limitations").visible());
 
+            // Find must stay in the archived assessment, including matches in later sections.
+            study.update(cx, |ws, cx| {
+                ws.focus_search(window, cx);
+                ws.report_find_input
+                    .update(cx, |input, cx| input.set_value("5-point", window, cx));
+            });
+            window.render_frame(cx);
+            assert_eq!(study.read(cx).active_tab(), StudyTab::Reports);
+            assert!(study.read(cx).report_find_open);
+            assert!(window.find("close-report-find").visible());
+            window.click("close-report-find", cx);
+            window.render_frame(cx);
+
             // Click `2.14` ref chip -> opens preview + click `Open in Analysis` emits event
             window.click("assessment-topic-ref-0-0", cx);
             window.render_frame(cx);
@@ -5517,9 +6044,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn checker_exercise_controller_plays_opening_31_and_undoes() {
-        let pos = Position {
+    fn opening_checker_position() -> Position {
+        Position {
             cube_enabled: Some(true),
             id: Uuid::new_v4(),
             match_uuid: Uuid::new_v4(),
@@ -5532,23 +6058,112 @@ mod tests {
             position_id: "4HPwATDgc/ABMA".into(),
             gnubg_match_id: "cAgAAAAAAAAA".into(),
             notation: String::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn checker_exercise_controller_plays_opening_31_and_undoes() {
+        let pos = opening_checker_position();
         let mut ctrl = common::CheckerExerciseController::from_position(&pos, None);
         assert!(!ctrl.is_forced_pass());
         assert!(!ctrl.is_complete());
-        // Click 8 (two destinations: 5 or 7) -> selects source, then 5 commits 8/5
+        // Single-click 8 advances with preferred first die (3) -> 8/5
         assert!(ctrl.handle_point_click(8));
-        assert_eq!(ctrl.selected_source, Some(8));
-        assert!(ctrl.handle_point_click(5));
         assert!(!ctrl.is_complete());
-        assert_eq!(ctrl.chosen_steps.len(), 1);
-        // With only the 1-die remaining, clicking 6 auto-commits its sole destination 6/5
+        assert_eq!(ctrl.play_steps().len(), 1);
+        // With only the 1-die remaining, clicking 6 plays 6/5
         assert!(ctrl.handle_point_click(6));
         assert!(ctrl.is_complete());
-        assert_eq!(ctrl.chosen_steps.len(), 2);
+        assert_eq!(ctrl.play_steps().len(), 2);
         assert!(ctrl.undo_step());
         assert!(!ctrl.is_complete());
-        assert_eq!(ctrl.chosen_steps.len(), 1);
+        assert_eq!(ctrl.play_steps().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn flashcard_move_preview_radios_follow_reveal(cx: &mut gpui_kit::TestAppContext) {
+        use crate::review::preview_controls::ArrowComparisonTarget;
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-flashcards", cx);
+            let card_id = study.update(cx, |ws, cx| {
+                let mut card = study_card_question("checker");
+                card.position = Some(opening_checker_position());
+                let id = card.id;
+                ws.fsrs.active = true;
+                ws.fsrs.apply_next_card(
+                    NextCard {
+                        card: Some(card),
+                        counts: ReviewCounts {
+                            total: 1,
+                            due: 1,
+                            new: 0,
+                            new_available: 0,
+                        },
+                        active_attempt: None,
+                    },
+                    None,
+                    cx,
+                );
+                cx.notify();
+                id
+            });
+            let group = "fsrs-arrow-target";
+            window.render_frame(cx);
+            assert!(window.try_find(group).is_none());
+            study.update(cx, |ws, cx| {
+                ws.fsrs.apply_revealed(
+                    RevealedCard {
+                        card_id,
+                        version: 1,
+                        session_id: Uuid::new_v4(),
+                        answer: CardAnswer {
+                            solution: None,
+                            notes: String::new(),
+                            tags: vec![],
+                            played: "13/10 24/23".into(),
+                        },
+                        intervals: RatingIntervals {
+                            again: 600,
+                            hard: 3600,
+                            good: 86400,
+                            easy: 345600,
+                        },
+                    },
+                    cx,
+                );
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .within(group)
+                    .find_by_label("Best decision")
+                    .checked(),
+                Some(true)
+            );
+            for (index, label, target) in [
+                (1usize, "Your answer", ArrowComparisonTarget::YourMove),
+                (0, "Best decision", ArrowComparisonTarget::BestPlay),
+            ] {
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(study.read(cx).fsrs.arrow_target, target);
+                assert_eq!(
+                    window.within(group).find_by_label(label).checked(),
+                    Some(true)
+                );
+            }
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

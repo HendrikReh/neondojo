@@ -47,7 +47,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::{ReadTask, TokioBridge};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
-use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
+use crate::ui::decimal_input::{DecimalInput, DecimalInputCommit, DecimalInputConfig};
 use crate::ui::icons::ActionIconName;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::animation::{PlayAnimationEntity, PlayAnimationEvent};
@@ -103,6 +103,111 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+/// Narrow child entity rendering `#play-match-status` so animation frames and
+/// turn state updates never invalidate `PlayWorkspace::render` under `gpui-fast`.
+struct PlayMatchHeaderStatusView {
+    session: Entity<PlaySessionEntity>,
+    animation: Entity<PlayAnimationEntity>,
+    turn: Entity<PlayTurnEntity>,
+    white_name: String,
+    black_name: String,
+    review_active: bool,
+    hint_open: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl PlayMatchHeaderStatusView {
+    fn new(
+        session: Entity<PlaySessionEntity>,
+        animation: Entity<PlayAnimationEntity>,
+        turn: Entity<PlayTurnEntity>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sub_session = cx.observe(&session, |_, _, cx| cx.notify());
+        let sub_anim = cx.observe(&animation, |_, _, cx| cx.notify());
+        let sub_turn = cx.observe(&turn, |_, _, cx| cx.notify());
+        Self {
+            session,
+            animation,
+            turn,
+            white_name: String::new(),
+            black_name: String::new(),
+            review_active: false,
+            hint_open: false,
+            _subscriptions: vec![sub_session, sub_anim, sub_turn],
+        }
+    }
+
+    fn sync(
+        &mut self,
+        white_name: String,
+        black_name: String,
+        review_active: bool,
+        hint_open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.white_name != white_name
+            || self.black_name != black_name
+            || self.review_active != review_active
+            || self.hint_open != hint_open
+        {
+            self.white_name = white_name;
+            self.black_name = black_name;
+            self.review_active = review_active;
+            self.hint_open = hint_open;
+            cx.notify();
+        }
+    }
+}
+
+impl Render for PlayMatchHeaderStatusView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = current_locale(cx);
+        let p = NeonTheme::current_palette(cx);
+        let session_ref = self.session.read(cx);
+        let session = session_ref.session();
+        let busy = session_ref.is_busy();
+        let paused = session.is_some_and(|s| s.paused);
+        let fb = play_feedback_state(session);
+        let visual = self.animation.read(cx).current_visual().cloned();
+        let pending_roll = self.animation.read(cx).pending_roll();
+        let forced_pass = self.turn.read(cx).forced_pass(session.is_some_and(|s| {
+            !paused && matches!(s.phase, PlayPhase::Move) && s.position.player == s.human_player
+        }));
+        let status_text = compute_play_turn_status(
+            locale,
+            &PlayTurnStatusContext {
+                session,
+                review_active: self.review_active,
+                paused,
+                visual: visual.as_ref(),
+                opening_phase: !self.review_active
+                    && session.is_some_and(|s| {
+                        matches!(s.phase, PlayPhase::OpeningRoll | PlayPhase::OpeningResult)
+                    }),
+                pending_roll,
+                busy,
+                hint_open: self.hint_open,
+                awaiting_feedback: fb.awaiting,
+                forced_pass,
+            },
+            |pl| {
+                if pl == 0 {
+                    self.white_name.clone()
+                } else {
+                    self.black_name.clone()
+                }
+            },
+        );
+        div()
+            .id("play-match-status")
+            .test_support()
+            .text_label()
+            .text_color(p.accent)
+            .child(status_text)
+    }
+}
+
 /// Complete native GPUI Live Play workspace.
 pub struct PlayWorkspace {
     visible: bool,
@@ -113,7 +218,9 @@ pub struct PlayWorkspace {
     turn_entity: Entity<PlayTurnEntity>,
     animation_entity: Entity<PlayAnimationEntity>,
     board_stage: Entity<PlayBoardStage>,
+    match_header_status: Entity<PlayMatchHeaderStatusView>,
     preview_board: Entity<BoardView>,
+    sounds_enabled: bool,
 
     // Setup dialog & persistent inputs
     setup_open: bool,
@@ -225,6 +332,15 @@ impl PlayWorkspace {
                 cx,
             )
         });
+        let match_header_status = cx.new(|cx| {
+            PlayMatchHeaderStatusView::new(
+                session_entity.clone(),
+                animation_entity.clone(),
+                turn_entity.clone(),
+                cx,
+            )
+        });
+        let sounds_enabled = local_state.play_sounds;
         let preview_board = cx.new(|cx| {
             let mut bv = BoardView::new("play-candidate-preview-board", atlas);
             crate::app_context::bind_localized_board_labels(&mut bv, cx);
@@ -246,9 +362,7 @@ impl PlayWorkspace {
                 .default_value(setup_choices.player_name.clone())
         });
 
-        let this_weak = cx.weak_entity();
         let tutor_threshold_input = cx.new(|cx| {
-            let weak = this_weak.clone();
             DecimalInput::new(
                 DecimalInputConfig::new("play-live-tutor-threshold", 0.005)
                     .min(0.001)
@@ -256,17 +370,19 @@ impl PlayWorkspace {
                     .separator(locale.decimal_separator())
                     .width(92.0),
                 format!("{:.3}", setup_choices.tutor_threshold),
-                Some(Rc::new(move |value, window, cx| {
-                    let parsed = value.trim().parse::<f64>().ok();
-                    let _ = weak.update(cx, |ws, cx| {
-                        ws.handle_tutor_threshold_change(parsed, window, cx);
-                    });
-                })),
+                None,
                 window,
                 cx,
             )
         });
 
+        let sub_threshold = cx.subscribe_in(
+            &tutor_threshold_input,
+            window,
+            |this, _, commit: &DecimalInputCommit, window, cx| {
+                this.save_tutor_threshold(&commit.0, window, cx);
+            },
+        );
         let sub_name = cx.subscribe_in(
             &setup_name_input,
             window,
@@ -319,7 +435,9 @@ impl PlayWorkspace {
             turn_entity,
             animation_entity,
             board_stage,
+            match_header_status,
             preview_board,
+            sounds_enabled,
             setup_open: initial_setup_open,
             // CRITICAL: automatic empty-state setup MUST NOT steal focus!
             setup_focus_on_open: false,
@@ -350,7 +468,7 @@ impl PlayWorkspace {
             initialized_restore: false,
             theme_config,
             render_count: 0,
-            _subscriptions: vec![sub_name, sub_session, sub_anim, sub_stage],
+            _subscriptions: vec![sub_threshold, sub_name, sub_session, sub_anim, sub_stage],
         };
 
         if has_backend {
@@ -681,9 +799,19 @@ impl PlayWorkspace {
         }
 
         self.review.reset();
-        self.tutor_threshold_input.update(cx, |inp, cx| {
-            inp.set_canonical_value(&format!("{:.3}", session.tutor_threshold), window, cx);
-        });
+        if !accepted.same_session
+            || accepted.previous.as_ref().is_none_or(|previous| {
+                previous.play_mode != session.play_mode
+                    || previous.tutor_threshold != session.tutor_threshold
+            }) && !self
+                .tutor_threshold_input
+                .focus_handle(cx)
+                .is_focused(window)
+        {
+            self.tutor_threshold_input.update(cx, |inp, cx| {
+                inp.set_canonical_value(&format!("{:.3}", session.tutor_threshold), window, cx);
+            });
+        }
 
         let session_clone = session.clone();
         self.turn_entity.update(cx, |t, cx| {
@@ -936,25 +1064,31 @@ impl PlayWorkspace {
         cx.notify();
     }
 
-    fn handle_tutor_threshold_change(
-        &mut self,
-        parsed: Option<f64>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(val) = parsed.filter(|v| v.is_finite() && *v > 0.0 && *v <= 1.0) else {
+    fn save_tutor_threshold(&mut self, draft: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session(cx) else {
             return;
         };
-        let Some(session) = self.session(cx).cloned() else {
-            return;
-        };
-        if (session.tutor_threshold - val).abs() < 1e-6 || self.is_ui_busy(cx) {
+        if session.play_mode != PlayMode::Tutor || self.threshold_saving {
             return;
         }
-        self.threshold_saving = true;
+        let saved = session.tutor_threshold;
+        let value = draft.parse::<f64>().ok().filter(|v| *v > 0.0 && *v <= 1.0);
+        if value == Some(saved) {
+            return;
+        }
+        let Some(value) = value.filter(|_| {
+            !session.paused
+                && !matches!(session.phase, PlayPhase::MatchOver)
+                && !self.is_ui_busy(cx)
+        }) else {
+            self.tutor_threshold_input.update(cx, |input, cx| {
+                input.set_canonical_value(&format!("{saved:.3}"), window, cx);
+            });
+            return;
+        };
         self.threshold_saved_indicator = false;
-        self.session_entity.update(cx, |s, cx| {
-            s.change_mode(session.play_mode, Some(val), window, cx);
+        self.threshold_saving = self.session_entity.update(cx, |s, cx| {
+            s.change_mode(PlayMode::Tutor, Some(value), window, cx)
         });
         cx.notify();
     }
@@ -1025,6 +1159,7 @@ impl PlayWorkspace {
     }
 
     fn set_sounds_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.sounds_enabled = enabled;
         self.animation_entity.update(cx, |anim, cx| {
             anim.set_sounds_enabled(enabled, cx);
         });
@@ -1322,6 +1457,13 @@ impl PlayWorkspace {
         let can_continue_coach_pass =
             can_continue_coach && coach_pending.and_then(|d| d.action.as_deref()) == Some("pass");
 
+        let header_white = white_name.clone();
+        let header_black = black_name.clone();
+        let hint_open = self.hint_open;
+        self.match_header_status.update(cx, |status, cx| {
+            status.sync(header_white, header_black, review_active, hint_open, cx);
+        });
+
         let snapshot = PlayStageSnapshot {
             session,
             idle_human: self.setup_choices.human_player().unwrap_or(0) as u8,
@@ -1517,17 +1659,17 @@ impl PlayWorkspace {
     fn render_match_header(
         &self,
         session: &PlaySession,
+        ui_busy: bool,
         p: NeonPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let locale = current_locale(cx);
-        let ui_busy = self.is_ui_busy(cx);
         let paused = session.paused;
         let money_finished = is_money_game_finished(Some(session));
         let interruption = self.active_interruption(cx);
         let review_active = self.review.is_active(Some(session));
         let fb = play_feedback_state(Some(session));
-        let sounds_on = self.animation_entity.read(cx).is_sounds_enabled();
+        let sounds_on = self.sounds_enabled;
 
         let white = self.player_name(Some(session), 0, cx);
         let black = self.player_name(Some(session), 1, cx);
@@ -1579,34 +1721,6 @@ impl PlayWorkspace {
         } else {
             "GNUbg"
         };
-
-        let visual = self.animation_entity.read(cx).current_visual().cloned();
-        let pending_roll = self.animation_entity.read(cx).pending_roll();
-        let forced_pass = self.turn_entity.read(cx).forced_pass(
-            !paused
-                && matches!(session.phase, PlayPhase::Move)
-                && session.position.player == session.human_player,
-        );
-        let status_text = compute_play_turn_status(
-            locale,
-            &PlayTurnStatusContext {
-                session: Some(session),
-                review_active,
-                paused,
-                visual: visual.as_ref(),
-                opening_phase: !review_active
-                    && matches!(
-                        session.phase,
-                        PlayPhase::OpeningRoll | PlayPhase::OpeningResult
-                    ),
-                pending_roll,
-                busy: self.session_entity.read(cx).is_busy(),
-                hint_open: self.hint_open,
-                awaiting_feedback: fb.awaiting,
-                forced_pass,
-            },
-            |pl| self.player_name(Some(session), pl, cx),
-        );
 
         let mode_disabled = ui_busy
             || paused
@@ -1684,14 +1798,7 @@ impl PlayWorkspace {
                                 I18n::t(locale, "play", "botEngine")
                             )))
                             .child("·")
-                            .child(
-                                div()
-                                    .id("play-match-status")
-                                    .test_support()
-                                    .text_label()
-                                    .text_color(p.accent)
-                                    .child(status_text),
-                            ),
+                            .child(self.match_header_status.clone()),
                     ),
             )
             .child(
@@ -1909,7 +2016,7 @@ impl Render for PlayWorkspace {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
         let session = self.session(cx).cloned();
-        let ui_busy = self.is_ui_busy(cx);
+        let ui_busy = self.session_entity.read(cx).is_busy();
         let interruption = self.active_interruption(cx);
 
         let top_error_banner = if !self.setup_open
@@ -2035,7 +2142,7 @@ impl Render for PlayWorkspace {
         });
 
         let header = match session.as_ref() {
-            Some(s) => Some(self.render_match_header(s, p, cx)),
+            Some(s) => Some(self.render_match_header(s, ui_busy, p, cx)),
             None if !self.setup_open => Some(
                 div()
                     .id("play-empty-header")

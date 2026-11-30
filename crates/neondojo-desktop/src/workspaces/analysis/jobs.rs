@@ -664,35 +664,51 @@ impl MatchAnalysisJobEntity {
         }
     }
 
-    fn apply_job_event_update(&mut self, job_id: Uuid, event: &JobEvent, cx: &mut Context<Self>) {
-        if let Some(entry) = self.active_match_jobs.get_mut(&job_id)
-            && apply_job_event_progress(entry, event)
-            && let Some(mid) = entry.match_uuid
-        {
-            cx.emit(AnalysisJobEvent::MatchJobUpdated {
-                match_id: mid,
-                job: entry.clone(),
-            });
+    fn apply_job_event_update(
+        &mut self,
+        job_id: Uuid,
+        event: &JobEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mut status_changed = false;
+        if let Some(entry) = self.active_match_jobs.get_mut(&job_id) {
+            let prev_status = entry.status.clone();
+            if apply_job_event_progress(entry, event) {
+                status_changed |= entry.status != prev_status;
+                if let Some(mid) = entry.match_uuid {
+                    cx.emit(AnalysisJobEvent::MatchJobUpdated {
+                        match_id: mid,
+                        job: entry.clone(),
+                    });
+                }
+            }
         }
-        if let Some(entry) = self.active_position_jobs.get_mut(&job_id)
-            && apply_job_event_progress(entry, event)
-            && let Some(pid) = entry.position_uuid
-        {
-            cx.emit(AnalysisJobEvent::PositionAnalysisJobUpdated {
-                position_id: pid,
-                job: entry.clone(),
-            });
+        if let Some(entry) = self.active_position_jobs.get_mut(&job_id) {
+            let prev_status = entry.status.clone();
+            if apply_job_event_progress(entry, event) {
+                status_changed |= entry.status != prev_status;
+                if let Some(pid) = entry.position_uuid {
+                    cx.emit(AnalysisJobEvent::PositionAnalysisJobUpdated {
+                        position_id: pid,
+                        job: entry.clone(),
+                    });
+                }
+            }
         }
-        if let Some((engine, entry)) = self.active_dice_jobs.get_mut(&job_id)
-            && apply_job_event_progress(entry, event)
-            && let Some(pid) = entry.position_uuid
-        {
-            cx.emit(AnalysisJobEvent::DiceJobUpdated {
-                position_id: pid,
-                engine: *engine,
-                job: entry.clone(),
-            });
+        if let Some((engine, entry)) = self.active_dice_jobs.get_mut(&job_id) {
+            let prev_status = entry.status.clone();
+            if apply_job_event_progress(entry, event) {
+                status_changed |= entry.status != prev_status;
+                if let Some(pid) = entry.position_uuid {
+                    cx.emit(AnalysisJobEvent::DiceJobUpdated {
+                        position_id: pid,
+                        engine: *engine,
+                        job: entry.clone(),
+                    });
+                }
+            }
         }
+        status_changed
     }
 
     fn poll_remaining_time(&self, job_id: Uuid, cx: &mut Context<Self>) {
@@ -794,6 +810,8 @@ impl MatchAnalysisJobEntity {
 
         let gpui_task = cx.spawn(async move |this, cx| {
             let _reader = reader;
+            let mut last_progress_notify: Option<std::time::Instant> = None;
+            const PROGRESS_THROTTLE: std::time::Duration = std::time::Duration::from_millis(100);
             while let Some(msg) = rx.recv().await {
                 match msg {
                     WatchMessage::Snapshot { job, poll_eta } => {
@@ -809,17 +827,33 @@ impl MatchAnalysisJobEntity {
                                 cx.notify();
                             })
                             .is_ok();
+                        last_progress_notify = Some(std::time::Instant::now());
                         if !ok || terminal {
                             break;
                         }
                     }
                     WatchMessage::Progress(event) => {
+                        let is_checkpoint = event.event.contains("checkpoint")
+                            || event.data.get("checkpoint").is_some()
+                            || matches!(event.event.as_str(), "completed" | "failed");
+                        let mut should_stamp = false;
                         let ok = this
                             .update(cx, |state, cx| {
-                                state.apply_job_event_update(job_id, &event, cx);
-                                cx.notify();
+                                let status_changed =
+                                    state.apply_job_event_update(job_id, &event, cx);
+                                if status_changed
+                                    || is_checkpoint
+                                    || last_progress_notify
+                                        .is_none_or(|t| t.elapsed() >= PROGRESS_THROTTLE)
+                                {
+                                    should_stamp = true;
+                                    cx.notify();
+                                }
                             })
                             .is_ok();
+                        if should_stamp {
+                            last_progress_notify = Some(std::time::Instant::now());
+                        }
                         if !ok {
                             break;
                         }

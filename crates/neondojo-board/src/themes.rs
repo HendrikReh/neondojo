@@ -555,6 +555,12 @@ static PARSED_SURFACE_TREES: LazyLock<HashMap<BuiltInThemeId, Arc<resvg::usvg::T
         map
     });
 
+/// Warms the pre-parsed `usvg::Tree` cache off the UI thread so first-frame
+/// surface rasterization never parses SVGs on the main thread.
+pub fn warm_builtin_surface_trees() {
+    let _ = LazyLock::force(&PARSED_SURFACE_TREES);
+}
+
 /// Returns the pre-parsed `usvg::Tree` for a textured built-in surface theme.
 pub fn parsed_builtin_surface_tree(theme: BuiltInThemeId) -> Option<Arc<resvg::usvg::Tree>> {
     PARSED_SURFACE_TREES.get(&theme).cloned()
@@ -889,8 +895,14 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
         .collect();
     xml_names.sort();
 
+    let mut remaining_budget: u64 = MAX_EXPANDED_BYTES;
     for xml_name in xml_names {
-        let data = read_zip_entry_capped(&mut archive, &xml_name, MAX_XML_BYTES)?;
+        let data = read_zip_entry_capped(
+            &mut archive,
+            &xml_name,
+            MAX_XML_BYTES,
+            &mut remaining_budget,
+        )?;
         if let Some(parsed) = parse_theme_xml(&data)? {
             theme_defs.push((xml_name, parsed));
         }
@@ -933,7 +945,12 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
                 matches!(ext.as_str(), "png" | "jpg" | "jpeg"),
                 "Unsupported image extension: {actual}"
             );
-            let bytes = read_zip_entry_capped(&mut archive, actual, MAX_EXPANDED_BYTES as usize)?;
+            let bytes = read_zip_entry_capped(
+                &mut archive,
+                actual,
+                MAX_EXPANDED_BYTES as usize,
+                &mut remaining_budget,
+            )?;
             if require_png {
                 ensure!(
                     bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
@@ -960,9 +977,7 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
             remaining_rgba_bytes = remaining_rgba_bytes
                 .checked_sub(4 * pixels)
                 .context("Decoded theme artwork exceeds 512 MiB")?;
-            let decoded = image::load_from_memory(&bytes)
-                .with_context(|| format!("decode image {actual}"))?
-                .into_rgba8();
+            let decoded = decode_theme_image(&bytes, actual)?;
             Ok(Some(decoded))
         };
 
@@ -1209,23 +1224,52 @@ fn validate_archive_rel_path(path: &str) -> Result<()> {
     Ok(())
 }
 
+fn decode_theme_image(bytes: &[u8], actual: &str) -> Result<RgbaImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .with_context(|| format!("guess image format {actual}"))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    limits.max_alloc = Some(u64::from(MAX_IMAGE_DIM) * u64::from(MAX_IMAGE_DIM) * 4);
+    reader.limits(limits);
+    let decoded = reader
+        .decode()
+        .with_context(|| format!("decode image {actual}"))?
+        .to_rgba8();
+    let (w, h) = decoded.dimensions();
+    ensure!(
+        w > 0 && w <= MAX_IMAGE_DIM && h > 0 && h <= MAX_IMAGE_DIM,
+        "Image dimensions outside 1..=8192"
+    );
+    Ok(decoded)
+}
+
 fn read_zip_entry_capped(
     archive: &mut ZipArchive<File>,
     name: &str,
     max_bytes: usize,
+    remaining_budget: &mut u64,
 ) -> Result<Vec<u8>> {
     let entry = archive
         .by_name(name)
         .with_context(|| format!("missing ZIP entry {name}"))?;
+    let cap = (max_bytes as u64).min(*remaining_budget);
     let mut buf = Vec::new();
     entry
-        .take((max_bytes as u64).saturating_add(1))
+        .take(cap.saturating_add(1))
         .read_to_end(&mut buf)
         .with_context(|| format!("read ZIP entry {name}"))?;
+    let read_len = buf.len() as u64;
+    ensure!(
+        read_len <= *remaining_budget,
+        "Expanded ZIP exceeds theme size limits"
+    );
     ensure!(
         buf.len() <= max_bytes,
         "ZIP entry exceeds size limit: {name}"
     );
+    *remaining_budget -= read_len;
     Ok(buf)
 }
 
@@ -1472,6 +1516,8 @@ pub struct ThemeAtlasCache {
     /// Discovered BGBlitz ZIP index (thumbnails + paths).
     bgblitz_catalog: HashMap<String, BgBlitzThemeEntry>,
     bgblitz_catalog_order: Vec<String>,
+    // Disk scans started before a local install or removal can finish afterward.
+    locally_managed: HashSet<String>,
     /// Full-resolution GPU-resident BGBlitz themes + LRU queue.
     bgblitz_gpu: HashMap<String, BgBlitzGpuTheme>,
     bgblitz_lru: VecDeque<String>,
@@ -1498,6 +1544,7 @@ impl ThemeAtlasCache {
             surface_in_flight: HashSet::new(),
             bgblitz_catalog: HashMap::new(),
             bgblitz_catalog_order: Vec::new(),
+            locally_managed: HashSet::new(),
             bgblitz_gpu: HashMap::new(),
             bgblitz_lru: VecDeque::new(),
             bgblitz_in_flight: HashSet::new(),
@@ -1527,10 +1574,37 @@ impl ThemeAtlasCache {
 
     pub fn merge_bgblitz_entries(&mut self, entries: Vec<BgBlitzThemeEntry>) {
         for entry in entries {
-            self.bgblitz_catalog.insert(entry.id.clone(), entry);
+            if !self.locally_managed.contains(&entry.id) {
+                self.bgblitz_catalog
+                    .entry(entry.id.clone())
+                    .or_insert(entry);
+            }
         }
         self.bgblitz_catalog_order = self.bgblitz_catalog.keys().cloned().collect();
         self.bgblitz_catalog_order.sort();
+    }
+
+    pub fn install_bgblitz_entry(&mut self, entry: BgBlitzThemeEntry) {
+        self.remove_bgblitz_entry(&entry.id);
+        self.bgblitz_catalog_order.push(entry.id.clone());
+        self.bgblitz_catalog_order.sort();
+        self.bgblitz_catalog.insert(entry.id.clone(), entry);
+    }
+
+    pub fn remove_bgblitz_entry(&mut self, id: &str) {
+        self.locally_managed.insert(id.to_owned());
+        self.bgblitz_catalog_order.retain(|key| key != id);
+        self.bgblitz_lru.retain(|key| key != id);
+        if let Some(entry) = self.bgblitz_catalog.remove(id) {
+            self.pending_drops.extend([
+                entry.thumbnail_bg,
+                entry.thumbnail_white_checker,
+                entry.thumbnail_black_checker,
+            ]);
+        }
+        if let Some(gpu) = self.bgblitz_gpu.remove(id) {
+            self.pending_drops.extend(gpu.all_render_images());
+        }
     }
 
     pub fn themes_dir(&self) -> Option<&Path> {
@@ -1539,13 +1613,19 @@ impl ThemeAtlasCache {
 
     /// Registers an already-decoded BGBlitz theme directly (e.g. loaded off the
     /// UI thread via `cx.background_executor()`).
-    pub fn insert_bgblitz_decoded(&mut self, decoded: DecodedBgBlitzTheme, zip_path: PathBuf) {
+    pub fn insert_bgblitz_decoded(
+        &mut self,
+        decoded: DecodedBgBlitzTheme,
+        source: &BgBlitzThemeEntry,
+    ) {
         let id = decoded.id.clone();
-        self.bgblitz_in_flight.remove(&id);
-        if !self.bgblitz_catalog.contains_key(&id) {
-            self.bgblitz_catalog_order.push(id.clone());
-            self.bgblitz_catalog
-                .insert(id.clone(), decoded.build_gallery_entry(zip_path));
+        self.bgblitz_in_flight.remove(&source.id);
+        if !self
+            .bgblitz_catalog
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(&current.thumbnail_bg, &source.thumbnail_bg))
+        {
+            return;
         }
         let gpu = BgBlitzGpuTheme::from_decoded(decoded);
         if let Some(old) = self.bgblitz_gpu.insert(id.clone(), gpu) {
@@ -1566,16 +1646,16 @@ impl ThemeAtlasCache {
 
     /// Claims a background decode job for `id` if it is cataloged, not yet
     /// resident in GPU memory, and not already being decoded off-thread.
-    pub fn take_bgblitz_load_request(&mut self, id: &str) -> Option<PathBuf> {
+    pub fn take_bgblitz_load_request(&mut self, id: &str) -> Option<BgBlitzThemeEntry> {
         if !id.starts_with("bgblitz:")
             || self.bgblitz_gpu.contains_key(id)
             || self.bgblitz_in_flight.contains(id)
         {
             return None;
         }
-        let zip_path = self.bgblitz_catalog.get(id)?.zip_path.clone();
+        let entry = self.bgblitz_catalog.get(id)?.clone();
         self.bgblitz_in_flight.insert(id.to_string());
-        Some(zip_path)
+        Some(entry)
     }
 
     /// Releases an in-flight background decode reservation after an I/O or parse error.
@@ -1696,7 +1776,7 @@ impl ThemeAtlasCache {
         pixel_width: u32,
         pixel_height: u32,
     ) -> SurfaceLookup {
-        if parsed_builtin_surface_tree(theme).is_none() {
+        if theme.surface_svg().is_none() {
             return (None, None);
         }
         let key = (
@@ -1908,6 +1988,68 @@ mod tests {
         let bad_slug = dir.path().join("bad name!.zip");
         File::create(&bad_slug).unwrap();
         assert!(load_bgblitz_zip(&bad_slug).is_err());
+    }
+
+    #[test]
+    fn decode_theme_image_rejects_oversized_dimensions_before_allocation() {
+        // Minimal PNG with a forged IHDR claiming 9000x9000 pixels (exceeds MAX_IMAGE_DIM = 8192).
+        // With pre-decode image::Limits, decoding fails immediately without allocating ~324 MiB.
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(b"IHDR");
+        ihdr.extend_from_slice(&9_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&9_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(&ihdr);
+        // CRC32 for IHDR (IEEE 802.3)
+        let mut crc: u32 = 0xffff_ffff;
+        for &b in &ihdr {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        png.extend_from_slice(&(!crc).to_be_bytes());
+
+        let err = decode_theme_image(&png, "huge.png").unwrap_err();
+        assert!(
+            format!("{err:#}").to_ascii_lowercase().contains("limit")
+                || format!("{err:#}").contains("decode image huge.png"),
+            "unexpected error: {err:#}"
+        );
+    }
+
+    #[test]
+    fn read_zip_entry_capped_enforces_cumulative_decompressed_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("budget.zip");
+        {
+            let file = File::create(&zip_path).unwrap();
+            let mut z = zip::ZipWriter::new(file);
+            let opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            z.start_file("a.bin", opts).unwrap();
+            z.write_all(&vec![b'a'; 600]).unwrap();
+            z.start_file("b.bin", opts).unwrap();
+            z.write_all(&vec![b'b'; 600]).unwrap();
+            z.finish().unwrap();
+        }
+        let mut archive = ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
+        let mut remaining = 1_000u64;
+        let first = read_zip_entry_capped(&mut archive, "a.bin", 2_000, &mut remaining).unwrap();
+        assert_eq!(first.len(), 600);
+        assert_eq!(remaining, 400);
+        let err = read_zip_entry_capped(&mut archive, "b.bin", 2_000, &mut remaining).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("Expanded ZIP exceeds theme size limits")
+        );
     }
 
     #[test]

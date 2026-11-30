@@ -46,6 +46,30 @@ pub struct CheckerPath {
     pub steps: Vec<(usize, usize, i32)>,
 }
 
+/// Complete checker turn in absolute board coordinates (`0` = Black bar,
+/// `25` = White bar, `-1` = White bear-off, `26` = Black bear-off) paired with
+/// the die face consumed by each step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbsoluteCheckerTurn {
+    pub steps: Vec<(i32, i32)>,
+    pub dice: Vec<i32>,
+}
+
+/// Converts a mover-relative [`CheckerPath`] into absolute board coordinates.
+pub fn checker_turn_from_path(path: &CheckerPath, player: i32) -> AbsoluteCheckerTurn {
+    let absolute = |point: i32| if player == 0 { point } else { 25 - point };
+    let mut steps = Vec::with_capacity(path.steps.len());
+    let mut dice = Vec::with_capacity(path.steps.len());
+    for &(from, to, die) in &path.steps {
+        steps.push((
+            absolute(from as i32),
+            absolute(if to == 0 { -1 } else { to as i32 }),
+        ));
+        dice.push(die);
+    }
+    AbsoluteCheckerTurn { steps, dice }
+}
+
 /// Complete checker paths in mover-relative coordinates, with absolute end
 /// boards. An active position with no legal path is a forced pass.
 pub fn checker_paths(board: &[i32; 26], player: i32, dice: [i32; 2]) -> Result<Vec<CheckerPath>> {

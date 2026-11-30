@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt,
     base::StyledExt,
-    component::{Disableable, Sizable, checkbox::Checkbox, table::DataTable},
+    component::{Disableable, checkbox::Checkbox},
     div,
     prelude::FluentBuilder,
     px,
@@ -770,28 +770,7 @@ impl LibraryWorkspace {
             .palette(p)
             .into_any_element()
         } else {
-            self.sync_match_table(locale, cx);
-            div()
-                .id("library-table-scroll-container")
-                .test_support()
-                .v_flex()
-                .flex_1()
-                .min_h(px(0.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.surface)
-                .overflow_hidden()
-                .child(
-                    DataTable::new(&self.match_table)
-                        // Keep the last row's checkbox center above the overlay scrollbar.
-                        .with_size(px(36.0))
-                        .header_row_height(px(32.0))
-                        .accessibility_label(I18n::t(locale, "workspace", "database"))
-                        .bordered(false)
-                        .stripe(true),
-                )
-                .into_any_element()
+            self.match_table_host.clone().into_any_element()
         };
 
         let ent_page = entity.clone();

@@ -1532,8 +1532,16 @@ pub fn render_flashcards_browser(
     let splitter = div()
         .id("card-preview-splitter")
         .test_support()
+        .role(gpui_kit::accesskit::Role::Splitter)
+        .aria_orientation(gpui_kit::accesskit::Orientation::Vertical)
+        .aria_label(I18n::t(locale, "card-search", "resizePreview"))
         .key_context(CTX_SPLITTER)
-        .track_focus(&state.splitter_focus)
+        .track_focus(&state.splitter_focus.clone().tab_stop(true))
+        .tab_index(0)
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
+        .focus_visible(move |s| s.border_2().border_color(palette.accent))
         .v_flex()
         .items_center()
         .justify_center()
@@ -1986,6 +1994,8 @@ pub struct DuplicateCardsModalState {
     pub error: Option<String>,
     /// Selected `keep_id` per `duplicate_key`.
     pub keep_choice: BTreeMap<String, Uuid>,
+    pub load_gen: u64,
+    pub load_task: Option<gpui_kit::Task<()>>,
 }
 
 pub fn open_duplicate_cards_dialog(
@@ -2222,17 +2232,16 @@ pub fn open_anki_sync_overview_modal(
                         .justify_between()
                         .gap(px(8.0))
                         .child(
-                            ActionButton::new("anki-sync-open-errors-filter")
+                            Checkbox::new("anki-sync-open-errors-filter")
                                 .label(I18n::t(
                                     locale,
                                     "card-practice",
                                     "ankiOverviewOnlyDecksWithOpenErrors",
                                 ))
-                                .active(st.only_open_errors)
-                                .palette(p)
-                                .on_click(move |_, _, cx| {
+                                .checked(st.only_open_errors)
+                                .on_change(move |&checked, _, cx| {
                                     st_filter.update(cx, |s, cx| {
-                                        s.only_open_errors = !s.only_open_errors;
+                                        s.only_open_errors = checked;
                                         cx.notify();
                                     });
                                 }),
@@ -2421,13 +2430,12 @@ pub fn open_anki_sync_overview_modal(
                             .border_t_1()
                             .border_color(p.border)
                             .child(
-                                ActionButton::new("anki-hist-open-filter")
+                                Checkbox::new("anki-hist-open-filter")
                                     .label(I18n::t(locale, "card-practice", "ankiHistoryOpenOnly"))
-                                    .active(st.history_open_only)
-                                    .palette(p)
-                                    .on_click(move |_, _, cx| {
+                                    .checked(st.history_open_only)
+                                    .on_change(move |&checked, _, cx| {
                                         st_hfilter.update(cx, |s, cx| {
-                                            s.history_open_only = !s.history_open_only;
+                                            s.history_open_only = checked;
                                             cx.notify();
                                         });
                                     }),

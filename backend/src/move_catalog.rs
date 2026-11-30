@@ -135,6 +135,10 @@ pub async fn ensure_catalog(pool: &PgPool, match_id: Uuid) -> Result<bool> {
         sqlx::query("INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford,cube_enabled) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(match_uuid,game_no) DO NOTHING")
             .bind(match_id).bind(game.game_no).bind(game.position_count).bind(game.white_score).bind(game.black_score).bind(game.crawford).bind(game.cube_enabled).execute(&mut *tx).await?;
     }
+    sqlx::query("UPDATE matches SET games_cataloged=true WHERE id=$1 AND NOT games_cataloged")
+        .bind(match_id)
+        .execute(&mut *tx)
+        .await?;
     insert_moves(&mut tx, match_id, &moves).await?;
     tx.commit().await?;
     Ok(true)

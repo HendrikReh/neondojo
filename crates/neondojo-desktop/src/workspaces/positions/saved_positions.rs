@@ -2718,9 +2718,17 @@ impl SavedPositionsView {
             wrapper = wrapper
                 .child(
                     div()
+                        .id("saved-positions-table-focus")
+                        .role(gpui_kit::accesskit::Role::Grid)
+                        .aria_label(pb("title"))
                         .w_full()
                         .min_w_0()
-                        .track_focus(&self.table_focus)
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
+                        .track_focus(&self.table_focus.clone().tab_stop(true))
+                        .tab_index(0)
+                        .focus_visible(move |s| s.border_2().border_color(p.accent))
                         .on_key_down(cx.listener(Self::handle_table_key_down))
                         .child(table::scroll("saved-positions-table-scroll", results)),
                 )

@@ -97,6 +97,8 @@ pub struct ResolvedBootstrap {
     pub gnubg_binary: String,
     pub custom_themes_dir: Option<PathBuf>,
     pub max_connections: Option<u32>,
+    pub anki_connect_key: Option<String>,
+    pub anki_python: Option<PathBuf>,
     pub bootstrap_file: PathBuf,
 }
 
@@ -109,8 +111,10 @@ impl ResolvedBootstrap {
         let app_support = LocalUiState::app_support_dir();
         let exe = std::env::current_exe().ok();
         let cwd = std::env::current_dir().ok();
-        config.assessment_dotenv =
-            assessment_dotenv_path_from(&app_support, exe.as_deref(), cwd.as_deref());
+        config.assessment_dotenv_paths =
+            assessment_dotenv_paths_from(&app_support, exe.as_deref(), cwd.as_deref());
+        config.anki_connect_key = self.anki_connect_key.clone();
+        config.anki_python = self.anki_python.clone();
         if let Some(max_conns) = self.max_connections {
             config = config.with_max_connections(&max_conns.to_string())?;
         }
@@ -178,22 +182,29 @@ pub fn dotenv_candidates_from(
     candidates
 }
 
-fn assessment_dotenv_path_from(
+fn assessment_dotenv_paths_from(
     app_support: &Path,
     exe: Option<&Path>,
     cwd: Option<&Path>,
-) -> Option<PathBuf> {
+) -> Vec<PathBuf> {
     let candidates = dotenv_candidates_from(app_support, exe, cwd);
-    if let Some((existing, _)) = candidates.iter().find(|(path, _)| path.is_file()) {
-        return Some(existing.clone());
+    let mut paths: Vec<PathBuf> = candidates
+        .iter()
+        .filter(|(path, _)| path.is_file())
+        .map(|(path, _)| path.clone())
+        .collect();
+    if paths.is_empty()
+        && let Some(fallback) = candidates
+            .into_iter()
+            .find_map(|(path, explicit)| explicit.then_some(path))
+            .or_else(|| {
+                cwd.filter(|c| c.join("crates/neondojo-desktop/Cargo.toml").is_file())
+                    .map(|c| c.join(".env"))
+            })
+    {
+        paths.push(fallback);
     }
-    candidates
-        .into_iter()
-        .find_map(|(path, explicit)| explicit.then_some(path))
-        .or_else(|| {
-            cwd.filter(|c| c.join("crates/neondojo-desktop/Cargo.toml").is_file())
-                .map(|c| c.join(".env"))
-        })
+    paths
 }
 
 /// Redacts any password segment in a PostgreSQL URI before surfacing it in UI banners.
@@ -223,7 +234,7 @@ pub fn parse_dotenv_value(content: &str, key: &str) -> Option<String> {
     let iter = dotenvy::from_read_iter(content.as_bytes());
     for entry in iter.flatten() {
         let (k, v) = entry;
-        if k == key && !v.is_empty() {
+        if k == key && !v.trim().is_empty() {
             return Some(v);
         }
     }
@@ -241,7 +252,7 @@ fn find_dotenv_value_from(
             Ok(iter) => {
                 for item in iter {
                     match item {
-                        Ok((k, v)) if k == key && !v.is_empty() => return Some(v),
+                        Ok((k, v)) if k == key && !v.trim().is_empty() => return Some(v),
                         Ok(_) => {}
                         Err(err) => {
                             tracing::warn!("invalid .env entry in {}: {err}", path.display());
@@ -304,11 +315,39 @@ pub fn resolve_bootstrap_from_path(
     bootstrap_file: &Path,
     probe_dirs: &[PathBuf],
 ) -> ResolvedBootstrap {
+    let env_var = |key: &str| std::env::var(key).ok().filter(|s| !s.trim().is_empty());
+    resolve_bootstrap_with_lookups(
+        local_state,
+        bootstrap_file,
+        probe_dirs,
+        env_var,
+        find_dotenv_value,
+    )
+}
+
+fn parse_max_connections(raw: &str) -> Option<u32> {
+    match raw.trim().parse::<u32>() {
+        Ok(n) if (1..=1000).contains(&n) => Some(n),
+        _ => {
+            tracing::warn!(
+                value = raw,
+                "ignoring invalid NEONDOJO_DB_MAX_CONNECTIONS (expected 1..=1000)"
+            );
+            None
+        }
+    }
+}
+
+fn resolve_bootstrap_with_lookups(
+    local_state: &LocalUiState,
+    bootstrap_file: &Path,
+    probe_dirs: &[PathBuf],
+    env_lookup: impl Fn(&str) -> Option<String>,
+    dotenv_lookup: impl Fn(&str) -> Option<String>,
+) -> ResolvedBootstrap {
     let file_cfg = BootstrapConfig::load_or_default(bootstrap_file);
 
-    let database_url = std::env::var("DATABASE_URL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
+    let database_url = env_lookup("DATABASE_URL")
         .or_else(|| {
             file_cfg
                 .database_url
@@ -322,21 +361,35 @@ pub fn resolve_bootstrap_from_path(
                 .clone()
                 .filter(|s| !s.trim().is_empty())
         })
-        .or_else(|| find_dotenv_value("DATABASE_URL"))
+        .or_else(|| dotenv_lookup("DATABASE_URL"))
         .unwrap_or_else(|| DEFAULT_LOCAL_DATABASE_URL.to_string());
 
-    let gnubg_binary = std::env::var("GNUBG_BINARY")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
+    let gnubg_binary = env_lookup("GNUBG_BIN")
+        .or_else(|| env_lookup("GNUBG_BINARY"))
         .or_else(|| {
             file_cfg
                 .gnubg_binary
                 .clone()
                 .filter(|s| !s.trim().is_empty())
         })
-        .or_else(|| find_dotenv_value("GNUBG_BINARY"))
+        .or_else(|| dotenv_lookup("GNUBG_BIN"))
+        .or_else(|| dotenv_lookup("GNUBG_BINARY"))
         .or_else(|| probe_gnubg_in_dirs(probe_dirs))
         .unwrap_or_else(|| "gnubg".to_string());
+
+    let max_connections = env_lookup("NEONDOJO_DB_MAX_CONNECTIONS")
+        .and_then(|s| parse_max_connections(&s))
+        .or(file_cfg.max_connections)
+        .or_else(|| {
+            dotenv_lookup("NEONDOJO_DB_MAX_CONNECTIONS").and_then(|s| parse_max_connections(&s))
+        });
+
+    let anki_connect_key = env_lookup("NEONDOJO_ANKI_CONNECT_KEY")
+        .or_else(|| dotenv_lookup("NEONDOJO_ANKI_CONNECT_KEY"));
+
+    let anki_python = env_lookup("NEONDOJO_ANKI_PYTHON")
+        .or_else(|| dotenv_lookup("NEONDOJO_ANKI_PYTHON"))
+        .map(PathBuf::from);
 
     let custom_themes_dir = file_cfg
         .custom_themes_dir
@@ -347,7 +400,9 @@ pub fn resolve_bootstrap_from_path(
         database_url,
         gnubg_binary,
         custom_themes_dir,
-        max_connections: file_cfg.max_connections,
+        max_connections,
+        anki_connect_key,
+        anki_python,
         bootstrap_file: bootstrap_file.to_path_buf(),
     }
 }
@@ -438,6 +493,25 @@ impl DesktopAppContext {
         self.connection = BackendConnectionState::Connecting;
     }
 
+    /// Transitions to [`BackendConnectionState::Connecting`] and returns any
+    /// previously connected [`CoreRuntime`] so the caller can shut it down
+    /// cleanly before starting a replacement runtime.
+    pub fn take_runtime_for_connecting(&mut self) -> Option<Arc<CoreRuntime>> {
+        match std::mem::replace(&mut self.connection, BackendConnectionState::Connecting) {
+            BackendConnectionState::Connected { runtime, .. } => Some(runtime),
+            _ => None,
+        }
+    }
+
+    /// Transitions to [`BackendConnectionState::Idle`] and returns any
+    /// connected [`CoreRuntime`] for graceful shutdown on application quit.
+    pub fn take_runtime_for_shutdown(&mut self) -> Option<Arc<CoreRuntime>> {
+        match std::mem::replace(&mut self.connection, BackendConnectionState::Idle) {
+            BackendConnectionState::Connected { runtime, .. } => Some(runtime),
+            _ => None,
+        }
+    }
+
     pub fn set_connected(&mut self, runtime: Arc<CoreRuntime>, facade: BackendFacade) {
         self.connection = BackendConnectionState::Connected {
             runtime,
@@ -458,6 +532,24 @@ impl DesktopAppContext {
         cfg.save_atomic(&self.bootstrap.bootstrap_file)?;
         self.bootstrap.database_url = url;
         Ok(())
+    }
+}
+
+/// Gracefully shuts down a [`CoreRuntime`] (draining workers and reaping engine
+/// sidecar PIDs) when this handle is the last owner, or cancels its shutdown
+/// token if another clone is still dropping.
+pub(crate) async fn shutdown_core_runtime(runtime: Arc<CoreRuntime>) {
+    match Arc::try_unwrap(runtime) {
+        Ok(rt) => {
+            if let Err(err) =
+                tokio::time::timeout(std::time::Duration::from_secs(5), rt.shutdown()).await
+            {
+                tracing::warn!("CoreRuntime shutdown timed out: {err}");
+            }
+        }
+        Err(rt) => {
+            rt.shutdown_token().cancel();
+        }
     }
 }
 
@@ -531,17 +623,21 @@ mod tests {
         .unwrap();
         let exe = contents.join("MacOS/neondojo-desktop");
         assert_eq!(
-            assessment_dotenv_path_from(&app_support, Some(&exe), Some(Path::new("/"))),
-            Some(dotenv.clone())
+            assessment_dotenv_paths_from(&app_support, Some(&exe), Some(Path::new("/"))),
+            vec![dotenv.clone()]
         );
 
-        // When AppSupport/.env exists, it takes highest priority for both assessment_dotenv and lookups.
+        // When both AppSupport/.env and the bundle-pointed .env exist, both are
+        // returned in priority order (AppSupport first) so keys merge instead of
+        // stopping at the first existing file.
         fs::create_dir_all(&app_support).unwrap();
+        fs::create_dir_all(dotenv.parent().unwrap()).unwrap();
         let app_support_env = app_support.join(".env");
         fs::write(&app_support_env, "OPENAI_API_KEY=sk-user-support\n").unwrap();
+        fs::write(&dotenv, "NEONDOJO_ASSESSMENT_MODEL=fallback-model\n").unwrap();
         assert_eq!(
-            assessment_dotenv_path_from(&app_support, Some(&exe), Some(Path::new("/"))),
-            Some(app_support_env)
+            assessment_dotenv_paths_from(&app_support, Some(&exe), Some(Path::new("/"))),
+            vec![app_support_env, dotenv]
         );
         assert_eq!(
             find_dotenv_value_from(
@@ -552,6 +648,16 @@ mod tests {
             )
             .as_deref(),
             Some("sk-user-support")
+        );
+        assert_eq!(
+            find_dotenv_value_from(
+                "NEONDOJO_ASSESSMENT_MODEL",
+                &app_support,
+                Some(&exe),
+                Some(Path::new("/")),
+            )
+            .as_deref(),
+            Some("fallback-model")
         );
 
         // cwd.parent()/.env must never be consulted.
@@ -646,5 +752,59 @@ mod tests {
             &[],
         );
         assert_eq!(config.custom_themes_dir, Some(dir.path().join("themes")));
+    }
+
+    #[test]
+    fn bootstrap_resolves_gnubg_bin_preferred_max_connections_and_anki_env() {
+        let dir = tempdir().unwrap();
+        let cfg_path = dir.path().join("bootstrap.json");
+        let local = LocalUiState::default();
+
+        // GNUBG_BIN takes priority over GNUBG_BINARY, and dotenv provides
+        // max_connections and Anki settings when env vars are unset.
+        let resolved = resolve_bootstrap_with_lookups(
+            &local,
+            &cfg_path,
+            &[],
+            |key| match key {
+                "GNUBG_BIN" => Some("/opt/homebrew/bin/gnubg-preferred".into()),
+                "GNUBG_BINARY" => Some("/usr/local/bin/gnubg-legacy".into()),
+                _ => None,
+            },
+            |key| match key {
+                "NEONDOJO_DB_MAX_CONNECTIONS" => Some("24".into()),
+                "NEONDOJO_ANKI_CONNECT_KEY" => Some("anki-secret".into()),
+                "NEONDOJO_ANKI_PYTHON" => Some("/opt/anki/venv/bin/python".into()),
+                _ => None,
+            },
+        );
+        assert_eq!(resolved.gnubg_binary, "/opt/homebrew/bin/gnubg-preferred");
+        assert_eq!(resolved.max_connections, Some(24));
+        assert_eq!(resolved.anki_connect_key.as_deref(), Some("anki-secret"));
+        assert_eq!(
+            resolved.anki_python.as_deref(),
+            Some(Path::new("/opt/anki/venv/bin/python"))
+        );
+
+        let core = resolved.to_core_config().unwrap();
+        assert_eq!(core.gnubg_binary, "/opt/homebrew/bin/gnubg-preferred");
+        assert_eq!(core.anki_connect_key.as_deref(), Some("anki-secret"));
+        assert_eq!(
+            core.anki_python.as_deref(),
+            Some(Path::new("/opt/anki/venv/bin/python"))
+        );
+
+        // Fallback to GNUBG_BINARY in dotenv when GNUBG_BIN is absent.
+        let legacy = resolve_bootstrap_with_lookups(
+            &local,
+            &cfg_path,
+            &[],
+            |_| None,
+            |key| match key {
+                "GNUBG_BINARY" => Some("/usr/local/bin/gnubg-legacy".into()),
+                _ => None,
+            },
+        );
+        assert_eq!(legacy.gnubg_binary, "/usr/local/bin/gnubg-legacy");
     }
 }

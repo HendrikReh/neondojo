@@ -27,7 +27,7 @@ pub struct MoveHistoryCallbacks {
 /// of interleaved cube/checker rows, and `GameResultSummary` footer.
 #[allow(clippy::too_many_arguments)]
 pub fn render_move_history_pane(
-    rows: Vec<InterleavedMoveRow>,
+    rows: Rc<[InterleavedMoveRow]>,
     active_target: Option<&ActiveBoardTarget>,
     filter: MoveHistoryFilter,
     current_game: Option<&MatchGame>,
@@ -41,7 +41,7 @@ pub fn render_move_history_pane(
     let locale = current_locale(cx);
     let total_rows = rows.len();
     let active_target = active_target.cloned();
-    let rows_rc = Rc::new(rows);
+    let rows_rc = rows;
     let list_rows = rows_rc.clone();
     let list_callbacks = callbacks.clone();
     let list_players = players.clone();

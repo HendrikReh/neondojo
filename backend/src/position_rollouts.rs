@@ -212,11 +212,7 @@ pub(crate) async fn submit(
     let installed = crate::settings::open_sage::load(&state.pool)
         .await?
         .snapshot;
-    let verified = installed
-        .filter(|s| {
-            s.threads == sage.threads && s.artifact_fingerprint == sage.artifact_fingerprint
-        })
-        .and_then(|s| s.rollouts);
+    let verified = cached_rollout_capabilities(installed.as_ref(), sage);
     let capabilities = match verified {
         Some(known) => known,
         None => SageEngine::rollout_capabilities(sage)
@@ -232,10 +228,7 @@ pub(crate) async fn submit(
         ));
     }
     sage.rollouts = Some(capabilities);
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&(&result, &snapshot)).map_err(anyhow::Error::from)?)
-    );
+    let fingerprint = rollout_dedup_fingerprint(&result, &snapshot)?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Engine verification runs outside the parent lock. Retake FOR SHARE on the
     // match and verify the target occurrence still exists so append-only live
@@ -306,3 +299,142 @@ async fn create(
     ))
 )]
 pub struct RolloutDoc;
+
+fn cached_rollout_capabilities(
+    installed: Option<&crate::engines::SageSnapshot>,
+    sage: &crate::engines::SageSnapshot,
+) -> Option<crate::engines::RolloutCapabilities> {
+    installed
+        .filter(|s| {
+            s.package_version == sage.package_version
+                && s.artifact_fingerprint == sage.artifact_fingerprint
+        })
+        .and_then(|s| s.rollouts)
+}
+
+fn rollout_dedup_fingerprint(
+    result: &LocalRolloutResult,
+    snapshot: &crate::settings::EngineSnapshot,
+) -> Result<String, DomainError> {
+    let mut canonical = result.clone();
+    canonical.source_revision = 0;
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(&canonical, snapshot)).map_err(anyhow::Error::from)?)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engines::{RolloutCapabilities, SageSnapshot};
+
+    fn sample_snapshot(
+        version: &str,
+        fingerprint: &str,
+        threads: u32,
+        rollouts: Option<RolloutCapabilities>,
+    ) -> SageSnapshot {
+        SageSnapshot {
+            python: "/usr/bin/python3".into(),
+            package_version: version.into(),
+            artifact_fingerprint: fingerprint.into(),
+            threads,
+            plies: 2,
+            adapter_version: 1,
+            one_ply_verified: true,
+            rollouts,
+            cubeless: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn cached_rollout_capabilities_ignores_thread_count_and_checks_identity() {
+        let caps = RolloutCapabilities {
+            checker: true,
+            cube: true,
+        };
+        let fp = "a".repeat(64);
+        let installed = sample_snapshot("4.0.0", &fp, 4, Some(caps));
+
+        // Different thread count with same (package_version, artifact_fingerprint) hits cache.
+        let non_default_threads = sample_snapshot("4.0.0", &fp, 7, None);
+        assert_eq!(
+            cached_rollout_capabilities(Some(&installed), &non_default_threads),
+            Some(caps)
+        );
+
+        // Different package_version misses cache.
+        let other_version = sample_snapshot("4.1.0", &fp, 4, None);
+        assert_eq!(
+            cached_rollout_capabilities(Some(&installed), &other_version),
+            None
+        );
+
+        // Different artifact_fingerprint misses cache.
+        let other_fp = sample_snapshot("4.0.0", &"b".repeat(64), 4, None);
+        assert_eq!(
+            cached_rollout_capabilities(Some(&installed), &other_fp),
+            None
+        );
+
+        // Missing installation misses cache.
+        assert_eq!(
+            cached_rollout_capabilities(None, &non_default_threads),
+            None
+        );
+    }
+
+    #[test]
+    fn rollout_dedup_fingerprint_excludes_source_revision() {
+        let snapshot = crate::settings::EngineSnapshot {
+            engine_id: "bgsage".into(),
+            gnubg_path: "gnubg".into(),
+            engine_version: Some("4.0.0".into()),
+            gnubg_threads: None,
+            gnubg_move_filter: None,
+            open_sage: Some(sample_snapshot("4.0.0", &"a".repeat(64), 4, None)),
+        };
+        let mut a = LocalRolloutResult {
+            subject: RolloutSubject::Cube,
+            occurrence_id: Uuid::nil(),
+            match_uuid: Uuid::nil(),
+            source_revision: 1,
+            game_no: 1,
+            source_action: "double".into(),
+            gnubg_match_id: "cIgAAAAAAAAA".into(),
+            evaluation_match_id: "cIgAAAAAAAAA".into(),
+            before_board: vec![0; 26],
+            choices: Vec::new(),
+            player: 0,
+            responder: false,
+            trials: 1296,
+            truncation_plies: None,
+            seed: 42,
+            stream_seeds: vec![42],
+            checker_plies: 1,
+            cube_plies: 1,
+            bearoff_db: true,
+            cube_enabled: true,
+            beaver: false,
+            max_cube_value: 64,
+            equity_unit: "emg".into(),
+            lines: Vec::new(),
+            pre_roll_probabilities: None,
+            gap: None,
+            gap_interval: None,
+        };
+        let mut b = a.clone();
+        b.source_revision = 99;
+        assert_eq!(
+            rollout_dedup_fingerprint(&a, &snapshot).unwrap(),
+            rollout_dedup_fingerprint(&b, &snapshot).unwrap(),
+            "live-play source_revision increments must not bypass rollout deduplication"
+        );
+        a.trials = 2592;
+        assert_ne!(
+            rollout_dedup_fingerprint(&a, &snapshot).unwrap(),
+            rollout_dedup_fingerprint(&b, &snapshot).unwrap()
+        );
+    }
+}

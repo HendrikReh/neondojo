@@ -2,9 +2,9 @@
 //! + unanalyzed matches drawer.
 
 use super::common::{
-    ALL_GAME_PLANS, CheckerExerciseController, UiAction, UiCallback, UiCallback2, game_plan_label,
-    independent_only_checkbox, mistake_kind_label, position_to_board_position,
-    preview_for_notation,
+    ALL_GAME_PLANS, CheckerExerciseController, UiAction, UiCallback, UiCallback2,
+    cube_offer_radios, cube_response_radios, game_plan_label, independent_only_checkbox,
+    mistake_kind_label, position_to_board_position, preview_for_notation,
 };
 use super::fsrs_review::render_practice_evaluation_card;
 use crate::i18n::current_locale;
@@ -598,7 +598,7 @@ impl MistakePracticeModalState {
                     .as_ref()
                     .filter(|c| c.is_complete())
                     .map(|c| PracticeAnswer::Checker {
-                        steps: c.chosen_steps.clone(),
+                        steps: c.play_steps(),
                     })
             }
             "cube_offer" => self
@@ -620,6 +620,7 @@ impl MistakePracticeModalState {
         let interaction = if !answered && q.kind == "checker" {
             if let Some(ctrl) = &self.checker {
                 bp.board = ctrl.current_board();
+                bp.dice = ctrl.displayed_dice();
                 Some(ctrl.interaction_state())
             } else {
                 None
@@ -668,6 +669,7 @@ pub fn open_mistake_practice_modal(
     on_check: UiCallback<Entity<MistakePracticeModalState>>,
     on_reveal: UiCallback<Entity<MistakePracticeModalState>>,
     on_next: UiCallback<Entity<MistakePracticeModalState>>,
+    on_close: Option<crate::ui::modal::ModalCloseCallback>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -746,7 +748,7 @@ pub fn open_mistake_practice_modal(
                         let can_undo = st
                             .checker
                             .as_ref()
-                            .is_some_and(|c| !c.chosen_steps.is_empty());
+                            .is_some_and(CheckerExerciseController::has_steps);
                         controls = controls.child(
                             ActionButton::new("mistake-practice-undo")
                                 .icon(ActionIconName::Undo)
@@ -766,86 +768,32 @@ pub fn open_mistake_practice_modal(
                         );
                     }
                     "cube_offer" => {
-                        let st1 = st_body.clone();
-                        let st2 = st_body.clone();
-                        controls = controls.child(
-                            div()
-                                .h_flex()
-                                .gap(px(8.0))
-                                .child(
-                                    ActionButton::new("mistake-cube-nodouble")
-                                        .label(localize_decision(locale, "no double"))
-                                        .active(matches!(
-                                            st.selected_cube_offer,
-                                            Some(CubeOfferAction::NoDouble)
-                                        ))
-                                        .palette(p)
-                                        .on_click(move |_, _, cx| {
-                                            st1.update(cx, |s, cx| {
-                                                s.selected_cube_offer =
-                                                    Some(CubeOfferAction::NoDouble);
-                                                cx.notify();
-                                            });
-                                        }),
-                                )
-                                .child(
-                                    ActionButton::new("mistake-cube-double")
-                                        .label(localize_decision(locale, "double"))
-                                        .active(matches!(
-                                            st.selected_cube_offer,
-                                            Some(CubeOfferAction::Double)
-                                        ))
-                                        .palette(p)
-                                        .on_click(move |_, _, cx| {
-                                            st2.update(cx, |s, cx| {
-                                                s.selected_cube_offer =
-                                                    Some(CubeOfferAction::Double);
-                                                cx.notify();
-                                            });
-                                        }),
-                                ),
-                        );
+                        let state = st_body.clone();
+                        controls = controls.child(cube_offer_radios(
+                            locale,
+                            st.selected_cube_offer,
+                            false,
+                            std::rc::Rc::new(move |answer, _, cx| {
+                                state.update(cx, |s, cx| {
+                                    s.selected_cube_offer = Some(answer);
+                                    cx.notify();
+                                });
+                            }),
+                        ));
                     }
                     "cube_response" => {
-                        let st1 = st_body.clone();
-                        let st2 = st_body.clone();
-                        controls = controls.child(
-                            div()
-                                .h_flex()
-                                .gap(px(8.0))
-                                .child(
-                                    ActionButton::new("mistake-cube-take")
-                                        .label(localize_decision(locale, "take"))
-                                        .active(matches!(
-                                            st.selected_cube_response,
-                                            Some(CubeResponseAction::Take)
-                                        ))
-                                        .palette(p)
-                                        .on_click(move |_, _, cx| {
-                                            st1.update(cx, |s, cx| {
-                                                s.selected_cube_response =
-                                                    Some(CubeResponseAction::Take);
-                                                cx.notify();
-                                            });
-                                        }),
-                                )
-                                .child(
-                                    ActionButton::new("mistake-cube-drop")
-                                        .label(localize_decision(locale, "drop"))
-                                        .active(matches!(
-                                            st.selected_cube_response,
-                                            Some(CubeResponseAction::Drop)
-                                        ))
-                                        .palette(p)
-                                        .on_click(move |_, _, cx| {
-                                            st2.update(cx, |s, cx| {
-                                                s.selected_cube_response =
-                                                    Some(CubeResponseAction::Drop);
-                                                cx.notify();
-                                            });
-                                        }),
-                                ),
-                        );
+                        let state = st_body.clone();
+                        controls = controls.child(cube_response_radios(
+                            locale,
+                            st.selected_cube_response,
+                            false,
+                            std::rc::Rc::new(move |answer, _, cx| {
+                                state.update(cx, |s, cx| {
+                                    s.selected_cube_response = Some(answer);
+                                    cx.notify();
+                                });
+                            }),
+                        ));
                     }
                     _ => {}
                 }
@@ -970,6 +918,6 @@ pub fn open_mistake_practice_modal(
                 )
                 .into_any_element()
         }),
-        None,
+        on_close,
     );
 }

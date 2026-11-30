@@ -117,7 +117,9 @@ pub(crate) async fn create_series(
     let path = resolve_binary_async(&settings.gnubg_path)
         .await
         .map_err(|e| DomainError::invalid(e.to_string()))?;
-    let gnubg_threads = settings.gnubg_threads.filter(|&threads| threads != 1);
+    let gnubg_threads = settings::clamp_background_gnubg_threads(settings.gnubg_threads)
+        .await
+        .filter(|&threads| threads != 1);
     let version = Engine::new(path.clone())
         .with_threads(gnubg_threads)
         .check_installation()
@@ -134,7 +136,8 @@ pub(crate) async fn create_series(
     .map_err(|error| {
         DomainError::invalid(format!("GNUbg play installation check failed: {error:#}"))
     })?;
-    let sage_threads = settings.sage_analysis_threads();
+    let sage_threads =
+        settings::clamp_background_sage_threads(settings.sage_analysis_threads()).await;
     let snapshot = |side: &Competitor| {
         let path = path.clone();
         let version = version.clone();
@@ -285,12 +288,15 @@ pub(crate) async fn delete_series(state: &AppState, id: Uuid) -> Result<(), Doma
             "Cancel the engine duel before deleting it",
         ));
     }
+    let mut archived_match = None;
     if let Some(saved) = checkpoint::load(&mut *tx, id, series.completed_matches).await? {
         let archive =
             runner::prepare_archive(&series, series.completed_matches, &saved.into_sgf().await?)
                 .await?;
-        store::insert_match_import(&mut tx, ENGINE_DUELS_DATABASE_ID, archive.prepare().await?)
-            .await?;
+        let imported =
+            store::insert_match_import(&mut tx, ENGINE_DUELS_DATABASE_ID, archive.prepare().await?)
+                .await?;
+        archived_match = Some(imported.r#match.id);
     }
     sqlx::query("DELETE FROM engine_match_runs WHERE id=$1")
         .bind(id)
@@ -298,7 +304,9 @@ pub(crate) async fn delete_series(state: &AppState, id: Uuid) -> Result<(), Doma
         .await
         .map_err(anyhow::Error::from)?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    state.browse_wake.notify_one();
+    if let Some(match_id) = archived_match {
+        state.wake_browse_match(match_id);
+    }
     state.notify_engine_match_update(id);
     Ok(())
 }

@@ -52,7 +52,7 @@ fn check(method: &Method, uri: &Uri, headers: &HeaderMap) -> Result<(), ApiError
             ));
         }
     }
-    if is_safe(method) {
+    if is_safe(method) && !is_expensive_export_path(uri.path()) {
         return Ok(());
     }
     if let Some(origin) = headers.get(header::ORIGIN) {
@@ -80,6 +80,18 @@ fn forbidden(message: &str) -> ApiError {
 /// Methods that must not change state, so a cross-site page may send them.
 fn is_safe(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
+}
+
+/// Expensive GET export endpoints that must not be triggered cross-site.
+fn is_expensive_export_path(path: &str) -> bool {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed == "/api/database-backup" {
+        return true;
+    }
+    trimmed
+        .strip_prefix("/api/decks/")
+        .and_then(|rest| rest.strip_suffix("/export.apkg"))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 /// `host[:port]` with a loopback host and an optional numeric port.
@@ -267,5 +279,39 @@ mod tests {
         );
         assert_eq!(status(Method::GET, "/api/health", &[cross]), None);
         assert_eq!(status(Method::POST, "/api/imports", &[]), None);
+    }
+
+    #[test]
+    fn cross_site_get_to_expensive_export_endpoints_is_forbidden() {
+        let cross = ("sec-fetch-site", "cross-site");
+        let deck_export = "/api/decks/00000000-0000-0000-0000-000000000001/export.apkg";
+        for path in [
+            "/api/database-backup",
+            "/api/database-backup/",
+            deck_export,
+            "/api/decks/00000000-0000-0000-0000-000000000001/export.apkg?locale=de",
+        ] {
+            assert_eq!(
+                status(Method::GET, path, &[cross]),
+                Some(StatusCode::FORBIDDEN),
+                "{path}"
+            );
+            assert_eq!(
+                status(Method::GET, path, &[("sec-fetch-site", "same-origin")]),
+                None,
+                "{path}"
+            );
+            assert_eq!(status(Method::GET, path, &[]), None, "{path}");
+            assert_eq!(
+                status(Method::GET, path, &[cross, ("origin", "tauri://localhost")]),
+                None,
+                "{path}"
+            );
+            assert_eq!(
+                status(Method::GET, path, &[("origin", "https://evil.example")]),
+                Some(StatusCode::FORBIDDEN),
+                "{path}"
+            );
+        }
     }
 }

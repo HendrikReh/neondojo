@@ -948,3 +948,43 @@ async fn training_feedback_keeps_continue_visible_with_many_alternatives(cx: &mu
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn tutor_threshold_keeps_the_draft_until_commit(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let session = super::tests::make_session(PlayPhase::Move, PlayMode::Tutor);
+    let commits = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sessions = cx.update(|cx| {
+        let observed = commits.clone();
+        cx.subscribe(
+            &play.read(cx).tutor_threshold_input.clone(),
+            move |_, event: &DecimalInputCommit, _| {
+                observed.borrow_mut().push(event.0.clone());
+            },
+        )
+        .detach();
+        let sessions = play.read(cx).session_entity().clone();
+        sessions.update(cx, |se, cx| {
+            se.set_session_for_test(session.clone(), false, cx)
+        });
+        sessions
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("play-live-tutor-threshold", cx);
+        window.press("cmd-a", cx);
+        window.input("0.07", cx);
+    })
+    .unwrap();
+
+    // A turn checkpoint can arrive while the last digit is still being typed.
+    cx.update(|cx| sessions.update(cx, |se, cx| se.set_session_for_test(session, true, cx)));
+    assert!(commits.borrow().is_empty());
+    cx.update_window(window, |_, window, cx| {
+        window.input("5", cx);
+        window.press("enter", cx);
+        window.press("tab", cx);
+    })
+    .unwrap();
+    assert_eq!(commits.borrow().as_slice(), ["0.075"]);
+}

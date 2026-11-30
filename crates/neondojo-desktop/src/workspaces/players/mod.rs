@@ -107,7 +107,8 @@ pub struct PlayersWorkspace {
     _players_task: Option<Task<()>>,
     _details_task: Option<Task<()>>,
     _matches_task: Option<Task<()>>,
-    _action_task: Option<Task<()>>,
+    _analyze_unrated_task: Option<Task<()>>,
+    _remove_member_task: Option<Task<()>>,
 }
 
 impl PlayersWorkspace {
@@ -163,7 +164,8 @@ impl PlayersWorkspace {
             _players_task: None,
             _details_task: None,
             _matches_task: None,
-            _action_task: None,
+            _analyze_unrated_task: None,
+            _remove_member_task: None,
         };
         ws.reload_directory(cx);
         ws
@@ -554,8 +556,12 @@ impl PlayersWorkspace {
         self.error_message = None;
         cx.notify();
 
-        self._action_task = Some(cx.spawn(async move |this, cx| {
+        self._analyze_unrated_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = read_task.await else {
+                let _ = this.update(cx, |ws, cx| {
+                    ws.analyzing_unrated = false;
+                    cx.notify();
+                });
                 return;
             };
             let _ = this.update(cx, |ws, cx| {
@@ -600,7 +606,7 @@ impl PlayersWorkspace {
         self.error_message = None;
         cx.notify();
 
-        self._action_task = Some(cx.spawn(async move |this, cx| {
+        self._remove_member_task = Some(cx.spawn(async move |this, cx| {
             let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 ws.removing_member = None;
@@ -834,7 +840,14 @@ impl PlayersWorkspace {
 
         let mut rows = div()
             .id("players-results-list")
-            .track_focus(&self.list_focus)
+            .role(gpui_kit::accesskit::Role::List)
+            .aria_label(I18n::t(locale, "player-directory", "title"))
+            .track_focus(&self.list_focus.clone().tab_stop(true))
+            .tab_index(0)
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
+            .focus_visible(move |s| s.border_2().border_color(p.accent))
             .on_key_down(cx.listener(Self::handle_list_key_down))
             .v_flex()
             .flex_1()
