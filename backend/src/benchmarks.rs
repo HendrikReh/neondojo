@@ -203,12 +203,12 @@ pub(crate) async fn list_history(pool: &PgPool) -> Result<BenchmarkHistory, Doma
     .fetch_all(pool)
     .await
     .map_err(anyhow::Error::from)?;
-    let active = has_active(pool).await?;
+    let active = has_active_run(pool).await?;
     Ok(BenchmarkHistory { runs, active })
 }
 
 pub(crate) async fn read_status(pool: &PgPool) -> Result<BenchmarkStatus, DomainError> {
-    let active = has_active(pool).await?;
+    let active = has_active_run(pool).await?;
     Ok(BenchmarkStatus { active })
 }
 
@@ -223,11 +223,6 @@ async fn history(State(state): State<AppState>) -> ApiResult<Json<BenchmarkHisto
 #[utoipa::path(get,path="/api/benchmarks/status",responses((status=200,body=BenchmarkStatus)),tag="Benchmark")]
 async fn status(State(state): State<AppState>) -> ApiResult<Json<BenchmarkStatus>> {
     Ok(Json(read_status(&state.pool).await?))
-}
-
-async fn has_active(pool: &PgPool) -> anyhow::Result<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM benchmark_runs WHERE status='queued' OR (status='running' AND lease_until>now()))")
-        .fetch_one(pool).await?)
 }
 
 /// A lone expired row also needs a worker to record its failure.

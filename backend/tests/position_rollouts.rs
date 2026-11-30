@@ -108,6 +108,35 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     assert_eq!(other, 202, "{second}");
     assert_eq!(first["id"], second["id"]);
     let job: Uuid = serde_json::from_value(first["id"].clone()).unwrap();
+    // Recreate a pre-upgrade job, then advance the match as live play would.
+    // Submitting through the HTTP API must retain the queued job and its provenance.
+    let mut legacy: neondojo::position_rollouts::LocalRolloutResult =
+        serde_json::from_value(first["result"].clone()).unwrap();
+    legacy.source_revision = 11;
+    let snapshot: neondojo::settings::EngineSnapshot =
+        serde_json::from_value(first["engine_snapshot"].clone()).unwrap();
+    let legacy_key = format!(
+        "{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(serde_json::to_vec(&(&legacy, &snapshot)).unwrap())
+    );
+    sqlx::query("UPDATE jobs SET source_revision=$2,engine_config=$3,result=$4 WHERE id=$1")
+        .bind(job)
+        .bind(legacy.source_revision)
+        .bind(legacy_key)
+        .bind(sqlx::types::Json(&legacy))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE matches SET source_revision=$2 WHERE id=$1")
+        .bind(match_id)
+        .bind(legacy.source_revision + 1)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, resumed) = send(&app, "POST", "/api/rollouts", request.clone()).await;
+    assert_eq!(status, 202, "{resumed}");
+    assert_eq!(resumed["id"], first["id"]);
+    assert_eq!(resumed["result"]["source_revision"], legacy.source_revision);
     // Reproduce a queued checker job saved before the 2-ply rollout default.
     sqlx::query("UPDATE jobs SET plies=1, engine_snapshot=jsonb_set(engine_snapshot,'{open_sage,plies}','1'), result=result || $2 WHERE id=$1")
         .bind(job)
