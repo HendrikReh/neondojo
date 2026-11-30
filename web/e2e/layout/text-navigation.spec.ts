@@ -433,7 +433,7 @@ test('text tabs retain keyboard focus, selection and desktop containment', async
       ),
     ).toBe(true);
     await page.screenshot({
-      path: test.info().outputPath(`navigation-${viewport.width}.png`),
+      path: test.info().outputPath(`navigation-${viewport.width}x${viewport.height}.png`),
     });
   }
 });

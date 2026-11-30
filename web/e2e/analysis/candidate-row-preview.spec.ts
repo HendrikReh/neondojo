@@ -496,7 +496,7 @@ for (const source of ['engine', 'file', 'book'] as const)
       await page.setViewportSize({ width, height });
       await expect(rows.last().locator('td').last()).toBeInViewport();
       await page.screenshot({
-        path: test.info().outputPath(`candidates-${source}-${width}.png`),
+        path: test.info().outputPath(`candidates-${source}-${width}x${height}.png`),
       });
     }
     await expect(board.locator('[data-point="13"]')).toHaveAttribute(

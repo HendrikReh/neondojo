@@ -144,7 +144,7 @@ test('refreshes game progress and score before a money block is archived', async
       results.getByText('Est. time remaining 8h 45m'),
     ).toBeInViewport();
     await page.screenshot({
-      path: testInfo.outputPath(`live-duel-${width}.png`),
+      path: testInfo.outputPath(`live-duel-${width}x${height}.png`),
     });
   }
 
@@ -253,7 +253,7 @@ test('plays a seeded pair with the default dice mode and exports the return leg'
       page.getByRole('heading', { name: 'Engine duels' }),
     ).toBeVisible();
     await page.screenshot({
-      path: testInfo.outputPath(`engine-matches-${width}.png`),
+      path: testInfo.outputPath(`engine-matches-${width}x${height}.png`),
     });
   }
   await results.getByRole('button', { name: 'Repeat series …' }).click();

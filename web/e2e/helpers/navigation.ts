@@ -1,10 +1,10 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import desktopViewports from '../../../tests/fixtures/desktop-viewports.json' with { type: 'json' };
 
-export const DESKTOP_VIEWPORTS = [
-  { width: 1800, height: 1169 },
-  { width: 2560, height: 1440 },
-  { width: 3840, height: 2160 },
-] as const;
+export const DESKTOP_VIEWPORTS = desktopViewports.map(([width, height]) => ({
+  width,
+  height,
+}));
 
 export type DesktopViewport = (typeof DESKTOP_VIEWPORTS)[number];
 

@@ -108,7 +108,7 @@ test('edits an imported player profile and opens its match', async ({
         .evaluate((element) => element.scrollWidth <= element.clientWidth),
     ).toBe(true);
     await page.locator('.player-directory').screenshot({
-      path: test.info().outputPath(`player-directory-${width}.png`),
+      path: test.info().outputPath(`player-directory-${width}x${height}.png`),
     });
   }
   const matches = page.locator('.player-match-table');

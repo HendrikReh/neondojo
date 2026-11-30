@@ -60,7 +60,7 @@ test('opening dice equity calculates missing results and reuses saved results ac
     await page.setViewportSize({ width, height });
     await expect(page.locator('.distribution-caption')).toBeVisible();
     await page.screenshot({
-      path: test.info().outputPath(`dice-equity-${width}.png`),
+      path: test.info().outputPath(`dice-equity-${width}x${height}.png`),
     });
   }
   await page.getByRole('button', { name: 'Next move', exact: true }).click();

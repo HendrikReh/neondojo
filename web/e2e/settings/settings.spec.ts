@@ -209,7 +209,7 @@ test('analysis keeps profile settings and Engines provides a dedicated local con
     const depthBox = await depth.boundingBox();
     expect(engineBox!.y).toBe(depthBox!.y);
     expect(engineBox!.x).toBeLessThan(depthBox!.x);
-    await dialog.screenshot({ path: info.outputPath(`analysis-${width}.png`) });
+    await dialog.screenshot({ path: info.outputPath(`analysis-${width}x${height}.png`) });
   }
   await dialog.getByRole('button', { name: 'Engines', exact: true }).click();
   await expect(
@@ -228,7 +228,7 @@ test('analysis keeps profile settings and Engines provides a dedicated local con
     await expect(
       dialog.getByRole('combobox', { name: 'Simultaneous analysis jobs' }),
     ).toBeInViewport({ ratio: 1 });
-    await dialog.screenshot({ path: info.outputPath(`engines-${width}.png`) });
+    await dialog.screenshot({ path: info.outputPath(`engines-${width}x${height}.png`) });
   }
 });
 
@@ -278,7 +278,7 @@ test('playing groups engine, feedback and game preferences without desktop scrol
     await expect(
       preferences.getByLabel('Bear-off direction', { exact: true }),
     ).toBeInViewport({ ratio: 1 });
-    await dialog.screenshot({ path: info.outputPath(`playing-${width}.png`) });
+    await dialog.screenshot({ path: info.outputPath(`playing-${width}x${height}.png`) });
   }
 });
 

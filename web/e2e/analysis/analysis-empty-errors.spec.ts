@@ -129,7 +129,7 @@ for (const scenario of ['missing', 'filtered', 'clean'] as const) {
         await expect(empty).toBeInViewport();
         await expect(boardEmpty).toBeInViewport();
         await page.screenshot({
-          path: test.info().outputPath(`empty-errors-${width}.png`),
+          path: test.info().outputPath(`empty-errors-${width}x${height}.png`),
         });
       }
       await boardEmpty

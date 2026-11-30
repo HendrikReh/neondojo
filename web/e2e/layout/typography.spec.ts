@@ -460,7 +460,7 @@ test('the shared role scale stays stable across desktop widths and every locale'
         ),
       ).toBe(true);
       await page.screenshot({
-        path: info.outputPath(`${id}-${viewport.width}.png`),
+        path: info.outputPath(`${id}-${viewport.width}x${viewport.height}.png`),
         animations: 'disabled',
       });
     }
