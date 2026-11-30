@@ -7,7 +7,10 @@ use crate::{
     i18n::current_locale,
     theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
-    ui::{action_button::ActionButton, engine_choices::depth_radios, modal::ModalBusyLock},
+    ui::{
+        action_button::ActionButton, engine_choices::depth_radios, modal::ModalBusyLock,
+        searchable_select::searchable_select,
+    },
 };
 use futures_util::StreamExt;
 use gpui_kit::{
@@ -16,6 +19,7 @@ use gpui_kit::{
     base::StyledExt,
     component::{
         input::{Input, InputState},
+        searchable_list::SearchableListItem,
         switch::Switch,
         tooltip::Tooltip,
     },
@@ -62,7 +66,6 @@ pub(super) fn open(
             selected_job: None,
             selected: [None, None],
             boards: [None, None],
-            picker: None,
             loaded: false,
             busy: false,
             busy_lock: dialog_lock,
@@ -99,7 +102,6 @@ struct LocalDialog {
     selected_job: Option<Uuid>,
     selected: [Option<usize>; 2],
     boards: [Option<Entity<BoardView>>; 2],
-    picker: Option<usize>,
     loaded: bool,
     busy: bool,
     busy_lock: ModalBusyLock,
@@ -136,6 +138,29 @@ fn defaults(pos: &Position, ranked: &[String], choices: &[RolloutChoice]) -> [Op
             .filter_map(|s| pick(s))
             .find(|i| Some(*i) != played),
     ]
+}
+
+#[derive(Clone, Hash)]
+struct MoveOption {
+    index: usize,
+    notation: SharedString,
+    disabled: bool,
+}
+
+impl SearchableListItem for MoveOption {
+    type Value = usize;
+
+    fn title(&self) -> SharedString {
+        self.notation.clone()
+    }
+
+    fn value(&self) -> &usize {
+        &self.index
+    }
+
+    fn disabled(&self) -> bool {
+        self.disabled
+    }
 }
 
 impl LocalDialog {
@@ -421,57 +446,68 @@ impl LocalDialog {
         cx.notify();
     }
 
-    fn choices_view(&self, locale: Locale, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mut pane = div().v_flex().gap(px(6.));
+    fn choices_view(
+        &self,
+        locale: Locale,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         if self.choices.len() < 2 {
-            return pane.child(label(locale, "forced"));
+            return div().child(label(locale, "forced"));
         }
         let mut pair = div().h_flex().gap(px(8.));
-        for i in 0..2 {
-            let caption = self.selected[i]
-                .and_then(|idx| self.choices.get(idx))
-                .map(|c| self.move_text(locale, &c.notation))
-                .unwrap_or_else(|| label(locale, "choose").into());
-            let mut cell = div().v_flex().flex_1().min_w_0().child(
-                ActionButton::new(("rollout-choice", i))
-                    .tab_stop()
-                    .label(format!("{} · {caption}", if i == 0 { "A" } else { "B" }))
-                    .active(self.picker == Some(i))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.picker = (s.picker != Some(i)).then_some(i);
-                        cx.notify();
-                    })),
-            );
-            if let Some(b) = &self.boards[i] {
-                cell = cell.child(div().h(px(143.)).w_full().child(b.clone()));
-            }
+        let choices: Vec<_> = self
+            .choices
+            .iter()
+            .map(|c| SharedString::from(self.move_text(locale, &c.notation)))
+            .collect();
+        for (i, (slot, id)) in [("A", "rollout-choice-a"), ("B", "rollout-choice-b")]
+            .into_iter()
+            .enumerate()
+        {
+            let options = choices
+                .iter()
+                .enumerate()
+                .map(|(index, notation)| MoveOption {
+                    index,
+                    notation: notation.clone(),
+                    disabled: self.selected[1 - i] == Some(index),
+                })
+                .collect();
+            let select = searchable_select(
+                id,
+                options,
+                self.selected[i],
+                move |dialog, index, _, cx| {
+                    if dialog.selected[1 - i] != Some(index) {
+                        dialog.selected[i] = Some(index);
+                        dialog.sync_boards(cx);
+                    }
+                },
+                window,
+                cx,
+            )
+            .accessibility_label(format!("{slot} · {}", label(locale, "choose")))
+            .placeholder(label(locale, "choose"))
+            .search_placeholder(label(locale, "searchMoves"));
+            let cell = div()
+                .v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(slot)
+                        .child(div().flex_1().min_w_0().child(select)),
+                )
+                .when_some(self.boards[i].as_ref(), |cell, board| {
+                    cell.child(div().h(px(143.)).w_full().child(board.clone()))
+                });
             pair = pair.child(cell);
         }
-        pane = pane.child(pair);
-        if let Some(i) = self.picker {
-            pane = pane.child(
-                div()
-                    .id("rollout-legal-moves")
-                    .max_h(px(158.))
-                    .overflow_y_scroll()
-                    .child(div().h_flex().flex_wrap().gap(px(4.)).children(
-                        self.choices.iter().enumerate().map(|(idx, c)| {
-                            ActionButton::new(("rollout-legal", idx))
-                                .label(self.move_text(locale, &c.notation))
-                                .tab_stop()
-                                .active(self.selected[i] == Some(idx))
-                                .disabled(self.selected[1 - i] == Some(idx))
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.selected[i] = Some(idx);
-                                    s.picker = None;
-                                    s.sync_boards(cx);
-                                    cx.notify();
-                                }))
-                        }),
-                    )),
-            );
-        }
-        pane
+        pair
     }
 
     fn move_text(&self, locale: Locale, notation: &str) -> String {
@@ -520,7 +556,7 @@ impl Render for LocalDialog {
             });
         }
         if self.move_id.is_none() {
-            body = body.child(self.choices_view(locale, cx));
+            body = body.child(self.choices_view(locale, w, cx));
         }
         let subject = if self.move_id.is_some() {
             RolloutSubject::Cube
@@ -770,6 +806,91 @@ mod tests {
                 assert!(window.try_find("halfMoves").is_none());
                 window.click("rollout-full", cx);
                 assert_eq!(window.find("halfMoves").value(), Some("12"));
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn checker_rollout_search_keeps_the_two_plays_distinct(cx: &mut TestAppContext) {
+        let ((window, _), _loaded) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            let loaded = cx.observe_new(|dialog: &mut LocalDialog, _, cx| {
+                let pos = dialog.pos.as_ref().unwrap();
+                dialog.choices = ["8/5 6/5", "24/21 24/23", "13/10 24/23"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, notation)| RolloutChoice {
+                        notation: notation.into(),
+                        board: project_move(
+                            pos.board.as_slice().try_into().unwrap(),
+                            0,
+                            &[3, 1],
+                            notation,
+                        )
+                        .after_board()
+                        .unwrap()
+                        .to_vec(),
+                        played: index == 0,
+                    })
+                    .collect();
+                dialog.selected = defaults(pos, &dialog.ranked, &dialog.choices);
+                dialog.loaded = true;
+                dialog.error = None;
+                cx.notify();
+            });
+            (
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| gpui_kit::Empty)
+                })
+                .unwrap(),
+                loaded,
+            )
+        });
+        let (a, b) = ("rollout-choice-a", "rollout-choice-b");
+        let labels = cx
+            .update_window(window, |_, window, cx| {
+                let pos = sample_position(Uuid::new_v4(), 1, 1);
+                let labels = ["8/5 6/5", "24/21 24/23", "13/10 24/23"]
+                    .map(|notation| candidate_notation(current_locale(cx), &pos, notation));
+                open(
+                    Some(pos),
+                    None,
+                    vec!["24/21 24/23".into()],
+                    None,
+                    window,
+                    cx,
+                );
+                labels
+            })
+            .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(a).value(), Some(labels[0].as_str()));
+            assert_eq!(window.find(b).value(), Some(labels[1].as_str()));
+            window.click(b, cx);
+        })
+        .unwrap();
+        // Trying A's play leaves B unchanged. Once B moves, its old play is available to A.
+        for (slot, query, expected) in [(b, 0, 1), (b, 2, 2), (a, 1, 1)] {
+            cx.update_window(window, |_, window, cx| {
+                if slot == a {
+                    window.click(a, cx);
+                }
+                window.press("cmd-a", cx);
+                window.input(&labels[query], cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(150));
+            cx.update_window(window, |_, window, cx| window.press("enter", cx))
+                .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(window.find(slot).value(), Some(labels[expected].as_str()));
+                assert_ne!(window.find(a).value(), window.find(b).value());
             })
             .unwrap();
         }
