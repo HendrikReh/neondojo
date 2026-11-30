@@ -66,7 +66,7 @@ use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::drop_zone::MatchDropZone;
 use gpui_kit::{
     App, AppContext, BorrowAppContext, ClipboardItem, Context, CursorStyle, Entity, EventEmitter,
-    FocusHandle, InteractiveElement, IntoElement, KeyContext, KeyDownEvent, MouseButton,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyContext, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, TestSupportExt, UniformListScrollHandle,
     Window,
@@ -280,6 +280,12 @@ struct InterleavedRowsKey {
 }
 
 impl EventEmitter<WorkspaceEvent> for AnalysisWorkspace {}
+
+impl Focusable for AnalysisWorkspace {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
 
 impl AnalysisWorkspace {
     /// Creates a new `AnalysisWorkspace` with persistent `MatchAnalysisJobEntity`,
@@ -3087,6 +3093,7 @@ impl Render for AnalysisWorkspace {
             return div()
                 .id("analysis-welcome-drop-screen")
                 .test_support()
+                .track_focus(&self.focus_handle)
                 .v_flex()
                 .flex_1()
                 .size_full()

@@ -1111,6 +1111,54 @@ impl AppShell {
         cx.notify();
     }
 
+    fn go_home_and_restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prev_workspace_had_focus = self
+            .active_workspace_focus_handle(cx)
+            .is_some_and(|handle| handle.contains_focused(window, cx));
+        self.go_home(cx);
+        if prev_workspace_had_focus && !window.has_active_dialog(cx) {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    /// Returns the focus handle of the active workspace when that workspace
+    /// owns keyboard shortcuts and should hold focus.
+    ///
+    /// Respects the Play empty-state focus exception (`docs/ui-navigation.md`):
+    /// when Playing has no active session, returns `None` so entering empty Play
+    /// never steals focus from header navigation.
+    pub fn active_workspace_focus_handle(&self, cx: &App) -> Option<FocusHandle> {
+        match self.view {
+            AppView::Workspace(WorkspaceId::Play) => self.workspaces.play.as_ref().and_then(|ws| {
+                let ws = ws.read(cx);
+                ws.session(cx).is_some().then(|| ws.focus_handle(cx))
+            }),
+            AppView::Workspace(WorkspaceId::Analysis) => self
+                .workspaces
+                .analysis
+                .as_ref()
+                .map(|ws| ws.read(cx).focus_handle(cx)),
+            AppView::Workspace(WorkspaceId::Study) => self
+                .workspaces
+                .study
+                .as_ref()
+                .map(|ws| ws.read(cx).focus_handle(cx)),
+            _ => None,
+        }
+    }
+
+    /// Focuses the active workspace's shortcut handle without calling
+    /// `cx.notify()` on parent views, unless a modal dialog is open or the
+    /// active view has no dedicated workspace focus handle (including empty Play).
+    pub fn focus_active_workspace(&self, window: &mut Window, cx: &mut App) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        if let Some(handle) = self.active_workspace_focus_handle(cx) {
+            window.focus(&handle, cx);
+        }
+    }
+
     /// Navigates to a workspace, lazily creating its entity on first visit
     /// and retaining its state across subsequent tab switches.
     pub fn select_workspace(
@@ -1119,9 +1167,14 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let prev_workspace_had_focus = self
+            .active_workspace_focus_handle(cx)
+            .is_some_and(|handle| handle.contains_focused(window, cx));
+
         if let AppView::Workspace(prev) = self.view {
             if prev == target {
                 self.open_popover = None;
+                self.focus_active_workspace(window, cx);
                 cx.notify();
                 return;
             }
@@ -1133,6 +1186,11 @@ impl AppShell {
 
         self.open_popover = None;
         self.view = AppView::Workspace(target);
+        if self.active_workspace_focus_handle(cx).is_some() {
+            self.focus_active_workspace(window, cx);
+        } else if prev_workspace_had_focus && !window.has_active_dialog(cx) {
+            window.focus(&self.focus_handle, cx);
+        }
         self.sync_menus(cx);
         cx.notify();
     }
@@ -1440,7 +1498,7 @@ impl AppShell {
     ) {
         self.active_command_palette = None;
         match command {
-            PaletteCommand::GoHome => self.go_home(cx),
+            PaletteCommand::GoHome => self.go_home_and_restore_focus(window, cx),
             PaletteCommand::Workspace(id) => self.select_workspace(id, window, cx),
             PaletteCommand::OpenSettings => self.open_settings_modal(window, cx),
             PaletteCommand::ImportMatchFiles => self.prompt_import_paths(false, window, cx),
@@ -1514,6 +1572,20 @@ impl AppShell {
                     });
                 }
             }
+        }
+    }
+
+    fn forward_analysis_action(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut AnalysisWorkspace, &mut Window, &mut Context<AnalysisWorkspace>),
+    ) {
+        if self.view != AppView::Workspace(WorkspaceId::Analysis) {
+            return;
+        }
+        if let Some(analysis) = self.workspaces.analysis.clone() {
+            analysis.update(cx, |ws, cx| action(ws, window, cx));
         }
     }
 
@@ -2010,8 +2082,10 @@ impl Render for ShellHeaderView {
                             .gap(px(8.0))
                             .py(px(4.0))
                             .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                let _ = shell_for_home.update(cx, |shell, cx| shell.go_home(cx));
+                            .on_click(move |_, window, cx| {
+                                let _ = shell_for_home.update(cx, |shell, cx| {
+                                    shell.go_home_and_restore_focus(window, cx)
+                                });
                             })
                             .child(brand_logo(22.0))
                             .child(
@@ -2380,7 +2454,9 @@ impl Render for AppShell {
             .size_full()
             .bg(p.bg)
             .text_color(p.text)
-            .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go_home(cx)))
+            .on_action(cx.listener(|this, _: &GoHome, window, cx| {
+                this.go_home_and_restore_focus(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &SelectWorkspacePlay, window, cx| {
                 this.select_workspace(WorkspaceId::Play, window, cx);
             }))
@@ -2493,6 +2569,51 @@ impl Render for AppShell {
             .on_action(|_: &OpenNeonGammonManual, _, cx| {
                 cx.open_url(NEONGAMMON_MANUAL_URL);
             })
+            .on_action(cx.listener(|this, action: &AnalyzeGame, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_analyze_game(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &AnalyzeMatch, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_analyze_match(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &PrevPosition, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_prev_position(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &NextPosition, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_next_position(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &PrevError, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_prev_error(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &NextError, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_next_error(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &ToggleDiceEquity, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_toggle_dice_equity(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &CopyPositionId, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_copy_position_id(action, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, action: &ResetPaneWidths, window, cx| {
+                this.forward_analysis_action(window, cx, |ws, window, cx| {
+                    ws.on_reset_pane_widths(action, window, cx);
+                });
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" && this.open_popover.is_some() {
                     this.open_popover = None;
