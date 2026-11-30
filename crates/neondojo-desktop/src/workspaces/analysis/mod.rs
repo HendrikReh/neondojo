@@ -191,7 +191,6 @@ pub struct AnalysisWorkspace {
     pub(crate) last_viewport_width: f32,
 
     // Header popovers & catalog
-    pub(crate) game_menu_open: bool,
     pub(crate) catalog_menu_open: bool,
     pub(crate) options_popover_open: bool,
     pub(crate) catalog_items: Vec<AnalysisCatalogEntry>,
@@ -398,7 +397,6 @@ impl AnalysisWorkspace {
             drag_start_x: 0.0,
             drag_start_width: 560.0,
             last_viewport_width: 1440.0,
-            game_menu_open: false,
             catalog_menu_open: false,
             options_popover_open: false,
             catalog_items: Vec::new(),
@@ -525,7 +523,6 @@ impl AnalysisWorkspace {
         }
         let leaving_welcome = self.welcome_mode;
         self.welcome_mode = false;
-        self.game_menu_open = false;
         self.catalog_menu_open = false;
         self.options_popover_open = false;
 
@@ -678,7 +675,6 @@ impl AnalysisWorkspace {
     pub fn open_welcome_drop(&mut self, cx: &mut Context<Self>) {
         self.welcome_mode = true;
         cx.emit(WorkspaceEvent::AnalysisMatchChanged);
-        self.game_menu_open = false;
         self.catalog_menu_open = false;
         self.options_popover_open = false;
         cx.notify();
@@ -1138,7 +1134,6 @@ impl AnalysisWorkspace {
         self.catalog_items.clear();
         self.catalog_next_cursor = None;
         self.catalog_loading = false;
-        self.game_menu_open = false;
         self.preview.reset();
         self.sync_board(cx);
         self.load_game_data(
@@ -3248,28 +3243,11 @@ impl Render for AnalysisWorkspace {
                 let e = ent.clone();
                 Rc::new(move |tab, w, cx| e.update(cx, |ws, cx| ws.select_detail_tab(tab, w, cx)))
             },
-            on_select_game: {
-                let e = ent.clone();
-                Rc::new(move |gno, w, cx| {
-                    e.update(cx, |ws, cx| ws.select_game(gno, None, None, w, cx))
-                })
-            },
-            on_toggle_game_menu: {
-                let e = ent.clone();
-                Rc::new(move |_, _, cx| {
-                    e.update(cx, |ws, cx| {
-                        ws.game_menu_open = !ws.game_menu_open;
-                        ws.catalog_menu_open = false;
-                        cx.notify();
-                    })
-                })
-            },
             on_toggle_catalog_menu: {
                 let e = ent.clone();
                 Rc::new(move |_, _, cx| {
                     e.update(cx, |ws, cx| {
                         ws.catalog_menu_open = !ws.catalog_menu_open;
-                        ws.game_menu_open = false;
                         cx.notify();
                     })
                 })
@@ -3362,7 +3340,7 @@ impl Render for AnalysisWorkspace {
             HeaderProps {
                 match_summary: self.match_summary.as_ref(),
                 match_meta: self.match_meta.as_ref(),
-                games: &self.games,
+                game_selector: self.render_game_selector(window, cx).into_any_element(),
                 current_game_no: self.current_game_no,
                 active_tab: self.active_tab,
                 catalog_items: &self.catalog_items,
@@ -3371,7 +3349,6 @@ impl Render for AnalysisWorkspace {
                 catalog_source_revision: self.catalog_source_revision,
                 catalog_next_cursor: self.catalog_next_cursor.as_deref(),
                 catalog_loading: self.catalog_loading,
-                game_menu_open: self.game_menu_open,
                 catalog_menu_open: self.catalog_menu_open,
                 options_popover_open: self.options_popover_open,
                 job_controller: &self.job_controller,

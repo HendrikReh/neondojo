@@ -8,6 +8,7 @@
 //!   `AnalysisTimeEstimate`, active jobs strip with Cancel & 1s monotonic ETA.
 //! - `TextNavBar` for the 5 inspector detail tabs (`Overview`, `Cube`, `Statistics`, `Notes`, `Cards`).
 
+use super::AnalysisWorkspace;
 use super::jobs::MatchAnalysisJobEntity;
 use super::state::{
     Action2Cb, ActionCb, AnalysisDetailTab, ClickCb, format_eta_ms, is_cube_only_game,
@@ -18,14 +19,16 @@ use crate::ui::action_button::ActionButton;
 use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_radios};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
+use crate::ui::searchable_select::searchable_select;
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
-    TestSupportExt, Window,
+    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, TestSupportExt, Window,
     base::StyledExt,
     component::{
         WindowExt,
         radio::{Radio, RadioGroup},
+        searchable_list::SearchableListItem,
     },
     div,
     prelude::FluentBuilder,
@@ -45,8 +48,6 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct HeaderCallbacks {
     pub on_select_tab: ActionCb<AnalysisDetailTab>,
-    pub on_select_game: ActionCb<i32>,
-    pub on_toggle_game_menu: ClickCb,
     pub on_toggle_catalog_menu: ClickCb,
     pub on_select_analysis: ActionCb<Option<String>>,
     pub on_load_more_catalog: ClickCb,
@@ -62,7 +63,7 @@ pub struct HeaderCallbacks {
 pub struct HeaderProps<'a> {
     pub match_summary: Option<&'a MatchSummary>,
     pub match_meta: Option<&'a DatabaseMatch>,
-    pub games: &'a [MatchGame],
+    pub game_selector: AnyElement,
     pub current_game_no: Option<i32>,
     pub active_tab: AnalysisDetailTab,
     pub catalog_items: &'a [AnalysisCatalogEntry],
@@ -71,7 +72,6 @@ pub struct HeaderProps<'a> {
     pub catalog_source_revision: i64,
     pub catalog_next_cursor: Option<&'a str>,
     pub catalog_loading: bool,
-    pub game_menu_open: bool,
     pub catalog_menu_open: bool,
     pub options_popover_open: bool,
     pub job_controller: &'a Entity<MatchAnalysisJobEntity>,
@@ -240,15 +240,6 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
         );
 
     // 2. Controls row: GameSelector + AnalysisCatalogSelect + Analyze actions + Inspector TextNavBar
-    let game_selector = render_game_selector(
-        locale,
-        props.games,
-        props.current_game_no,
-        props.game_menu_open,
-        &props.callbacks,
-        p,
-    );
-
     let catalog_selector = render_catalog_selector(
         props.catalog_selected,
         props.catalog_selected_id,
@@ -357,13 +348,13 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 .items_center()
                 .flex_wrap()
                 .gap(px(8.0))
-                .child(game_selector)
+                .child(props.game_selector)
                 .child(catalog_selector)
                 .child(analyze_controls),
         )
         .child(detail_nav);
 
-    // 3. Optional inline popovers (Game picker, Catalog picker, Analysis Options)
+    // 3. Optional Analysis Options and job feedback
     let mut root = div()
         .id("analysis-header-bar")
         .test_support()
@@ -413,134 +404,148 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
     root
 }
 
-fn render_game_selector(
-    locale: Locale,
-    games: &[MatchGame],
-    current_game_no: Option<i32>,
-    menu_open: bool,
-    callbacks: &HeaderCallbacks,
-    p: NeonPalette,
-) -> impl IntoElement {
-    let idx = current_game_no
-        .and_then(|gno| games.iter().position(|g| g.game_no == gno))
-        .unwrap_or(0);
-    let current = games.get(idx);
-    let prev_game = idx
-        .checked_sub(1)
-        .and_then(|i| games.get(i))
-        .map(|g| g.game_no);
-    let next_game = games.get(idx + 1).map(|g| g.game_no);
+#[derive(Clone, Hash)]
+struct HeaderGameOption {
+    number: i32,
+    summary: SharedString,
+    details: SharedString,
+}
 
-    let label = current
-        .map(|g| {
-            let mut label = format!(
-                "{} {}/{} ({}–{})",
-                I18n::t(locale, "library", "game"),
-                g.game_no,
-                games.len(),
-                g.white_score,
-                g.black_score
-            );
-            if g.crawford {
-                label.push_str(" · Crawford");
+impl HeaderGameOption {
+    fn new(game: &MatchGame, total: usize, locale: Locale) -> Self {
+        let mut summary = format!(
+            "{} {}/{} ({}–{})",
+            I18n::t(locale, "library", "game"),
+            game.game_no,
+            total,
+            game.white_score,
+            game.black_score
+        );
+        let mut details = I18n::format(
+            locale,
+            "app",
+            "games.option",
+            &[
+                ("game", game.game_no.into()),
+                ("white", game.white_score.into()),
+                ("black", game.black_score.into()),
+                ("moves", game.position_count.into()),
+            ],
+        );
+        for caption in [&mut summary, &mut details] {
+            if game.crawford {
+                caption.push_str(" · Crawford");
             }
-            if is_cube_only_game(g) {
-                label.push_str(" · ");
-                label.push_str(I18n::t(locale, "analysis-catalog", "cubeOnly"));
+            if is_cube_only_game(game) {
+                caption.push_str(" · ");
+                caption.push_str(I18n::t(locale, "analysis-catalog", "cubeOnly"));
             }
-            label
-        })
-        .unwrap_or_else(|| I18n::t(locale, "analysis-catalog", "noGames").to_owned());
+        }
+        Self {
+            number: game.game_no,
+            summary: summary.into(),
+            details: details.into(),
+        }
+    }
+}
 
-    let on_prev = callbacks.on_select_game.clone();
-    let on_next = callbacks.on_select_game.clone();
-    let on_toggle = callbacks.on_toggle_game_menu.clone();
+impl SearchableListItem for HeaderGameOption {
+    type Value = i32;
 
-    div()
-        .id("analysis-game-selector")
-        .test_support()
-        .v_flex()
-        .gap(px(4.0))
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(
-                    ActionButton::new("game-prev-btn")
-                        .icon(ActionIconName::Back)
-                        .dense_nav()
-                        .disabled(prev_game.is_none())
-                        .tooltip(I18n::t(locale, "app", "games.previous"))
-                        .palette(p)
-                        .on_click(move |_, w, cx| {
-                            if let Some(g) = prev_game {
-                                on_prev(g, w, cx);
-                            }
-                        }),
+    fn title(&self) -> SharedString {
+        self.details.clone()
+    }
+
+    fn display_title(&self) -> Option<AnyElement> {
+        Some(self.summary.clone().into_any_element())
+    }
+
+    fn value(&self) -> &i32 {
+        &self.number
+    }
+}
+
+impl AnalysisWorkspace {
+    pub(super) fn render_game_selector(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let locale = current_locale(cx);
+        let index = self
+            .games
+            .iter()
+            .position(|g| Some(g.game_no) == self.current_game_no)
+            .unwrap_or(0);
+        let selected = self.games.get(index).map(|g| g.game_no);
+        let previous = index.checked_sub(1).map(|i| self.games[i].game_no);
+        let next = self.games.get(index + 1).map(|g| g.game_no);
+        let select = window
+            .with_id(("analysis-game-match", self.match_epoch), |window| {
+                searchable_select(
+                    "game-dropdown-trigger",
+                    self.games
+                        .iter()
+                        .map(|g| HeaderGameOption::new(g, self.games.len(), locale))
+                        .collect(),
+                    selected,
+                    |ws, number, window, cx| ws.select_game(number, None, None, window, cx),
+                    window,
+                    cx,
                 )
-                .child(
-                    ActionButton::new("game-dropdown-trigger")
-                        .label(label)
-                        .active(menu_open)
-                        .disabled(games.is_empty())
-                        .palette(p)
-                        .on_click(move |ev, w, cx| on_toggle(ev, w, cx)),
-                )
-                .child(
-                    ActionButton::new("game-next-btn")
-                        .icon(ActionIconName::Next)
-                        .dense_nav()
-                        .disabled(next_game.is_none())
-                        .tooltip(I18n::t(locale, "app", "games.next"))
-                        .palette(p)
-                        .on_click(move |_, w, cx| {
-                            if let Some(g) = next_game {
-                                on_next(g, w, cx);
-                            }
-                        }),
-                ),
-        )
-        .when(menu_open && !games.is_empty(), |el| {
-            el.child(
+            })
+            .accessibility_label(I18n::t(locale, "app", "games.choose"))
+            .placeholder(I18n::t(locale, "analysis-catalog", "noGames"))
+            .search_placeholder(I18n::t(locale, "app", "games.search"))
+            .menu_width(px(340.))
+            .disabled(self.games.is_empty());
+        let arrow = |id: &'static str, icon, key, target: Option<i32>| {
+            ActionButton::new(id)
+                .icon(icon)
+                .dense_nav()
+                .disabled(target.is_none())
+                .tooltip(I18n::t(locale, "app", key))
+                .on_click(cx.listener(move |ws, _, window, cx| {
+                    if let Some(number) = target {
+                        ws.select_game(number, None, None, window, cx);
+                    }
+                }))
+        };
+        div()
+            .id("analysis-game-selector")
+            .test_support()
+            .h_flex()
+            .items_center()
+            .gap(px(4.))
+            .child(arrow(
+                "game-prev-btn",
+                ActionIconName::Back,
+                "games.previous",
+                previous,
+            ))
+            .child(
                 div()
-                    .id("analysis-game-dropdown-list")
-                    .test_support()
-                    .h_flex()
-                    .flex_wrap()
-                    .gap(px(4.0))
-                    .p(px(6.0))
-                    .rounded(px(6.0))
-                    .bg(p.surface_alt)
-                    .border_1()
-                    .border_color(p.border)
-                    .children(games.iter().map(|g| {
-                        let gno = g.game_no;
-                        let selected = current_game_no == Some(gno);
-                        let cb = callbacks.on_select_game.clone();
-                        let mut tag = I18n::format(
-                            locale,
-                            "app",
-                            "games.option",
-                            &[
-                                ("game", gno.into()),
-                                ("white", g.white_score.into()),
-                                ("black", g.black_score.into()),
-                                ("moves", g.position_count.into()),
-                            ],
-                        );
-                        if is_cube_only_game(g) {
-                            tag.push_str(" · ");
-                            tag.push_str(I18n::t(locale, "analysis-catalog", "cubeOnly"));
-                        }
-                        ActionButton::new(SharedString::from(format!("game-pick-{gno}")))
-                            .label(tag)
-                            .active(selected)
-                            .palette(p)
-                            .on_click(move |_, w, cx| cb(gno, w, cx))
-                    })),
+                    .w(px(272.))
+                    .h_8()
+                    .when(self.catalog_menu_open, |el| {
+                        el.capture_any_mouse_up(cx.listener(|ws, _, _, cx| {
+                            ws.catalog_menu_open = false;
+                            cx.notify();
+                        }))
+                        .capture_key_down(cx.listener(|ws, _, _, cx| {
+                            ws.catalog_menu_open = false;
+                            cx.notify();
+                        }))
+                    })
+                    .child(select),
             )
-        })
+            .child(arrow(
+                "game-next-btn",
+                ActionIconName::Next,
+                "games.next",
+                next,
+            ))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
