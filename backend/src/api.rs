@@ -129,6 +129,14 @@ impl AppState {
             .subscribe(&self.pool, &self.shutdown, &self.background_tasks)
     }
 
+    pub fn subscribe_database_restores(&self) -> tokio::sync::watch::Receiver<()> {
+        self.job_notifications.subscribe_restores(
+            &self.pool,
+            &self.shutdown,
+            &self.background_tasks,
+        )
+    }
+
     pub(crate) fn wake_browse_match(&self, match_id: Uuid) {
         self.browse_dirty.mark_match(match_id);
         self.browse_wake.notify_one();

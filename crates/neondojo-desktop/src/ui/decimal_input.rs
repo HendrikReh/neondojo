@@ -7,9 +7,9 @@
 
 use crate::theme::NeonTypographyExt;
 use gpui_kit::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, SharedString, Styled, Subscription, TestSupportExt,
-    Window,
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, Styled, Subscription,
+    TestSupportExt, Window,
     component::input::{Input, InputEvent, InputState},
     div, px,
 };
@@ -112,10 +112,16 @@ impl DecimalInputConfig {
 pub struct DecimalInput {
     config: DecimalInputConfig,
     canonical_value: String,
+    edited: bool,
     input_state: Entity<InputState>,
     on_change: Option<ValueChangeHandler>,
     _subscription: Subscription,
 }
+
+/// The full decimal draft when the user presses Enter or leaves the field.
+pub struct DecimalInputCommit(pub String);
+
+impl EventEmitter<DecimalInputCommit> for DecimalInput {}
 
 impl DecimalInput {
     pub fn new(
@@ -148,11 +154,18 @@ impl DecimalInput {
                     let next = canonical_decimal(raw.as_ref());
                     if next != this.canonical_value {
                         this.canonical_value = next.clone();
+                        this.edited = true;
                         if let Some(cb) = &this.on_change {
                             cb(&next, window, cx);
                         }
                         cx.notify();
                     }
+                } else if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. })
+                    && std::mem::take(&mut this.edited)
+                {
+                    cx.emit(DecimalInputCommit(canonical_decimal(
+                        state.read(cx).value().as_ref(),
+                    )));
                 }
             },
         );
@@ -160,6 +173,7 @@ impl DecimalInput {
         Self {
             config,
             canonical_value: canonical,
+            edited: false,
             input_state,
             on_change,
             _subscription: subscription,
@@ -180,6 +194,7 @@ impl DecimalInput {
     ) {
         let next = canonical_decimal(canonical);
         self.canonical_value = next.clone();
+        self.edited = false;
         let displayed = display_decimal(&next, self.config.separator);
         self.input_state.update(cx, |state, cx| {
             state.set_value(displayed, window, cx);
@@ -222,6 +237,7 @@ impl DecimalInput {
         };
         cx.stop_propagation();
         self.set_canonical_value(&next, window, cx);
+        self.edited = true;
         if let Some(cb) = &self.on_change {
             cb(&next, window, cx);
         }

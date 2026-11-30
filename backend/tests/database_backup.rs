@@ -1171,7 +1171,7 @@ async fn restore_copies_history_without_derived_triggers_or_notifications(pool: 
     // interrupts receives a new event.
     assert_eq!(
         drain_job_notifications(&mut listener).await,
-        vec![running.to_string()]
+        vec![format!("{running}:failed")]
     );
     assert_triggers_armed(&suspended_trigger_states(&pool).await);
     let restored = derived_state(&pool).await;

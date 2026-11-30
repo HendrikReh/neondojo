@@ -47,7 +47,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::{ReadTask, TokioBridge};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
-use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
+use crate::ui::decimal_input::{DecimalInput, DecimalInputCommit, DecimalInputConfig};
 use crate::ui::icons::ActionIconName;
 use crate::ui::play_mode::{ModeDescriptions, play_mode_radios};
 use crate::workspaces::play::animation::{PlayAnimationEntity, PlayAnimationEvent};
@@ -246,9 +246,7 @@ impl PlayWorkspace {
                 .default_value(setup_choices.player_name.clone())
         });
 
-        let this_weak = cx.weak_entity();
         let tutor_threshold_input = cx.new(|cx| {
-            let weak = this_weak.clone();
             DecimalInput::new(
                 DecimalInputConfig::new("play-live-tutor-threshold", 0.005)
                     .min(0.001)
@@ -256,17 +254,19 @@ impl PlayWorkspace {
                     .separator(locale.decimal_separator())
                     .width(92.0),
                 format!("{:.3}", setup_choices.tutor_threshold),
-                Some(Rc::new(move |value, window, cx| {
-                    let parsed = value.trim().parse::<f64>().ok();
-                    let _ = weak.update(cx, |ws, cx| {
-                        ws.handle_tutor_threshold_change(parsed, window, cx);
-                    });
-                })),
+                None,
                 window,
                 cx,
             )
         });
 
+        let sub_threshold = cx.subscribe_in(
+            &tutor_threshold_input,
+            window,
+            |this, _, commit: &DecimalInputCommit, window, cx| {
+                this.save_tutor_threshold(&commit.0, window, cx);
+            },
+        );
         let sub_name = cx.subscribe_in(
             &setup_name_input,
             window,
@@ -350,7 +350,7 @@ impl PlayWorkspace {
             initialized_restore: false,
             theme_config,
             render_count: 0,
-            _subscriptions: vec![sub_name, sub_session, sub_anim, sub_stage],
+            _subscriptions: vec![sub_threshold, sub_name, sub_session, sub_anim, sub_stage],
         };
 
         if has_backend {
@@ -681,9 +681,19 @@ impl PlayWorkspace {
         }
 
         self.review.reset();
-        self.tutor_threshold_input.update(cx, |inp, cx| {
-            inp.set_canonical_value(&format!("{:.3}", session.tutor_threshold), window, cx);
-        });
+        if !accepted.same_session
+            || accepted.previous.as_ref().is_none_or(|previous| {
+                previous.play_mode != session.play_mode
+                    || previous.tutor_threshold != session.tutor_threshold
+            }) && !self
+                .tutor_threshold_input
+                .focus_handle(cx)
+                .is_focused(window)
+        {
+            self.tutor_threshold_input.update(cx, |inp, cx| {
+                inp.set_canonical_value(&format!("{:.3}", session.tutor_threshold), window, cx);
+            });
+        }
 
         let session_clone = session.clone();
         self.turn_entity.update(cx, |t, cx| {
@@ -936,25 +946,31 @@ impl PlayWorkspace {
         cx.notify();
     }
 
-    fn handle_tutor_threshold_change(
-        &mut self,
-        parsed: Option<f64>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(val) = parsed.filter(|v| v.is_finite() && *v > 0.0 && *v <= 1.0) else {
+    fn save_tutor_threshold(&mut self, draft: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session(cx) else {
             return;
         };
-        let Some(session) = self.session(cx).cloned() else {
-            return;
-        };
-        if (session.tutor_threshold - val).abs() < 1e-6 || self.is_ui_busy(cx) {
+        if session.play_mode != PlayMode::Tutor || self.threshold_saving {
             return;
         }
-        self.threshold_saving = true;
+        let saved = session.tutor_threshold;
+        let value = draft.parse::<f64>().ok().filter(|v| *v > 0.0 && *v <= 1.0);
+        if value == Some(saved) {
+            return;
+        }
+        let Some(value) = value.filter(|_| {
+            !session.paused
+                && !matches!(session.phase, PlayPhase::MatchOver)
+                && !self.is_ui_busy(cx)
+        }) else {
+            self.tutor_threshold_input.update(cx, |input, cx| {
+                input.set_canonical_value(&format!("{saved:.3}"), window, cx);
+            });
+            return;
+        };
         self.threshold_saved_indicator = false;
-        self.session_entity.update(cx, |s, cx| {
-            s.change_mode(session.play_mode, Some(val), window, cx);
+        self.threshold_saving = self.session_entity.update(cx, |s, cx| {
+            s.change_mode(PlayMode::Tutor, Some(value), window, cx)
         });
         cx.notify();
     }

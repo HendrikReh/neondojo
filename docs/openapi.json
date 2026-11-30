@@ -1872,6 +1872,26 @@
         }
       }
     },
+    "/api/database-backup/events": {
+      "get": {
+        "tags": [
+          "Database backup"
+        ],
+        "operationId": "restore_events",
+        "responses": {
+          "200": {
+            "description": "Library refresh hints on connection, reconnection and committed database replacement.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/database-backup/target-counts": {
       "get": {
         "tags": [
