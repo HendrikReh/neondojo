@@ -18,10 +18,11 @@ use crate::workspaces::library::state::{
 use gpui_kit::{
     Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    prelude::FluentBuilder, px, uniform_list,
 };
 use neondojo::model::ImportWarning;
 use neondojo_i18n::{I18n, Locale, Param};
+use std::rc::Rc;
 
 impl LibraryWorkspace {
     pub(super) fn render_import_header(
@@ -248,124 +249,171 @@ impl LibraryWorkspace {
             100.0
         };
 
-        let mut rows_list = div()
-            .id("library-import-results-list")
-            .v_flex()
-            .gap(px(4.0))
-            .max_h(px(220.0))
-            .overflow_y_scroll();
-
-        for (idx, row) in run.rows.iter().enumerate() {
-            let (badge_text, badge_fg, badge_bg, open_match_id, warnings): (
-                String,
-                gpui_kit::Hsla,
-                gpui_kit::Hsla,
-                Option<uuid::Uuid>,
-                &[ImportWarning],
-            ) = match &row.status {
-                ImportFileStatus::Imported {
-                    match_id,
-                    position_count,
-                    warnings,
-                } => (
-                    format!(
-                        "{} · {}",
-                        I18n::t(locale, "library", "importedFile"),
-                        I18n::format(
-                            locale,
-                            "app",
-                            "app.importCount",
-                            &[("count", Param::from(*position_count as i64))],
-                        )
-                    ),
-                    p.success_text,
-                    p.success_bg,
-                    Some(*match_id),
-                    warnings.as_slice(),
-                ),
-                ImportFileStatus::Duplicate { match_id, warnings } => (
-                    I18n::t(locale, "library", "duplicate").to_string(),
-                    p.warning_text,
-                    p.warning_bg,
-                    Some(*match_id),
-                    warnings.as_slice(),
-                ),
-                ImportFileStatus::Failed(err) => {
-                    (err.clone(), p.danger_text, p.danger_bg, None, &[])
-                }
-            };
-
-            let mut item =
-                div()
-                    .id(SharedString::from(format!("library-import-row-{idx}")))
-                    .v_flex()
-                    .gap(px(4.0))
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_label()
-                                    .text_color(p.text)
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .child(row.display_name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .flex_shrink_0()
-                                    .child(
-                                        div()
-                                            .px(px(6.0))
-                                            .py(px(2.0))
-                                            .rounded(px(4.0))
-                                            .bg(badge_bg)
-                                            .text_meta()
-                                            .text_color(badge_fg)
-                                            .child(badge_text),
-                                    )
-                                    .when_some(open_match_id, |el, mid| {
-                                        let ent = entity.clone();
-                                        el.child(
-                                            ActionButton::new(SharedString::from(format!(
-                                                "library-import-open-{idx}"
-                                            )))
-                                            .icon(ActionIconName::Open)
-                                            .label(I18n::t(locale, "workspace", "openMatch"))
-                                            .palette(p)
-                                            .on_click(move |_, _, cx| {
-                                                ent.update(cx, |_, cx| {
-                                                    cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
-                                                        match_id: mid,
-                                                        game_no: None,
-                                                        position_id: None,
-                                                        decision_no: None,
-                                                    });
-                                                });
-                                            }),
-                                        )
-                                    }),
-                            ),
-                    );
-
-            if !warnings.is_empty() {
-                item = item.child(render_import_warning_list(warnings, p, locale));
-            }
-            rows_list = rows_list.child(item);
+        struct PreparedImportRow {
+            row_id: SharedString,
+            open_btn_id: SharedString,
+            display_name: String,
+            badge_text: String,
+            badge_fg: gpui_kit::Hsla,
+            badge_bg: gpui_kit::Hsla,
+            open_match_id: Option<uuid::Uuid>,
+            warnings: Vec<ImportWarning>,
         }
+
+        let prepared_rows: Rc<Vec<PreparedImportRow>> = Rc::new(
+            run.rows
+                .iter()
+                .enumerate()
+                .map(|(idx, row)| {
+                    let (badge_text, badge_fg, badge_bg, open_match_id, warnings): (
+                        String,
+                        gpui_kit::Hsla,
+                        gpui_kit::Hsla,
+                        Option<uuid::Uuid>,
+                        Vec<ImportWarning>,
+                    ) = match &row.status {
+                        ImportFileStatus::Imported {
+                            match_id,
+                            position_count,
+                            warnings,
+                        } => (
+                            format!(
+                                "{} · {}",
+                                I18n::t(locale, "library", "importedFile"),
+                                I18n::format(
+                                    locale,
+                                    "app",
+                                    "app.importCount",
+                                    &[("count", Param::from(*position_count as i64))],
+                                )
+                            ),
+                            p.success_text,
+                            p.success_bg,
+                            Some(*match_id),
+                            warnings.clone(),
+                        ),
+                        ImportFileStatus::Duplicate { match_id, warnings } => (
+                            I18n::t(locale, "library", "duplicate").to_string(),
+                            p.warning_text,
+                            p.warning_bg,
+                            Some(*match_id),
+                            warnings.clone(),
+                        ),
+                        ImportFileStatus::Failed(err) => {
+                            (err.clone(), p.danger_text, p.danger_bg, None, Vec::new())
+                        }
+                    };
+                    let domain_key = open_match_id
+                        .map(|mid| format!("{mid}-{idx}"))
+                        .unwrap_or_else(|| format!("{}-{idx}", row.display_name));
+                    PreparedImportRow {
+                        row_id: SharedString::from(format!("library-import-row-{domain_key}")),
+                        open_btn_id: SharedString::from(format!(
+                            "library-import-open-{domain_key}"
+                        )),
+                        display_name: row.display_name.clone(),
+                        badge_text,
+                        badge_fg,
+                        badge_bg,
+                        open_match_id,
+                        warnings,
+                    }
+                })
+                .collect(),
+        );
+
+        let row_count = prepared_rows.len();
+        let list_entity = entity.clone();
+        let rows_list = uniform_list(
+            "library-import-results-list",
+            row_count,
+            move |range, _window, _cx| {
+                let mut out = Vec::with_capacity(range.len());
+                for idx in range {
+                    let Some(row) = prepared_rows.get(idx) else {
+                        continue;
+                    };
+                    let mut item = div()
+                        .id(row.row_id.clone())
+                        .w_full()
+                        .v_flex()
+                        .gap(px(4.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .mb(px(4.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.surface)
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .text_label()
+                                        .text_color(p.text)
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .child(row.display_name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .flex_shrink_0()
+                                        .child(
+                                            div()
+                                                .px(px(6.0))
+                                                .py(px(2.0))
+                                                .rounded(px(4.0))
+                                                .bg(row.badge_bg)
+                                                .text_meta()
+                                                .text_color(row.badge_fg)
+                                                .child(row.badge_text.clone()),
+                                        )
+                                        .when_some(row.open_match_id, |el, mid| {
+                                            let ent = list_entity.clone();
+                                            el.child(
+                                                ActionButton::new(row.open_btn_id.clone())
+                                                    .icon(ActionIconName::Open)
+                                                    .label(I18n::t(
+                                                        locale,
+                                                        "workspace",
+                                                        "openMatch",
+                                                    ))
+                                                    .palette(p)
+                                                    .on_click(move |_, _, cx| {
+                                                        ent.update(cx, |_, cx| {
+                                                            cx.emit(
+                                                                WorkspaceEvent::OpenMatchInAnalysis {
+                                                                    match_id: mid,
+                                                                    game_no: None,
+                                                                    position_id: None,
+                                                                    decision_no: None,
+                                                                },
+                                                            );
+                                                        });
+                                                    }),
+                                            )
+                                        }),
+                                ),
+                        );
+
+                    if !row.warnings.is_empty() {
+                        item = item.child(render_import_warning_list(&row.warnings, p, locale));
+                    }
+                    out.push(item.into_any_element());
+                }
+                out
+            },
+        )
+        .h(px((row_count as f32 * 44.0).clamp(44.0, 220.0)))
+        .w_full();
 
         div()
             .id("library-import-run-panel")

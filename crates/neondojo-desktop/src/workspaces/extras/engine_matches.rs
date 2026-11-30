@@ -14,7 +14,6 @@
 use crate::app_context::DesktopAppContext;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
-use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::engine_choices::strength_radios;
@@ -839,27 +838,24 @@ impl EngineMatchWorkspace {
         else {
             return;
         };
-        if !cx.has_global::<TokioBridge>() {
-            return;
-        }
         let mut rx = facade.subscribe_engine_match_updates();
-        let handle = TokioBridge::handle(cx);
         let task = cx.spawn(async move |this, cx| {
             loop {
-                let recv = handle
-                    .spawn(async move {
-                        let res = tokio::time::timeout(Duration::from_secs(3), rx.recv()).await;
-                        (rx, res)
-                    })
-                    .await;
-                let Ok((next_rx, outcome)) = recv else {
-                    break;
-                };
-                rx = next_rx;
-                let notified = match outcome {
-                    Ok(Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => true,
-                    Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => break,
-                    Err(_) => false,
+                let notified = {
+                    let recv_fut = std::pin::pin!(rx.recv());
+                    let timer_fut =
+                        std::pin::pin!(cx.background_executor().timer(Duration::from_secs(3)));
+                    match futures_util::future::select(recv_fut, timer_fut).await {
+                        futures_util::future::Either::Left((
+                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)),
+                            _,
+                        )) => true,
+                        futures_util::future::Either::Left((
+                            Err(tokio::sync::broadcast::error::RecvError::Closed),
+                            _,
+                        )) => break,
+                        futures_util::future::Either::Right((_, _)) => false,
+                    }
                 };
                 if this
                     .update(cx, |ws, cx| {
@@ -1289,27 +1285,29 @@ impl EngineMatchWorkspace {
             let Ok(Ok(Some(dest_path))) = prompt.await else {
                 return;
             };
-            let fetch_task = cx.update(|cx| {
+            let dest_for_write = dest_path.clone();
+            let write_task = cx.update(|cx| {
                 spawn_facade_read(cx, move |facade| async move {
-                    facade.engine_match_sgf(series_id, match_index).await
+                    let sgf = facade.engine_match_sgf(series_id, match_index).await?;
+                    Ok::<_, neondojo::domain_error::DomainError>(
+                        tokio::fs::write(&dest_for_write, sgf.as_bytes()).await,
+                    )
                 })
             });
-            let Some(fetch_task) = fetch_task else {
+            let Some(write_task) = write_task else {
                 return;
             };
-            let res = fetch_task.await;
+            let res = write_task.await;
             let _ = this.update(cx, |ws, cx| {
                 match res {
-                    Ok(Ok(sgf)) => match std::fs::write(&dest_path, sgf.as_bytes()) {
-                        Ok(()) => {
-                            ws.status_notice =
-                                Some(format!("SGF saved: {}", dest_path.display()).into());
-                            ws.error_message = None;
-                        }
-                        Err(err) => {
-                            ws.error_message = Some(err.to_string().into());
-                        }
-                    },
+                    Ok(Ok(Ok(()))) => {
+                        ws.status_notice =
+                            Some(format!("SGF saved: {}", dest_path.display()).into());
+                        ws.error_message = None;
+                    }
+                    Ok(Ok(Err(err))) => {
+                        ws.error_message = Some(err.to_string().into());
+                    }
                     Ok(Err(err)) => {
                         ws.error_message = Some(format_domain_error(locale, &err).into());
                     }

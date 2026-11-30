@@ -525,6 +525,8 @@ pub struct FlashcardsCallbacks {
     pub on_open_batch_action: UiCallback<BatchCardAction>,
     pub on_apply_tags: UiCallback2<bool, String>, // true = add, false = remove
     pub on_adjust_preview_width: UiCallback<i32>,
+    pub on_start_preview_drag: UiCallback<f32>,
+    pub on_reset_preview_width: UiAction,
     pub on_toggle_tools: UiAction,
 }
 
@@ -1394,7 +1396,7 @@ pub fn render_flashcards_browser(
 
                 table = table.child(
                     table::row(
-                        SharedString::from(format!("card-row-{idx}")),
+                        SharedString::from(format!("card-row-{card_id}")),
                         idx + 2,
                         palette,
                     )
@@ -1409,7 +1411,7 @@ pub fn render_flashcards_browser(
                     .on_click(move |_, window, cx| on_prev(card_id, window, cx))
                     .child(
                         cell(1).child(
-                            Checkbox::new(SharedString::from(format!("card-select-{idx}")))
+                            Checkbox::new(SharedString::from(format!("card-select-{card_id}")))
                                 .checked(checked)
                                 .accessibility_label(I18n::format(
                                     locale,
@@ -1524,6 +1526,9 @@ pub fn render_flashcards_browser(
     // ── Resizable Splitter Handle (`CTX_SPLITTER`, persists `LocalUiState::card_preview_width`)
     let on_shrink = cb.on_adjust_preview_width.clone();
     let on_grow = cb.on_adjust_preview_width.clone();
+    let on_drag = cb.on_start_preview_drag.clone();
+    let on_reset = cb.on_reset_preview_width.clone();
+    let splitter_focus = state.splitter_focus.clone();
     let splitter = div()
         .id("card-preview-splitter")
         .test_support()
@@ -1533,8 +1538,17 @@ pub fn render_flashcards_browser(
         .items_center()
         .justify_center()
         .gap(px(4.0))
-        .w(px(14.0))
+        .w(px(28.0))
+        .flex_shrink_0()
         .cursor(CursorStyle::ResizeLeftRight)
+        .on_mouse_down(gpui_kit::MouseButton::Left, move |ev, window, cx| {
+            splitter_focus.focus(window, cx);
+            if ev.click_count >= 2 {
+                on_reset(window, cx);
+            } else {
+                on_drag(f32::from(ev.position.x), window, cx);
+            }
+        })
         .child(
             ActionButton::new("card-preview-grow")
                 .icon(ActionIconName::Back)

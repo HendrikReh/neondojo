@@ -49,7 +49,8 @@ use neondojo::{
     opening_book::BookLookup,
 };
 use neondojo_i18n::{
-    I18n, Locale, format_decimal, format_equity, format_percent, format_ply, localize_decision,
+    I18n, Locale, Param, format_decimal, format_equity, format_percent, format_ply,
+    localize_decision,
 };
 use uuid::Uuid;
 
@@ -162,6 +163,8 @@ pub fn render_checker_inspector(
         .test_support()
         .v_flex()
         .flex_1()
+        .w_full()
+        .min_w_0()
         .h_full()
         .gap(px(10.0))
         .child(
@@ -206,7 +209,7 @@ fn render_candidates_subtab(
             .test_support()
             .text_meta()
             .text_color(p.muted)
-            .child("Select a checker move to inspect candidate evaluations.")
+            .child(I18n::t(locale, "candidate", "selectMoveToCompare"))
             .into_any_element();
     };
 
@@ -250,8 +253,10 @@ fn render_candidates_subtab(
                             ))
                             .unwrap_or_default()
                     ),
-                    None if props.position_result_loading => "Loading evaluation…".to_string(),
-                    None => "No evaluation for selected analysis".to_string(),
+                    None if props.position_result_loading => {
+                        I18n::t(locale, "analysis-catalog", "loading").to_string()
+                    }
+                    None => I18n::t(locale, "analysis-catalog", "missing").to_string(),
                 }),
         )
         .when(!candidates.is_empty(), |el| {
@@ -263,7 +268,7 @@ fn render_candidates_subtab(
         )
         .child(
             ActionButton::new("recalculate-position-btn")
-                .label("Recalculate")
+                .label(I18n::t(locale, "app", "analysis.recalculate"))
                 .icon(ActionIconName::Refresh)
                 .palette(p)
                 .on_click(move |ev, w, cx| on_recalc(ev, w, cx)),
@@ -281,9 +286,9 @@ fn render_candidates_subtab(
             .text_meta()
             .text_color(p.muted)
             .child(if props.position_result_loading {
-                "Loading candidate moves…"
+                I18n::t(locale, "analysis-catalog", "loading")
             } else {
-                "No candidate evaluations recorded in the selected analysis. Click Recalculate or run Match Analysis."
+                I18n::t(locale, "candidate", "noCandidates")
             })
             .into_any_element()
     } else {
@@ -343,135 +348,137 @@ fn render_candidates_subtab(
             };
 
             container = container.child(
-                table::row(SharedString::from(format!("candidate-row-{ix}")), ix + 2, p)
-                    .gap(px(4.))
-                    .bg(if is_preview {
-                        p.selected
-                    } else if is_played {
-                        p.surface_alt
-                    } else {
-                        p.surface
-                    })
-                    .cursor_pointer()
-                    .text_table()
-                    .tabular_nums()
-                    .on_click(move |_, w, cx| on_preview(notation_click.clone(), w, cx))
-                    .child(
-                        widths[0]
-                            .apply(table::cell(1))
-                            .text_color(p.muted)
-                            .child(cand.rank().to_string()),
-                    )
-                    .child(
-                        widths[1]
-                            .apply(table::cell(2))
-                            .h_flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .flex_wrap()
-                            .child(
+                table::row(
+                    SharedString::from(format!("candidate-row-{}-{}", cand.rank(), cand.preview())),
+                    ix + 2,
+                    p,
+                )
+                .gap(px(4.))
+                .bg(if is_preview {
+                    p.selected
+                } else if is_played {
+                    p.surface_alt
+                } else {
+                    p.surface
+                })
+                .cursor_pointer()
+                .text_table()
+                .tabular_nums()
+                .on_click(move |_, w, cx| on_preview(notation_click.clone(), w, cx))
+                .child(
+                    widths[0]
+                        .apply(table::cell(1))
+                        .text_color(p.muted)
+                        .child(cand.rank().to_string()),
+                )
+                .child(
+                    widths[1]
+                        .apply(table::cell(2))
+                        .h_flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .font_weight(if is_best || is_played {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .text_color(p.text)
+                                .id(SharedString::from(format!("candidate-move-{ix}")))
+                                .test_support()
+                                .tooltip(move |w, cx| Tooltip::new(raw_path.clone()).build(w, cx))
+                                .child(candidate_notation(locale, pos, &cand.notation)),
+                        )
+                        .when_some(cand.rollout, |el, (id, slot)| {
+                            el.child(super::rollouts::imported_button(
+                                id,
+                                Some(slot),
+                                candidate_notation(locale, pos, &cand.notation),
+                                locale,
+                            ))
+                        })
+                        .child({
+                            div()
+                                .id(SharedString::from(format!("candidate-depth-{ix}")))
+                                .test_support()
+                                .text_micro()
+                                .text_color(p.muted)
+                                .child(cand.depth.clone().unwrap_or_else(|| "—".into()))
+                        }),
+                )
+                .child(
+                    widths[2]
+                        .apply(table::cell(3))
+                        .h_flex()
+                        .flex_wrap()
+                        .gap(px(2.0))
+                        .when(is_best, |el| {
+                            el.child(
                                 div()
-                                    .font_weight(if is_best || is_played {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(p.text)
-                                    .id(SharedString::from(format!("candidate-move-{ix}")))
-                                    .test_support()
-                                    .tooltip(move |w, cx| {
-                                        Tooltip::new(raw_path.clone()).build(w, cx)
-                                    })
-                                    .child(candidate_notation(locale, pos, &cand.notation)),
-                            )
-                            .when_some(cand.rollout, |el, (id, slot)| {
-                                el.child(super::rollouts::imported_button(
-                                    id,
-                                    Some(slot),
-                                    candidate_notation(locale, pos, &cand.notation),
-                                    locale,
-                                ))
-                            })
-                            .child({
-                                div()
-                                    .id(SharedString::from(format!("candidate-depth-{ix}")))
-                                    .test_support()
+                                    .px(px(4.0))
+                                    .rounded(px(3.0))
+                                    .bg(p.success_bg)
                                     .text_micro()
-                                    .text_color(p.muted)
-                                    .child(cand.depth.clone().unwrap_or_else(|| "—".into()))
-                            }),
-                    )
-                    .child(
-                        widths[2]
-                            .apply(table::cell(3))
-                            .h_flex()
-                            .flex_wrap()
-                            .gap(px(2.0))
-                            .when(is_best, |el| {
-                                el.child(
-                                    div()
-                                        .px(px(4.0))
-                                        .rounded(px(3.0))
-                                        .bg(p.success_bg)
-                                        .text_micro()
-                                        .text_color(p.success_text)
-                                        .child(I18n::t(locale, "candidate", "best")),
-                                )
-                            })
-                            .when(is_played, |el| {
-                                el.child(
-                                    div()
-                                        .px(px(4.0))
-                                        .rounded(px(3.0))
-                                        .bg(p.selected)
-                                        .text_micro()
-                                        .text_color(p.accent)
-                                        .child(I18n::t(locale, "candidate", "played")),
-                                )
-                            })
-                            .when(is_preview, |el| {
-                                el.child(
-                                    div()
-                                        .px(px(4.0))
-                                        .rounded(px(3.0))
-                                        .bg(p.accent)
-                                        .text_micro()
-                                        .text_color(p.accent_text)
-                                        .child(I18n::t(locale, "candidate", "preview")),
-                                )
-                            }),
-                    )
-                    .child(
-                        widths[3]
-                            .apply(gpui_kit::base::TableCell::new(
-                                SharedString::from(format!("candidate-equity-{ix}")),
-                                4,
-                            ))
-                            .text_right()
-                            .text_color(p.text)
-                            .v_flex()
-                            .child(cand.equity_text(locale, 3))
-                            .when(mixed_units, |el| {
-                                el.child(div().text_micro().child(cand.unit_label(locale)))
-                            }),
-                    )
-                    .child(
-                        widths[4]
-                            .apply(gpui_kit::base::TableCell::new(
-                                SharedString::from(format!("candidate-loss-{ix}")),
-                                5,
-                            ))
-                            .text_right()
-                            .text_color(p.text)
-                            .child(cand.difference_text(locale, loss, 3, false)),
-                    )
-                    .children((0..outcomes.len()).map(|idx| {
-                        widths[5 + idx]
-                            .apply(table::cell(6 + idx))
-                            .text_right()
-                            .text_color(if idx % 3 == 0 { p.text } else { p.muted })
-                            .child(prob_cell(idx))
-                    })),
+                                    .text_color(p.success_text)
+                                    .child(I18n::t(locale, "candidate", "best")),
+                            )
+                        })
+                        .when(is_played, |el| {
+                            el.child(
+                                div()
+                                    .px(px(4.0))
+                                    .rounded(px(3.0))
+                                    .bg(p.selected)
+                                    .text_micro()
+                                    .text_color(p.accent)
+                                    .child(I18n::t(locale, "candidate", "played")),
+                            )
+                        })
+                        .when(is_preview, |el| {
+                            el.child(
+                                div()
+                                    .px(px(4.0))
+                                    .rounded(px(3.0))
+                                    .bg(p.accent)
+                                    .text_micro()
+                                    .text_color(p.accent_text)
+                                    .child(I18n::t(locale, "candidate", "preview")),
+                            )
+                        }),
+                )
+                .child(
+                    widths[3]
+                        .apply(gpui_kit::base::TableCell::new(
+                            SharedString::from(format!("candidate-equity-{ix}")),
+                            4,
+                        ))
+                        .text_right()
+                        .text_color(p.text)
+                        .v_flex()
+                        .child(cand.equity_text(locale, 3))
+                        .when(mixed_units, |el| {
+                            el.child(div().text_micro().child(cand.unit_label(locale)))
+                        }),
+                )
+                .child(
+                    widths[4]
+                        .apply(gpui_kit::base::TableCell::new(
+                            SharedString::from(format!("candidate-loss-{ix}")),
+                            5,
+                        ))
+                        .text_right()
+                        .text_color(p.text)
+                        .child(cand.difference_text(locale, loss, 3, false)),
+                )
+                .children((0..outcomes.len()).map(|idx| {
+                    widths[5 + idx]
+                        .apply(table::cell(6 + idx))
+                        .text_right()
+                        .text_color(if idx % 3 == 0 { p.text } else { p.muted })
+                        .child(prob_cell(idx))
+                })),
             );
         }
         table::scroll("candidate-scroll", container).into_any_element()
@@ -532,6 +539,8 @@ fn render_candidates_subtab(
 
     div()
         .v_flex()
+        .w_full()
+        .min_w_0()
         .gap(px(10.0))
         .child(header)
         .when_some(props.card_feedback, |el, feedback| {
@@ -561,9 +570,9 @@ fn render_opening_book_section(
     let locale = current_locale(cx);
     let on_toggle = callbacks.on_toggle_opening_book.clone();
     let hit_badge = match lookup {
-        Some(b) if b.hit => "Hit",
-        Some(_) => "Miss",
-        None if loading => "Checking…",
+        Some(b) if b.hit => I18n::t(locale, "position-browser", "ready"),
+        Some(_) => I18n::t(locale, "position-browser", "missing"),
+        None if loading => I18n::t(locale, "analysis-source", "loading"),
         None => "—",
     };
 
@@ -600,9 +609,9 @@ fn render_opening_book_section(
                         .gap(px(6.0))
                         .child(div().text_micro().text_color(p.muted).child(hit_badge))
                         .child(div().text_micro().text_color(p.accent).child(if expanded {
-                            "Hide"
+                            "▾"
                         } else {
-                            "Show"
+                            "▸"
                         })),
                 ),
         );
@@ -616,7 +625,7 @@ fn render_opening_book_section(
             .p(px(10.0))
             .text_meta()
             .text_color(p.muted)
-            .child("Looking up opening book…")
+            .child(I18n::t(locale, "analysis-source", "loading"))
             .into_any_element(),
         None => div()
             .p(px(10.0))
@@ -633,13 +642,11 @@ fn render_opening_book_section(
                 .border_color(p.border);
 
             if !book.hit {
-                body = body.child(
-                    div().text_meta().text_color(p.muted).child(
-                        book.reason
-                            .clone()
-                            .unwrap_or_else(|| "Position not found in opening book.".to_string()),
-                    ),
-                );
+                body = body.child(div().text_meta().text_color(p.muted).child(
+                    book.reason.clone().unwrap_or_else(|| {
+                        I18n::t(locale, "analysis-source", "noBook").to_string()
+                    }),
+                ));
             }
 
             if let Some(prov) = &book.provenance {
@@ -687,7 +694,11 @@ fn render_opening_book_section(
                         .bg(p.surface_alt)
                         .text_meta()
                         .tabular_nums()
-                        .child(format!("Book cube: {}", cube.verdict))
+                        .child(format!(
+                            "{}: {}",
+                            I18n::t(locale, "analysis-source", "cube"),
+                            localize_decision(locale, &cube.verdict)
+                        ))
                         .child(format!(
                             "ND {} · DT {} · DP {}",
                             format_equity(locale, cube.equities.no_double),
@@ -708,7 +719,8 @@ fn render_opening_book_section(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.muted)
                                 .child(format!(
-                                    "XG Opening Book {} (pre-roll reference)",
+                                    "{} ({})",
+                                    I18n::t(locale, "analysis-source", "xgPosition"),
                                     xg.book_version
                                 )),
                         )
@@ -722,7 +734,17 @@ fn render_opening_book_section(
                                 let rollout_info = ev
                                     .rollout
                                     .as_ref()
-                                    .map(|r| format!(" · {} games", r.games))
+                                    .map(|r| {
+                                        format!(
+                                            " · {}",
+                                            I18n::format(
+                                                locale,
+                                                "analysis-source",
+                                                "rolloutGames",
+                                                &[("count", Param::from(r.games))]
+                                            )
+                                        )
+                                    })
                                     .unwrap_or_default();
                                 table::row(("evaluation", i), i + 1, p)
                                     .justify_between()
@@ -1186,6 +1208,7 @@ fn render_compare_subtab(
 // ── Dice Equity 6×6 Matrix ───────────────────────────────────────────────────
 
 fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElement {
+    let locale = current_locale(cx);
     let p = props.palette;
     let on_retry = props.callbacks.on_dice_manual_retry.clone();
     let on_recalc = props.callbacks.on_dice_recalculate_dialog.clone();
@@ -1194,7 +1217,7 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
         return div()
             .text_meta()
             .text_color(p.muted)
-            .child("Select a checker position to compute the 6×6 dice equity matrix.")
+            .child(I18n::t(locale, "app", "analysis.diceEmptyDescription"))
             .into_any_element();
     };
 
@@ -1208,16 +1231,14 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
         .items_center()
         .justify_between()
         .gap(px(8.0))
-        .child(
-            div()
-                .text_meta()
-                .text_color(p.muted)
-                .child(format!("Dice Equity (6×6) · {engine_name}")),
-        )
+        .child(div().text_meta().text_color(p.muted).child(format!(
+            "{} · {engine_name}",
+            I18n::t(locale, "app", "analysis.diceEquity")
+        )))
         .child(
             div().h_flex().gap(px(6.0)).child(
                 ActionButton::new("dice-recalc-dialog-btn")
-                    .label("Recalculate")
+                    .label(I18n::t(locale, "app", "analysis.recalculateDice"))
                     .icon(ActionIconName::Dice)
                     .palette(p)
                     .on_click(move |ev, w, cx| on_recalc(ev, w, cx)),
@@ -1235,7 +1256,7 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
             .border_color(p.border)
             .text_meta()
             .text_color(p.muted)
-            .child("Preparing dice equity calculation…")
+            .child(I18n::t(locale, "app", "analysis.jobQueued"))
             .into_any_element(),
 
         DiceTabState::DeletedAwaitingExplicitRequest { .. } => {
@@ -1250,12 +1271,14 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
                 .bg(p.surface)
                 .border_1()
                 .border_color(p.border)
-                .child(div().text_body().text_color(p.muted).child(
-                    "Saved dice equity calculation was deleted. Click below to calculate again.",
-                ))
+                .child(div().text_body().text_color(p.muted).child(I18n::t(
+                    locale,
+                    "app",
+                    "analysis.diceDeleted",
+                )))
                 .child(
                     ActionButton::new("dice-calculate-after-delete-btn")
-                        .label("Calculate dice equity")
+                        .label(I18n::t(locale, "app", "analysis.recalculateDice"))
                         .primary()
                         .palette(p)
                         .on_click(move |ev, w, cx| retry_cb(ev, w, cx)),
@@ -1273,12 +1296,10 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
             .border_color(p.border)
             .text_meta()
             .text_color(p.muted)
-            .child("Starting 21-roll dice equity job…")
+            .child(I18n::t(locale, "app", "analysis.diceRunning"))
             .into_any_element(),
 
-        DiceTabState::Running {
-            progress, status, ..
-        } => div()
+        DiceTabState::Running { progress, .. } => div()
             .id("dice-state-running")
             .test_support()
             .p(px(12.0))
@@ -1290,16 +1311,20 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
             .tabular_nums()
             .text_color(p.text)
             .child(format!(
-                "Calculating 21 dice rolls ({status}) · {progress}%"
+                "{} · {progress}%",
+                I18n::t(locale, "app", "analysis.diceRunning")
             ))
             .into_any_element(),
 
         DiceTabState::Failed { error, .. } => {
             let retry_cb = on_retry.clone();
             StatusBanner::new("dice-state-failed", BannerKind::Error, error.clone())
-                .title("Dice equity failed")
+                .title(I18n::t(locale, "app", "analysis.failed"))
                 .palette(p)
-                .on_retry("Retry", move |ev, w, cx| retry_cb(ev, w, cx))
+                .on_retry(
+                    I18n::t(locale, "analysis-source", "retry"),
+                    move |ev, w, cx| retry_cb(ev, w, cx),
+                )
                 .into_any_element()
         }
 
@@ -1624,14 +1649,14 @@ fn render_observed_rolls_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl 
                 .gap(px(6.0))
                 .child(
                     ActionButton::new("observed-scope-game")
-                        .label("This game")
+                        .label(I18n::t(locale, "app", "analysis.observedGame"))
                         .active(props.observed_rolls_game_only)
                         .palette(p)
                         .on_click(move |_, w, cx| on_scope_game(true, w, cx)),
                 )
                 .child(
                     ActionButton::new("observed-scope-match")
-                        .label("Whole match")
+                        .label(I18n::t(locale, "app", "analysis.observed"))
                         .active(!props.observed_rolls_game_only)
                         .palette(p)
                         .on_click(move |_, w, cx| on_scope_match(false, w, cx)),
@@ -1643,7 +1668,11 @@ fn render_observed_rolls_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl 
                     .text_meta()
                     .tabular_nums()
                     .text_color(p.muted)
-                    .child(format!("{} total rolls", stats.total)),
+                    .child(format!(
+                        "{}: {}",
+                        I18n::t(locale, "review-statistics", "total"),
+                        stats.total
+                    )),
             )
         });
 
@@ -1655,7 +1684,10 @@ fn render_observed_rolls_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl 
             .child(
                 StatusBanner::new("observed-rolls-error", BannerKind::Error, err.to_string())
                     .palette(p)
-                    .on_retry("Retry", move |ev, w, cx| on_retry(ev, w, cx)),
+                    .on_retry(
+                        I18n::t(locale, "analysis-source", "retry"),
+                        move |ev, w, cx| on_retry(ev, w, cx),
+                    ),
             )
             .into_any_element();
     }
@@ -1669,7 +1701,7 @@ fn render_observed_rolls_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl 
                 div()
                     .text_meta()
                     .text_color(p.muted)
-                    .child("Loading observed dice frequencies…"),
+                    .child(I18n::t(locale, "library", "loading")),
             )
             .into_any_element();
     };

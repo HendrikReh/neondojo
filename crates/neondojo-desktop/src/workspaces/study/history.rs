@@ -181,14 +181,7 @@ pub fn render_practice_history(
         && state.transfer_rounds.is_empty();
 
     if empty_all {
-        let empty_desc = match locale {
-            neondojo_i18n::Locale::De => {
-                "Absolvierte Fehler-, Transfer- und Ähnliche-Stellungen-Übungen erscheinen hier."
-            }
-            neondojo_i18n::Locale::En => {
-                "Completed recurring-mistake, transfer, and similar-position practice sessions appear here."
-            }
-        };
+        let empty_desc = I18n::t(locale, "position-browser", "practiceHistoryEmpty");
         return root.child(
             EmptyState::new("study-history-empty", header_title, empty_desc)
                 .icon(ActionIconName::Cards)
@@ -313,10 +306,7 @@ pub fn render_practice_history(
         let cell = table::cells(&columns);
         let mut table = history_table(
             "history-similar-table",
-            match locale {
-                neondojo_i18n::Locale::De => "Ähnliche Stellungen",
-                neondojo_i18n::Locale::En => "Similar Positions Practice",
-            },
+            I18n::t(locale, "position-browser", "practiceSimilar"),
             &columns,
             similar_rounds.len(),
             palette,
@@ -468,15 +458,11 @@ fn render_mistake_loss_trend_chart(
             div()
                 .h_flex()
                 .justify_between()
-                .child(
-                    div()
-                        .text_label()
-                        .text_color(palette.text)
-                        .child(match locale {
-                            neondojo_i18n::Locale::De => "Verlauf Ø Equity-Verlust",
-                            neondojo_i18n::Locale::En => "Average Equity Loss Trend",
-                        }),
-                )
+                .child(div().text_label().text_color(palette.text).child(I18n::t(
+                    locale,
+                    "position-browser",
+                    "practiceLossOverTime",
+                )))
                 .child(
                     div()
                         .text_micro()

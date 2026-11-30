@@ -1,24 +1,29 @@
-use super::super::{candidate_data::candidate_notation, state::ActionCb};
-use super::{facade, field, label, read_result, results, show_dialog};
+use super::super::{
+    candidate_data::candidate_notation, jobs::apply_job_event_progress, state::ActionCb,
+};
+use super::{facade, field, label, read_result, results, show_dialog_with_busy};
 use crate::{
     app_context::DesktopAppContext,
     i18n::current_locale,
     theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
-    ui::action_button::ActionButton,
+    ui::{action_button::ActionButton, modal::ModalBusyLock},
 };
 use futures_util::StreamExt;
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Task, Window,
     base::StyledExt,
-    component::input::{Input, InputState},
+    component::{
+        input::{Input, InputState},
+        tooltip::Tooltip,
+    },
     div,
     prelude::FluentBuilder,
     px,
 };
 use neondojo::{
-    model::{Job, Position},
+    model::{Job, JobEvent, Position},
     position_rollouts::{CreateRolloutRequest, RolloutChoice, RolloutSubject, RolloutTargetQuery},
 };
 use neondojo_board::{BoardPosition, BoardView, project_move};
@@ -40,6 +45,8 @@ pub(super) fn open(
     } else {
         ("checker", RolloutSubject::Checker.settings())
     };
+    let busy_lock = ModalBusyLock::new(false);
+    let dialog_lock = busy_lock.clone();
     let view = cx.new(|cx| {
         let mut input = |v: &str, cx: &mut Context<LocalDialog>| {
             cx.new(|cx| InputState::new(window, cx).default_value(v.to_owned()))
@@ -57,6 +64,7 @@ pub(super) fn open(
             picker: None,
             loaded: false,
             busy: false,
+            busy_lock: dialog_lock,
             error: None,
             load_task: None,
             watchers: HashMap::new(),
@@ -68,10 +76,11 @@ pub(super) fn open(
         state.load(cx);
         state
     });
-    show_dialog(
+    show_dialog_with_busy(
         view,
         label(locale, title),
         label(locale, "neongammon").to_owned(),
+        busy_lock,
         window,
         cx,
     );
@@ -90,6 +99,7 @@ struct LocalDialog {
     picker: Option<usize>,
     loaded: bool,
     busy: bool,
+    busy_lock: ModalBusyLock,
     error: Option<String>,
     load_task: Option<Task<()>>,
     watchers: HashMap<Uuid, Task<()>>,
@@ -194,30 +204,57 @@ impl LocalDialog {
         let Some(facade) = facade(cx) else {
             return;
         };
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Job>(1);
+        enum RolloutWatchMsg {
+            Snapshot(Box<Job>),
+            Progress(JobEvent),
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<RolloutWatchMsg>(4);
         let read = TokioBridge::read(cx, move || async move {
-            let source = facade.clone();
-            let events = source.watch_job_events(id, 0).await?;
+            let initial = facade.get_job(id).await?;
+            let initial_terminal = !active(&initial);
+            if tx
+                .send(RolloutWatchMsg::Snapshot(Box::new(initial)))
+                .await
+                .is_err()
+                || initial_terminal
+            {
+                return Ok::<_, neondojo::domain_error::DomainError>(());
+            }
+            let events = facade.watch_job_events(id, 0).await?;
             futures_util::pin_mut!(events);
-            while events.next().await.is_some() {
-                let source = facade.clone();
-                let snapshot = source.get_job(id).await?;
-                let terminal = !active(&snapshot);
-                if tx.send(snapshot).await.is_err() || terminal {
+            while let Some(ev) = events.next().await {
+                let ev_status = ev.data.get("status").and_then(|v| v.as_str());
+                let terminal = matches!(ev.event.as_str(), "completed" | "failed")
+                    || matches!(ev_status, Some("completed" | "failed"));
+                if terminal {
+                    let snapshot = facade.get_job(id).await?;
+                    let _ = tx.send(RolloutWatchMsg::Snapshot(Box::new(snapshot))).await;
+                    break;
+                }
+                if tx.send(RolloutWatchMsg::Progress(ev)).await.is_err() {
                     break;
                 }
             }
             Ok::<_, neondojo::domain_error::DomainError>(())
         });
         let watcher = cx.spawn(async move |this, cx| {
-            while let Some(snapshot) = rx.recv().await {
+            while let Some(msg) = rx.recv().await {
                 if this
                     .update(cx, |s, cx| {
-                        if let Some(current) = s.jobs.iter_mut().find(|job| job.id == id)
-                            && snapshot.updated_at >= current.updated_at
-                        {
-                            *current = snapshot;
-                            cx.notify();
+                        if let Some(current) = s.jobs.iter_mut().find(|job| job.id == id) {
+                            match msg {
+                                RolloutWatchMsg::Snapshot(snapshot) => {
+                                    if snapshot.updated_at >= current.updated_at {
+                                        *current = *snapshot;
+                                        cx.notify();
+                                    }
+                                }
+                                RolloutWatchMsg::Progress(ev) => {
+                                    if apply_job_event_progress(current, &ev) {
+                                        cx.notify();
+                                    }
+                                }
+                            }
                         }
                     })
                     .is_err()
@@ -347,6 +384,7 @@ impl LocalDialog {
         self.load_task = None;
         self.watchers.clear();
         self.busy = true;
+        self.busy_lock.set_busy(true);
         self.error = None;
         let task = TokioBridge::write(cx, move || async move {
             match cancel {
@@ -362,6 +400,7 @@ impl LocalDialog {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
+                s.busy_lock.set_busy(false);
                 match read_result(result, current_locale(cx)) {
                     Ok(job) => s.selected_job = Some(job.id),
                     Err(e) => s.error = Some(e),
@@ -472,11 +511,34 @@ impl Render for LocalDialog {
         if self.move_id.is_none() {
             body = body.child(self.choices_view(locale, cx));
         }
-        let input = |key: &'static str, state: &Entity<InputState>| {
+        let subject = if self.move_id.is_some() {
+            RolloutSubject::Cube
+        } else {
+            RolloutSubject::Checker
+        };
+        let trials_hint = format!("36–{}", subject.settings().max_trials);
+        let input = |key: &'static str, state: &Entity<InputState>, hint: Option<String>| {
             div()
                 .v_flex()
+                .gap(px(2.))
                 .w(px(152.))
-                .child(label(locale, key))
+                .child(
+                    div()
+                        .h_flex()
+                        .items_baseline()
+                        .justify_between()
+                        .gap(px(4.))
+                        .child(label(locale, key))
+                        .when_some(hint, |el, h| {
+                            el.child(
+                                div()
+                                    .text_micro()
+                                    .tabular_nums()
+                                    .text_color(p.muted)
+                                    .child(h),
+                            )
+                        }),
+                )
                 .child(Input::new(state).id(key))
         };
         body = body
@@ -486,10 +548,14 @@ impl Render for LocalDialog {
                     .flex_wrap()
                     .items_end()
                     .gap(px(7.))
-                    .child(input("trials", &self.trials))
-                    .child(input("seed", &self.seed))
+                    .child(input("trials", &self.trials, Some(trials_hint)))
+                    .child(input("seed", &self.seed, None))
                     .when(!self.full_game, |el| {
-                        el.child(input("halfMoves", &self.truncation))
+                        el.child(input(
+                            "halfMoves",
+                            &self.truncation,
+                            Some("1–24".to_owned()),
+                        ))
                     })
                     .child(
                         ActionButton::new("rollout-full")
@@ -567,19 +633,46 @@ impl Render for LocalDialog {
                 .as_ref()
                 .and_then(|s| s.open_sage.as_ref())
             {
-                body = body.child(format!(
-                    "NeonGammon {} · {} · {}",
-                    engine.package_version,
-                    field(locale, "threads", engine.threads),
-                    field(locale, "model", &engine.artifact_fingerprint)
-                ));
+                let full_fp = engine.artifact_fingerprint.clone();
+                let short_fp: String = full_fp.chars().take(12).collect();
+                let short_display = if full_fp.chars().count() > 12 {
+                    format!("{short_fp}…")
+                } else {
+                    short_fp
+                };
+                body = body.child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(format!(
+                            "NeonGammon {} · {}",
+                            engine.package_version,
+                            field(locale, "threads", engine.threads),
+                        ))
+                        .child(
+                            div()
+                                .id("rollout-model-fingerprint")
+                                .mono_font()
+                                .tooltip(move |w, cx| Tooltip::new(full_fp.clone()).build(w, cx))
+                                .child(field(locale, "model", short_display)),
+                        ),
+                );
             }
             if let Some(v) = &j.result {
                 match serde_json::from_value(v.clone()) {
                     Ok(result) => {
                         let preview = self.preview.clone();
-                        body =
-                            body.child(results::local(locale, &result, self.pos.as_ref(), preview));
+                        body = body.child(results::local(
+                            locale,
+                            &result,
+                            self.pos.as_ref(),
+                            preview,
+                            p,
+                        ));
                     }
                     Err(_) => body = body.child(label(locale, "unreadable")),
                 }

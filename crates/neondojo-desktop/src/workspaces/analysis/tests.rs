@@ -1539,7 +1539,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             Some(gpui_kit::Role::Table)
         );
         assert_eq!(
-            window.find("candidate-row-0").role(),
+            window.find("candidate-row-1-8/5 6/5").role(),
             Some(gpui_kit::Role::Row)
         );
         assert_eq!(
@@ -1674,7 +1674,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             cx.notify();
         });
         window.render_frame(cx);
-        window.click("candidate-row-1", cx);
+        window.click("candidate-row-2-13/10 6/5", cx);
         let alternative = entity.read(cx).preview.clone();
         assert_eq!(alternative.candidate.as_ref().unwrap().route, "13/10 6/5");
         assert_eq!(
@@ -2544,6 +2544,189 @@ async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestA
             assert!(ws.assessment_status == AssessmentStatus::Ready);
             assert_eq!(ws.error_positions, vec![pid]);
             assert_eq!(ws.active_checker_position_id(), Some(pid));
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn right_arrow_advances_move_without_preview_and_switches_board_mode_during_custom_preview(
+    cx: &mut TestAppContext,
+) {
+    init_headless_test_env(cx);
+    let (win, entity) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+
+    let mid = Uuid::new_v4();
+    let pos1 = sample_position(mid, 1, 1);
+    let pos2 = sample_position(mid, 1, 2);
+    let pos1_id = pos1.id;
+    let pos2_id = pos2.id;
+
+    cx.update_window(win, |_, window, cx| {
+        entity.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(mid);
+            ws.current_game_no = Some(1);
+            ws.positions = vec![pos1, pos2];
+            ws.position_result = Some(SelectedPositionAnalysis {
+                native_checker_equity_kind: Some(
+                    neondojo::analysis_catalog::NativeCheckerEquityKind::Cubeful,
+                ),
+                analysis_id: "job:1".into(),
+                position_id: pos1_id,
+                engine: "GNUbg".into(),
+                depth: Some("3-ply".into()),
+                records: vec![],
+                decision: None,
+                analysis: Some(Analysis {
+                    cube_enabled: Some(true),
+                    engine: "GNUbg".into(),
+                    plies: 3,
+                    candidates: vec![Candidate {
+                        rank: 1,
+                        notation: "8/5 6/5".into(),
+                        path: None,
+                        equity: 0.220,
+                        probabilities: vec![0.56, 0.16, 0.01, 0.44, 0.11, 0.01],
+                        plies: Some(3),
+                    }],
+                }),
+            });
+            ws.select_checker_position(pos1_id, window, cx);
+            ws.focus_handle.focus(window, cx);
+            cx.notify();
+        });
+        window.render_frame(cx);
+
+        // Without custom preview, Right arrow must advance to the next move (NextPosition)
+        assert!(!entity.read(cx).preview.is_custom_preview());
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).active_checker_position_id(), Some(pos2_id));
+
+        // During custom candidate preview, Right arrow must switch to After (ShowFinalBoard)
+        // instead of advancing away from pos2.
+        entity.update(cx, |ws, cx| {
+            ws.preview_candidate(
+                super::candidate_data::CandidatePreview::move_only("8/5 6/5".to_string()),
+                cx,
+            );
+            ws.preview.mode = BoardViewMode::Before;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(entity.read(cx).preview.is_custom_preview());
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).active_checker_position_id(), Some(pos2_id));
+        assert_eq!(entity.read(cx).preview.mode, BoardViewMode::After);
+    })
+    .unwrap();
+}
+
+#[test]
+fn job_event_progress_patches_in_place_without_db_fetch() {
+    use super::jobs::apply_job_event_progress;
+    use neondojo::model::JobEvent;
+
+    let t0 = Utc::now();
+    let t1 = t0 + chrono::Duration::seconds(1);
+    let t_old = t0 - chrono::Duration::seconds(2);
+    let mut job = Job {
+        id: Uuid::new_v4(),
+        kind: "match".into(),
+        status: "running".into(),
+        position_uuid: None,
+        match_uuid: Some(Uuid::new_v4()),
+        game_no: None,
+        progress: 10,
+        total_games: 5,
+        completed_games: 0,
+        plies: 3,
+        attempts: 1,
+        engine_snapshot: None,
+        result: None,
+        error: None,
+        created_at: t0,
+        updated_at: t0,
+    };
+
+    let stale = JobEvent {
+        id: 1,
+        job_id: job.id,
+        event: "progress".into(),
+        data: serde_json::json!({"status": "running", "progress": 5}),
+        created_at: t_old,
+    };
+    assert!(!apply_job_event_progress(&mut job, &stale));
+    assert_eq!(job.progress, 10);
+
+    let fresh = JobEvent {
+        id: 2,
+        job_id: job.id,
+        event: "progress".into(),
+        data: serde_json::json!({
+            "status": "running",
+            "progress": 42,
+            "completed_games": 2,
+            "total_games": 5
+        }),
+        created_at: t1,
+    };
+    assert!(apply_job_event_progress(&mut job, &fresh));
+    assert_eq!(job.progress, 42);
+    assert_eq!(job.completed_games, 2);
+    assert_eq!(job.updated_at, t1);
+}
+
+#[gpui_kit::test]
+fn analysis_job_changed_emits_only_on_status_transitions(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (win, entity) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+
+    cx.update_window(win, |_, _, cx| {
+        entity.update(cx, |ws, _| {
+            let job_id = Uuid::new_v4();
+            let mut job = Job {
+                id: job_id,
+                kind: "match".into(),
+                status: "running".into(),
+                position_uuid: None,
+                match_uuid: Some(Uuid::new_v4()),
+                game_no: None,
+                progress: 1,
+                total_games: 5,
+                completed_games: 0,
+                plies: 3,
+                attempts: 1,
+                engine_snapshot: None,
+                result: None,
+                error: None,
+                created_at: Utc::now(),
+                updated_at: Utc::now(),
+            };
+            // First running event transitions from unseen -> running (emits once)
+            assert!(ws.record_job_status_transition(&job));
+            // 10 intermediate progress ticks with same status must emit 0 times
+            for pct in 10..=100 {
+                job.progress = pct;
+                assert!(!ws.record_job_status_transition(&job));
+            }
+            // Terminal transition emits once and removes tracking entry
+            job.status = "completed".into();
+            assert!(ws.record_job_status_transition(&job));
         });
     })
     .unwrap();

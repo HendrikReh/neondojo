@@ -275,22 +275,7 @@ pub fn update_local_ui_state(cx: &mut App, mutate: impl FnOnce(&mut LocalUiState
 
 /// Converts a backend [`Position`] into a [`BoardPosition`] for [`neondojo_board::BoardView`].
 pub fn position_to_board_position(pos: &Position) -> BoardPosition {
-    let mut board = [0i32; 26];
-    for (slot, value) in board.iter_mut().zip(pos.board.iter().copied()) {
-        *slot = value;
-    }
-    BoardPosition {
-        board,
-        player: u8::try_from(pos.player).unwrap_or(0).min(1),
-        dice: pos
-            .dice
-            .iter()
-            .filter_map(|&d| u8::try_from(d).ok())
-            .filter(|&d| (1..=6).contains(&d))
-            .collect(),
-        gnubg_match_id: pos.gnubg_match_id.clone(),
-        notation: pos.notation.clone(),
-    }
+    crate::review::position_to_board_position(pos)
 }
 
 /// Converts a backend [`CubeEvaluation`] into shared [`CubeEvaluationData`].
@@ -320,9 +305,8 @@ pub fn preview_for_notation(pos: &Position, notation: &str) -> Option<MovePrevie
 
 /// Maps internal engine identifiers (`gnubg`, `bgsage`) to user-facing engine names.
 pub fn engine_display_name(engine_id: &str) -> &'static str {
-    match engine_id {
-        "bgsage" => "NeonGammon",
-        "gnubg" => "GNUbg",
+    match crate::review::engine_display_name(engine_id) {
+        "NeonGammon" => "NeonGammon",
         _ => "GNUbg",
     }
 }
@@ -600,19 +584,28 @@ impl CheckerExerciseController {
 pub fn format_interval(locale: Locale, seconds: i64) -> String {
     let secs = seconds.max(0);
     if secs < 60 {
-        format!("{secs}s")
+        I18n::format(
+            locale,
+            "analysis-duration-units",
+            "seconds",
+            &[("n", Param::from(secs))],
+        )
     } else if secs < 3600 {
         let mins = (secs + 30) / 60;
-        match locale {
-            Locale::De => format!("{mins} Min."),
-            Locale::En => format!("{mins}m"),
-        }
+        I18n::format(
+            locale,
+            "analysis-duration-units",
+            "minutes",
+            &[("n", Param::from(mins))],
+        )
     } else if secs < 86_400 {
         let hours = (secs + 1800) / 3600;
-        match locale {
-            Locale::De => format!("{hours} Std."),
-            Locale::En => format!("{hours}h"),
-        }
+        I18n::format(
+            locale,
+            "analysis-duration-units",
+            "hours",
+            &[("n", Param::from(hours))],
+        )
     } else if secs < 86_400 * 30 {
         let days = (secs + 43_200) / 86_400;
         match locale {

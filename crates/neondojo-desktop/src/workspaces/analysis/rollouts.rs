@@ -10,7 +10,7 @@ use crate::{
     theme::NeonTypographyExt,
     ui::{
         action_button::ActionButton,
-        modal::{ModalConfig, ModalSize, open_modal_dialog},
+        modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog},
     },
 };
 use gpui_kit::{
@@ -50,12 +50,24 @@ fn show_dialog<T: Render>(
     window: &mut Window,
     cx: &mut App,
 ) {
+    show_dialog_with_busy(view, title, subtitle, ModalBusyLock::new(false), window, cx);
+}
+
+fn show_dialog_with_busy<T: Render>(
+    view: Entity<T>,
+    title: &'static str,
+    subtitle: String,
+    busy: ModalBusyLock,
+    window: &mut Window,
+    cx: &mut App,
+) {
     open_modal_dialog(
         window,
         cx,
         ModalConfig::new(title)
             .size(ModalSize::Wide)
-            .subtitle(subtitle),
+            .subtitle(subtitle)
+            .busy_lock(busy),
         move |_, _| view.clone().into_any_element(),
         None::<fn(&mut Window, &mut App) -> AnyElement>,
         None,

@@ -7,14 +7,23 @@ use crate::{
     i18n::current_locale,
     theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
-    ui::action_button::ActionButton,
+    ui::{
+        action_button::ActionButton,
+        table::{
+            self,
+            ColumnWidth::{Fill, Fixed},
+        },
+    },
 };
 use gpui_kit::{
-    App, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, base::StyledExt, div, px,
+    App, AppContext, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, base::StyledExt, div,
+    prelude::FluentBuilder, px,
 };
 use neondojo::import::XgRolloutDetail;
-use neondojo_i18n::{Locale, format_decimal, format_equity_digits, format_int};
+use neondojo_i18n::{
+    I18n, Locale, format_decimal, format_equity_digits, format_int, format_percent,
+};
 use uuid::Uuid;
 
 pub(super) fn open(
@@ -121,28 +130,130 @@ impl Render for ImportedDialog {
             label(locale, status),
             label(locale, perspective)
         ));
-        for line in &detail.lines {
-            let eq = line
-                .equity
-                .map(|x| format_equity_digits(locale, x, 4))
-                .unwrap_or_else(|| "—".into());
-            let err = line
-                .confidence_95
-                .map(|x| format!("±{}", format_decimal(locale, x, 4, 6)))
-                .unwrap_or_else(|| "—".into());
-            body = body.child(rows([
-                source_line(locale, &line.label),
-                field(
-                    locale,
-                    "trialCount",
-                    format_int(locale, i64::from(line.trials)),
+        if !detail.lines.is_empty() {
+            let best_idx = detail
+                .lines
+                .iter()
+                .enumerate()
+                .filter_map(|(i, l)| l.equity.filter(|v| v.is_finite()).map(|v| (i, v)))
+                .max_by(|(_, a), (_, b)| a.total_cmp(b))
+                .map(|(i, _)| i);
+
+            let widths = [
+                Fill(110.),
+                Fixed(58.),
+                Fixed(68.),
+                Fixed(72.),
+                Fixed(44.),
+                Fixed(44.),
+                Fixed(44.),
+                Fixed(44.),
+                Fixed(44.),
+                Fixed(44.),
+            ];
+            let headings = [
+                I18n::t(locale, "board-review", "cubeOption"),
+                label(locale, "trials"),
+                I18n::t(locale, "app", "common.equity"),
+                label(locale, "confidence95"),
+                "W",
+                "WG",
+                "WBG",
+                "L",
+                "LG",
+                "LBG",
+            ];
+            let mut grid = table::sized("imported-rollout-comparison-grid", p, widths, 4.).child(
+                table::header("headings", p).gap(px(4.)).children(
+                    headings.into_iter().enumerate().map(|(i, heading)| {
+                        widths[i]
+                            .apply(table::head(i + 1))
+                            .when(i > 0, |cell| cell.text_right())
+                            .child(heading)
+                    }),
                 ),
-                format!(
-                    "{} · {}",
-                    field(locale, "normalized", eq),
-                    field(locale, "confidence95", err)
-                ),
-            ]));
+            );
+            for (i, line) in detail.lines.iter().enumerate() {
+                let is_leading = best_idx == Some(i);
+                let eq = line
+                    .equity
+                    .map(|x| format_equity_digits(locale, x, 4))
+                    .unwrap_or_else(|| "—".into());
+                let err = line
+                    .confidence_95
+                    .map(|x| format!("±{}", format_decimal(locale, x, 4, 6)))
+                    .unwrap_or_else(|| "—".into());
+                let probs = line.outcomes.as_ref().map(|o| {
+                    [
+                        o.win,
+                        o.win_gammon,
+                        o.win_backgammon,
+                        o.lose,
+                        o.lose_gammon,
+                        o.lose_backgammon,
+                    ]
+                });
+                grid = grid.child(
+                    table::row(
+                        SharedString::from(format!("imported-rollout-line-{}", line.label)),
+                        i + 2,
+                        p,
+                    )
+                    .gap(px(4.))
+                    .bg(if is_leading { p.selected } else { p.surface })
+                    .text_table()
+                    .tabular_nums()
+                    .child(
+                        widths[0]
+                            .apply(table::cell(1))
+                            .font_weight(if is_leading {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if is_leading { p.accent } else { p.text })
+                            .child(source_line(locale, &line.label)),
+                    )
+                    .child(
+                        widths[1]
+                            .apply(table::cell(2))
+                            .text_right()
+                            .text_color(p.muted)
+                            .child(format_int(locale, i64::from(line.trials))),
+                    )
+                    .child(
+                        widths[2]
+                            .apply(table::cell(3))
+                            .text_right()
+                            .font_weight(if is_leading {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(p.text)
+                            .child(eq),
+                    )
+                    .child(
+                        widths[3]
+                            .apply(table::cell(4))
+                            .text_right()
+                            .text_color(p.muted)
+                            .child(err),
+                    )
+                    .children((0..6).map(|idx| {
+                        widths[4 + idx]
+                            .apply(table::cell(5 + idx))
+                            .text_right()
+                            .text_color(if idx % 3 == 0 { p.text } else { p.muted })
+                            .child(
+                                probs
+                                    .map(|arr| format_percent(locale, arr[idx], 1))
+                                    .unwrap_or_else(|| "—".to_owned()),
+                            )
+                    })),
+                );
+            }
+            body = body.child(table::scroll("imported-rollout-comparison-scroll", grid));
         }
         for (ix, key) in ["settings", "outcomes", "firstRolls"]
             .into_iter()
