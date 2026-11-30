@@ -693,6 +693,7 @@ impl LibraryWorkspace {
                             .on_click(move |_, _, cx| {
                                 ent.update(cx, |this, cx| {
                                     this.selection.clear();
+                                    this.sync_match_rows(cx);
                                     cx.notify();
                                 });
                             })
@@ -770,7 +771,15 @@ impl LibraryWorkspace {
             .palette(p)
             .into_any_element()
         } else {
-            self.match_table_host.clone().into_any_element()
+            self.match_table_host
+                .clone()
+                .cached(
+                    gpui_kit::StyleRefinement::default()
+                        .w_full()
+                        .flex_1()
+                        .min_h(px(0.0)),
+                )
+                .into_any_element()
         };
 
         let ent_page = entity.clone();

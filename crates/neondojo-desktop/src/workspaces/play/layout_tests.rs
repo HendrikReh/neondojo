@@ -64,6 +64,48 @@ fn neongammon_with_presets() -> EngineInfo {
 }
 
 #[gpui_kit::test]
+fn retention_checker_hover_sweep_reuses_play_workspace(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let board = cx.update(|cx| {
+        let session = super::tests::make_session(PlayPhase::Move, PlayMode::Competition);
+        play.read(cx)
+            .session_entity()
+            .clone()
+            .update(cx, |se, cx| se.set_session_for_test(session, false, cx));
+        play.read(cx).board_stage.read(cx).board_view().clone()
+    });
+    cx.run_until_parked();
+    let before = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.reset_layout_stats();
+            play.read(cx).render_count()
+        })
+        .unwrap();
+    for point in [Some(8), Some(6), None] {
+        cx.update(|cx| {
+            board.update(cx, |_, cx| {
+                cx.emit(neondojo_board::BoardEvent::SourceHovered(point))
+            })
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(play.read(cx).board_stage.read(cx).hovered_source(), point);
+        })
+        .unwrap();
+    }
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.layout_stats().views_reused > 0);
+        assert_eq!(
+            play.read(cx).render_count(),
+            before,
+            "hover rebuilt PlayWorkspace"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
     let (window, play) = open_play(cx);
     cx.update_window(window, |_, window, cx| {
