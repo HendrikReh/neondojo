@@ -24,6 +24,7 @@ use crate::keybindings::CTX_SPLITTER;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
+use crate::ui::deck_picker::deck_picker;
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
 use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
@@ -34,8 +35,9 @@ use crate::ui::table::{
     ColumnWidth::{Fill, Fixed},
 };
 use gpui_kit::{
-    App, AppContext, CursorStyle, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    App, AppContext, Context, CursorStyle, Entity, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    TestSupportExt, Window,
     base::StyledExt,
     component::input::{Input, InputState},
     component::{
@@ -1792,6 +1794,40 @@ pub fn render_flashcards_browser(
 }
 
 // ── Deck Library Dialogs (Deck CRUD, Batch Operations, Duplicates) ───────────
+
+pub(super) struct BatchDeckPicker {
+    decks: Vec<Deck>,
+    selected_id: Option<Uuid>,
+}
+
+impl BatchDeckPicker {
+    pub(super) fn new(decks: Vec<Deck>) -> Self {
+        Self {
+            selected_id: decks.first().map(|deck| deck.id),
+            decks,
+        }
+    }
+
+    pub(super) fn selected_deck(&self) -> Option<&Deck> {
+        self.decks
+            .iter()
+            .find(|deck| Some(deck.id) == self.selected_id)
+    }
+}
+
+impl Render for BatchDeckPicker {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        deck_picker(
+            "batch-deck-picker",
+            &self.decks,
+            self.selected_id,
+            false,
+            |picker, id| picker.selected_id = Some(id),
+            window,
+            cx,
+        )
+    }
+}
 
 /// State entity for Deck Management dialog (rename / delete with 409 refresh).
 pub struct DeckManageModalState {
