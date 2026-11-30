@@ -27,7 +27,7 @@ use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
     App, ClickEvent, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    prelude::FluentBuilder, px, uniform_list,
 };
 use neondojo::match_analysis::Decision;
 use neondojo::match_assessment::{AssessmentState, AssessmentStatus, Availability, Failure};
@@ -452,21 +452,41 @@ pub(super) struct ReportText<'a> {
     pub palette: NeonPalette,
 }
 
+struct PreparedReportTextRun {
+    id: SharedString,
+    value: SharedString,
+    highlights: Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)>,
+    reveal: Option<std::ops::Range<usize>>,
+}
+
+impl PreparedReportTextRun {
+    fn into_selectable(self) -> gpui_kit::base::SelectableText {
+        let mut run = gpui_kit::base::SelectableText::new(self.id, self.value);
+        if let Some(range) = self.reveal {
+            run = run.reveal_range(range);
+        }
+        if !self.highlights.is_empty() {
+            run = run.highlights(self.highlights);
+        }
+        run
+    }
+}
+
 impl ReportText<'_> {
-    fn run(
+    fn prepare_run(
         &mut self,
         id: impl Into<SharedString>,
         value: impl Into<SharedString>,
-    ) -> gpui_kit::base::SelectableText {
+    ) -> PreparedReportTextRun {
         let value = value.into();
-        let mut run = gpui_kit::base::SelectableText::new(id.into(), value.clone());
+        let mut highlights = Vec::new();
+        let mut reveal = None;
         if let Some(query) = self.query {
-            let mut highlights = Vec::new();
             for found in query.find_iter(&value) {
                 let active = self.count == self.current;
                 self.count += 1;
                 if active {
-                    run = run.reveal_range(found.range());
+                    reveal = Some(found.range());
                 }
                 highlights.push((
                     found.range(),
@@ -485,9 +505,21 @@ impl ReportText<'_> {
                     },
                 ));
             }
-            run = run.highlights(highlights);
         }
-        run
+        PreparedReportTextRun {
+            id: id.into(),
+            value,
+            highlights,
+            reveal,
+        }
+    }
+
+    fn run(
+        &mut self,
+        id: impl Into<SharedString>,
+        value: impl Into<SharedString>,
+    ) -> gpui_kit::base::SelectableText {
+        self.prepare_run(id, value).into_selectable()
     }
 }
 
@@ -714,14 +746,15 @@ fn report_table(
         (Fixed(100.), I18n::t(locale, "study", "pr")),
         (Fixed(110.), I18n::t(locale, "library", "actions")),
     ];
-    let cell = table::cells(&columns);
-    table::root(id, palette)
-        .accessibility_label(I18n::t(locale, "study", "archive"))
-        .row_count(reports.len() + 1)
-        .column_count(columns.len())
-        .child(table::text_header("heading", palette, &columns))
-        .children(reports.into_iter().enumerate().map(|(idx, rep)| {
-            let on_open = on_open.clone();
+    struct PreparedReportRow {
+        id: Uuid,
+        title: PreparedReportTextRun,
+        meta: PreparedReportTextRun,
+        pr: PreparedReportTextRun,
+    }
+    let prepared: Vec<PreparedReportRow> = reports
+        .into_iter()
+        .map(|rep| {
             let rid = rep.id;
             let score = format!(
                 "{}–{}",
@@ -737,74 +770,124 @@ fn report_table(
             } else {
                 format!("{} ({} pt)", rep.name, rep.match_length)
             };
+            let meta = format!(
+                "{} · {} · {} · {} · {}",
+                format_datetime_short_local(locale, rep.updated_at),
+                score,
+                play_mode_str_label(locale, &rep.play_mode),
+                I18n::t(
+                    locale,
+                    "play-mode",
+                    if rep.assisted {
+                        "assisted"
+                    } else {
+                        "independent"
+                    }
+                ),
+                format_ply(locale, u32::try_from(rep.analysis_plies).unwrap_or(0)),
+            );
+            PreparedReportRow {
+                id: rid,
+                title: text.prepare_run(format!("report-title-{rid}"), title),
+                meta: text.prepare_run(format!("report-meta-{rid}"), meta),
+                pr: text.prepare_run(format!("report-pr-{rid}"), pr),
+            }
+        })
+        .collect();
+    let row_count = prepared.len();
+    let prepared = std::sync::Arc::new(prepared);
+    let list_height = px((row_count as f32 * 52.0).clamp(52.0, 520.0));
+    let list_id = SharedString::from(format!("{id}-list"));
+    let rows_list = uniform_list(list_id, row_count, move |range, _window, _cx| {
+        let cell = table::cells(&columns);
+        let mut out = Vec::with_capacity(range.len());
+        for idx in range {
+            let Some(row) = prepared.get(idx) else {
+                continue;
+            };
+            let on_open = on_open.clone();
+            let rid = row.id;
             let hover_bg = palette.surface_alt;
+            let title_run = PreparedReportTextRun {
+                id: row.title.id.clone(),
+                value: row.title.value.clone(),
+                highlights: row.title.highlights.clone(),
+                reveal: row.title.reveal.clone(),
+            }
+            .into_selectable();
+            let meta_run = PreparedReportTextRun {
+                id: row.meta.id.clone(),
+                value: row.meta.value.clone(),
+                highlights: row.meta.highlights.clone(),
+                reveal: row.meta.reveal.clone(),
+            }
+            .into_selectable();
+            let pr_run = PreparedReportTextRun {
+                id: row.pr.id.clone(),
+                value: row.pr.value.clone(),
+                highlights: row.pr.highlights.clone(),
+                reveal: row.pr.reveal.clone(),
+            }
+            .into_selectable();
 
-            table::row(
-                SharedString::from(format!("study-report-row-{rid}")),
-                idx + 2,
-                palette,
-            )
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
-            .on_click(move |event, window, cx| {
-                if activates_report_row(event) {
-                    on_open(rid, window, cx);
-                }
-            })
-            .child(
-                cell(1)
-                    .v_flex()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_body()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.text)
-                            .truncate()
-                            .child(text.run(format!("report-title-{rid}"), title)),
-                    )
-                    .child(
-                        div()
-                            .text_meta()
-                            .tabular_nums()
-                            .text_color(palette.muted)
-                            .child(text.run(
-                                format!("report-meta-{rid}"),
-                                format!(
-                                    "{} · {} · {} · {} · {}",
-                                    format_datetime_short_local(locale, rep.updated_at),
-                                    score,
-                                    play_mode_str_label(locale, &rep.play_mode),
-                                    I18n::t(
-                                        locale,
-                                        "play-mode",
-                                        if rep.assisted {
-                                            "assisted"
-                                        } else {
-                                            "independent"
-                                        }
-                                    ),
-                                    format_ply(
-                                        locale,
-                                        u32::try_from(rep.analysis_plies).unwrap_or(0)
-                                    ),
-                                ),
-                            )),
-                    ),
-            )
-            .child(
-                cell(2)
-                    .tabular_nums()
-                    .text_color(palette.text)
-                    .child(text.run(format!("report-pr-{rid}"), pr)),
-            )
-            .child(
-                cell(3)
-                    .text_label()
-                    .text_color(palette.accent)
-                    .child(I18n::t(locale, "study", "open")),
-            )
-        }))
+            out.push(
+                table::row(
+                    SharedString::from(format!("study-report-row-{rid}")),
+                    idx + 2,
+                    palette,
+                )
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .on_click(move |event, window, cx| {
+                    if activates_report_row(event) {
+                        on_open(rid, window, cx);
+                    }
+                })
+                .child(
+                    cell(1)
+                        .v_flex()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_body()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.text)
+                                .truncate()
+                                .child(title_run),
+                        )
+                        .child(
+                            div()
+                                .text_meta()
+                                .tabular_nums()
+                                .text_color(palette.muted)
+                                .child(meta_run),
+                        ),
+                )
+                .child(
+                    cell(2)
+                        .tabular_nums()
+                        .text_color(palette.text)
+                        .child(pr_run),
+                )
+                .child(
+                    cell(3)
+                        .text_label()
+                        .text_color(palette.accent)
+                        .child(I18n::t(locale, "study", "open")),
+                ),
+            );
+        }
+        out
+    })
+    .w_full()
+    .h(list_height);
+
+    table::root(id, palette)
+        .accessibility_label(I18n::t(locale, "study", "archive"))
+        .row_count(row_count + 1)
+        .column_count(columns.len())
+        .child(table::text_header("heading", palette, &columns))
+        .child(rows_list)
 }
 
 fn render_open_report(

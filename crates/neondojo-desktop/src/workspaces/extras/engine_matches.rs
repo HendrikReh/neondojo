@@ -37,7 +37,7 @@ use gpui_kit::{
     component::tooltip::Tooltip,
     div,
     prelude::FluentBuilder,
-    px,
+    px, uniform_list,
 };
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::engine_matches::{
@@ -2096,56 +2096,77 @@ impl Render for EngineMatchWorkspace {
                 "empty",
             )));
         } else {
-            let mut items = div().v_flex().gap(px(4.0));
-            for run in rows {
-                let run_id = run.id;
-                let selected = active_id == Some(run_id);
-                let ent = entity.clone();
-                let mut status_line = series_status_label(locale, &run.status);
-                if is_series_active(&run.status) {
-                    status_line.push_str(" · ");
-                    status_line.push_str(&series_progress_text(locale, &run));
-                }
-                items = items.child(
-                    div()
-                        .id(SharedString::from(format!("duel-row-{run_id}")))
-                        .v_flex()
-                        .gap(px(2.0))
-                        .p(px(8.0))
-                        .rounded(px(6.0))
-                        .border_1()
-                        .border_color(if selected { p.accent } else { p.border })
-                        .bg(if selected { p.selected } else { p.surface_alt })
-                        .cursor_pointer()
-                        .when_some(cancelled_series_tooltip(locale, &run), |row, tip| {
-                            row.tooltip(move |window, cx| {
-                                Tooltip::new(tip.clone()).build(window, cx)
+            let row_count = rows.len();
+            let rows = std::sync::Arc::new(rows);
+            let list_entity = entity.clone();
+            let list_height = px((row_count as f32 * 72.0).clamp(140.0, 560.0));
+            let items = uniform_list("duel-series-list", row_count, move |range, _, _| {
+                let mut out = Vec::with_capacity(range.len());
+                for idx in range {
+                    let Some(run) = rows.get(idx) else {
+                        continue;
+                    };
+                    let run_id = run.id;
+                    let selected = active_id == Some(run_id);
+                    let ent = list_entity.clone();
+                    let mut status_line = series_status_label(locale, &run.status);
+                    if is_series_active(&run.status) {
+                        status_line.push_str(" · ");
+                        status_line.push_str(&series_progress_text(locale, run));
+                    }
+                    out.push(
+                        div()
+                            .id(SharedString::from(format!("duel-row-{run_id}")))
+                            .w_full()
+                            .v_flex()
+                            .gap(px(2.0))
+                            .p(px(8.0))
+                            .mb(px(4.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(if selected { p.accent } else { p.border })
+                            .bg(if selected { p.selected } else { p.surface_alt })
+                            .cursor_pointer()
+                            .when_some(cancelled_series_tooltip(locale, run), |row, tip| {
+                                row.tooltip(move |window, cx| {
+                                    Tooltip::new(tip.clone()).build(window, cx)
+                                })
                             })
-                        })
-                        .on_click(move |_, _, cx| {
-                            ent.update(cx, |ws, cx| ws.select_series(run_id, cx));
-                        })
-                        .child(
-                            div()
-                                .text_micro()
-                                .tabular_nums()
-                                .text_color(p.muted)
-                                .child(format_datetime_short_local(locale, run.created_at)),
-                        )
-                        .child(
-                            div()
-                                .text_label()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
-                                .child(format!(
-                                    "{} / {}",
-                                    competitor_label(locale, &run.configuration.a),
-                                    competitor_label(locale, &run.configuration.b)
-                                )),
-                        )
-                        .child(div().text_meta().text_color(p.muted).child(status_line)),
-                );
-            }
+                            .on_click(move |_, _, cx| {
+                                ent.update(cx, |ws, cx| ws.select_series(run_id, cx));
+                            })
+                            .child(
+                                div()
+                                    .text_micro()
+                                    .tabular_nums()
+                                    .text_color(p.muted)
+                                    .child(format_datetime_short_local(locale, run.created_at)),
+                            )
+                            .child(
+                                div()
+                                    .text_label()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .truncate()
+                                    .child(format!(
+                                        "{} / {}",
+                                        competitor_label(locale, &run.configuration.a),
+                                        competitor_label(locale, &run.configuration.b)
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_meta()
+                                    .text_color(p.muted)
+                                    .truncate()
+                                    .child(status_line),
+                            ),
+                    );
+                }
+                out
+            })
+            .w_full()
+            .h(list_height);
             list_box = list_box.child(items);
         }
 

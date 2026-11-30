@@ -11,9 +11,9 @@
 //! - `Z` undo (`reverse_frame` carries `sound: None`).
 
 use crate::workspaces::play::interruption::PlayActionKind;
-use gpui_kit::{Context, EventEmitter, Window};
+use gpui_kit::{Context, EventEmitter, WeakEntity, Window};
 use neondojo_board::{
-    ActiveVisual, BoardAnimationState, PlayAudioEngine, PlayFrame, PlaySoundKind,
+    ActiveVisual, BoardAnimationState, BoardView, PlayAudioEngine, PlayFrame, PlaySoundKind,
 };
 use std::time::Instant;
 
@@ -55,6 +55,9 @@ pub struct PlayAnimationEntity {
     notified_active: bool,
     /// Diagnostic counter of frame ticks (verified in tests to stay 0 when idle).
     tick_count: u64,
+    /// Attached live `BoardView` driven directly by this single authoritative
+    /// animation clock so `BoardView` never runs a duplicate `request_animation_frame` loop.
+    board_view: Option<WeakEntity<BoardView>>,
 }
 
 impl EventEmitter<PlayAnimationEvent> for PlayAnimationEntity {}
@@ -81,7 +84,32 @@ impl PlayAnimationEntity {
             last_enqueued_batch: Vec::new(),
             notified_active: false,
             tick_count: 0,
+            board_view: None,
         }
+    }
+
+    /// Attaches the live Play `BoardView` so this entity acts as the single
+    /// authoritative animation clock, pushing sampled frames directly to the
+    /// board view without notifying `PlayBoardStage` or `PlayWorkspace`.
+    pub fn attach_board_view(&mut self, board_view: WeakEntity<BoardView>) {
+        self.board_view = Some(board_view);
+    }
+
+    fn push_visual_to_board(&self, now: Option<Instant>, cx: &mut Context<Self>) {
+        let Some(weak) = &self.board_view else {
+            return;
+        };
+        let visual = self.current_visual.clone();
+        let pending_faces = now.and_then(|t| {
+            if visual.is_none() {
+                self.state.pending_roll_faces(t)
+            } else {
+                None
+            }
+        });
+        let _ = weak.update(cx, |bv, cx| {
+            bv.set_external_visual(visual, pending_faces, cx);
+        });
     }
 
     pub fn is_animating(&self) -> bool {
@@ -176,19 +204,21 @@ impl PlayAnimationEntity {
         if self.pending_roll == pending {
             return;
         }
+        let now = Instant::now();
         self.pending_roll = pending;
-        self.state
-            .set_pending_roll(pending.is_some(), Instant::now());
+        self.state.set_pending_roll(pending.is_some(), now);
         if pending.is_some() {
             if !self.notified_active {
                 self.notified_active = true;
                 cx.emit(PlayAnimationEvent::Started);
             }
+            self.push_visual_to_board(Some(now), cx);
             if let Some(win) = window {
                 self.ensure_frame_loop(win, cx);
             }
         } else if !self.state.is_active() {
             self.current_visual = None;
+            self.push_visual_to_board(None, cx);
             self.settle(cx);
         }
         cx.notify();
@@ -216,6 +246,7 @@ impl PlayAnimationEntity {
         let tick = self.state.sample(now);
         self.dispatch_tick_sounds(&tick.sounds);
         self.current_visual = tick.visual;
+        self.push_visual_to_board(Some(now), cx);
 
         if self.is_animating() {
             if !self.notified_active {
@@ -246,6 +277,7 @@ impl PlayAnimationEntity {
         self.last_enqueued_batch.clear();
         self.batch_seq = self.batch_seq.wrapping_add(1);
         self.frame_scheduled = false;
+        self.push_visual_to_board(None, cx);
         self.settle(cx);
         if was_busy {
             cx.notify();
@@ -269,7 +301,10 @@ impl PlayAnimationEntity {
         let settled = !tick.needs_next_frame && !self.state.is_active();
         if settled {
             self.current_visual = None;
+            self.push_visual_to_board(None, cx);
             self.settle(cx);
+        } else {
+            self.push_visual_to_board(Some(now), cx);
         }
         if self.stage_key() != prev_key {
             cx.notify();
