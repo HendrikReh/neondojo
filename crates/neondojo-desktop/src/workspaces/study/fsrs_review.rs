@@ -107,7 +107,6 @@ pub struct FsrsReviewState {
     pub deck_name: String,
     pub loading: bool,
     pub busy: bool,
-    pub attempt_busy: bool,
     pub error: Option<String>,
     pub conflict_notice: Option<String>,
     pub next: Option<NextCard>,
@@ -132,7 +131,6 @@ impl FsrsReviewState {
             deck_name: String::new(),
             loading: false,
             busy: false,
-            attempt_busy: false,
             error: None,
             conflict_notice: None,
             next: None,
@@ -170,9 +168,14 @@ impl FsrsReviewState {
         self.next.as_ref()?.active_attempt.as_ref()
     }
 
+    /// Reveal and Check share one in-flight request for the current question.
+    pub fn can_answer(&self) -> bool {
+        self.active && !self.loading && !self.busy && self.effective_revealed().is_none()
+    }
+
     /// True ONLY when an answer is revealed and ready to accept an FSRS rating (`1`–`4`).
     pub fn can_submit_rating(&self) -> bool {
-        self.active && !self.busy && !self.attempt_busy && self.effective_revealed().is_some()
+        self.active && !self.busy && !self.loading && self.effective_revealed().is_some()
     }
 
     /// True when the current card is a third-party Anki HTML/JS card.
@@ -234,7 +237,7 @@ impl FsrsReviewState {
 
     /// Applies an [`AttemptedCard`] result (checking an answer without rating FSRS).
     pub fn apply_attempt(&mut self, attempt: AttemptedCard, cx: &mut App) {
-        self.attempt_busy = false;
+        self.busy = false;
         self.error = None;
         if let Some(next) = self.next.as_mut()
             && next.card.as_ref().is_some_and(|c| {
@@ -257,7 +260,6 @@ impl FsrsReviewState {
     /// Handles a `409 Conflict` by clearing stale state and flagging reload recovery.
     pub fn handle_conflict_reload(&mut self, message: String, cx: &mut App) {
         self.busy = false;
-        self.attempt_busy = false;
         self.revealed = None;
         self.next = None;
         self.checker = None;
@@ -272,7 +274,6 @@ impl FsrsReviewState {
         self.active = false;
         self.loading = false;
         self.busy = false;
-        self.attempt_busy = false;
         self.next = None;
         self.revealed = None;
         self.checker = None;
@@ -621,7 +622,7 @@ pub fn render_fsrs_review(
                     .checker
                     .as_ref()
                     .is_some_and(CheckerExerciseController::has_steps);
-                let can_check = state.build_pending_answer().is_some() && !state.attempt_busy;
+                let can_check = state.build_pending_answer().is_some() && state.can_answer();
                 let on_undo = cb.on_undo_checker.clone();
                 let on_check = cb.on_check_answer.clone();
                 right_col = right_col.child(
@@ -644,7 +645,7 @@ pub fn render_fsrs_review(
                                 .icon(ActionIconName::Undo)
                                 .label(I18n::t(locale, "play", "undo"))
                                 .shortcut("Z")
-                                .disabled(!can_undo || state.attempt_busy)
+                                .disabled(!can_undo || state.busy)
                                 .palette(palette)
                                 .on_click(move |_, window, cx| on_undo(window, cx)),
                         ),
@@ -652,7 +653,7 @@ pub fn render_fsrs_review(
             }
             "cube_offer" => {
                 let on_check = cb.on_check_answer.clone();
-                let can_check = state.selected_cube_offer.is_some() && !state.attempt_busy;
+                let can_check = state.selected_cube_offer.is_some() && state.can_answer();
                 right_col = right_col
                     .child(cube_offer_radios(
                         locale,
@@ -673,7 +674,7 @@ pub fn render_fsrs_review(
             }
             "cube_response" => {
                 let on_check = cb.on_check_answer.clone();
-                let can_check = state.selected_cube_response.is_some() && !state.attempt_busy;
+                let can_check = state.selected_cube_response.is_some() && state.can_answer();
                 right_col = right_col
                     .child(cube_response_radios(
                         locale,
@@ -701,7 +702,7 @@ pub fn render_fsrs_review(
                 .icon(ActionIconName::Solution)
                 .label(I18n::t(locale, "learning", "reveal"))
                 .shortcut("A")
-                .disabled(state.busy || state.attempt_busy)
+                .disabled(!state.can_answer())
                 .palette(palette)
                 .on_click(move |_, window, cx| on_reveal(window, cx)),
         );

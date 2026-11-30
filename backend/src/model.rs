@@ -79,7 +79,7 @@ pub struct GameResult {
     pub scores_after: [i32; 2],
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow, ToSchema)]
 pub struct MatchGame {
     /// Whether the game rules allow a doubling cube, independently of ownership and score.
     #[serde(default, skip_serializing_if = "Option::is_none")]
