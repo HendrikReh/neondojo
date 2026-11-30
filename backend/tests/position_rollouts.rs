@@ -144,7 +144,7 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
         .execute(&pool)
         .await
         .unwrap();
-    jobs::run_one(&state).await.unwrap();
+    Box::pin(jobs::run_one(&state)).await.unwrap();
     let completed = store::get_job(&pool, job).await.unwrap().unwrap();
     assert_eq!(completed.status, "completed", "{:?}", completed.error);
     let result = completed.result.unwrap();
@@ -162,7 +162,7 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     // Recover an expired claim with one line already committed.
     sqlx::query("UPDATE jobs SET status='running',lease_token=gen_random_uuid(),lease_until=now()-interval '1 second',progress=74,result=$2 WHERE id=$1")
         .bind(job).bind(&checkpoint).execute(&pool).await.unwrap();
-    jobs::run_one(&state).await.unwrap();
+    Box::pin(jobs::run_one(&state)).await.unwrap();
     let recovered = store::get_job(&pool, job).await.unwrap().unwrap();
     assert_eq!(recovered.status, "completed", "{:?}", recovered.error);
     assert_eq!(recovered.attempts, 2);
@@ -186,7 +186,7 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     let (code, cube) = send(&app, "POST", "/api/rollouts", cube_request).await;
     assert_eq!(code, 202, "{cube}");
     let cube_id: Uuid = serde_json::from_value(cube["id"].clone()).unwrap();
-    jobs::run_one(&state).await.unwrap();
+    Box::pin(jobs::run_one(&state)).await.unwrap();
     let completed = store::get_job(&pool, cube_id).await.unwrap().unwrap();
     assert_eq!(completed.status, "completed", "{:?}", completed.error);
     let cube = completed.result.unwrap();
