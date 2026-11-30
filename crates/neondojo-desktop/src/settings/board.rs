@@ -40,6 +40,10 @@ pub enum BoardArtworkPicker {
 /// Callbacks mutating independent board artwork slots and dropdown state.
 #[derive(Clone)]
 pub struct BoardSectionCallbacks {
+    pub on_import: super::engines::EngineActionHandler,
+    pub on_remove: BoardThemeHandler,
+    pub theme_file_status: Option<String>,
+    pub changing_theme_files: bool,
     pub on_board_theme: BoardThemeHandler,
     pub on_checker_theme: OptionalThemeHandler,
     pub on_cube_theme: OptionalThemeHandler,
@@ -285,6 +289,7 @@ pub fn render_board_section(
     cb: BoardSectionCallbacks,
     cx: &App,
 ) -> impl IntoElement {
+    let disabled = disabled || cb.changing_theme_files;
     let locale = current_locale(cx);
     let follow_board = I18n::t(locale, "settings", "followBoard");
     let follow_checkers = I18n::t(locale, "settings", "followCheckers");
@@ -376,23 +381,44 @@ pub fn render_board_section(
             border: palette.border,
             surface_selected: palette.selected,
         };
+        let remove = cb.on_remove.clone();
+        let remove_id = id.clone();
         gallery_grid = gallery_grid.child(
             div()
-                .id(SharedString::from(format!("settings-board-tile-wrap-{id}")))
+                .v_flex()
                 .w(px(130.0))
-                .cursor_pointer()
-                .on_click(move |_, window, cx| {
-                    if !disabled {
-                        on_board(target.clone(), window, cx);
-                    }
-                })
-                .child(tile.render_element_with_badge(
-                    SharedString::from(format!("board-gallery-{id}")),
-                    selected_badge.clone(),
-                )),
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("settings-board-tile-wrap-{id}")))
+                        .cursor_pointer()
+                        .on_click(move |_, window, cx| {
+                            if !disabled {
+                                on_board(target.clone(), window, cx);
+                            }
+                        })
+                        .child(tile.render_element_with_badge(
+                            SharedString::from(format!("board-gallery-{id}")),
+                            selected_badge.clone(),
+                        )),
+                )
+                .child(
+                    crate::ui::action_button::ActionButton::new(SharedString::from(format!(
+                        "settings-remove-{id}"
+                    )))
+                    .label(I18n::t(locale, "settings", "removeTheme"))
+                    .palette(palette)
+                    .disabled(disabled)
+                    .on_click(move |_, window, cx| remove(remove_id.clone(), window, cx)),
+                ),
         );
     }
 
+    let import = crate::ui::action_button::ActionButton::new("settings-import-themes")
+        .label(I18n::t(locale, "settings", "importThemes"))
+        .palette(palette)
+        .disabled(disabled)
+        .on_click(move |_, window, cx| (cb.on_import)(window, cx));
     let left_gallery = div()
         .v_flex()
         .w(px(282.0))
@@ -406,6 +432,10 @@ pub fn render_board_section(
                 .text_color(palette.muted)
                 .child(I18n::t(locale, "settings", "gallery")),
         )
+        .child(import)
+        .when_some(cb.theme_file_status, |view, message| {
+            view.child(div().text_meta().child(message))
+        })
         .child(
             div()
                 .id("settings-board-gallery-scroll")
@@ -586,4 +616,191 @@ pub fn render_board_section(
                 .child(left_gallery)
                 .child(right_preview),
         )
+}
+
+impl super::SettingsDialogView {
+    fn finish_theme_change(&mut self, status: Option<String>, cx: &mut gpui_kit::Context<Self>) {
+        self.changing_theme_files = false;
+        self.theme_file_status = status;
+        if let Some(app) = cx.try_global::<crate::app_context::DesktopAppContext>()
+            && let Ok(atlas) = app.board_atlas.lock()
+        {
+            self.bgblitz_themes = atlas.bgblitz_entries().into_iter().cloned().collect();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn import_themes(&mut self, cx: &mut gpui_kit::Context<Self>) {
+        let Some(app) = cx.try_global::<crate::app_context::DesktopAppContext>() else {
+            return;
+        };
+        let Some(directory) = app.bootstrap.custom_themes_dir.clone() else {
+            return;
+        };
+        let atlas = app.board_atlas.clone();
+        let locale = current_locale(cx);
+        let prompt = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(I18n::t(locale, "settings", "importThemes").into()),
+        });
+        self.changing_theme_files = true;
+        self.theme_file_status = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let selection = prompt.await;
+            let mut message = None;
+            let mut imported = false;
+            if let Ok(Ok(Some(paths))) = selection {
+                let (entries, failures) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut entries = Vec::new();
+                        let mut failures = Vec::new();
+                        for path in paths {
+                            match neondojo_board::import_bgblitz_theme(&path, &directory) {
+                                Ok(entry) => entries.push(entry),
+                                Err(err) => failures.push(format!(
+                                    "{} ({err})",
+                                    path.file_name().unwrap_or_default().to_string_lossy()
+                                )),
+                            }
+                        }
+                        (entries, failures)
+                    })
+                    .await;
+                message = Some(format!(
+                    "{} {}. {}",
+                    I18n::t(locale, "settings", "themesImported"),
+                    entries.len(),
+                    failures.join(", ")
+                ));
+                if let Ok(mut atlas) = atlas.lock() {
+                    imported = !entries.is_empty();
+                    for entry in entries {
+                        atlas.install_bgblitz_entry(entry);
+                    }
+                }
+            } else if !matches!(selection, Ok(Ok(None))) {
+                message = Some(I18n::t(locale, "settings", "themePickerFailed").into());
+            }
+            if imported {
+                cx.update(neondojo_board::BoardAtlasGeneration::bump);
+            }
+            let _ = this.update(cx, |view, cx| view.finish_theme_change(message, cx));
+        })
+        .detach();
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn trash_theme_zip(path: &std::path::Path) -> anyhow::Result<()> {
+    use objc2_foundation::{NSFileManager, NSURL};
+    let url = NSURL::from_file_path(path).ok_or_else(|| anyhow::anyhow!("Invalid ZIP path"))?;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|error| anyhow::anyhow!("{error}"))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn trash_theme_zip(_: &std::path::Path) -> anyhow::Result<()> {
+    anyhow::bail!("Moving theme files to the Trash requires macOS")
+}
+
+impl super::SettingsDialogView {
+    pub(super) fn remove_theme(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+        trash: impl FnOnce(&std::path::Path) -> anyhow::Result<()> + Send + 'static,
+    ) {
+        if self.changing_theme_files {
+            return;
+        }
+        let Some(entry) = self.bgblitz_themes.iter().find(|entry| entry.id == id) else {
+            return;
+        };
+        let locale = current_locale(cx);
+        if [
+            &self.draft.saved_config.appearance,
+            &self.draft.draft_config.appearance,
+        ]
+        .iter()
+        .any(|a| {
+            a.board_theme == id
+                || [&a.checker_theme, &a.cube_theme, &a.dice_theme]
+                    .iter()
+                    .any(|slot| slot.as_deref() == Some(id.as_str()))
+        }) {
+            self.theme_file_status = Some(I18n::t(locale, "settings", "themeInUse").to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(app) = cx.try_global::<crate::app_context::DesktopAppContext>() else {
+            return;
+        };
+        let Some(directory) = app.bootstrap.custom_themes_dir.clone() else {
+            return;
+        };
+        let atlas = app.board_atlas.clone();
+        let zip = entry.zip_path.clone();
+        let detail = I18n::format(
+            locale,
+            "settings",
+            "removeThemeDetail",
+            &[("path", Param::from(zip.to_string_lossy().as_ref()))],
+        );
+        let choice = window.prompt(
+            gpui_kit::PromptLevel::Warning,
+            I18n::t(locale, "settings", "removeTheme"),
+            Some(&detail),
+            &[
+                gpui_kit::PromptButton::cancel(I18n::t(locale, "profile", "cancel")),
+                gpui_kit::PromptButton::new(I18n::t(locale, "settings", "trashTheme")),
+            ],
+            cx,
+        );
+        self.changing_theme_files = true;
+        self.theme_file_status = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let mut status = None;
+            if choice.await == Ok(1) {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        anyhow::ensure!(
+                            zip.parent() == Some(directory.as_path())
+                                && zip
+                                    .extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+                                && zip.symlink_metadata()?.is_file(),
+                            "Expected an installed ZIP file"
+                        );
+                        trash(&zip)
+                    })
+                    .await;
+                status = Some(match result {
+                    Ok(()) => {
+                        if let Ok(mut atlas) = atlas.lock() {
+                            atlas.remove_bgblitz_entry(&id);
+                        }
+                        cx.update(neondojo_board::BoardAtlasGeneration::bump);
+                        I18n::t(locale, "settings", "themeRemoved").to_owned()
+                    }
+                    Err(error) => I18n::format(
+                        locale,
+                        "settings",
+                        "removeThemeFailed",
+                        &[("error", Param::from(error.to_string().as_str()))],
+                    )
+                    .to_string(),
+                });
+            }
+            let _ = this.update(cx, |view, cx| view.finish_theme_change(status, cx));
+        })
+        .detach();
+    }
 }

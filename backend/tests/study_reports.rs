@@ -363,7 +363,15 @@ async fn money_report_groups_page_complete_sessions_with_authoritative_totals(po
 #[sqlx::test(migrations = "./migrations")]
 async fn assessment_start_is_versioned_deduplicated_and_language_scoped(pool: PgPool) {
     // No assessment worker runs here, so nothing calls the provider.
-    let router = app_with_openai_key(pool.clone(), "dummy-key");
+    let connected = state(pool.clone());
+    let provider = neondojo::match_assessment::AssessmentProvider::from_settings(
+        "https://example.invalid/v1",
+        "test-model",
+        "test-key".into(),
+    )
+    .unwrap();
+    connected.set_desktop_assessment_provider(Some(provider));
+    let router = api::router(connected.clone());
     let unconfigured = app_with_openai_key(pool.clone(), "");
     let id = Uuid::new_v4();
     let mut state = snapshot(id);
@@ -409,6 +417,16 @@ async fn assessment_start_is_versioned_deduplicated_and_language_scoped(pool: Pg
         .await
         .unwrap();
     assert_eq!(count, 1);
+    connected.set_desktop_assessment_provider(None);
+    let destination: (String, String) =
+        sqlx::query_as("SELECT provider_base_url,model FROM match_assessments")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        destination,
+        ("https://example.invalid/v1".into(), "test-model".into())
+    );
     let (_, english) = get(&router, &uri.replace("language=de", "language=en")).await;
     assert!(english["job"].is_null());
     sqlx::query("UPDATE match_assessments SET status='completed',result=$1")

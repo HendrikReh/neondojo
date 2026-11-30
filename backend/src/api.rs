@@ -22,7 +22,9 @@ pub(crate) use matches::{
 pub use openapi::{ApiDoc, BaseApiDoc};
 
 use crate::json_errors::Json;
-use crate::{configuration::ConfigurationIssue, engine::Engine, match_assessment::OpenAi};
+use crate::{
+    configuration::ConfigurationIssue, engine::Engine, match_assessment::AssessmentProvider,
+};
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
@@ -52,7 +54,7 @@ pub struct AppState {
     job_notifications: Arc<crate::job_events::JobNotifications>,
     pub(crate) benchmark_updates: broadcast::Sender<Uuid>,
     pub(crate) engine_match_updates: broadcast::Sender<Uuid>,
-    pub(crate) assessment_updates: broadcast::Sender<Uuid>,
+    pub(crate) assessment_updates: broadcast::Sender<Option<Uuid>>,
     pub(crate) anki_sync_updates: broadcast::Sender<Option<Uuid>>,
     pub shutdown: CancellationToken,
     pub(crate) background_tasks: TaskTracker,
@@ -70,23 +72,28 @@ pub struct AppState {
     /// How often a running analysis job renews its lease.
     pub(crate) job_heartbeat: Duration,
     pub(crate) running_jobs: Arc<crate::jobs::RunningJobs>,
-    pub(crate) openai: Arc<OpenAi>,
+    environment_provider: Arc<AssessmentProvider>,
+    desktop_provider: Arc<std::sync::RwLock<Option<Arc<AssessmentProvider>>>>,
     pub(crate) review_hit_queue: Arc<crate::review_decisions::HitRefreshQueue>,
 }
 
 impl AppState {
     pub fn new(pool: PgPool, engine: Engine) -> Self {
-        Self::new_with_openai(pool, engine, OpenAi::from_env(&[]))
+        Self::new_with_openai(pool, engine, AssessmentProvider::from_env(&[]))
     }
 
-    pub(crate) fn new_with_openai(pool: PgPool, engine: Engine, openai: OpenAi) -> Self {
+    pub(crate) fn new_with_openai(
+        pool: PgPool,
+        engine: Engine,
+        openai: AssessmentProvider,
+    ) -> Self {
         Self::new_with_config(pool, engine, openai, None, None)
     }
 
     pub(crate) fn new_with_config(
         pool: PgPool,
         engine: Engine,
-        openai: OpenAi,
+        openai: AssessmentProvider,
         anki_connect_key: Option<String>,
         anki_python: Option<std::ffi::OsString>,
     ) -> Self {
@@ -117,9 +124,34 @@ impl AppState {
             anki_python: anki_python.filter(|path| !path.is_empty()),
             job_heartbeat: crate::jobs::DEFAULT_HEARTBEAT,
             running_jobs: Arc::default(),
-            openai: Arc::new(openai),
+            environment_provider: Arc::new(openai),
+            desktop_provider: Default::default(),
             review_hit_queue: Arc::default(),
         }
+    }
+
+    pub fn set_desktop_assessment_provider(&self, provider: Option<AssessmentProvider>) {
+        *self
+            .desktop_provider
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = provider.map(Arc::new);
+        let _ = self.assessment_updates.send(None);
+    }
+
+    pub fn desktop_assessment_provider(&self) -> Option<Arc<AssessmentProvider>> {
+        self.desktop_provider
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn assessment_model(&self) -> String {
+        self.assessment_provider().model().to_owned()
+    }
+
+    pub(crate) fn assessment_provider(&self) -> Arc<AssessmentProvider> {
+        self.desktop_assessment_provider()
+            .unwrap_or_else(|| self.environment_provider.clone())
     }
 
     pub(crate) fn subscribe_job_updates(
@@ -165,7 +197,7 @@ impl AppState {
         self.engine_match_updates.subscribe()
     }
 
-    pub fn subscribe_assessment_updates(&self) -> broadcast::Receiver<Uuid> {
+    pub fn subscribe_assessment_updates(&self) -> broadcast::Receiver<Option<Uuid>> {
         self.assessment_updates.subscribe()
     }
 
@@ -182,7 +214,7 @@ impl AppState {
     }
 
     pub(crate) fn notify_assessment_update(&self, report_id: Uuid) {
-        let _ = self.assessment_updates.send(report_id);
+        let _ = self.assessment_updates.send(Some(report_id));
     }
 
     pub(crate) fn notify_anki_sync_update(&self, deck_id: Option<Uuid>) {
@@ -210,7 +242,8 @@ impl AppState {
     /// implausible key, such as an empty one, leaves AI assessments
     /// unconfigured. Only the assessment worker calls the provider.
     pub fn with_openai_key(mut self, key: &str) -> Self {
-        self.openai = Arc::new(crate::match_assessment::OpenAi::with_key(key));
+        self.environment_provider =
+            Arc::new(crate::match_assessment::AssessmentProvider::with_key(key));
         self
     }
 

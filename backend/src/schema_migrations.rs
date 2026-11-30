@@ -70,7 +70,23 @@ async fn apply_embedded_migrations(conn: &mut sqlx::PgConnection) -> Result<(), 
     if let Some(version) = conn.dirty_version().await? {
         return Err(MigrateError::Dirty(version));
     }
-    let applied_migrations = conn.list_applied_migrations().await?;
+    let mut applied_migrations = conn.list_applied_migrations().await?;
+    // The desktop preview shipped the provider column at 0101 before main
+    // assigned that version. Adopt only the byte-identical migration.
+    if let Some(provider) = MIGRATOR.iter().find(|m| m.version == 106)
+        && let Some(preview) = applied_migrations
+            .iter_mut()
+            .find(|m| m.version == 101 && m.checksum == provider.checksum)
+    {
+        sqlx::query(
+            "UPDATE public._sqlx_migrations SET version=$1 WHERE version=101 AND checksum=$2",
+        )
+        .bind(provider.version)
+        .bind(provider.checksum.as_ref())
+        .execute(&mut *conn)
+        .await?;
+        preview.version = provider.version;
+    }
     if !MIGRATOR.ignore_missing {
         let known: HashSet<i64> = MIGRATOR.iter().map(|m| m.version).collect();
         for applied in &applied_migrations {

@@ -629,45 +629,32 @@ impl StudyWorkspace {
     fn start_push_subscriptions(&mut self, facade: BackendFacade, cx: &mut Context<Self>) {
         // 1. Live AI Match Assessment updates
         let mut assess_rx = facade.subscribe_assessment_updates();
-        let assess_task = cx.spawn(async move |this, cx| {
-            loop {
-                match assess_rx.recv().await {
-                    Ok(report_id) => {
-                        if this
-                            .update(cx, |ws, cx| {
-                                if ws.reports.read(cx).open_report_id == Some(report_id) {
-                                    if ws.visible {
-                                        ws.load_assessment_for_open_report(cx);
-                                    } else {
-                                        ws.assessment_dirty_while_hidden = true;
-                                    }
+        let assess_task =
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let changed_report = match assess_rx.recv().await {
+                        Ok(report) => report,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    };
+                    if this
+                        .update(cx, |ws, cx| {
+                            if ws.reports.read(cx).open_report_id.is_some_and(|id| {
+                                changed_report.is_none_or(|changed| id == changed)
+                            }) {
+                                if ws.visible {
+                                    ws.load_assessment_for_open_report(cx);
+                                } else {
+                                    ws.assessment_dirty_while_hidden = true;
                                 }
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        if this
-                            .update(cx, |ws, cx| {
-                                if ws.reports.read(cx).open_report_id.is_some() {
-                                    if ws.visible {
-                                        ws.load_assessment_for_open_report(cx);
-                                    } else {
-                                        ws.assessment_dirty_while_hidden = true;
-                                    }
-                                }
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
-            }
-        });
+            });
 
         // 2. Live Anki Auto-Sync updates
         let mut anki_rx = facade.subscribe_anki_sync_updates();
