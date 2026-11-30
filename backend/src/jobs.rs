@@ -459,7 +459,9 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     )
     .await?
     .context("Position no longer exists")?;
-    let cube_enabled = store::game_cube_enabled(&state.pool, &position).await?;
+    let cube_enabled = store::evaluation_cube_rule(&state.pool, &position)
+        .await?
+        .native_cube_enabled()?;
     let configured_engine =
         configured_engine.for_checker_rules(cube_enabled, &position.gnubg_match_id)?;
     if job.kind == "analysis" {

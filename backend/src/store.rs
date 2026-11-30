@@ -10,7 +10,7 @@ pub use jobs::{
     create_match_job_scoped_with_snapshot, events, get_job,
 };
 pub(crate) use matches::{
-    MatchImport, catalog_source_games, game_cube_enabled, insert_match_import,
+    MatchImport, catalog_source_games, evaluation_cube_rule, insert_match_import,
     library_match_by_source, match_games_on,
 };
 pub use matches::{

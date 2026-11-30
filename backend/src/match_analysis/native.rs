@@ -202,6 +202,9 @@ impl AnalysisSource {
             "Game number outside match"
         );
         let (imported, contexts) = parse_importable_sgf_with_context(sgf)?;
+        let game = &contexts[(game_no - 1) as usize];
+        game.evaluation_cube_rule(imported.max_cube_value)
+            .native_cube_enabled()?;
         Ok(Self {
             trees,
             imported,

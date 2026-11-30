@@ -47,7 +47,7 @@ pub(crate) struct PreparedMatch(Vec<PreparedGame>);
 
 pub(super) struct PreparedGame {
     pub(super) game_no: i32,
-    pub(super) cube_enabled: bool,
+    pub(super) cube_rule: crate::import::EvaluationCubeRule,
     cubeless_money: bool,
     pub(super) positions: Vec<ImportedPosition>,
     pub(super) events: Vec<SourceMove>,
@@ -62,7 +62,7 @@ impl PreparedMatch {
             .zip(contexts)
             .map(|(game, context)| PreparedGame {
                 game_no: game.game_no,
-                cube_enabled: context.cube_enabled,
+                cube_rule: context.evaluation_cube_rule(imported.max_cube_value),
                 cubeless_money: context.length == 0 && !context.jacoby,
                 positions: Vec::new(),
                 events: Vec::new(),
