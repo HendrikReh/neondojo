@@ -178,6 +178,7 @@
     "analyze": "Analysieren",
     "analyzeAtDepth": "Analysieren ({engine} {depth})",
     "analysis": "Angezeigte Analyse",
+    "searchAnalyses": "Analysen durchsuchen",
     "automatic": "Automatisch",
     "native": "Berechnet",
     "imported": "Importiert",

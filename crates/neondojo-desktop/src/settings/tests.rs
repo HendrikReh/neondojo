@@ -27,6 +27,24 @@ fn open_settings(
 }
 
 #[gpui_kit::test]
+fn board_previews_fill_their_selection_buttons(cx: &mut TestAppContext) {
+    let (window, _) = open_settings(cx, SettingsCategory::Board);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for id in ["forest", "slate", "walnut"] {
+            let tile = format!("board-gallery-{id}");
+            let button = format!("settings-board-tile-wrap-{id}");
+            assert_eq!(
+                window.find(SharedString::from(tile)).bounds().size.width,
+                window.find(SharedString::from(button)).bounds().size.width,
+                "{id} preview width"
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn board_artwork_search_preserves_independent_draft_choices(cx: &mut TestAppContext) {
     let (window, settings) = open_settings(cx, SettingsCategory::Board);
     for (picker, query) in [

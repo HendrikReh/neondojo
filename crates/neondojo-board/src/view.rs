@@ -2652,6 +2652,7 @@ impl BoardGalleryTile {
 
         let mut card = div()
             .id(id)
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(6.0))

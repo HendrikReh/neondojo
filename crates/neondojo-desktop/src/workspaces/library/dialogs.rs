@@ -752,6 +752,7 @@ impl Render for BatchActionModalView {
                         window,
                         cx,
                     )
+                    .search_placeholder(I18n::t(locale, "recurring-mistakes", "searchDatabases"))
                     .accessibility_label(label)
                     .disabled(busy)
                     .into_any_element()

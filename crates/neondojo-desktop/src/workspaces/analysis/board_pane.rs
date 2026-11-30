@@ -258,6 +258,8 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                     .id("analysis-cube-comparison-banner")
                     .test_support()
                     .h_flex()
+                    .flex_wrap()
+                    .flex_none()
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
@@ -296,6 +298,7 @@ pub fn render_board_pane(props: BoardPaneProps<'_>, cx: &App) -> impl IntoElemen
                     .child(
                         div()
                             .h_flex()
+                            .flex_wrap()
                             .gap(px(6.0))
                             .child(
                                 ActionButton::new("cube-banner-notes")

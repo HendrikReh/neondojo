@@ -549,6 +549,12 @@ fn new_match_mode_radios_select_from_their_visible_descriptions(cx: &mut TestApp
                         Some(I18n::t(locale, "play-mode", help))
                     );
                     assert!(window.within(group).find(help).visible());
+                    let description = window.within(group).find(help).bounds();
+                    let form = window.find("play-setup-form").bounds();
+                    assert!(
+                        description.right() <= form.right(),
+                        "{help}: {description:?} extends past {form:?}"
+                    );
                     assert_eq!(radio.checked(), Some(mode == selected));
                 }
                 let ws = play.read(cx);
