@@ -236,7 +236,7 @@ On wide displays, each analysis tab can use a board column up to
 1680 logical pixels wide. The checker candidate table uses more of its pane on
 wide displays, with larger text and row spacing when there is room.
 
-The desktop layout is designed for side-by-side review using a mouse or keyboard. Layout checks cover all [supported desktop resolutions](../../README.md#supported-desktop-resolutions), including logical viewports under macOS **More Space**. The shared type scale uses 24 px page titles, 14 px section titles, 13 px controls and body text, and 12 px tables. CSS tokens define the type scale, with monospace for Position IDs and separate type for the board and logo. [Typography](../typography.md)
+The desktop layout is designed for side-by-side review using a mouse or keyboard. Layout checks cover all [supported desktop resolutions](https://github.com/HendrikReh/neondojo/blob/main/README.md#supported-desktop-resolutions), including logical viewports under macOS **More Space**. The shared type scale uses 24 px page titles, 14 px section titles, 13 px controls and body text, and 12 px tables. CSS tokens define the type scale, with monospace for Position IDs and separate type for the board and logo. [Typography](../typography.md)
 
 Text tabs use the active theme's accent and a 2 px underline. The same pattern covers workspace and analysis tabs, board views, analysis sources, checker and cube selection, note scopes, settings, and database selection. [Navigation style](../ui-navigation.md)
 

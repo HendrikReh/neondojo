@@ -54,6 +54,6 @@ since interface themes only redefine color tokens; `web/e2e/settings/ui-themes.s
 verifies all six light/dark theme palettes). It covers every UI language (`en`,
 `de`, `es`, `fr`, `pl`, `it`), dialogs, previews, notes, statistics, cube
 review, monospace position IDs and the board’s graphical dice pips.
-Desktop checks cover all [supported logical resolutions](../README.md#supported-desktop-resolutions).
+Desktop checks cover all [supported logical resolutions](https://github.com/HendrikReh/neondojo/blob/main/README.md#supported-desktop-resolutions).
 Different text roles remain visually distinct to preserve the dense analysis
 hierarchy.
