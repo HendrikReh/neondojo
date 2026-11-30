@@ -215,6 +215,11 @@ impl PlayBoardStage {
         stage
     }
 
+    #[cfg(test)]
+    pub(super) fn hovered_source(&self) -> Option<i32> {
+        self.hovered_source
+    }
+
     pub fn board_view(&self) -> &Entity<BoardView> {
         &self.board_view
     }

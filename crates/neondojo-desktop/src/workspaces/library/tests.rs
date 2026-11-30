@@ -346,7 +346,7 @@ async fn delete_preview_scrolls_to_last_match_and_cancel_keeps_selection(
                 pool,
                 neondojo::engine::Engine::new("gnubg".into()),
             )));
-            ws.databases = vec![db];
+            ws.databases = vec![db].into();
             ws.selection.set_many(&matches, true);
             ws.open_batch_modal(dialogs::BatchDialogKind::Delete, window, cx);
         });
@@ -680,6 +680,52 @@ fn open_match_filters(
 }
 
 #[gpui_kit::test]
+fn retention_filter_typing_reuses_match_table(cx: &mut gpui_kit::TestAppContext) {
+    let (window, workspace) = open_match_filters(cx);
+    let grid = cx.update(|cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.seed_test_data(
+                cx,
+                Vec::new(),
+                vec![sample_match(Uuid::new_v4(), 1, Uuid::new_v4())],
+            );
+            cx.notify();
+            ws.match_table.clone()
+        })
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("library-filter-round-input", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    // The first non-empty filter adds a chip row, legitimately resizing the table.
+    cx.simulate_input(window, "R");
+    let before = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.reset_layout_stats();
+            grid.read(cx).delegate().rendered_cells
+        })
+        .unwrap();
+    assert!(before > 0, "test fixture must render actual match cells");
+    // Dispatch a real keystroke without the test-window helper forcing full redraws.
+    cx.simulate_input(window, "Q");
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(workspace.read(cx).filters.round, "RQ");
+        assert!(window.layout_stats().views_reused > 0);
+        assert_eq!(
+            grid.read(cx).delegate().rendered_cells,
+            before,
+            "typing rebuilt match cells"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn match_filters_align_controls_when_the_window_resizes(cx: &mut gpui_kit::TestAppContext) {
     let (window, workspace) = open_match_filters(cx);
     let round_id = "library-filter-round-input";
@@ -995,7 +1041,7 @@ async fn headless_row_clicks_route_paused_and_competition_to_play_and_normal_to_
 
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
-            ws.seed_test_data(dbs, vec![normal_match, paused_match, comp_match]);
+            ws.seed_test_data(cx, dbs, vec![normal_match, paused_match, comp_match]);
             cx.notify();
         });
         window.render_frame(cx);
@@ -1072,6 +1118,7 @@ async fn new_match_picker_opens_the_paused_database_and_resumes_either_row(
                 })
                 .collect();
             ws.seed_test_data(
+                cx,
                 vec![sample_database(
                     PAUSED_MATCHES_DATABASE_ID,
                     "Paused Matches",
@@ -1155,9 +1202,10 @@ pub(super) fn open_library_for_batch_action(
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| {
                 let mut ws = LibraryWorkspace::new(window, cx);
-                ws.seed_test_data(databases, vec![sample_match(Uuid::new_v4(), 1, source)]);
+                ws.seed_test_data(cx, databases, vec![sample_match(Uuid::new_v4(), 1, source)]);
                 ws.selected_database_id = Some(source);
                 ws.selection.set_many(&ws.matches, true);
+                ws.sync_match_rows(cx);
                 ws.facade = Some(facade);
                 ws
             })
@@ -1176,7 +1224,11 @@ fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_ki
         let job = sample_job(Uuid::new_v4(), match_id, "running", 40);
         let progress_row = SharedString::from(format!("library-row-{match_id}-status"));
         workspace.update(cx, |ws, cx| {
-            ws.matches.push(sample_match(Uuid::new_v4(), 2, db));
+            ws.matches = vec![
+                clone_database_match(&ws.matches[0]),
+                sample_match(Uuid::new_v4(), 2, db),
+            ]
+            .into();
             ws.selection.clear();
             for &col in LibraryDataColumn::ALL {
                 if col != LibraryDataColumn::AnalysisStatus {
@@ -1184,6 +1236,7 @@ fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_ki
                 }
             }
             ws.bulk_tracker.track_jobs(&[(job.clone(), db)], false);
+            ws.sync_match_rows(cx);
             cx.notify();
         });
         window.render_frame(cx);
@@ -1205,6 +1258,7 @@ fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_ki
             let mut finished = neondojo::databases::LibraryBulkJobStatus::from(&job);
             finished.status = "failed".into();
             ws.bulk_tracker.apply_batch(vec![finished]);
+            ws.sync_match_rows(cx);
             cx.notify();
         });
         window.render_frame(cx);
@@ -1256,8 +1310,13 @@ async fn move_and_copy_dialogs_switch_to_search_at_five_eligible_destinations(
             window.click("library-batch-modal-cancel", cx);
         }
         workspace.update(cx, |ws, cx| {
-            ws.databases
-                .push(sample_database(archive, "Club Archive", false, false, 0));
+            Rc::make_mut(&mut ws.databases).push(sample_database(
+                archive,
+                "Club Archive",
+                false,
+                false,
+                0,
+            ));
             cx.notify();
         });
     })
@@ -1432,6 +1491,7 @@ async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_d
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
             ws.seed_test_data(
+                cx,
                 vec![
                     sample_database(unsorted, "Unsorted", true, true, 0),
                     sample_database(league, "League", false, false, 0),
@@ -1456,8 +1516,13 @@ async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_d
         );
 
         workspace.update(cx, |ws, cx| {
-            ws.databases
-                .push(sample_database(archive, "Club Archive", false, false, 0));
+            Rc::make_mut(&mut ws.databases).push(sample_database(
+                archive,
+                "Club Archive",
+                false,
+                false,
+                0,
+            ));
             cx.notify();
         });
         window.render_frame(cx);
@@ -1488,7 +1553,7 @@ async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_d
         );
         assert_eq!(workspace.read(cx).selected_database_id, Some(practice));
         workspace.update(cx, |ws, cx| {
-            ws.databases
+            Rc::make_mut(&mut ws.databases)
                 .iter_mut()
                 .find(|db| db.id == archive)
                 .unwrap()
@@ -1501,7 +1566,7 @@ async fn import_destination_switches_from_shortcuts_to_search_at_five_eligible_d
         assert_eq!(window.find(picker).disabled(), Some(true));
         workspace.update(cx, |ws, cx| {
             ws.import_run = None;
-            ws.databases.retain(|db| db.id != archive);
+            Rc::make_mut(&mut ws.databases).retain(|db| db.id != archive);
             cx.notify();
         });
         window.render_frame(cx);
@@ -1538,6 +1603,7 @@ async fn table_checkboxes_reflect_page_selection_and_the_cross_page_cap(
         workspace.update(cx, |ws, cx| {
             ws.selection.set_many(&matches[..98], true);
             ws.seed_test_data(
+                cx,
                 vec![],
                 matches[98..].iter().map(clone_database_match).collect(),
             );
@@ -1579,7 +1645,9 @@ async fn table_checkboxes_reflect_page_selection_and_the_cross_page_cap(
             ws.matches = vec![
                 clone_database_match(&matches[98]),
                 clone_database_match(&matches[100]),
-            ];
+            ]
+            .into();
+            ws.sync_match_rows(cx);
             cx.notify();
         });
         window.render_frame(cx);
@@ -1634,7 +1702,7 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
 
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
-            ws.seed_test_data(dbs, vec![occ_match]);
+            ws.seed_test_data(cx, dbs, vec![occ_match]);
             // Invalid Position ID sets validation error without activating position filter.
             ws.apply_position_search("short".to_string(), cx);
             assert!(ws.position_error.is_some());
@@ -1827,7 +1895,7 @@ async fn headless_sidebar_switching_sort_toggle_and_visibility_lifecycle(
 
     cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |ws, cx| {
-            ws.seed_test_data(dbs, vec![m1]);
+            ws.seed_test_data(cx, dbs, vec![m1]);
             cx.notify();
         });
         window.render_frame(cx);
@@ -1893,7 +1961,7 @@ fn match_table_virtualizes_a_full_page_and_persists_dragged_widths(
             let matches = (1..=PAGE_SIZE)
                 .map(|i| sample_match(Uuid::from_u128(i as u128), i as i64, db_id))
                 .collect();
-            ws.seed_test_data(vec![], matches);
+            ws.seed_test_data(cx, vec![], matches);
             cx.notify();
         });
         window.render_frame(cx);
