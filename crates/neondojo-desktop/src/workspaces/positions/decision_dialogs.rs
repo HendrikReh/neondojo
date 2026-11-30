@@ -213,7 +213,7 @@ impl Render for DecisionDeckDialogView {
             &self.decks,
             self.selected_deck_id,
             disabled,
-            |view, id| view.selected_deck_id = Some(id),
+            |view, id, _, _| view.selected_deck_id = Some(id),
             window,
             cx,
         );

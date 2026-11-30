@@ -4598,6 +4598,59 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn manage_deck_picker_updates_rename_and_disarms_delete(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let picker = "manage-deck-picker";
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            study.update(cx, |ws, cx| {
+                ws.flashcards.as_mut(cx).decks = ["Blitz", "Holding", "Race", "Opening", "Bearoff"]
+                    .map(|name| Deck {
+                        id: Uuid::new_v4(),
+                        name: name.into(),
+                        version: 1,
+                        card_count: 1,
+                        due_count: 0,
+                        created_at: Utc::now(),
+                    })
+                    .into();
+                ws.open_deck_management(window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(window.find("deck-rename-input").value(), Some("Blitz"));
+            window.click("deck-delete-arm", cx);
+            assert!(window.find("deck-delete-confirm").visible());
+            window.click(picker, cx);
+            window.input("bear", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(150));
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(picker).value(),
+                Some("Bearoff (1 card in deck)")
+            );
+            assert_eq!(window.find("deck-rename-input").value(), Some("Bearoff"));
+            assert!(window.try_find("deck-delete-confirm").is_none());
+            assert!(window.find("deck-delete-arm").visible());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     async fn batch_deck_picker_uses_eligible_destinations(cx: &mut gpui_kit::TestAppContext) {
         let picker = "batch-deck-picker";
         let (window, study) = cx.update(|cx| {
