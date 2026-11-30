@@ -1,0 +1,51 @@
+# Track B3 — Bulk local folder import
+
+On 30 November 2026, the folder picker and a Finder drop in both packaged GPUI and React stored all 54 expected matches in **Unsorted**. Every repeat preserved its original 54 match IDs. **React scored Pass. GPUI scored Friction** because the native result rows omit the containing folders. Both panels reported the two skipped files as a count. The fixture manifest identified the individual files.
+
+## Browser measurements
+
+Each row is one observation on a Mac mini M4 Pro at revision `5ea1a297838861617272ef9b2a8538fc113a02c8`. Each route used a fresh headed Chrome session, 1440 × 900 logical content, the English Standard profile, and a dedicated backend on port 18896. Each started with zero matches in a separate PostgreSQL database created from `template0`. No Library filters were applied.
+
+| Browser interaction | First import | Sampled peak RSS | Reimport | Sampled peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Match database → Import folder | 5.410 s | 887.2 MiB | 3.894 s | 974.2 MiB |
+| Finder → Home drop zone | 12.502 s | 875.1 MiB | 10.063 s | 952.4 MiB |
+| Chrome drag protocol → same Home drop zone (supplemental) | 4.807 s | 858.8 MiB | 3.811 s | 942.6 MiB |
+
+The picker run clicked **Import folder** and supplied the actual directory to Chrome’s file chooser. For the Finder run, the driver dragged the selected folder from a separate Finder window onto the rendered Home drop zone. Chrome received drag-enter, drag-over and drop events with a file payload. The supplemental run supplied the same directory through Chrome’s drag protocol. In both cases Chrome enumerated files on disk and React submitted real multipart requests.
+
+Timing began at chooser submission, at the start of the Finder gesture, or at protocol drag-enter. It ended when the completed results were observable in the DOM. Finder timings include pointer motion, release and dismissing the test Finder window. An additional successful first Finder drop took 8.688 s. Its repeat was interrupted before submission, so the table uses the complete pair. Each first pass showed **54 imported, 6 duplicates, 0 failed**. Each repeat showed **0 imported, 60 duplicates, 0 failed**. All six result lists contained the expected 60 relative paths. A separate query matched every stored SHA-256 to the manifest and compared the complete hash-to-match-ID mapping before and after reimport.
+
+RSS is the highest simultaneous sum observed across the dedicated Chrome and backend process trees. Sampling ran approximately every 0.1 s, with 36–105 samples per browser pass. This includes browser helpers and can count shared pages more than once. PostgreSQL, the measurement driver and other user sessions are outside the figures. A repeat ran in the same processes as its first import. These observations measure whole-batch cost for this fixture.
+
+## Native verification
+
+The packaged GPUI client built with `./tools/build_local_desktop.sh --locked`. Each release run used private macOS Application Support and a dedicated database verified through live PostgreSQL connections. The app showed the English Standard profile, All databases and the Unsorted destination.
+
+| GPUI interaction | First import | Sampled peak RSS | Reimport | Sampled peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Match database → Import folder, macOS folder picker | 5.415 s | 262.1 MiB | 4.351 s | 275.2 MiB |
+| Finder → Match database drop zone | 8.713 s | 261.0 MiB | 7.579 s | 271.9 MiB |
+
+Timing started with the final macOS folder-picker confirmation or the start of the Finder gesture and ended when window capture and text recognition found the finished panel. The four release screenshots showed the expected counts, and PostgreSQL matched all expected source hashes and IDs. Setup attempts in separate disposable databases were excluded when focus or text recognition failed to establish the timing boundary. Memory covers the GPUI process tree, including its in-process backend. Browser DOM observation and native screen recognition have different overheads. These single pairs cannot establish a general speed ratio between the clients.
+
+The GPUI integration checks also exercised both inputs on separate empty databases. One clicked the Library button and supplied a directory to the GPUI path prompt. The other dispatched external-file enter, pending and submit events at the rendered drop zone. Both used the production importer, real `CoreRuntime` and PostgreSQL. Each processed the 60 expected paths, identified one hidden and one unsupported file, and preserved match IDs on reimport.
+
+**Result-row difference.** The native results identify the two XG files as `WC2014.xg` and `xg-rollout.xg`. React includes `Finals/` in both labels. GPUI retains the full path in each result, but builds its display label from `path.file_name()`. Files with the same basename in two folders would have indistinguishable labels. Both clients report skipped files as a count with a filtering explanation. Neither panel lists their individual paths. [Native row construction](../../crates/neondojo-desktop/src/workspaces/library/mod.rs) · [Native results panel](../../crates/neondojo-desktop/src/workspaces/library/import_panel.rs) · [React results panel](../../web/src/workspaces/library/import/ImportRunPanel.tsx)
+
+## Fixture and reproduction
+
+The folder held 62 files totaling 585,740 bytes. The 60 supported paths contained 54 distinct byte streams. The expected total was computed before either client imported a file.
+
+| Source in the repository | Fixture construction |
+| --- | --- |
+| `backend/tests/fixtures/tutorial.mat` | 28 transcripts. For index 1–28, replace `Tutor Demo` with `B3 White NN` (two-digit index) and write `Tour {index % 3}/Round {index}.MAT`. |
+| `backend/tests/fixtures/game-results-match.sgf` | 24 transcripts. For index 1–24, replace all `PW[Hendrik]` with `PW[B3 SGF NN]` and write `Tour {index % 3}/Série B/Game {index}.sgf`. |
+| `backend/tests/fixtures/WC2014.xg`, `backend/tests/fixtures/xg-rollout.xg` | Copy both into `Finals/` unchanged. |
+| Duplicate and skip controls | Under `ZZ copies/`, copy MAT rounds 1, 3 and 28, SGF game 1, and both XGs, byte for byte. Add the unsupported `read me.md` and the hidden `Tour 1/._metadata.mat`. |
+
+To repeat, build both clients from the specified revision, including `./tools/build_local_restart.sh` for React. Give each route its own empty database and private client state. Before submitting, verify the connection to that database and count its matches. After each pass, compare the results with the sorted output of `SELECT sha256, id, database_id FROM matches ORDER BY sha256`. Match IDs are compared within each database. Source hashes are compared across clients.
+
+React uploads one file at a time. GPUI reads local paths through `BackendFacade::import_match_path`. PostgreSQL enforces uniqueness on the destination collection and source SHA-256. This is why the six renamed copies have predictable outcomes. [React importer](../../web/src/app/useMatchImporter.ts) · [Native facade](../../backend/src/facade/library.rs) · [Match storage](../../backend/src/store/matches.rs)
+
+The manifest, measurements and screenshots from this machine are under `local-data/reviews/desktop-b3-5ea1a297/`. [Evaluation checklist](desktop-client-evaluation.md)
