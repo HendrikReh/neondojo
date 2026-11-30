@@ -3,7 +3,7 @@
 # NeonDojo
 
 <!-- Keep the static version badge in sync with the package manifests. -->
-[![Version 1.5.1](https://img.shields.io/badge/version-1.5.1-2ea44f)](CHANGELOG.md)
+[![Version 1.6.0](https://img.shields.io/badge/version-1.6.0-2ea44f)](CHANGELOG.md)
 [![CI](https://github.com/HendrikReh/neondojo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/HendrikReh/neondojo/actions/workflows/ci.yml?query=branch%3Amain)
 [![NeonDojo manual](https://img.shields.io/badge/NeonDojo%20manual-0969DA)](https://hendrikreh.github.io/neondojo/)
 [![NeonGammon manual](https://img.shields.io/badge/NeonGammon%20manual-0969DA)](https://hendrikreh.github.io/neongammon/)

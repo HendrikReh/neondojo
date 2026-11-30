@@ -1,10 +1,14 @@
 # Changelog
 
-All notable changes to NeonDojo are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged as `v<version>`, and the version matches `backend/Cargo.toml` and `web/package.json`. The backend applies pending database migrations at startup.
+All notable changes to NeonDojo are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged as `v<version>`, and the version matches the Rust workspace packages and `web/package.json`. The backend applies pending database migrations at startup.
 
 NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are its predecessors. From 1.0.0 on, a new major version marks every change that requires action from users: an incompatible change to the REST API, data or backup formats that are not migrated automatically, renamed or removed configuration such as environment variables, and dropped support for an engine version. New features that keep these intact raise the minor version, and fixes raise the patch version.
 
 ## [Unreleased]
+
+## [1.6.0] - 2026-12-01
+
+Build the native Apple Silicon app from source using the [macOS quick start](README.md#quick-start). Existing libraries are upgraded when the app connects. The [M4 Pro rehearsal](docs/reviews/packaged-upgrade-rehearsal-8a5e7f52.md) verified match history, notes, and study schedules across upgrade and backup restore.
 
 Migrations `0098` through `0107` run at startup. They add engine duel checkpoints, saved position rollouts and AI assessment settings, and repair records used in analysis and player statistics.
 
@@ -365,7 +369,8 @@ First tagged release. It covers everything since the first commit on 2026-11-08.
 - An illustrated English user guide, reference pages for each workspace, and development guides for the API, architecture and verification. [#4](https://github.com/HendrikReh/neondojo/pull/4) · [#5](https://github.com/HendrikReh/neondojo/pull/5) · [#6](https://github.com/HendrikReh/neondojo/pull/6) · [#7](https://github.com/HendrikReh/neondojo/pull/7)
 - The local restart procedure on port 8787 and the local Open Sage setup.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/HendrikReh/neondojo/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/HendrikReh/neondojo/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/HendrikReh/neondojo/compare/v1.4.2...v1.5.0
 [1.4.2]: https://github.com/HendrikReh/neondojo/compare/v1.4.1...v1.4.2
