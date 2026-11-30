@@ -4,7 +4,8 @@
 
 use super::common::{
     MAX_NEW_CARDS_PER_DAY, UiAction, UiCallback, UiCallback2, clamp_new_cards_per_day,
-    format_due_count, game_plan_label, mistake_kind_label, parse_and_clamp_new_cards_per_day,
+    format_due_count, game_plan_label, independent_only_checkbox, mistake_kind_label,
+    parse_and_clamp_new_cards_per_day,
 };
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTypographyExt};
@@ -208,7 +209,7 @@ pub struct OverviewCallbacks {
     pub on_open_mistakes: UiAction,
     pub on_practice_mistake: UiCallback2<GamePlan, MistakeKind>,
     pub on_save_new_cards_per_day: UiCallback<i32>,
-    pub on_toggle_independent: UiAction,
+    pub on_set_independent: UiCallback<bool>,
     pub on_refresh: UiAction,
 }
 
@@ -587,44 +588,6 @@ pub fn render_study_overview(
     );
 
     // ── Section 3: Top-3 Recurring Mistake Groups + Player & Independent Filter
-    let on_toggle_indep = callbacks.on_toggle_independent.clone();
-    let indep_toggle = div()
-        .id("study-overview-independent-toggle")
-        .test_support()
-        .h_flex()
-        .items_center()
-        .gap(px(8.0))
-        .cursor_pointer()
-        .on_click(move |_, window, cx| on_toggle_indep(window, cx))
-        .child(
-            div()
-                .w(px(16.0))
-                .h(px(16.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(if independent_only {
-                    palette.accent
-                } else {
-                    palette.control_border
-                })
-                .bg(if independent_only {
-                    palette.accent
-                } else {
-                    palette.surface
-                })
-                .h_flex()
-                .items_center()
-                .justify_center()
-                .text_micro()
-                .text_color(palette.accent_text)
-                .child(if independent_only { "✓" } else { "" }),
-        )
-        .child(div().text_label().text_color(palette.text).child(I18n::t(
-            locale,
-            "recurring-mistakes",
-            "independentOnly",
-        )));
-
     let mut mistakes_card = div()
         .id("study-overview-mistakes-card")
         .test_support()
@@ -657,7 +620,12 @@ pub fn render_study_overview(
                 }),
         )
         .child(player_picker)
-        .child(indep_toggle);
+        .child(independent_only_checkbox(
+            "study-overview-independent-toggle",
+            independent_only,
+            locale,
+            callbacks.on_set_independent,
+        ));
 
     if let Some(err) = &state.mistakes_error {
         mistakes_card = mistakes_card.child(

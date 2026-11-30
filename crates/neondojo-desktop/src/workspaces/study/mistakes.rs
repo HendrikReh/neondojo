@@ -3,7 +3,8 @@
 
 use super::common::{
     ALL_GAME_PLANS, CheckerExerciseController, UiAction, UiCallback, UiCallback2, game_plan_label,
-    mistake_kind_label, position_to_board_position, preview_for_notation,
+    independent_only_checkbox, mistake_kind_label, position_to_board_position,
+    preview_for_notation,
 };
 use super::fsrs_review::render_practice_evaluation_card;
 use crate::i18n::current_locale;
@@ -107,7 +108,7 @@ impl RecurringMistakesState {
 pub struct MistakesCallbacks {
     pub on_select_database: UiCallback<Option<Uuid>>,
     pub on_select_game_plan: UiCallback<Option<GamePlan>>,
-    pub on_toggle_independent: UiAction,
+    pub on_set_independent: UiCallback<bool>,
     pub on_refresh: UiAction,
     pub on_practice_group: UiCallback2<GamePlan, MistakeKind>,
     pub on_toggle_unanalyzed: UiAction,
@@ -150,7 +151,6 @@ pub fn render_recurring_mistakes(
         );
     }
 
-    let on_indep = cb.on_toggle_independent.clone();
     let on_ref = cb.on_refresh.clone();
     let mut chips = Vec::new();
     if let Some(db_id) = state.database_id
@@ -176,10 +176,10 @@ pub fn render_recurring_mistakes(
 
     let on_rm_db = cb.on_select_database.clone();
     let on_rm_gp = cb.on_select_game_plan.clone();
-    let on_rm_ind = cb.on_toggle_independent.clone();
+    let on_rm_ind = cb.on_set_independent.clone();
     let on_clr_db = cb.on_select_database.clone();
     let on_clr_gp = cb.on_select_game_plan.clone();
-    let on_clr_ind = cb.on_toggle_independent.clone();
+    let on_clr_ind = cb.on_set_independent.clone();
 
     let filters_card = div()
         .id("study-mistakes-filters")
@@ -240,13 +240,12 @@ pub fn render_recurring_mistakes(
                         )))
                         .child(state.min_loss_input.clone()),
                 )
-                .child(
-                    ActionButton::new("mistakes-independent-toggle")
-                        .label(I18n::t(locale, "recurring-mistakes", "independentOnly"))
-                        .active(independent_only)
-                        .palette(palette)
-                        .on_click(move |_, window, cx| on_indep(window, cx)),
-                ),
+                .child(independent_only_checkbox(
+                    "mistakes-independent-toggle",
+                    independent_only,
+                    locale,
+                    cb.on_set_independent,
+                )),
         )
         .when(!chips.is_empty(), |this| {
             this.child(
@@ -255,14 +254,14 @@ pub fn render_recurring_mistakes(
                     .on_remove(move |id, window, cx| match id {
                         "db" => on_rm_db(None, window, cx),
                         "plan" => on_rm_gp(None, window, cx),
-                        "independent" => on_rm_ind(window, cx),
+                        "independent" => on_rm_ind(false, window, cx),
                         _ => {}
                     })
                     .on_clear_all(move |window, cx| {
                         on_clr_db(None, window, cx);
                         on_clr_gp(None, window, cx);
                         if independent_only {
-                            on_clr_ind(window, cx);
+                            on_clr_ind(false, window, cx);
                         }
                     }),
             )
