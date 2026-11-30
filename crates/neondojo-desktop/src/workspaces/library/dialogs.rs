@@ -6,6 +6,7 @@ use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, StatusBanner};
+use crate::ui::destination_picker::{Destination, MAX_ONE_CLICK_DESTINATIONS, destination_select};
 use crate::ui::engine_choices::{
     EnginePurpose, analysis_engine, depth_radios, engine_radios, supported_depth_or_first,
 };
@@ -14,9 +15,6 @@ use crate::ui::modal::{
     ModalBusyLock, ModalConfig, ModalSize, open_library_dialog, open_modal_dialog,
 };
 use crate::workspaces::library::LibraryWorkspace;
-use crate::workspaces::library::destination_picker::{
-    MAX_ONE_CLICK_DESTINATIONS, destination_select,
-};
 use crate::workspaces::library::state::{
     BatchMatch, accepts_library_matches, clone_database_match, database_display_name, parse_tag_csv,
 };
@@ -839,8 +837,13 @@ impl Render for BatchActionModalView {
                 let picker = if self.target_databases.len() > MAX_ONE_CLICK_DESTINATIONS {
                     destination_select(
                         "library-batch-destination-select",
-                        &self.target_databases,
-                        locale,
+                        self.target_databases
+                            .iter()
+                            .map(|db| Destination {
+                                id: db.id,
+                                name: database_display_name(db, locale).into(),
+                            })
+                            .collect(),
                         self.selected_target_db,
                         |view, id| view.selected_target_db = Some(id),
                         window,

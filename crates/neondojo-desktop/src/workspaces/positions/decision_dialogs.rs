@@ -3,6 +3,7 @@
 //! - [`DecisionPracticeDialogView`]: Interactive up-to-20-errors practice modal.
 
 use super::decision_search::{DecisionHitRow, DecisionSearchView};
+use super::deck_picker::deck_picker;
 use super::practice_board::{CheckerPracticeDraft, position_to_board_position};
 use super::{spawn_facade_read, spawn_facade_write};
 use crate::app_context::themed_board;
@@ -199,7 +200,7 @@ impl DecisionDeckDialogView {
 }
 
 impl Render for DecisionDeckDialogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
         let pb = |k: &'static str| I18n::t(locale, "position-browser", k);
@@ -207,24 +208,15 @@ impl Render for DecisionDeckDialogView {
         let disabled = self.submitting || self.creating;
         let ent = cx.entity();
 
-        let mut decks_row = div().h_flex().flex_wrap().gap(px(6.0));
-        for deck in &self.decks {
-            let id = deck.id;
-            let ent_d = ent.clone();
-            decks_row = decks_row.child(
-                ActionButton::new(SharedString::from(format!("ds-deck-pick-{id}")))
-                    .label(format!("{} ({})", deck.name, deck.card_count))
-                    .active(self.selected_deck_id == Some(id))
-                    .disabled(disabled)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_d.update(cx, |v, cx| {
-                            v.selected_deck_id = Some(id);
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let decks_row = deck_picker(
+            "ds-deck-picker",
+            &self.decks,
+            self.selected_deck_id,
+            disabled,
+            |view, id| view.selected_deck_id = Some(id),
+            window,
+            cx,
+        );
 
         let add_lbl = if self.submitting {
             ds("addingDecisions").to_string()
@@ -240,18 +232,7 @@ impl Render for DecisionDeckDialogView {
         div()
             .v_flex()
             .gap(px(12.0))
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_label()
-                            .text_color(p.text)
-                            .child(pb("chooseDeck")),
-                    )
-                    .child(decks_row),
-            )
+            .child(decks_row)
             .child(
                 div()
                     .h_flex()
