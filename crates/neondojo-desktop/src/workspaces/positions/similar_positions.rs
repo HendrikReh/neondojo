@@ -20,6 +20,7 @@ use crate::app_context::{DesktopAppContext, themed_board};
 use crate::events::WorkspaceEvent;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::local_state::{LocalUiState, PendingSimilarPractice};
+use crate::review::preview_controls::{ArrowComparisonTarget, move_preview_radios};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
@@ -1190,12 +1191,6 @@ impl Render for SimilarPositionsView {
 
 // ── Interactive Similar Position Practice Modal ──────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ArrowPreviewChoice {
-    Played,
-    Best,
-}
-
 enum SimilarPracticeFeedback {
     Scored(CheckerPracticeScore),
     Revealed(CheckerPracticeAnswer),
@@ -1215,7 +1210,7 @@ struct SimilarPracticeSessionView {
     board: Entity<BoardView>,
     draft: Option<CheckerPracticeDraft>,
     feedback: Option<SimilarPracticeFeedback>,
-    preview_choice: ArrowPreviewChoice,
+    preview_choice: ArrowComparisonTarget,
     submitting_score: bool,
     submitting_reveal: bool,
     error: Option<SharedString>,
@@ -1278,7 +1273,7 @@ impl SimilarPracticeSessionView {
             board,
             draft: None,
             feedback: None,
-            preview_choice: ArrowPreviewChoice::Best,
+            preview_choice: ArrowComparisonTarget::BestPlay,
             submitting_score: false,
             submitting_reveal: false,
             error: None,
@@ -1318,7 +1313,7 @@ impl SimilarPracticeSessionView {
 
     fn prepare_question(&mut self, cx: &mut Context<Self>) {
         self.feedback = None;
-        self.preview_choice = ArrowPreviewChoice::Best;
+        self.preview_choice = ArrowComparisonTarget::BestPlay;
         self.submitting_score = false;
         self.submitting_reveal = false;
         self.error = None;
@@ -1348,10 +1343,10 @@ impl SimilarPracticeSessionView {
             ),
             Some(fb) => {
                 let preview = match (fb, self.preview_choice) {
-                    (SimilarPracticeFeedback::Scored(_), ArrowPreviewChoice::Played) => {
+                    (SimilarPracticeFeedback::Scored(_), ArrowComparisonTarget::YourMove) => {
                         draft.project_draft_preview()
                     }
-                    (SimilarPracticeFeedback::Scored(s), ArrowPreviewChoice::Best) => {
+                    (SimilarPracticeFeedback::Scored(s), ArrowComparisonTarget::BestPlay) => {
                         draft.project_notation_preview(&s.best)
                     }
                     (SimilarPracticeFeedback::Revealed(a), _) => {
@@ -1417,7 +1412,7 @@ impl SimilarPracticeSessionView {
                 match res {
                     Ok(score) => {
                         v.feedback = Some(SimilarPracticeFeedback::Scored(score));
-                        v.preview_choice = ArrowPreviewChoice::Best;
+                        v.preview_choice = ArrowComparisonTarget::BestPlay;
                         v.sync_board(cx);
                     }
                     Err(err) => {
@@ -1464,7 +1459,7 @@ impl SimilarPracticeSessionView {
                 match res {
                     Ok(ans) => {
                         v.feedback = Some(SimilarPracticeFeedback::Revealed(ans));
-                        v.preview_choice = ArrowPreviewChoice::Best;
+                        v.preview_choice = ArrowComparisonTarget::BestPlay;
                         v.sync_board(cx);
                     }
                     Err(err) => {
@@ -1751,42 +1746,23 @@ impl Render for SimilarPracticeSessionView {
 
             match fb {
                 SimilarPracticeFeedback::Scored(score) => {
-                    let ent_pl = ent.clone();
-                    let ent_bp = ent.clone();
+                    let session = ent.clone();
                     fb_box =
                         fb_box
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(
-                                        ActionButton::new("sim-prac-arrows-played")
-                                            .label(pb("practiceYourMove"))
-                                            .active(
-                                                self.preview_choice == ArrowPreviewChoice::Played,
-                                            )
-                                            .palette(p)
-                                            .on_click(move |_, _, cx| {
-                                                ent_pl.update(cx, |v, cx| {
-                                                    v.preview_choice = ArrowPreviewChoice::Played;
-                                                    v.sync_board(cx);
-                                                });
-                                            }),
-                                    )
-                                    .child(
-                                        ActionButton::new("sim-prac-arrows-best")
-                                            .label(pb("practiceBestPlay"))
-                                            .active(self.preview_choice == ArrowPreviewChoice::Best)
-                                            .palette(p)
-                                            .on_click(move |_, _, cx| {
-                                                ent_bp.update(cx, |v, cx| {
-                                                    v.preview_choice = ArrowPreviewChoice::Best;
-                                                    v.sync_board(cx);
-                                                });
-                                            }),
-                                    ),
-                            )
+                            .child(move_preview_radios(
+                                "sim-prac-arrow-target",
+                                self.preview_choice,
+                                [
+                                    (ArrowComparisonTarget::YourMove, pb("practiceYourMove")),
+                                    (ArrowComparisonTarget::BestPlay, pb("practiceBestPlay")),
+                                ],
+                                move |target, _, cx| {
+                                    session.update(cx, |v, cx| {
+                                        v.preview_choice = target;
+                                        v.sync_board(cx);
+                                    });
+                                },
+                            ))
                             .child(div().text_body().tabular_nums().text_color(p.text).child(
                                 format!(
                             "{}: {} · {}: {} ({}) · {}: {} ({})",
@@ -1904,5 +1880,75 @@ impl Render for SimilarPracticeSessionView {
 
         actions = actions.child(left_actions).child(right_actions);
         root.child(actions).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+    #[gpui_kit::test]
+    fn similar_move_preview_radios_follow_scored_feedback(cx: &mut gpui_kit::TestAppContext) {
+        let (window, session) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let parent = cx.new(|cx| SimilarPositionsView::new(None, window, cx));
+                let busy = ModalBusyLock::new_entity(false, cx);
+                let hit = SimilarHit {
+                    position: super::super::tests::sample_position(
+                        Uuid::new_v4(),
+                        Uuid::new_v4(),
+                        1,
+                        1,
+                    ),
+                    match_name: "Practice".into(),
+                    white: "White".into(),
+                    black: "Black".into(),
+                    distance: 0,
+                    equity_loss: None,
+                };
+                cx.new(|cx| {
+                    SimilarPracticeSessionView::new(None, vec![hit], parent, busy, window, cx)
+                })
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            let group = "sim-prac-arrow-target";
+            window.render_frame(cx);
+            assert!(window.try_find(group).is_none());
+            session.update(cx, |s, cx| {
+                s.feedback = Some(SimilarPracticeFeedback::Scored(CheckerPracticeScore {
+                    best: "8/5 6/5".into(),
+                    played: "13/10 24/23".into(),
+                    best_equity: None,
+                    played_equity: None,
+                    equity_loss: 0.04,
+                    engine: None,
+                    depth: None,
+                }));
+                s.sync_board(cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(group).find_by_label("Best play").checked(),
+                Some(true)
+            );
+            for (index, label, target) in [
+                (0usize, "Your move", ArrowComparisonTarget::YourMove),
+                (1, "Best play", ArrowComparisonTarget::BestPlay),
+            ] {
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(group).find_by_label(label).checked(),
+                    Some(true)
+                );
+                assert_eq!(session.read(cx).preview_choice, target);
+            }
+        })
+        .unwrap();
     }
 }

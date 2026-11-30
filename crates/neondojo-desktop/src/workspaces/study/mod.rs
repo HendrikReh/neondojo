@@ -4832,6 +4832,21 @@ mod tests {
         }
     }
 
+    fn study_card_question(kind: &str) -> CardQuestion {
+        CardQuestion {
+            id: Uuid::new_v4(),
+            version: 1,
+            kind: kind.into(),
+            position: None,
+            players: Default::default(),
+            prompt: String::new(),
+            source: None,
+            due_at: Utc::now(),
+            review_count: 0,
+            tags_version: 1,
+        }
+    }
+
     fn cube_practice_round(kind: &str) -> neondojo::learning::PracticeRound {
         use neondojo::learning::{PracticeRound, RoundSummary};
         PracticeRound {
@@ -4843,18 +4858,7 @@ mod tests {
             transfer: false,
             missing: false,
             marked: false,
-            card: Some(CardQuestion {
-                id: Uuid::new_v4(),
-                version: 1,
-                kind: kind.into(),
-                position: None,
-                players: Default::default(),
-                prompt: String::new(),
-                source: None,
-                due_at: Utc::now(),
-                review_count: 0,
-                tags_version: 1,
-            }),
+            card: Some(study_card_question(kind)),
             result: None,
             summary: RoundSummary {
                 errors: 0,
@@ -5884,9 +5888,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn checker_exercise_controller_plays_opening_31_and_undoes() {
-        let pos = Position {
+    fn opening_checker_position() -> Position {
+        Position {
             cube_enabled: Some(true),
             id: Uuid::new_v4(),
             match_uuid: Uuid::new_v4(),
@@ -5899,7 +5902,12 @@ mod tests {
             position_id: "4HPwATDgc/ABMA".into(),
             gnubg_match_id: "cAgAAAAAAAAA".into(),
             notation: String::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn checker_exercise_controller_plays_opening_31_and_undoes() {
+        let pos = opening_checker_position();
         let mut ctrl = common::CheckerExerciseController::from_position(&pos, None);
         assert!(!ctrl.is_forced_pass());
         assert!(!ctrl.is_complete());
@@ -5916,6 +5924,92 @@ mod tests {
         assert!(ctrl.undo_step());
         assert!(!ctrl.is_complete());
         assert_eq!(ctrl.chosen_steps.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn flashcard_move_preview_radios_follow_reveal(cx: &mut gpui_kit::TestAppContext) {
+        use crate::review::preview_controls::ArrowComparisonTarget;
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.click("study-tab-flashcards", cx);
+            let card_id = study.update(cx, |ws, cx| {
+                let mut card = study_card_question("checker");
+                card.position = Some(opening_checker_position());
+                let id = card.id;
+                ws.fsrs.active = true;
+                ws.fsrs.apply_next_card(
+                    NextCard {
+                        card: Some(card),
+                        counts: ReviewCounts {
+                            total: 1,
+                            due: 1,
+                            new: 0,
+                            new_available: 0,
+                        },
+                        active_attempt: None,
+                    },
+                    None,
+                    cx,
+                );
+                cx.notify();
+                id
+            });
+            let group = "fsrs-arrow-target";
+            window.render_frame(cx);
+            assert!(window.try_find(group).is_none());
+            study.update(cx, |ws, cx| {
+                ws.fsrs.apply_revealed(
+                    RevealedCard {
+                        card_id,
+                        version: 1,
+                        session_id: Uuid::new_v4(),
+                        answer: CardAnswer {
+                            solution: None,
+                            notes: String::new(),
+                            tags: vec![],
+                            played: "13/10 24/23".into(),
+                        },
+                        intervals: RatingIntervals {
+                            again: 600,
+                            hard: 3600,
+                            good: 86400,
+                            easy: 345600,
+                        },
+                    },
+                    cx,
+                );
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .within(group)
+                    .find_by_label("Best decision")
+                    .checked(),
+                Some(true)
+            );
+            for (index, label, target) in [
+                (1usize, "Your answer", ArrowComparisonTarget::YourMove),
+                (0, "Best decision", ArrowComparisonTarget::BestPlay),
+            ] {
+                window.within(group).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(study.read(cx).fsrs.arrow_target, target);
+                assert_eq!(
+                    window.within(group).find_by_label(label).checked(),
+                    Some(true)
+                );
+            }
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
