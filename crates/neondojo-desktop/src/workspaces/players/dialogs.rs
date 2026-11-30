@@ -814,39 +814,46 @@ impl Render for PlayerMergeDialogView {
                 let hit_clone = hit.clone();
                 let ent = entity.clone();
                 list = list.child(
-                    div()
-                        .id(SharedString::from(format!("merge-cand-{}", hit.profile.id)))
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .bg(if selected { p.selected } else { p.surface })
-                        .border_1()
-                        .border_color(if selected { p.accent } else { p.border })
-                        .on_click(move |_, _, cx| {
-                            let chosen = hit_clone.clone();
-                            ent.update(cx, |dlg, cx| {
-                                dlg.selected_source = Some(chosen);
-                                cx.notify();
-                            });
-                        })
-                        .child(
-                            div()
-                                .text_label()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text)
-                                .child(hit.profile.display_name.clone()),
-                        )
-                        .child(div().text_meta().tabular_nums().text_color(p.muted).child(
-                            format!(
+                    gpui_kit::base::Button::new(SharedString::from(format!(
+                        "merge-cand-{}",
+                        hit.profile.id
+                    )))
+                    .aria_selected(selected)
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .bg(if selected { p.selected } else { p.surface })
+                    .border_1()
+                    .border_color(if selected { p.accent } else { p.border })
+                    .on_click(move |_, _, cx| {
+                        let chosen = hit_clone.clone();
+                        ent.update(cx, |dlg, cx| {
+                            dlg.selected_source = Some(chosen);
+                            cx.notify();
+                        });
+                    })
+                    .child(
+                        div()
+                            .text_label()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.text)
+                            .child(hit.profile.display_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_meta()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .child(format!(
                                 "{} · {}",
                                 format_int(locale, hit.profile.match_count),
                                 I18n::t(locale, "player-directory", "matches")
-                            ),
-                        )),
+                            )),
+                    ),
                 );
             }
         }

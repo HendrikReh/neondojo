@@ -2115,52 +2115,55 @@ impl Render for EngineMatchWorkspace {
                         status_line.push_str(&series_progress_text(locale, run));
                     }
                     out.push(
-                        div()
-                            .id(SharedString::from(format!("duel-row-{run_id}")))
-                            .w_full()
-                            .v_flex()
-                            .gap(px(2.0))
-                            .p(px(8.0))
-                            .mb(px(4.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(if selected { p.accent } else { p.border })
-                            .bg(if selected { p.selected } else { p.surface_alt })
-                            .cursor_pointer()
-                            .when_some(cancelled_series_tooltip(locale, run), |row, tip| {
-                                row.tooltip(move |window, cx| {
-                                    Tooltip::new(tip.clone()).build(window, cx)
-                                })
+                        gpui_kit::base::Button::new(SharedString::from(format!(
+                            "duel-row-{run_id}"
+                        )))
+                        .items_stretch()
+                        .aria_selected(selected)
+                        .w_full()
+                        .v_flex()
+                        .gap(px(2.0))
+                        .p(px(8.0))
+                        .mb(px(4.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(if selected { p.accent } else { p.border })
+                        .bg(if selected { p.selected } else { p.surface_alt })
+                        .cursor_pointer()
+                        .when_some(cancelled_series_tooltip(locale, run), |row, tip| {
+                            row.tooltip(move |window, cx| {
+                                Tooltip::new(tip.clone()).build(window, cx)
                             })
-                            .on_click(move |_, _, cx| {
-                                ent.update(cx, |ws, cx| ws.select_series(run_id, cx));
-                            })
-                            .child(
-                                div()
-                                    .text_micro()
-                                    .tabular_nums()
-                                    .text_color(p.muted)
-                                    .child(format_datetime_short_local(locale, run.created_at)),
-                            )
-                            .child(
-                                div()
-                                    .text_label()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .truncate()
-                                    .child(format!(
-                                        "{} / {}",
-                                        competitor_label(locale, &run.configuration.a),
-                                        competitor_label(locale, &run.configuration.b)
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .text_color(p.muted)
-                                    .truncate()
-                                    .child(status_line),
-                            ),
+                        })
+                        .on_click(move |_, _, cx| {
+                            ent.update(cx, |ws, cx| ws.select_series(run_id, cx));
+                        })
+                        .child(
+                            div()
+                                .text_micro()
+                                .tabular_nums()
+                                .text_color(p.muted)
+                                .child(format_datetime_short_local(locale, run.created_at)),
+                        )
+                        .child(
+                            div()
+                                .text_label()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .truncate()
+                                .child(format!(
+                                    "{} / {}",
+                                    competitor_label(locale, &run.configuration.a),
+                                    competitor_label(locale, &run.configuration.b)
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_meta()
+                                .text_color(p.muted)
+                                .truncate()
+                                .child(status_line),
+                        ),
                     );
                 }
                 out

@@ -507,27 +507,26 @@ impl LibraryWorkspace {
                 let tag_clone = tag.clone();
                 let ent_tag = entity.clone();
                 tag_row = tag_row.child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "library-note-tag-{idx}-{t_idx}"
-                        )))
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(4.0))
-                        .bg(p.surface_alt)
-                        .border_1()
-                        .border_color(p.border)
-                        .text_meta()
-                        .text_color(p.accent)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(p.selected))
-                        .on_click(move |_, window, cx| {
-                            let tag_val = tag_clone.clone();
-                            ent_tag.update(cx, |this, cx| {
-                                this.search_notes_by_exact_tag(tag_val, window, cx);
-                            });
-                        })
-                        .child(tag.clone()),
+                    gpui_kit::base::Button::new(SharedString::from(format!(
+                        "library-note-tag-{idx}-{t_idx}"
+                    )))
+                    .px(px(6.0))
+                    .py(px(2.0))
+                    .rounded(px(4.0))
+                    .bg(p.surface_alt)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_meta()
+                    .text_color(p.accent)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.selected))
+                    .on_click(move |_, window, cx| {
+                        let tag_val = tag_clone.clone();
+                        ent_tag.update(cx, |this, cx| {
+                            this.search_notes_by_exact_tag(tag_val, window, cx);
+                        });
+                    })
+                    .child(tag.clone()),
                 );
             }
 

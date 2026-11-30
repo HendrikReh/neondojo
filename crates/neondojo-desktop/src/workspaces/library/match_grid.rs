@@ -531,12 +531,9 @@ impl TableDelegate for MatchGrid {
             MatchColumn::Data(data) => data.header_label(locale),
             _ => tip.clone(),
         };
-        div()
-            .id(SharedString::from(format!("library-th-{}", spec.kind.id())))
-            .test_support()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+        let id = SharedString::from(format!("library-th-{}", spec.kind.id()));
+        let content = div()
+            .size_full()
             .h_flex()
             .items_center()
             .pl(px(6.0))
@@ -551,13 +548,28 @@ impl TableDelegate for MatchGrid {
                     p.muted
                 },
             )
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .when_some(spec.kind.sort_key(), |el, key| {
-                el.cursor_pointer()
-                    .on_click(move |_, _, cx| owner.update(cx, |ws, cx| ws.toggle_sort(key, cx)))
-            })
-            .child(div().truncate().child(label))
-            .into_any_element()
+            .child(div().truncate().child(label));
+        if let Some(key) = spec.kind.sort_key() {
+            gpui_kit::base::Button::new(id)
+                .size_full()
+                .accessibility_label(I18n::format(
+                    locale,
+                    "library",
+                    "sortColumn",
+                    &[("column", tip.clone().into())],
+                ))
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .cursor_pointer()
+                .on_click(move |_, _, cx| owner.update(cx, |ws, cx| ws.toggle_sort(key, cx)))
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+                .id(id)
+                .test_support()
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .into_any_element()
+        }
     }
 
     fn render_tr(
@@ -703,19 +715,22 @@ impl TableDelegate for MatchGrid {
             } else {
                 "library-row-open"
             };
-            return base()
-                .id(SharedString::from(format!(
-                    "{prefix}-{}",
-                    library_row_key(item)
-                )))
-                .test_support()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.accent)
-                .cursor_pointer()
-                .hover(move |s| s.text_color(p.accent_hover))
-                .on_click(move |_, _, cx| owner.update(cx, |_, cx| cx.emit(event.clone())))
-                .child(text)
-                .into_any_element();
+            return gpui_kit::base::Button::new(SharedString::from(format!(
+                "{prefix}-{}",
+                library_row_key(item)
+            )))
+            .size_full()
+            .justify_start()
+            .px(px(8.0))
+            .text_table()
+            .overflow_hidden()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.accent)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(p.accent_hover))
+            .on_click(move |_, _, cx| owner.update(cx, |_, cx| cx.emit(event.clone())))
+            .child(text)
+            .into_any_element();
         }
 
         use LibraryDataColumn as Data;

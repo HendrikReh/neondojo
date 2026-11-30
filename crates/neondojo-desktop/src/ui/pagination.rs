@@ -7,10 +7,9 @@ use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use gpui_kit::{
     App, CursorStyle, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    accesskit,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
     base::{Pagination, PaginationState, StyledExt},
-    div, hsla, px,
+    hsla, px,
 };
 use neondojo_i18n::I18n;
 use std::rc::Rc;
@@ -99,11 +98,10 @@ impl NumberedSearchPagination {
         };
         let border_color = if active { p.accent } else { transparent };
 
-        let mut btn = div()
-            .id(element_id)
-            .test_support()
-            .role(accesskit::Role::Button)
-            .aria_label(aria_label)
+        let mut btn = gpui_kit::base::Button::new(element_id)
+            .disabled(disabled)
+            .tab_stop(!active && !disabled)
+            .accessibility_label(aria_label)
             .aria_selected(active)
             .h_flex()
             .items_center()

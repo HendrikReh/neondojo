@@ -317,12 +317,19 @@ pub fn render_notes_inspector(props: NotesViewProps<'_>, cx: &App) -> impl IntoE
                         .text_color(p.text)
                         .child(tag.clone())
                         .child(
-                            div()
-                                .id(SharedString::from(format!("note-tag-del-{i}")))
-                                .cursor_pointer()
-                                .text_color(p.muted)
-                                .on_click(move |_, w, cx| on_rem(t_rem.clone(), w, cx))
-                                .child("×"),
+                            gpui_kit::base::Button::new(SharedString::from(format!(
+                                "note-tag-del-{i}"
+                            )))
+                            .accessibility_label(I18n::format(
+                                locale,
+                                "annotation",
+                                "removeTag",
+                                &[("tag", tag.clone().into())],
+                            ))
+                            .cursor_pointer()
+                            .text_color(p.muted)
+                            .on_click(move |_, w, cx| on_rem(t_rem.clone(), w, cx))
+                            .child("×"),
                         )
                 })),
         )
@@ -624,9 +631,9 @@ pub fn open_move_notes_dialog(
                 .children(s.moves.iter().enumerate().map(|(ix, mv)| {
                     let is_sel = ix == sel_idx;
                     let st = body_state.clone();
-                    div()
-                        .id(SharedString::from(format!("move-notes-item-{ix}")))
-                        .test_support()
+                    gpui_kit::base::Button::new(SharedString::from(format!("move-notes-item-{ix}")))
+                        .justify_start()
+                        .aria_selected(is_sel)
                         .px(px(6.0))
                         .py(px(4.0))
                         .rounded(px(4.0))

@@ -794,9 +794,8 @@ pub fn render_flashcards_browser(
                            active: bool,
                            on_sel: UiCallback<String>| {
         let hover_bg = palette.surface_alt;
-        div()
-            .id(el_id)
-            .test_support()
+        gpui_kit::base::Button::new(el_id)
+            .aria_selected(active)
             .h_flex()
             .items_center()
             .justify_between()

@@ -8,8 +8,8 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
 use gpui_kit::{
     App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window, accesskit,
-    base::StyledExt, component::tag::Tag, div, prelude::FluentBuilder, px,
+    SharedString, Styled, TestSupportExt, Window, base::StyledExt, component::tag::Tag, div,
+    prelude::FluentBuilder, px,
 };
 use neondojo_i18n::I18n;
 use std::rc::Rc;
@@ -151,25 +151,24 @@ impl RenderOnce for AppliedFilterChips {
                     &[("filter", text_content.to_string().into())],
                 ));
                 pill = pill.child(
-                    div()
-                        .id(SharedString::from(format!("filter-chip-remove-{chip_id}")))
-                        .test_support()
-                        .role(accesskit::Role::Button)
-                        .aria_label(remove_label)
-                        .tab_index(0)
-                        .focus_visible(move |s| s.border_1().border_color(focus_accent))
-                        .h_flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .child(action_icon(ActionIconName::Close, 12.0, p.muted))
-                        .when_some(remove_handler, |this, cb| {
-                            this.on_click(move |_, window, cx| cb(chip_id.as_ref(), window, cx))
-                        }),
+                    gpui_kit::base::Button::new(SharedString::from(format!(
+                        "filter-chip-remove-{chip_id}"
+                    )))
+                    .accessibility_label(remove_label)
+                    .tab_index(0)
+                    .focus_visible(move |s| s.border_1().border_color(focus_accent))
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(24.0))
+                    .h(px(24.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .child(action_icon(ActionIconName::Close, 12.0, p.muted))
+                    .when_some(remove_handler, |this, cb| {
+                        this.on_click(move |_, window, cx| cb(chip_id.as_ref(), window, cx))
+                    }),
                 );
             }
 
@@ -185,25 +184,22 @@ impl RenderOnce for AppliedFilterChips {
             let hover_color = p.text;
             let focus_accent = p.accent;
             strip = strip.child(
-                div()
-                    .id(ElementId::NamedChild(
-                        scope,
-                        "filter-chips-clear-all".into(),
-                    ))
-                    .test_support()
-                    .role(accesskit::Role::Button)
-                    .aria_label(label.clone())
-                    .tab_index(0)
-                    .focus_visible(move |s| s.border_1().border_color(focus_accent))
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .text_label()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.muted)
-                    .cursor_pointer()
-                    .hover(move |s| s.text_color(hover_color))
-                    .on_click(move |_, window, cx| on_clear(window, cx))
-                    .child(label),
+                gpui_kit::base::Button::new(ElementId::NamedChild(
+                    scope,
+                    "filter-chips-clear-all".into(),
+                ))
+                .accessibility_label(label.clone())
+                .tab_index(0)
+                .focus_visible(move |s| s.border_1().border_color(focus_accent))
+                .px(px(6.0))
+                .py(px(4.0))
+                .text_label()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.muted)
+                .cursor_pointer()
+                .hover(move |s| s.text_color(hover_color))
+                .on_click(move |_, window, cx| on_clear(window, cx))
+                .child(label),
             );
         }
 

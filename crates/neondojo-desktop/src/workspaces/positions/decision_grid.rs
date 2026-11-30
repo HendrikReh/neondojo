@@ -201,11 +201,9 @@ impl TableDelegate for DecisionGrid {
                 Some(ColumnSort::Ascending) => ActionIconName::SortUp,
                 _ => ActionIconName::SortDown,
             };
-            return div()
-                .id("ds-sort-loss")
-                .test_support()
-                .role(gpui_kit::Role::Button)
-                .aria_label(label)
+            return gpui_kit::base::Button::new("ds-sort-loss")
+                .justify_start()
+                .accessibility_label(label)
                 .tab_index(0)
                 .focus_visible(move |s| s.border_2().border_color(p.accent).rounded(px(4.0)))
                 .flex_1()
