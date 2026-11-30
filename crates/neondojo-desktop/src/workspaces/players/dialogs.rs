@@ -20,6 +20,7 @@ use gpui_kit::{
     component::{
         WindowExt,
         input::{Input, InputEvent, InputState},
+        radio::RadioGroup,
     },
     div,
     prelude::FluentBuilder,
@@ -57,7 +58,7 @@ struct PlayerEditDialogView {
     details: PlayerDetails,
     first_input: Entity<InputState>,
     last_input: Entity<InputState>,
-    alias_platform: String,
+    alias_platform: &'static str,
     alias_name_input: Entity<InputState>,
     confirm_discard: bool,
     conflict: Option<SharedString>,
@@ -110,7 +111,7 @@ impl PlayerEditDialogView {
             details,
             first_input,
             last_input,
-            alias_platform: "local".to_string(),
+            alias_platform: "local",
             alias_name_input,
             confirm_discard: false,
             conflict: None,
@@ -219,7 +220,7 @@ impl PlayerEditDialogView {
         }
         let id = self.details.profile.id;
         let version = self.details.profile.version;
-        let platform = self.alias_platform.clone();
+        let platform = self.alias_platform.to_owned();
         let locale = current_locale(cx);
 
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
@@ -323,26 +324,19 @@ impl Render for PlayerEditDialogView {
         let is_busy = self.busy.is_busy_cx(cx);
         let alias_can_add = !is_busy && !self.alias_name_input.read(cx).value().trim().is_empty();
 
-        let mut platform_bar = div().h_flex().gap(px(4.0)).flex_wrap();
-        for &(id, label) in ALIAS_PLATFORMS {
-            let active = self.alias_platform == id;
-            let ent = entity.clone();
-            let id_owned = id.to_string();
-            platform_bar = platform_bar.child(
-                ActionButton::new(SharedString::from(format!("player-alias-plat-{id}")))
-                    .label(label)
-                    .active(active)
-                    .disabled(is_busy)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        let next = id_owned.clone();
-                        ent.update(cx, |dlg, cx| {
-                            dlg.alias_platform = next;
-                            cx.notify();
-                        });
-                    }),
-            );
-        }
+        let platform_bar = RadioGroup::horizontal("player-alias-platform")
+            .flex_none()
+            .selected_index(
+                ALIAS_PLATFORMS
+                    .iter()
+                    .position(|&(id, _)| id == self.alias_platform),
+            )
+            .children(ALIAS_PLATFORMS.iter().map(|&(_, label)| label))
+            .disabled(is_busy)
+            .on_change(cx.listener(|dlg, &index: &usize, _, cx| {
+                dlg.alias_platform = ALIAS_PLATFORMS[index].0;
+                cx.notify();
+            }));
 
         let mut alias_chips = div().h_flex().gap(px(6.0)).flex_wrap();
         for (idx, alias) in self.details.aliases.iter().enumerate() {

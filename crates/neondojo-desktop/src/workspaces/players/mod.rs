@@ -1937,7 +1937,7 @@ mod tests {
     use crate::configure_app;
     use crate::local_state::LocalUiState;
     use chrono::NaiveDate;
-    use gpui_kit::{WindowOptions, test::TestWindowExt};
+    use gpui_kit::{WindowOptions, component::WindowExt, test::TestWindowExt};
     use neondojo::player_directory::{PlayerAlias, PlayerProfile, PlayerRating, PlayerRatingPoint};
     use std::sync::{Arc, Mutex};
 
@@ -2035,6 +2035,50 @@ mod tests {
             });
             window.render_frame(cx);
             assert!(window.find("player-trend-0-gnubg-2ply").visible());
+
+            window.click("player-action-edit", cx);
+            window.render_frame(cx);
+            let platforms = "player-alias-platform";
+            assert_eq!(
+                window.within(platforms).find_by_label("Local").checked(),
+                Some(true)
+            );
+            let labels = [
+                "Local",
+                "Backgammon Galaxy",
+                "Backgammon Studio",
+                "eXtreme Gammon",
+                "GNUbg",
+                "DailyGammon",
+                "Opengammon",
+                "GridGammon",
+                "FIBS",
+            ];
+            for (index, label) in labels.iter().enumerate().skip(1) {
+                window.within(platforms).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(platforms).find_by_label(label).checked(),
+                    Some(true)
+                );
+                assert_eq!(
+                    window
+                        .within(platforms)
+                        .find_by_label(labels[index - 1])
+                        .checked(),
+                    Some(false)
+                );
+            }
+            window.click("player-edit-close", cx);
+            window.render_frame(cx);
+            assert!(!window.has_active_dialog(cx));
+            window.click("player-action-edit", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.within(platforms).find_by_label("Local").checked(),
+                Some(true)
+            );
+            window.click("player-edit-close", cx);
 
             workspace.update(cx, |_, cx| {
                 cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
