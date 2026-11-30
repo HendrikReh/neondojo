@@ -3102,7 +3102,7 @@ impl StudyWorkspace {
         mistake_kind: MistakeKind,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Entity<MistakePracticeModalState> {
         let locale = current_locale(cx);
         let title = format!(
             "{} · {}",
@@ -3303,7 +3303,7 @@ impl StudyWorkspace {
             as Rc<dyn Fn(&gpui_kit::ClickEvent, &mut Window, &mut App)>);
 
         open_mistake_practice_modal(
-            modal_state,
+            modal_state.clone(),
             on_check,
             on_reveal,
             on_next,
@@ -3311,6 +3311,7 @@ impl StudyWorkspace {
             window,
             cx,
         );
+        modal_state
     }
 
     // ── Practice History Loader ─────────────────────────────────────────────
@@ -3515,7 +3516,7 @@ impl Render for StudyWorkspace {
                     on_practice_mistake: Rc::new({
                         let ws = ws_entity.clone();
                         move |gp, mk, window, cx| {
-                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx))
+                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx));
                         }
                     }),
                     on_save_new_cards_per_day: Rc::new({
@@ -4477,7 +4478,7 @@ impl Render for StudyWorkspace {
                     on_practice_group: Rc::new({
                         let ws = ws_entity.clone();
                         move |gp, mk, window, cx| {
-                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx))
+                            ws.update(cx, |w, cx| w.launch_mistake_practice(gp, mk, window, cx));
                         }
                     }),
                     on_toggle_unanalyzed: Rc::new({
@@ -5055,13 +5056,7 @@ mod tests {
         cx.update_window(window, |_, window, cx| {
             window.click("study-tab-mistakes", cx);
             let modal = study.update(cx, |ws, cx| {
-                ws.launch_mistake_practice(
-                    GamePlan::Opening,
-                    MistakeKind::MissedDouble,
-                    window,
-                    cx,
-                );
-                ws.active_mistake_modal.clone().unwrap()
+                ws.launch_mistake_practice(GamePlan::Opening, MistakeKind::MissedDouble, window, cx)
             });
             for (kind, group, labels) in [
                 ("cube_offer", "study-cube-offer", ["No double", "Double"]),
