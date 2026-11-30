@@ -1,8 +1,8 @@
 //! Analysis, match/game/position reads, review decisions, catalogs,
-//! opening-book lookup, cube context/chances, game plans, explanations,
-//! and annotations facade methods.
+//! position rollouts, opening-book lookup, cube context/chances, game plans,
+//! explanations, and annotations facade methods.
 
-use super::BackendFacade;
+use super::{BackendFacade, FacadeFuture};
 use crate::{
     analysis_catalog::{
         self, AnalysisCatalogPage, AnalysisCatalogQuery, AnalysisSelection,
@@ -33,6 +33,7 @@ use crate::{
     move_catalog::{self, GameDecisions, StoredMove},
     move_explanation::{self, MoveExplanation, MoveExplanationRequest},
     opening_book::{self, BookLookup},
+    position_rollouts::{self, CreateRolloutRequest, RolloutTargetQuery, RolloutTargetView},
     practice,
     review_decisions::{self, ReviewDecisionPage, ReviewQuery},
 };
@@ -41,259 +42,318 @@ use uuid::Uuid;
 impl BackendFacade {
     // ── Match, Game & Position Reads ─────────────────────────────────────────
 
-    pub async fn match_games(&self, match_id: Uuid) -> Result<Vec<MatchGame>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::get_match_games(&self.state, match_id).await
+    pub fn match_games(&self, match_id: Uuid) -> FacadeFuture<'_, Vec<MatchGame>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::get_match_games(&self.state, match_id).await
+        })
     }
 
-    pub async fn match_import_warnings(
-        &self,
-        match_id: Uuid,
-    ) -> Result<Vec<ImportWarning>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::get_match_import_warnings(&self.state, match_id).await
+    pub fn match_import_warnings(&self, match_id: Uuid) -> FacadeFuture<'_, Vec<ImportWarning>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::get_match_import_warnings(&self.state, match_id).await
+        })
     }
 
-    pub async fn match_dice(
-        &self,
-        match_id: Uuid,
-        game_no: Option<i32>,
-    ) -> Result<DiceStats, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::get_match_dice(&self.state, match_id, game_no).await
+    pub fn match_dice(&self, match_id: Uuid, game_no: Option<i32>) -> FacadeFuture<'_, DiceStats> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::get_match_dice(&self.state, match_id, game_no).await
+        })
     }
 
     /// Returns the stored SGF bytes for a match (same payload as `GET /api/matches/{id}/source`).
-    pub async fn match_source_bytes(&self, match_id: Uuid) -> Result<Vec<u8>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        Ok(api::get_match_source_sgf(&self.state, match_id)
-            .await?
-            .into_bytes())
+    pub fn match_source_bytes(&self, match_id: Uuid) -> FacadeFuture<'_, Vec<u8>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(api::get_match_source_sgf(&self.state, match_id)
+                .await?
+                .into_bytes())
+        })
     }
 
-    pub async fn list_positions(&self, query: PositionQuery) -> Result<PositionPage, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::list_positions(&self.state, query).await
+    pub fn list_positions(&self, query: PositionQuery) -> FacadeFuture<'_, PositionPage> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::list_positions(&self.state, query).await
+        })
     }
 
-    pub async fn get_position(&self, position_id: Uuid) -> Result<Position, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::get_position_by_id(&self.state, position_id).await
+    pub fn get_position(&self, position_id: Uuid) -> FacadeFuture<'_, Position> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::get_position_by_id(&self.state, position_id).await
+        })
     }
 
-    pub async fn list_position_jobs(
+    pub fn list_position_jobs(
         &self,
         position_id: Uuid,
         engine_id: Option<MatchAnalysisEngine>,
-    ) -> Result<Vec<Job>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        analysis_catalog::list_position_jobs(&self.state, position_id, engine_id).await
+    ) -> FacadeFuture<'_, Vec<Job>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            analysis_catalog::list_position_jobs(&self.state, position_id, engine_id).await
+        })
     }
 
-    pub async fn delete_position_job(
-        &self,
-        position_id: Uuid,
-        job_id: Uuid,
-    ) -> Result<(), DomainError> {
-        let _guard = self.db_access_guard()?;
-        analysis_catalog::remove_position_job(&self.state, position_id, job_id).await
+    pub fn delete_position_job(&self, position_id: Uuid, job_id: Uuid) -> FacadeFuture<'_, ()> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            analysis_catalog::remove_position_job(&self.state, position_id, job_id).await
+        })
     }
 
-    // ── Analysis Jobs, Catalog & Statistics ──────────────────────────────────
+    // ── Analysis Jobs, Rollouts, Catalog & Statistics ────────────────────────
 
-    pub async fn create_position_job(&self, request: JobRequest) -> Result<Job, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::submit_position_job(&self.state, request).await
+    pub fn create_position_job(&self, request: JobRequest) -> FacadeFuture<'_, Job> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::submit_position_job(&self.state, request).await
+        })
     }
 
-    pub async fn latest_match_analysis(
+    pub fn rollout_target(&self, query: RolloutTargetQuery) -> FacadeFuture<'_, RolloutTargetView> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_rollouts::target(&self.state, query).await
+        })
+    }
+
+    pub fn create_rollout(&self, request: CreateRolloutRequest) -> FacadeFuture<'_, Job> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            position_rollouts::submit(&self.state, request).await
+        })
+    }
+
+    pub fn latest_match_analysis(
         &self,
         match_id: Uuid,
         query: MatchAnalysisQuery,
-    ) -> Result<Option<Job>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::get_latest_match_analysis(&self.state, match_id, query).await
+    ) -> FacadeFuture<'_, Option<Job>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::get_latest_match_analysis(&self.state, match_id, query).await
+        })
     }
 
-    pub async fn create_match_analysis(
+    pub fn create_match_analysis(
         &self,
         match_id: Uuid,
         request: MatchAnalysisRequest,
-    ) -> Result<Job, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::submit_match_analysis(&self.state, match_id, request).await
+    ) -> FacadeFuture<'_, Job> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::submit_match_analysis(&self.state, match_id, request).await
+        })
     }
 
-    pub async fn list_match_analysis_jobs(
+    pub fn list_match_analysis_jobs(
         &self,
         match_id: Uuid,
         game_no: Option<i32>,
-    ) -> Result<Vec<AnalysisComparisonRun>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::get_match_analysis_jobs(&self.state, match_id, game_no).await
+    ) -> FacadeFuture<'_, Vec<AnalysisComparisonRun>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::get_match_analysis_jobs(&self.state, match_id, game_no).await
+        })
     }
 
-    pub async fn move_analyses(
+    pub fn move_analyses(
         &self,
         job_id: Uuid,
         query: MoveAnalysisQuery,
-    ) -> Result<MoveAnalysisPage, DomainError> {
-        let _guard = self.db_access_guard()?;
-        api::list_move_analyses(&self.state, job_id, query).await
+    ) -> FacadeFuture<'_, MoveAnalysisPage> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            api::list_move_analyses(&self.state, job_id, query).await
+        })
     }
 
-    pub async fn job_remaining_time(
-        &self,
-        job_id: Uuid,
-    ) -> Result<AnalysisRemainingTime, DomainError> {
-        let _guard = self.db_access_guard()?;
-        analysis_timing::load_remaining_time(&self.state, job_id).await
+    pub fn job_remaining_time(&self, job_id: Uuid) -> FacadeFuture<'_, AnalysisRemainingTime> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            analysis_timing::load_remaining_time(&self.state, job_id).await
+        })
     }
 
-    pub async fn estimate_analysis_time(
+    pub fn estimate_analysis_time(
         &self,
         match_id: Uuid,
         query: EstimateQuery,
-    ) -> Result<AnalysisTimeEstimate, DomainError> {
-        let _guard = self.db_access_guard()?;
-        estimate::estimate_match_analysis(&self.state, match_id, query).await
+    ) -> FacadeFuture<'_, AnalysisTimeEstimate> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            estimate::estimate_match_analysis(&self.state, match_id, query).await
+        })
     }
 
-    pub async fn list_analysis_catalog(
+    pub fn list_analysis_catalog(
         &self,
         match_id: Uuid,
         query: AnalysisCatalogQuery,
-    ) -> Result<AnalysisCatalogPage, DomainError> {
-        let _guard = self.db_access_guard()?;
-        analysis_catalog::list_catalog(&self.state, match_id, query).await
+    ) -> FacadeFuture<'_, AnalysisCatalogPage> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            analysis_catalog::list_catalog(&self.state, match_id, query).await
+        })
     }
 
-    pub async fn select_displayed_analysis(
+    pub fn select_displayed_analysis(
         &self,
         match_id: Uuid,
         analysis_id: Option<String>,
-    ) -> Result<AnalysisSelection, DomainError> {
-        let _guard = self.db_access_guard()?;
-        analysis_catalog::select_analysis(
-            &self.state,
-            match_id,
-            AnalysisSelectionUpdate { analysis_id },
-        )
-        .await
-    }
-
-    pub async fn delete_analysis_entry(
-        &self,
-        match_id: Uuid,
-        analysis_id: &str,
-        source_revision: i64,
-    ) -> Result<(), DomainError> {
-        let _guard = self.db_access_guard()?;
-        analysis_catalog::delete_analysis_entry(&self.state, match_id, analysis_id, source_revision)
+    ) -> FacadeFuture<'_, AnalysisSelection> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            analysis_catalog::select_analysis(
+                &self.state,
+                match_id,
+                AnalysisSelectionUpdate { analysis_id },
+            )
             .await
+        })
     }
 
-    pub async fn get_position_analysis_result(
-        &self,
+    pub fn delete_analysis_entry<'a>(
+        &'a self,
+        match_id: Uuid,
+        analysis_id: &'a str,
+        source_revision: i64,
+    ) -> FacadeFuture<'a, ()> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            analysis_catalog::delete_analysis_entry(
+                &self.state,
+                match_id,
+                analysis_id,
+                source_revision,
+            )
+            .await
+        })
+    }
+
+    pub fn get_position_analysis_result<'a>(
+        &'a self,
         position_id: Uuid,
-        analysis_id: Option<&str>,
-    ) -> Result<Option<SelectedPositionAnalysis>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        analysis_catalog::load_position_result(&self.state, position_id, analysis_id).await
+        analysis_id: Option<&'a str>,
+    ) -> FacadeFuture<'a, Option<SelectedPositionAnalysis>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            analysis_catalog::load_position_result(&self.state, position_id, analysis_id).await
+        })
     }
 
-    pub async fn get_match_statistics(
+    pub fn get_match_statistics(
         &self,
         match_id: Uuid,
         query: CatalogStatisticsQuery,
-    ) -> Result<MatchAnalysisStatistics, DomainError> {
-        let _guard = self.db_access_guard()?;
-        analysis_statistics::catalog::load_match_statistics(&self.state, match_id, query).await
+    ) -> FacadeFuture<'_, MatchAnalysisStatistics> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            analysis_statistics::catalog::load_match_statistics(&self.state, match_id, query).await
+        })
     }
 
-    pub async fn get_job_statistics(
-        &self,
-        job_id: Uuid,
-    ) -> Result<JobAnalysisStatistics, DomainError> {
-        let _guard = self.db_access_guard()?;
-        Ok(analysis_statistics::load_statistics(&self.state, job_id).await?)
+    pub fn get_job_statistics(&self, job_id: Uuid) -> FacadeFuture<'_, JobAnalysisStatistics> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(analysis_statistics::load_statistics(&self.state, job_id).await?)
+        })
     }
 
     // ── Move Assessments, Move Catalog, Review & Imported Analysis ───────────
 
-    pub async fn get_move_assessments(
+    pub fn get_move_assessments(
         &self,
         match_id: Uuid,
         query: MoveAssessmentQuery,
-    ) -> Result<GameMoveAssessments, DomainError> {
-        let _guard = self.db_access_guard()?;
-        move_assessments::load_move_assessments(&self.state, match_id, query).await
+    ) -> FacadeFuture<'_, GameMoveAssessments> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            move_assessments::load_move_assessments(&self.state, match_id, query).await
+        })
     }
 
-    pub async fn get_move_catalog(
+    pub fn get_move_catalog(
         &self,
         match_id: Uuid,
         game_no: i32,
-    ) -> Result<GameDecisions, DomainError> {
-        let _guard = self.db_access_guard()?;
-        move_catalog::load_game_decisions(&self.state, match_id, game_no).await
+    ) -> FacadeFuture<'_, GameDecisions> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            move_catalog::load_game_decisions(&self.state, match_id, game_no).await
+        })
     }
 
-    pub async fn get_move(&self, move_id: Uuid) -> Result<StoredMove, DomainError> {
-        let _guard = self.db_access_guard()?;
-        move_catalog::load_move(&self.state, move_id).await
+    pub fn get_move(&self, move_id: Uuid) -> FacadeFuture<'_, StoredMove> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            move_catalog::load_move(&self.state, move_id).await
+        })
     }
 
-    pub async fn list_review_decisions(
+    pub fn list_review_decisions(
         &self,
         match_id: Uuid,
         query: ReviewQuery,
-    ) -> Result<ReviewDecisionPage, DomainError> {
-        let _guard = self.db_access_guard()?;
-        Ok(review_decisions::load_review(&self.state, match_id, query).await?)
+    ) -> FacadeFuture<'_, ReviewDecisionPage> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(review_decisions::load_review(&self.state, match_id, query).await?)
+        })
     }
 
-    pub async fn get_imported_analysis(
+    pub fn get_imported_analysis(
         &self,
         match_id: Uuid,
-    ) -> Result<ImportedAnalysisSummary, DomainError> {
-        let _guard = self.db_access_guard()?;
-        imported_analysis::load_match_summary(&self.state, match_id).await
+    ) -> FacadeFuture<'_, ImportedAnalysisSummary> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            imported_analysis::load_match_summary(&self.state, match_id).await
+        })
     }
 
-    pub async fn get_position_imported_analysis(
+    pub fn get_position_imported_analysis(
         &self,
         position_id: Uuid,
-    ) -> Result<Vec<ImportedAnalysisRecord>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        imported_analysis::load_position_records(&self.state, position_id).await
+    ) -> FacadeFuture<'_, Vec<ImportedAnalysisRecord>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            imported_analysis::load_position_records(&self.state, position_id).await
+        })
     }
 
-    pub async fn get_move_imported_analysis(
+    pub fn get_move_imported_analysis(
         &self,
         move_id: Uuid,
-    ) -> Result<Vec<ImportedAnalysisRecord>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        imported_analysis::load_move_records(&self.state, move_id).await
+    ) -> FacadeFuture<'_, Vec<ImportedAnalysisRecord>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            imported_analysis::load_move_records(&self.state, move_id).await
+        })
     }
 
-    pub async fn get_imported_rollout(
+    pub fn get_imported_rollout(
         &self,
         analysis_id: Uuid,
         candidate_slot: Option<u8>,
-    ) -> Result<crate::import::XgRolloutDetail, DomainError> {
-        let _guard = self.db_access_guard()?;
-        imported_analysis::rollout::load(&self.state, analysis_id, candidate_slot).await
+    ) -> FacadeFuture<'_, crate::import::XgRolloutDetail> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            imported_analysis::rollout::load(&self.state, analysis_id, candidate_slot).await
+        })
     }
 
     // ── Opening Book, Cube Context/Chances, Game Plans & Explanations ────────
 
-    pub async fn lookup_opening_book_position(
-        &self,
-        position_id: Uuid,
-    ) -> Result<BookLookup, DomainError> {
-        let _guard = self.db_access_guard()?;
-        opening_book::lookup_position_book(&self.state, position_id).await
+    pub fn lookup_opening_book_position(&self, position_id: Uuid) -> FacadeFuture<'_, BookLookup> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            opening_book::lookup_position_book(&self.state, position_id).await
+        })
     }
 
     /// Synchronous, database-free match equity & take-point context for a cube decision.
@@ -305,13 +365,15 @@ impl BackendFacade {
         cube_context::cube_context(match_id, doubler).map_err(DomainError::invalid)
     }
 
-    pub async fn calculate_cube_chances(
-        &self,
-        position: &Position,
+    pub fn calculate_cube_chances<'a>(
+        &'a self,
+        position: &'a Position,
         response: bool,
-    ) -> Result<CubeChances, DomainError> {
-        let _guard = self.db_access_guard()?;
-        Ok(practice::evaluation::cube_chances(&self.state, position, response).await?)
+    ) -> FacadeFuture<'a, CubeChances> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(practice::evaluation::cube_chances(&self.state, position, response).await?)
+        })
     }
 
     /// Synchronous, database-free game-plan classification for both sides.
@@ -329,44 +391,47 @@ impl BackendFacade {
 
     // ── Annotations & Tags ───────────────────────────────────────────────────
 
-    pub async fn get_annotations(
-        &self,
-        kind: AnnotationKind,
-        id: Uuid,
-    ) -> Result<Annotation, DomainError> {
-        let _guard = self.db_access_guard()?;
-        annotations::load_target_annotation(&self.state, kind, id).await
+    pub fn get_annotations(&self, kind: AnnotationKind, id: Uuid) -> FacadeFuture<'_, Annotation> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::load_target_annotation(&self.state, kind, id).await
+        })
     }
 
-    pub async fn save_annotations(
+    pub fn save_annotations(
         &self,
         kind: AnnotationKind,
         id: Uuid,
         update: AnnotationUpdate,
-    ) -> Result<Annotation, DomainError> {
-        let _guard = self.db_access_guard()?;
-        annotations::save_target_annotation(&self.state, kind, id, update).await
+    ) -> FacadeFuture<'_, Annotation> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::save_target_annotation(&self.state, kind, id, update).await
+        })
     }
 
-    pub async fn search_annotations(
-        &self,
-        query: SearchQuery,
-    ) -> Result<AnnotationPage, DomainError> {
-        let _guard = self.db_access_guard()?;
-        annotations::run_search_annotations(&self.state, query).await
+    pub fn search_annotations(&self, query: SearchQuery) -> FacadeFuture<'_, AnnotationPage> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::run_search_annotations(&self.state, query).await
+        })
     }
 
-    pub async fn list_tags(&self, query: TagQuery) -> Result<Vec<String>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        annotations::list_annotation_tags(&self.state, query).await
+    pub fn list_tags(&self, query: TagQuery) -> FacadeFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::list_annotation_tags(&self.state, query).await
+        })
     }
 
-    pub async fn game_move_annotations(
+    pub fn game_move_annotations(
         &self,
         match_id: Uuid,
         game_no: i32,
-    ) -> Result<Vec<Annotation>, DomainError> {
-        let _guard = self.db_access_guard()?;
-        annotations::load_game_move_annotations(&self.state, match_id, game_no).await
+    ) -> FacadeFuture<'_, Vec<Annotation>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            annotations::load_game_move_annotations(&self.state, match_id, game_no).await
+        })
     }
 }

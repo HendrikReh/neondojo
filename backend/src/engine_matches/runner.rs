@@ -16,6 +16,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub(crate) const ENGINE_DUELS_DATABASE_ID: Uuid = Uuid::from_u128(5);
+const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 pub async fn worker(state: AppState) {
     loop {
@@ -42,7 +43,8 @@ pub async fn worker(state: AppState) {
         }
         tokio::select! {
             _ = state.shutdown.cancelled() => break,
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+            _ = state.duel_wake.notified() => {}
+            _ = tokio::time::sleep(IDLE_POLL_INTERVAL) => {}
         }
     }
 }

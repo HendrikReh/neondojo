@@ -5,7 +5,7 @@ use crate::{
         ids::{Field, MatchId},
     },
     engines::context::Context as EngineContext,
-    import::MatchFormat,
+    import::{BeaverRule, MatchFormat},
 };
 use anyhow::{Context, Result, ensure};
 use sqlx::{Postgres, Transaction};
@@ -56,44 +56,76 @@ pub(super) async fn resolve(
     Ok(source)
 }
 
+pub(super) async fn occurrence_exists(
+    tx: &mut Transaction<'_, Postgres>,
+    query: RolloutTargetQuery,
+    match_uuid: Uuid,
+) -> Result<bool, DomainError> {
+    let (id, sql) = match (query.position_id, query.move_id) {
+        (Some(id), None) => (
+            id,
+            "SELECT EXISTS(SELECT 1 FROM positions WHERE id=$1 AND match_uuid=$2)",
+        ),
+        (None, Some(id)) => (
+            id,
+            "SELECT EXISTS(SELECT 1 FROM match_moves WHERE id=$1 AND match_uuid=$2)",
+        ),
+        _ => return Ok(false),
+    };
+    let exists: bool = sqlx::query_scalar(sql)
+        .bind(id)
+        .bind(match_uuid)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(exists)
+}
+
 impl Source {
     pub(super) async fn rules(
         &self,
         tx: &mut Transaction<'_, Postgres>,
     ) -> Result<(bool, i32), DomainError> {
-        match self.format {
-            MatchFormat::Xg | MatchFormat::Ogxm => {
-                let bytes: Option<Vec<u8>> = sqlx::query_scalar(
-                    "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=33554432",
-                )
-                .bind(self.match_uuid)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(anyhow::Error::from)?;
-                let bytes = bytes
-                    .filter(|bytes| !bytes.is_empty())
-                    .ok_or_else(|| DomainError::invalid("Original source rules are unavailable"))?;
-                let format = self.format;
-                tokio::task::spawn_blocking(move || match format {
-                    MatchFormat::Xg => crate::import::xg_rollout_rules(&bytes),
-                    _ => Ok((false, crate::import::ogxm::cube_limit(&bytes)?)),
-                })
-                .await
-                .map_err(anyhow::Error::from)?
-                .map_err(invalid)
-            }
-            MatchFormat::Mat
-                if EngineContext::decode(&self.gnubg_match_id)
-                    .map_err(invalid)?
-                    .away1
-                    == 0 =>
-            {
-                Err(DomainError::invalid(
-                    "The money transcript does not record its beaver rule",
-                ))
-            }
-            _ => Ok((false, 32768)),
+        let money = EngineContext::decode(&self.gnubg_match_id)
+            .map_err(invalid)?
+            .away1
+            == 0;
+        let beaver_rule = self.format.beaver_rule();
+        if money && matches!(beaver_rule, BeaverRule::Unknown) {
+            return Err(DomainError::invalid(
+                "The money transcript does not record its beaver rule",
+            ));
         }
+        let needs_original =
+            matches!(beaver_rule, BeaverRule::InOriginal(_)) || self.format == MatchFormat::Ogxm;
+        if !needs_original {
+            return Ok((false, 32768));
+        }
+        let bytes: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT original FROM matches WHERE id=$1 AND octet_length(original)>0 AND octet_length(original)<=33554432",
+        )
+        .bind(self.match_uuid)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+        let bytes = bytes
+            .filter(|bytes| !bytes.is_empty())
+            .ok_or_else(|| DomainError::invalid("Original source rules are unavailable"))?;
+        let format = self.format;
+        tokio::task::spawn_blocking(move || match format {
+            MatchFormat::Xg => crate::import::xg_rollout_rules(&bytes),
+            MatchFormat::Ogxm => Ok((false, crate::import::ogxm::cube_limit(&bytes)?)),
+            _ => match format.beaver_rule() {
+                BeaverRule::InOriginal(read) => Ok((read(&bytes)?, 32768)),
+                BeaverRule::Off => Ok((false, 32768)),
+                BeaverRule::Unknown => {
+                    anyhow::bail!("The money transcript does not record its beaver rule")
+                }
+            },
+        })
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(invalid)
     }
 
     pub(super) fn choices(&self) -> Result<Vec<RolloutChoice>> {
@@ -115,9 +147,21 @@ impl Source {
                 let notation = if is_played {
                     self.notation.clone()
                 } else {
+                    let mut local = backgammon::local_board(board, self.player);
                     path.steps
                         .iter()
-                        .map(|&(from, to, _)| backgammon::notation::format_step(from, to, false))
+                        .map(|&(from, to, _)| {
+                            let hit = to > 0 && to < 25 && local[to] == -1;
+                            local[from] -= 1;
+                            if to > 0 {
+                                if local[to] == -1 {
+                                    local[to] = 0;
+                                    local[0] -= 1;
+                                }
+                                local[to] += 1;
+                            }
+                            backgammon::notation::format_step(from, to, hit)
+                        })
                         .collect::<Vec<_>>()
                         .join(" ")
                 };
@@ -442,5 +486,30 @@ mod tests {
             let [low, high] = result.gap_interval.unwrap();
             assert_eq!(low <= 0. && high >= 0., spans);
         }
+    }
+
+    #[test]
+    fn hitting_alternative_choice_preserves_star_hit_marker() {
+        let mut src = source(0);
+        let mut board = [0; 26];
+        // White has two checkers on 8 and 6; Black has a blot on 5 and checkers on 24.
+        board[8] = 2;
+        board[6] = 13;
+        board[5] = -1;
+        board[24] = -14;
+        src.board = board.to_vec();
+        src.dice = vec![3, 1];
+        // Played move avoids hitting on 5 (6/3 6/5 is hitting, 6/3 8/7 is non-hitting).
+        src.notation = "8/7 6/3".into();
+        let choices = src.choices().unwrap();
+        let hitting = choices
+            .iter()
+            .find(|choice| !choice.played && choice.board[0] == -1)
+            .expect("expected a hitting alternative choice");
+        assert!(
+            hitting.notation.contains('*'),
+            "hitting alternative should retain '*' marker: {}",
+            hitting.notation
+        );
     }
 }

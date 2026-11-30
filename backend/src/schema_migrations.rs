@@ -12,7 +12,12 @@
 //! record.
 
 use anyhow::{Context, Result, bail};
-use sqlx::{PgPool, migrate::Migrator};
+use futures_util::TryStreamExt;
+use sqlx::{
+    Executor, PgPool,
+    migrate::{Migrate, MigrateError, Migrator},
+};
+use std::collections::{HashMap, HashSet};
 
 /// The embedded migrations: the baseline followed by later changes.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
@@ -31,14 +36,71 @@ const AFTER_RELEASE_1_0: &[(i64, &str)] = &[(
 
 /// Adopts a database migrated with the former files, then applies pending
 /// migrations.
-pub async fn run(pool: &PgPool) -> Result<()> {
-    adopt_consolidated_history(pool)
-        .await
-        .context("Adopting the consolidated migration history")?;
-    MIGRATOR.run(pool).await.context("Applying migrations")?;
-    let mut tx = pool.begin().await?;
-    resolve_game_cube_rules(&mut tx).await?;
-    tx.commit().await?;
+pub fn run(
+    pool: &PgPool,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'static>> {
+    let pool = pool.clone();
+    Box::pin(async move {
+        adopt_consolidated_history(pool.clone())
+            .await
+            .context("Adopting the consolidated migration history")?;
+        let mut conn = pool
+            .acquire()
+            .await
+            .context("Acquiring migration connection")?;
+        apply_embedded_migrations(&mut conn)
+            .await
+            .context("Applying migrations")?;
+        drop(conn);
+        let mut tx = pool.begin().await?;
+        resolve_game_cube_rules(&mut tx).await?;
+        tx.commit().await?;
+        Ok(())
+    })
+}
+
+/// Runs [`MIGRATOR`] against a concrete [`sqlx::PgConnection`] without going
+/// through `Migrator::run`'s generic `Acquire`/`Migrate` RPIT future, which
+/// trips rustc's higher-ranked `Send` inference inside `CoreRuntime::start`.
+async fn apply_embedded_migrations(conn: &mut sqlx::PgConnection) -> Result<(), MigrateError> {
+    if MIGRATOR.locking {
+        conn.lock().await?;
+    }
+    conn.ensure_migrations_table().await?;
+    if let Some(version) = conn.dirty_version().await? {
+        return Err(MigrateError::Dirty(version));
+    }
+    let applied_migrations = conn.list_applied_migrations().await?;
+    if !MIGRATOR.ignore_missing {
+        let known: HashSet<i64> = MIGRATOR.iter().map(|m| m.version).collect();
+        for applied in &applied_migrations {
+            if !known.contains(&applied.version) {
+                return Err(MigrateError::VersionMissing(applied.version));
+            }
+        }
+    }
+    let applied_map: HashMap<i64, _> = applied_migrations
+        .into_iter()
+        .map(|m| (m.version, m))
+        .collect();
+    for migration in MIGRATOR.iter() {
+        if migration.migration_type.is_down_migration() {
+            continue;
+        }
+        match applied_map.get(&migration.version) {
+            Some(applied) => {
+                if migration.checksum != applied.checksum {
+                    return Err(MigrateError::VersionMismatch(migration.version));
+                }
+            }
+            None => {
+                conn.apply(migration).await?;
+            }
+        }
+    }
+    if MIGRATOR.locking {
+        conn.unlock().await?;
+    }
     Ok(())
 }
 
@@ -128,7 +190,7 @@ pub(crate) fn expanded_history(applied: Vec<(i64, Vec<u8>)>) -> Vec<(i64, Vec<u8
     history
 }
 
-async fn adopt_consolidated_history(pool: &PgPool) -> Result<()> {
+async fn adopt_consolidated_history(pool: PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
     let exists: bool =
         sqlx::query_scalar("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL")
@@ -167,10 +229,13 @@ async fn adopt_consolidated_history(pool: &PgPool) -> Result<()> {
     };
     if records(RELEASED_1_0_VERSION) {
         for (version, sql) in AFTER_RELEASE_1_0 {
-            sqlx::raw_sql(sql)
-                .execute(&mut *tx)
+            let mut results = (&mut *tx).execute_many(*sql);
+            while results
+                .try_next()
                 .await
-                .with_context(|| format!("Applying the former migration {version:04}"))?;
+                .with_context(|| format!("Applying the former migration {version:04}"))?
+                .is_some()
+            {}
         }
     } else if !records(LAST_CONSOLIDATED_VERSION) {
         let latest = applied.last().map_or(0, |(version, _, _)| *version);

@@ -26,7 +26,7 @@ use std::{
 use tokio::{
     fs::File,
     io::AsyncWriteExt,
-    sync::{OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore},
+    sync::{OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore, watch},
 };
 use utoipa::{
     IntoParams, OpenApi, PartialSchema, ToSchema,
@@ -114,6 +114,65 @@ const TABLES: &[&str] = &[
     "engine_match_game_checkpoints",
 ];
 
+// Explicit table list for archives written before migration 0099 added
+// `engine_match_game_checkpoints`, independent of future table additions.
+const TABLES_BEFORE_DUEL_GAME_CHECKPOINTS: &[&str] = &[
+    "app_settings",
+    "opening_book_settings",
+    "configuration_profiles",
+    "configuration_state",
+    "databases",
+    "player_profiles",
+    "player_aliases",
+    "virtual_player_profiles",
+    "virtual_player_members",
+    "matches",
+    "analysis_selections",
+    "match_players",
+    "match_games",
+    "positions",
+    "match_moves",
+    "annotations",
+    "position_game_plans",
+    "saved_positions",
+    "position_filters",
+    "imported_analyses",
+    "imported_analysis_projections",
+    "decks",
+    "learning_preferences",
+    "mistake_practice_attempts",
+    "learning_cards",
+    "anki_media",
+    "anki_card_faces",
+    "anki_source_decks",
+    "learning_card_game_plans",
+    "deck_cards",
+    "learning_card_exports",
+    "score_practice_profiles",
+    "review_sessions",
+    "card_reviews",
+    "anki_received_reviews",
+    "anki_review_exports",
+    "anki_auto_sync",
+    "anki_sync_history",
+    "card_practice_rounds",
+    "card_practice_items",
+    "card_topics",
+    "transfer_practice_seen",
+    "benchmark_runs",
+    "jobs",
+    "job_events",
+    "match_analysis_games",
+    "move_analyses",
+    "match_analysis_timing",
+    "play_sessions",
+    "study_report_snapshots",
+    "match_assessments",
+    "similar_practice_summaries",
+    "engine_match_runs",
+    "engine_match_results",
+];
+
 /// How long a restore waits for background work it cannot stop (see
 /// [`BackgroundWork`]) to finish before it answers that the database is busy.
 /// It only covers work between two short polls; no API request waits for it.
@@ -151,6 +210,9 @@ pub(crate) struct Access {
     pub(crate) requests: Arc<RwLock<()>>,
     transfer: Arc<Semaphore>,
     background: Arc<Background>,
+    /// Monotonic counter incremented when a restore starts draining/replacing
+    /// so long-lived streams (such as job-event SSE/facade streams) exit promptly.
+    restore_started: watch::Sender<u64>,
     preflight: Duration,
     drain: Duration,
 }
@@ -213,13 +275,28 @@ impl Default for Access {
 
 impl Access {
     pub(crate) fn with_waits(preflight: Duration, drain: Duration) -> Self {
+        let (restore_started, _) = watch::channel(0u64);
         Self {
             requests: Arc::new(RwLock::new(())),
             transfer: Arc::new(Semaphore::new(1)),
             background: Arc::default(),
+            restore_started,
             preflight,
             drain,
         }
+    }
+
+    /// Subscribes to restore-start notifications. Receivers observe a change as
+    /// soon as a database restore begins draining and replacing tables.
+    pub(crate) fn subscribe_restore(&self) -> watch::Receiver<u64> {
+        self.restore_started.subscribe()
+    }
+
+    /// Signals open long-lived streams (e.g. `watch_job_events`) to terminate
+    /// before the restore takes exclusive database locks.
+    pub(crate) fn notify_restore_started(&self) {
+        self.restore_started
+            .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
     }
 
     /// Database access for background work, or `None` while the database is
@@ -303,9 +380,8 @@ impl ArchiveLayout {
     fn tables(self) -> &'static [&'static str] {
         match self {
             Self::Current => TABLES,
-            // The game checkpoints are the final entry in the current format.
             Self::BeforeDuelGameCheckpoints | Self::BeforeGameCubeRules => {
-                &TABLES[..TABLES.len() - 1]
+                TABLES_BEFORE_DUEL_GAME_CHECKPOINTS
             }
         }
     }
@@ -674,7 +750,7 @@ async fn restore_backup_file(
     // Benchmarks, engine duels, AI assessments and Anki syncs are not stopped.
     // Refuse at once while one runs: waiting for the write lock below would
     // turn every API request away with 503 until the work finished.
-    let _admission = state.backup.close_for_restore().await.map_err(|blockers| {
+    let admission = state.backup.close_for_restore().await.map_err(|blockers| {
         let running = blockers
             .iter()
             .map(|work| work.label())
@@ -684,6 +760,9 @@ async fn restore_backup_file(
             "Database is busy; retry the restore when current work finishes ({running} running)"
         ))
     })?;
+    // Terminate long-lived job-event streams so they release database activity
+    // before exclusive table locks are taken.
+    state.backup.notify_restore_started();
     // Analysis jobs can hold their read access for hours, and the restore
     // replaces their data anyway: stop them instead of waiting. The drain also
     // stops a job claimed just before admission closed once it registers.
@@ -698,14 +777,18 @@ async fn restore_backup_file(
     }
     // Drain requests already using the destination and reject new ones until
     // the transaction finishes. The table locks also cover other DB clients.
-    let _maintenance = tokio::time::timeout(state.backup.drain, state.backup.requests.write())
+    let maintenance = tokio::time::timeout(state.backup.drain, state.backup.requests.write())
         .await
         .map_err(|_| {
             DomainError::conflict("Database is busy; retry the restore when current work finishes")
         })?;
     restore::replace(state, input).await?;
-    state.browse_wake.notify_one();
+    // Release maintenance, admission, and job-drain guards before waking
+    // background browse-index maintenance so it can acquire DB access at once.
+    drop(maintenance);
+    drop(admission);
     drop(drain);
+    state.browse_wake.notify_one();
     Ok(())
 }
 
@@ -1003,5 +1086,49 @@ mod tests {
                 .map(|table| (*table).to_owned()),
         );
         assert_eq!(actual, covered);
+    }
+
+    #[test]
+    fn archive_layout_tables_are_explicit_and_exact() {
+        use super::{ArchiveLayout, TABLES, TABLES_BEFORE_DUEL_GAME_CHECKPOINTS};
+
+        assert_eq!(ArchiveLayout::Current.tables(), TABLES);
+        assert!(
+            ArchiveLayout::Current
+                .tables()
+                .contains(&"engine_match_game_checkpoints")
+        );
+
+        for legacy in [
+            ArchiveLayout::BeforeDuelGameCheckpoints,
+            ArchiveLayout::BeforeGameCubeRules,
+        ] {
+            let tables = legacy.tables();
+            assert_eq!(tables, TABLES_BEFORE_DUEL_GAME_CHECKPOINTS);
+            assert!(!tables.contains(&"engine_match_game_checkpoints"));
+            assert_eq!(tables.len() + 1, TABLES.len());
+            for table in tables {
+                assert!(
+                    TABLES.contains(table),
+                    "legacy layout table {table} missing from current TABLES"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn restore_signal_wakes_open_subscribers_and_stays_reusable() {
+        let access = super::Access::default();
+        let mut rx = access.subscribe_restore();
+        assert!(!rx.has_changed().unwrap());
+
+        access.notify_restore_started();
+        assert!(rx.has_changed().unwrap());
+        rx.changed().await.unwrap();
+        assert_eq!(*rx.borrow(), 1);
+
+        // Subscribers created after a restore do not see prior notifications as pending.
+        let later = access.subscribe_restore();
+        assert!(!later.has_changed().unwrap());
     }
 }

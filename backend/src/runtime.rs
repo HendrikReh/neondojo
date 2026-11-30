@@ -4,7 +4,7 @@
 use crate::{api, database_pool, engine::Engine, facade::BackendFacade, match_assessment::OpenAi};
 use anyhow::{Context, Result};
 use sqlx::postgres::PgConnectOptions;
-use std::{future::Future, net::SocketAddr, path::PathBuf};
+use std::{future::Future, net::SocketAddr, path::PathBuf, pin::Pin};
 use tokio::{
     net::TcpListener,
     task::{JoinHandle, JoinSet},
@@ -50,12 +50,16 @@ pub struct CoreRuntime {
 }
 
 impl CoreRuntime {
-    pub async fn start(config: CoreConfig) -> Result<Self> {
-        let state = init_state(config).await?;
-        let stop = state.shutdown.clone();
-        let workers = spawn_workers(&state, &stop);
-        let task = tokio::spawn(supervise_core(state.clone(), workers));
-        Ok(Self { state, stop, task })
+    pub fn start(
+        config: CoreConfig,
+    ) -> Pin<Box<dyn Future<Output = Result<Self>> + Send + 'static>> {
+        Box::pin(async move {
+            let state = init_state(config).await?;
+            let stop = state.shutdown.clone();
+            let workers = spawn_workers(&state, &stop);
+            let task = tokio::spawn(supervise_core(state.clone(), workers));
+            Ok(Self { state, stop, task })
+        })
     }
 
     pub fn state(&self) -> &api::AppState {
@@ -184,7 +188,17 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
         }
     }
     let dotenv = match config.assessment_dotenv {
-        Some(path) => tokio::fs::read(path).await.unwrap_or_default(),
+        Some(path) => match tokio::fs::read(&path).await {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    %error,
+                    "Could not read assessment dotenv file"
+                );
+                Vec::new()
+            }
+        },
         None => Vec::new(),
     };
     Ok(api::AppState::new_with_openai(

@@ -1,21 +1,17 @@
 //! A match concession ends point play without adding an engine move or game result.
 use super::{PlayActionRequest, PlayPhase, PlaySession, Saved, pause, persist_session};
-use crate::json_errors::Json;
-use crate::{
-    api::{ApiError, ApiResult, AppState},
-    import::sgf::MATCH_FORFEIT_PROPERTY,
-};
+use crate::{api::AppState, domain_error::DomainError, import::sgf::MATCH_FORFEIT_PROPERTY};
 
 pub(super) async fn finish(
     state: &AppState,
     saved: Saved,
     request: &PlayActionRequest,
-) -> ApiResult<Json<PlaySession>> {
+) -> Result<PlaySession, DomainError> {
     if request.move_index.is_some()
         || request.resign_level.is_some()
         || request.decision_id.is_some()
     {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Forfeiting a match only requires a session version",
         ));
     }
@@ -32,10 +28,10 @@ pub(super) async fn finish(
     .await
 }
 
-fn concede(session: &mut PlaySession) -> ApiResult<()> {
+fn concede(session: &mut PlaySession) -> Result<(), DomainError> {
     pause::require_active(session)?;
     if session.match_length == 0 || matches!(session.phase, PlayPhase::MatchOver) {
-        return Err(ApiError::invalid(
+        return Err(DomainError::invalid(
             "Only an unfinished point match can be forfeited",
         ));
     }

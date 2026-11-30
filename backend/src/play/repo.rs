@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain_error::DomainError;
 
 #[derive(FromRow)]
 pub(super) struct Saved {
@@ -11,13 +12,13 @@ pub(super) struct Saved {
 
 pub(super) const SAVED_STATE: &str = "state || jsonb_build_object('library_match_id', library_match_id, 'paused', paused_from_database_id IS NOT NULL)";
 
-pub(super) async fn saved(state: &AppState, id: Uuid) -> ApiResult<Saved> {
+pub(super) async fn saved(state: &AppState, id: Uuid) -> Result<Saved, DomainError> {
     sqlx::query_as(&format!("SELECT {SAVED_STATE} AS state,gnubg_path,sgf,native_id,paused_from_database_id FROM play_sessions WHERE id=$1"))
         .bind(id)
         .fetch_optional(&state.pool)
         .await
         .map_err(anyhow::Error::from)?
-        .ok_or_else(ApiError::missing)
+        .ok_or_else(DomainError::missing)
 }
 
 pub(super) async fn persist_session(
@@ -27,7 +28,7 @@ pub(super) async fn persist_session(
     native_id: &str,
     version: i64,
     sync: bool,
-) -> ApiResult<Json<PlaySession>> {
+) -> Result<PlaySession, DomainError> {
     persist_session_with_report(state, session, sgf, native_id, version, sync, None).await
 }
 
@@ -40,7 +41,7 @@ pub(super) async fn persist_session_with_report(
     version: i64,
     sync: bool,
     completed_report: Option<&PlaySession>,
-) -> ApiResult<Json<PlaySession>> {
+) -> Result<PlaySession, DomainError> {
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let linked = library::lock_match(&mut tx, session.id, &[])
         .await?
@@ -64,9 +65,8 @@ pub(super) async fn persist_session_with_report(
         .bind(sqlx::types::Json(&current)).bind(sgf).bind(native_id).bind(session.id).bind(version)
         .execute(&mut *tx).await.map_err(anyhow::Error::from)?.rows_affected();
     if updated != 1 {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "Session changed; reload before playing".into(),
+        return Err(DomainError::conflict(
+            "Session changed; reload before playing",
         ));
     }
     if let Some(match_id) = linked {
@@ -84,10 +84,12 @@ pub(super) async fn persist_session_with_report(
     }
     tx.commit().await.map_err(anyhow::Error::from)?;
     state.browse_wake.notify_one();
-    Ok(Json(present_with_results(current, sgf.to_owned()).await?))
+    present_with_results(current, sgf.to_owned()).await
 }
 
-pub(super) async fn recent_sessions(pool: &sqlx::PgPool) -> ApiResult<Vec<(PlaySession, String)>> {
+pub(super) async fn recent_sessions(
+    pool: &sqlx::PgPool,
+) -> Result<Vec<(PlaySession, String)>, DomainError> {
     let rows: Vec<(sqlx::types::Json<PlaySession>, String)> = sqlx::query_as(&format!(
         "SELECT {SAVED_STATE},sgf FROM play_sessions ORDER BY updated_at DESC,id DESC LIMIT 100"
     ))
@@ -104,7 +106,7 @@ pub(super) async fn insert_saved_session(
     state: &AppState,
     session: &mut PlaySession,
     pinned_path: &str,
-) -> ApiResult<()> {
+) -> Result<(), DomainError> {
     let sgf = "";
     let native_id = "";
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;

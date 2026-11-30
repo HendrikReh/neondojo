@@ -186,9 +186,12 @@ impl AppState {
     ) -> impl Stream<Item = JobEvent> + Send + 'static + use<> {
         let state = self.clone();
         let mut notifications = self.subscribe_job_updates();
+        let mut restore = self.backup.subscribe_restore();
         async_stream::stream! {
             loop {
-                if state.shutdown.is_cancelled() { return; }
+                if state.shutdown.is_cancelled() || restore.has_changed().unwrap_or(false) {
+                    return;
+                }
                 // The replay sees commits covered by queued hints. Keep listening
                 // for any commits made while the replay queries run.
                 notifications = notifications.resubscribe();
@@ -223,6 +226,7 @@ impl AppState {
                 }
                 tokio::select! {
                     _ = state.shutdown.cancelled() => return,
+                    _ = restore.changed() => return,
                     _ = crate::job_events::wait(&mut notifications, id) => {},
                 }
             }

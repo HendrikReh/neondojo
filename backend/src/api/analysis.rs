@@ -48,6 +48,14 @@ pub(crate) async fn submit_match_analysis(
     request: MatchAnalysisRequest,
 ) -> Result<Job, DomainError> {
     crate::play::require_review_available(&state.pool, id).await?;
+    submit_match_analysis_checked(state, id, request).await
+}
+
+async fn submit_match_analysis_checked(
+    state: &AppState,
+    id: Uuid,
+    request: MatchAnalysisRequest,
+) -> Result<Job, DomainError> {
     let source = store::get_match(&state.pool, id)
         .await?
         .ok_or_else(DomainError::missing)?;
@@ -109,7 +117,7 @@ pub(super) async fn create_match_analysis(
     let Json(request) = payload?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(submit_match_analysis(&state, id, request).await?),
+        Json(submit_match_analysis_checked(&state, id, request).await?),
     ))
 }
 
@@ -128,6 +136,14 @@ pub(crate) async fn get_latest_match_analysis(
     query: MatchAnalysisQuery,
 ) -> Result<Option<Job>, DomainError> {
     crate::play::require_review_available(&state.pool, id).await?;
+    get_latest_match_analysis_checked(state, id, query).await
+}
+
+async fn get_latest_match_analysis_checked(
+    state: &AppState,
+    id: Uuid,
+    query: MatchAnalysisQuery,
+) -> Result<Option<Job>, DomainError> {
     let game_no = query.game_no;
     validate_game(state, id, game_no).await?;
     Ok(store::latest_match_job_scoped(
@@ -147,7 +163,9 @@ pub(super) async fn latest_match_analysis(
 ) -> ApiResult<Json<Option<Job>>> {
     crate::play::require_review_available(&state.pool, id).await?;
     let Query(query) = query?;
-    Ok(Json(get_latest_match_analysis(&state, id, query).await?))
+    Ok(Json(
+        get_latest_match_analysis_checked(&state, id, query).await?,
+    ))
 }
 
 pub(crate) async fn get_match_analysis_jobs(
@@ -156,6 +174,14 @@ pub(crate) async fn get_match_analysis_jobs(
     game_no: Option<i32>,
 ) -> Result<Vec<AnalysisComparisonRun>, DomainError> {
     crate::play::require_review_available(&state.pool, id).await?;
+    get_match_analysis_jobs_checked(state, id, game_no).await
+}
+
+async fn get_match_analysis_jobs_checked(
+    state: &AppState,
+    id: Uuid,
+    game_no: Option<i32>,
+) -> Result<Vec<AnalysisComparisonRun>, DomainError> {
     if game_no.is_some() {
         validate_game(state, id, game_no).await?;
     } else {
@@ -191,7 +217,7 @@ pub(super) async fn match_analysis_jobs(
     crate::play::require_review_available(&state.pool, id).await?;
     let Query(query) = query?;
     Ok(Json(
-        get_match_analysis_jobs(&state, id, query.game_no).await?,
+        get_match_analysis_jobs_checked(&state, id, query.game_no).await?,
     ))
 }
 

@@ -575,3 +575,139 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
         "unexpected error: {body}"
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn live_play_source_revision_advance_preserves_earlier_rollouts(pool: PgPool) {
+    let (state, mat, position, _) = fixture(&pool).await;
+    let initial_rev: i64 = sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1")
+        .bind(mat)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // Insert a completed rollout and an in-flight queued rollout recorded at initial_rev.
+    let completed_job: Uuid = sqlx::query_scalar(
+        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,result)
+         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'completed',$3) RETURNING id",
+    )
+    .bind(mat)
+    .bind(initial_rev)
+    .bind(json!({"subject":"checker","occurrence_id":position,"match_uuid":mat,"lines":[]}))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let queued_job: Uuid = sqlx::query_scalar(
+        "INSERT INTO jobs(id,match_uuid,source_revision,kind,plies,status,result)
+         VALUES(gen_random_uuid(),$1,$2,'rollout',2,'queued',$3) RETURNING id",
+    )
+    .bind(mat)
+    .bind(initial_rev)
+    .bind(json!({"subject":"checker","occurrence_id":position,"match_uuid":mat,"lines":[]}))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // Simulate an append-only Coach/Tutor live-play turn advancing matches.source_revision
+    // while keeping earlier positions intact.
+    sqlx::query("UPDATE matches SET source_revision = source_revision + 3 WHERE id=$1")
+        .bind(mat)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let app = api::router(state);
+    let (code, view) = send(
+        &app,
+        "GET",
+        &format!("/api/rollouts?position_id={position}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 200, "{view}");
+    let ids: Vec<String> = view["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|job| job["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(ids.contains(&completed_job.to_string()), "{ids:?}");
+    assert!(ids.contains(&queued_job.to_string()), "{ids:?}");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn open_watch_job_events_stream_terminates_when_restore_begins(pool: PgPool) {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode, header},
+    };
+    use futures_util::StreamExt;
+    use std::time::Duration;
+    use tower::ServiceExt;
+
+    let (state, mat, position, _) = fixture(&pool).await;
+    let job_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO jobs(id,match_uuid,kind,plies,status,result)
+         VALUES(gen_random_uuid(),$1,'rollout',2,'running',$2) RETURNING id",
+    )
+    .bind(mat)
+    .bind(json!({"subject":"checker","occurrence_id":position,"match_uuid":mat,"lines":[]}))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,'queued',$2)")
+        .bind(job_id)
+        .bind(json!({"status":"queued","progress":0}))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let app = api::router(state.clone());
+    let archive = app
+        .clone()
+        .oneshot(
+            Request::get("/api/database-backup")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(archive.status(), StatusCode::OK);
+    let archive = to_bytes(archive.into_body(), 16 * 1024 * 1024)
+        .await
+        .unwrap();
+
+    // Open a facade job-event stream and consume the initial queued event so it parks on select!.
+    let facade = neondojo::facade::BackendFacade::new(state.clone());
+    let mut stream = facade.watch_job_events(job_id, 0).await.unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("initial event")
+        .expect("queued event");
+    assert_eq!(first.event, "queued");
+
+    // Start a real restore; the open stream must terminate promptly as restore begins.
+    let restore_task = tokio::spawn(async move {
+        app.oneshot(
+            Request::post("/api/database-backup?replace=true")
+                .header(header::CONTENT_TYPE, "application/vnd.neondojo.backup")
+                .body(Body::from(archive))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+    });
+
+    let next_event = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("watch_job_events must terminate promptly when restore begins");
+    assert!(
+        next_event.is_none(),
+        "expected stream termination on restore, got {next_event:?}"
+    );
+
+    let restore_response = tokio::time::timeout(Duration::from_secs(10), restore_task)
+        .await
+        .expect("restore completes")
+        .unwrap();
+    assert_eq!(restore_response.status(), StatusCode::NO_CONTENT);
+}
