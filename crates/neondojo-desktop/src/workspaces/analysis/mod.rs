@@ -11,6 +11,7 @@ pub mod board_pane;
 mod candidate_data;
 pub mod candidates;
 mod comparison_load;
+mod comparison_picker;
 pub mod cube_stats;
 pub mod header;
 pub mod jobs;
@@ -3697,18 +3698,6 @@ impl Render for AnalysisWorkspace {
                             e.update(cx, |ws, cx| ws.load_visible_comparison(w, cx))
                         })
                     },
-                    on_pick_compare_slot: {
-                        let e = ent.clone();
-                        Rc::new(move |slot, id, w, cx| {
-                            e.update(cx, |ws, cx| {
-                                ws.compare_slot_ids[slot as usize] = id;
-                                ws.preview.reset();
-                                ws.sync_board(cx);
-                                ws.load_visible_comparison(w, cx);
-                                cx.notify();
-                            })
-                        })
-                    },
                     on_dice_cell_click: {
                         let e = ent.clone();
                         Rc::new(move |dice, best_notation, _, cx| {
@@ -3947,22 +3936,6 @@ impl Render for AnalysisWorkspace {
                             })
                         })
                     },
-                    on_select_compare_a: {
-                        let e = ent.clone();
-                        Rc::new(move |id, _, cx| {
-                            if let Some(aid) = id {
-                                e.update(cx, |ws, cx| ws.load_compare_statistics(true, aid, cx));
-                            }
-                        })
-                    },
-                    on_select_compare_b: {
-                        let e = ent.clone();
-                        Rc::new(move |id, _, cx| {
-                            if let Some(aid) = id {
-                                e.update(cx, |ws, cx| ws.load_compare_statistics(false, aid, cx));
-                            }
-                        })
-                    },
                 };
 
                 render_statistics_inspector(
@@ -3977,6 +3950,7 @@ impl Render for AnalysisWorkspace {
                         callbacks: stats_callbacks,
                         palette: p,
                     },
+                    window,
                     cx,
                 )
                 .into_any_element()

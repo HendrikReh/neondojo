@@ -461,8 +461,6 @@ pub struct StatsCallbacks {
     pub on_open_drilldown: ActionCb<Option<StatsDrilldownTarget>>,
     pub on_drill_checker: Action2Cb<i32, MoveSeverity>,
     pub on_drill_cube: Action2Cb<i32, MoveSeverity>,
-    pub on_select_compare_a: ActionCb<Option<String>>,
-    pub on_select_compare_b: ActionCb<Option<String>>,
 }
 
 pub struct StatsViewProps<'a> {
@@ -484,7 +482,11 @@ pub fn stats_uses_two_columns(inspector_width_px: f32) -> bool {
 
 /// Renders the Statistics inspector tab with grade matrix, drill-down popover,
 /// per-game table, `MatchAnalysisComparison`, and responsive ≥1050px 2-column switch.
-pub fn render_statistics_inspector(props: StatsViewProps<'_>, cx: &App) -> impl IntoElement {
+pub fn render_statistics_inspector(
+    props: StatsViewProps<'_>,
+    window: &mut Window,
+    cx: &mut Context<AnalysisWorkspace>,
+) -> impl IntoElement {
     let locale = current_locale(cx);
     let p = props.palette;
     let two_col = stats_uses_two_columns(props.inspector_width_px);
@@ -667,8 +669,8 @@ pub fn render_statistics_inspector(props: StatsViewProps<'_>, cx: &App) -> impl 
         props.catalog_items,
         props.compare,
         &props.players,
-        &props.callbacks,
         p,
+        window,
         cx,
     );
 
@@ -894,7 +896,7 @@ fn render_per_game_table(
     callbacks: &StatsCallbacks,
     p: NeonPalette,
     cx: &App,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let locale = current_locale(cx);
     if games.is_empty() {
         return div().into_any_element();
@@ -1004,9 +1006,9 @@ fn render_match_analysis_comparison(
     catalog_items: &[AnalysisCatalogEntry],
     compare: &[super::ComparisonStatistics; 2],
     players: &[SharedString; 2],
-    callbacks: &StatsCallbacks,
     p: NeonPalette,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut Context<AnalysisWorkspace>,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
     let comparable: Vec<&AnalysisCatalogEntry> = catalog_items
@@ -1017,25 +1019,22 @@ fn render_match_analysis_comparison(
         return div().into_any_element();
     }
 
-    let next_for = |current: Option<&str>| -> Option<String> {
-        let idx = current
-            .and_then(|id| comparable.iter().position(|e| e.id == id))
-            .unwrap_or(0);
-        Some(comparable[(idx + 1) % comparable.len()].id.clone())
-    };
-    let label_for = |current: Option<&str>| -> String {
-        current
-            .and_then(|id| comparable.iter().find(|e| e.id == id))
-            .map(|e| format!("{} ({})", e.engine, e.depth.as_deref().unwrap_or("—")))
-            .unwrap_or_else(|| I18n::t(locale, "analysis-catalog", "analysis").to_string())
-    };
-
-    let [compare_a_id, compare_b_id] = compare.each_ref().map(|s| s.analysis_id.as_deref());
-    let next_a = next_for(compare_a_id);
-    let next_b = next_for(compare_b_id);
-    let on_a = callbacks.on_select_compare_a.clone();
-    let on_b = callbacks.on_select_compare_b.clone();
-
+    let pickers = ["A", "B"].into_iter().zip(compare).map(|(side, slot)| {
+        let is_a = side == "A";
+        super::comparison_picker::comparison_picker(
+            if is_a {
+                "stats-compare-pick-a"
+            } else {
+                "stats-compare-pick-b"
+            },
+            side,
+            &comparable,
+            slot.analysis_id.as_deref(),
+            move |ws, id, _, cx| ws.load_compare_statistics(is_a, id, cx),
+            window,
+            cx,
+        )
+    });
     let mut card = div()
         .id("analysis-match-comparison")
         .test_support()
@@ -1060,23 +1059,7 @@ fn render_match_analysis_comparison(
                         .text_color(p.text)
                         .child(I18n::t(locale, "analysis-catalog", "compare")),
                 )
-                .child(
-                    div()
-                        .h_flex()
-                        .gap(px(6.0))
-                        .child(
-                            ActionButton::new("stats-compare-pick-a")
-                                .label(format!("A: {}", label_for(compare_a_id)))
-                                .palette(p)
-                                .on_click(move |_, w, cx| on_a(next_a.clone(), w, cx)),
-                        )
-                        .child(
-                            ActionButton::new("stats-compare-pick-b")
-                                .label(format!("B: {}", label_for(compare_b_id)))
-                                .palette(p)
-                                .on_click(move |_, w, cx| on_b(next_b.clone(), w, cx)),
-                        ),
-                ),
+                .child(div().h_flex().gap(px(6.0)).flex_wrap().children(pickers)),
         );
 
     for (side, slot) in ["A", "B"].into_iter().zip(compare) {
