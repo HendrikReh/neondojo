@@ -9,7 +9,7 @@ use crate::{
     tokio_bridge::TokioBridge,
     ui::{
         action_button::ActionButton, engine_choices::depth_radios, modal::ModalBusyLock,
-        searchable_select::searchable_select,
+        radios_by_id, searchable_select::searchable_select,
     },
 };
 use futures_util::StreamExt;
@@ -646,33 +646,26 @@ impl Render for LocalDialog {
         if !self.jobs.is_empty() {
             body = body
                 .child(div().text_label().child(label(locale, "saved")))
-                .child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .gap(px(4.))
-                        .children(self.jobs.iter().map(|j| {
-                            let id = j.id;
-                            let status = if j.error.as_deref() == Some("Cancelled by user") {
-                                "cancelled"
-                            } else {
-                                j.status.as_str()
-                            };
-                            ActionButton::new(SharedString::from(format!("rollout-job-{id}")))
-                                .tab_stop()
-                                .active(self.selected_job == Some(id))
-                                .label(format!(
-                                    "{} · {} · {}",
-                                    format_datetime_short_local(locale, j.created_at),
-                                    neondojo_i18n::I18n::t(locale, "rollouts", status),
-                                    format_percent(locale, f64::from(j.progress) / 100., 0)
-                                ))
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.selected_job = Some(id);
-                                    cx.notify();
-                                }))
-                        })),
-                );
+                .child(radios_by_id(
+                    "rollout-saved-runs",
+                    self.jobs.iter().map(|job| {
+                        let status = if job.error.as_deref() == Some("Cancelled by user") {
+                            "cancelled"
+                        } else {
+                            job.status.as_str()
+                        };
+                        let caption = format!(
+                            "{} · {} · {}",
+                            format_datetime_short_local(locale, job.created_at),
+                            I18n::t(locale, "rollouts", status),
+                            format_percent(locale, f64::from(job.progress) / 100., 0),
+                        );
+                        (job.id, caption)
+                    }),
+                    self.selected_job,
+                    |dialog, id, _, _| dialog.selected_job = Some(id),
+                    cx,
+                ));
         }
         if let Some(j) = self.jobs.iter().find(|j| Some(j.id) == self.selected_job) {
             let id = j.id;
@@ -750,7 +743,7 @@ impl Render for LocalDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspaces::analysis::tests::sample_position;
+    use crate::workspaces::analysis::tests::{sample_job, sample_position};
     use gpui_kit::{TestAppContext, WindowOptions, test::TestWindowExt};
 
     #[gpui_kit::test]
@@ -806,6 +799,77 @@ mod tests {
                 assert!(window.try_find("halfMoves").is_none());
                 window.click("rollout-full", cx);
                 assert_eq!(window.find("halfMoves").value(), Some("12"));
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn saved_rollout_radios_track_the_selected_job_across_updates(cx: &mut TestAppContext) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let _loaded = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            cx.observe_new(move |dialog: &mut LocalDialog, _, cx| {
+                dialog.loaded = true;
+                dialog.error = None;
+                sender.send(cx.entity()).unwrap();
+                cx.notify();
+            })
+        });
+        let group = "rollout-saved-runs";
+        for move_id in [None, Some(Uuid::new_v4())] {
+            let (window, _) = cx.update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| gpui_kit::Empty)
+                })
+                .unwrap()
+            });
+            cx.update_window(window, |_, window, cx| {
+                open(None, move_id, vec![], None, window, cx)
+            })
+            .unwrap();
+            let dialog = receiver.try_recv().unwrap();
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find(group).is_none());
+                let position = Uuid::new_v4();
+                let running = sample_job(position, "running", None, None);
+                let mut other = sample_job(position, "running", None, None);
+                other.created_at = running.created_at;
+                let other_id = other.id;
+                let cancelled = sample_job(position, "failed", None, Some("Cancelled by user"));
+                let cancelled_label = format!(
+                    "{} · Cancelled · 40%",
+                    format_datetime_short_local(current_locale(cx), cancelled.created_at)
+                );
+                dialog.update(cx, |dialog, cx| {
+                    dialog.selected_job = Some(running.id);
+                    dialog.jobs = vec![running, other, cancelled];
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(window.within(group).find(0usize).checked(), Some(true));
+                assert!(window.try_find("rollout-cancel").is_some());
+                window.within(group).click(1usize, cx);
+                assert_eq!(dialog.read(cx).selected_job, Some(other_id));
+                dialog.update(cx, |dialog, cx| {
+                    dialog.jobs[1].progress = 70;
+                    dialog.jobs.swap(0, 1);
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(window.within(group).find(0usize).checked(), Some(true));
+                assert_eq!(window.within(group).find(1usize).checked(), Some(false));
+                window.within(group).click(2usize, cx);
+                assert_eq!(
+                    window
+                        .within(group)
+                        .find_by_label(&cancelled_label)
+                        .checked(),
+                    Some(true)
+                );
+                assert!(window.try_find("rollout-cancel").is_none());
             })
             .unwrap();
         }

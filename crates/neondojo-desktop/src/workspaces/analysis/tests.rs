@@ -94,7 +94,7 @@ fn sample_distribution(mean: f64) -> Distribution {
     }
 }
 
-fn sample_job(
+pub(super) fn sample_job(
     position_id: Uuid,
     status: &str,
     result: Option<serde_json::Value>,
