@@ -265,6 +265,8 @@ The classifier uses the board alone and needs no analysis job. Move and cube rec
 
 Native statistics show a **Total / Checker / Cube** breakdown per player for **Inaccuracies**, **Questionable**, **Error**, **Blunder** and **Large Blunder**. Inaccuracies includes all four severity levels. Click a count to open the decisions with the matching player, decision type and severity. A count in the game overview also filters to that game. A verified zero opens an empty list.
 
+In the native **Analysis → Cube** inspector, select either player or a severity with one click. The **Inaccuracies** switch and game selector can be combined with those choices. **Reset filters** shows decisions for both players across all severities and games.
+
 NeonDojo reads the breakdown from stored decisions for fully checkpointed games, including those from earlier analyses. Forced, unavailable and loss-free decisions do not contribute to the error counts. If the stored decisions lack verifiable coverage, the UI shows **—** with an explanation. `GET /api/jobs/{id}/statistics` returns `error_breakdown` for the job and its games. The decision list validates its pagination cursor against the selected filters.
 
 ## Tags and comments

@@ -3875,60 +3875,6 @@ impl Render for AnalysisWorkspace {
                             e.update(cx, |ws, cx| ws.select_cube_decision(rid, dno, None, w, cx))
                         })
                     },
-                    on_toggle_errors_only: {
-                        let e = ent.clone();
-                        Rc::new(move |_, w, cx| {
-                            e.update(cx, |ws, cx| {
-                                ws.cube_filter.errors_only = !ws.cube_filter.errors_only;
-                                if let Some(mid) = ws.match_id {
-                                    ws.load_cube_decisions(mid, w, cx);
-                                }
-                            })
-                        })
-                    },
-                    on_cycle_player: {
-                        let e = ent.clone();
-                        Rc::new(move |_, w, cx| {
-                            e.update(cx, |ws, cx| {
-                                ws.cube_filter.player = match ws.cube_filter.player {
-                                    None => Some(0),
-                                    Some(0) => Some(1),
-                                    _ => None,
-                                };
-                                if let Some(mid) = ws.match_id {
-                                    ws.load_cube_decisions(mid, w, cx);
-                                }
-                            })
-                        })
-                    },
-                    on_cycle_severity: {
-                        let e = ent.clone();
-                        Rc::new(move |_, w, cx| {
-                            e.update(cx, |ws, cx| {
-                                ws.cube_filter.severity = match ws.cube_filter.severity {
-                                    None => Some(MoveSeverity::Doubtful),
-                                    Some(MoveSeverity::Doubtful) => Some(MoveSeverity::Bad),
-                                    Some(MoveSeverity::Bad) => Some(MoveSeverity::Blunder),
-                                    Some(MoveSeverity::Blunder) => Some(MoveSeverity::VeryBad),
-                                    _ => None,
-                                };
-                                if let Some(mid) = ws.match_id {
-                                    ws.load_cube_decisions(mid, w, cx);
-                                }
-                            })
-                        })
-                    },
-                    on_reset_filters: {
-                        let e = ent.clone();
-                        Rc::new(move |_, w, cx| {
-                            e.update(cx, |ws, cx| {
-                                ws.cube_filter.reset();
-                                if let Some(mid) = ws.match_id {
-                                    ws.load_cube_decisions(mid, w, cx);
-                                }
-                            })
-                        })
-                    },
                     on_calculate_chances: {
                         let e = ent.clone();
                         Rc::new(move |rid, _, cx| {
@@ -3941,8 +3887,9 @@ impl Render for AnalysisWorkspace {
                     CubeViewProps {
                         decisions: &self.cube_decisions,
                         selected: self.active_cube_decision(),
-                        filter: &self.cube_filter,
-                        game_filter: self.render_cube_game_filter(window, cx),
+                        filter_bar: self
+                            .render_cube_filters(&players, p, window, cx)
+                            .into_any_element(),
                         players: players.clone(),
                         loading: self.cube_loading,
                         calculating_chances_for: self.calculating_chances_for.as_deref(),
