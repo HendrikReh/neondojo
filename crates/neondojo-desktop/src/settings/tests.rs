@@ -27,6 +27,47 @@ fn open_settings(
 }
 
 #[gpui_kit::test]
+async fn board_artwork_search_preserves_independent_draft_choices(cx: &mut TestAppContext) {
+    let (window, settings) = open_settings(cx, SettingsCategory::Board);
+    for (picker, query) in [
+        ("settings-picker-checkers", "Walnut"),
+        ("settings-picker-cube", "Slate"),
+        ("settings-picker-dice", "Match checkers"),
+    ] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(picker, cx);
+            window.input(query, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.update_window(window, |_, window, cx| window.press("enter", cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(picker).value(), Some(query));
+        })
+        .unwrap();
+    }
+    cx.update_window(window, |_, window, cx| {
+        let draft = &settings.read(cx).draft;
+        assert_ne!(
+            draft.saved_config.appearance.checker_theme.as_deref(),
+            Some("walnut")
+        );
+        window.click("settings-modal-apply", cx);
+        let saved = &settings.read(cx).draft.saved_config.appearance;
+        assert_eq!(saved.checker_theme.as_deref(), Some("walnut"));
+        assert_eq!(saved.cube_theme.as_deref(), Some("slate"));
+        assert_eq!(saved.dice_theme, None);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn my_profile_radios_apply_the_selected_library_id(cx: &mut TestAppContext) {
     let (window, settings) = open_settings(cx, SettingsCategory::General);
     cx.update_window(window, |_, window, cx| {

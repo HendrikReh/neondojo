@@ -25,8 +25,7 @@ use crate::settings::analysis::{
 };
 use crate::settings::appearance::render_appearance_section;
 use crate::settings::board::{
-    BoardArtworkPicker, BoardSectionCallbacks, appearance_to_board_config, preview_board_position,
-    render_board_section,
+    BoardSectionCallbacks, appearance_to_board_config, preview_board_position, render_board_section,
 };
 use crate::settings::draft_guard::{
     GuardedDestination, SettingsCategory, SettingsDraft, config_locale_to_locale,
@@ -158,7 +157,6 @@ pub struct SettingsDialogView {
     threshold_inputs: ThresholdInputEntities,
     tutor_threshold_input: Entity<DecimalInput>,
     preview_board: Entity<BoardView>,
-    open_board_picker: Option<BoardArtworkPicker>,
 
     // Async status & conflict flags
     busy: ModalBusyLock,
@@ -464,7 +462,6 @@ impl SettingsDialogView {
             threshold_inputs,
             tutor_threshold_input,
             preview_board,
-            open_board_picker: None,
             busy,
             loading: false,
             saving: false,
@@ -736,7 +733,6 @@ impl SettingsDialogView {
         if !self.draft.can_apply(self.saving) {
             return;
         }
-        self.open_board_picker = None;
         let destinations = self.draft.dirty_destinations();
 
         if let Some(facade) = self.facade.clone() {
@@ -1360,7 +1356,6 @@ impl Render for SettingsDialogView {
                                         );
                                     } else {
                                         view.category = next;
-                                        view.open_board_picker = None;
                                         cx.notify();
                                     }
                                 });
@@ -1584,7 +1579,6 @@ impl Render for SettingsDialogView {
                 &self.draft.draft_config.appearance,
                 &self.preview_board,
                 &self.bgblitz_themes,
-                self.open_board_picker,
                 disabled,
                 p,
                 BoardSectionCallbacks {
@@ -1606,7 +1600,6 @@ impl Render for SettingsDialogView {
                         let ent = entity.clone();
                         move |theme, _, cx| {
                             ent.update(cx, |v, cx| {
-                                v.open_board_picker = None;
                                 v.draft.draft_config.appearance.board_theme = theme;
                                 let cfg =
                                     appearance_to_board_config(&v.draft.draft_config.appearance);
@@ -1616,55 +1609,8 @@ impl Render for SettingsDialogView {
                             });
                         }
                     }),
-                    on_checker_theme: Rc::new({
-                        let ent = entity.clone();
-                        move |theme, _, cx| {
-                            ent.update(cx, |v, cx| {
-                                v.draft.draft_config.appearance.checker_theme = theme;
-                                let cfg =
-                                    appearance_to_board_config(&v.draft.draft_config.appearance);
-                                v.preview_board
-                                    .update(cx, |b, cx| b.set_theme_config(cfg, cx));
-                                cx.notify();
-                            });
-                        }
-                    }),
-                    on_cube_theme: Rc::new({
-                        let ent = entity.clone();
-                        move |theme, _, cx| {
-                            ent.update(cx, |v, cx| {
-                                v.draft.draft_config.appearance.cube_theme = theme;
-                                let cfg =
-                                    appearance_to_board_config(&v.draft.draft_config.appearance);
-                                v.preview_board
-                                    .update(cx, |b, cx| b.set_theme_config(cfg, cx));
-                                cx.notify();
-                            });
-                        }
-                    }),
-                    on_dice_theme: Rc::new({
-                        let ent = entity.clone();
-                        move |theme, _, cx| {
-                            ent.update(cx, |v, cx| {
-                                v.draft.draft_config.appearance.dice_theme = theme;
-                                let cfg =
-                                    appearance_to_board_config(&v.draft.draft_config.appearance);
-                                v.preview_board
-                                    .update(cx, |b, cx| b.set_theme_config(cfg, cx));
-                                cx.notify();
-                            });
-                        }
-                    }),
-                    on_toggle_picker: Rc::new({
-                        let ent = entity.clone();
-                        move |slot, _, cx| {
-                            ent.update(cx, |v, cx| {
-                                v.open_board_picker = slot;
-                                cx.notify();
-                            });
-                        }
-                    }),
                 },
+                window,
                 cx,
             )
             .into_any_element(),
