@@ -16,8 +16,12 @@ use tokio_util::sync::CancellationToken;
 pub struct CoreConfig {
     pub database: PgConnectOptions,
     pub gnubg_binary: String,
-    /// Optional dotenv source for desktop assessment settings.
-    pub assessment_dotenv: Option<PathBuf>,
+    /// Ordered dotenv sources (highest priority first) for desktop assessment settings.
+    pub assessment_dotenv_paths: Vec<PathBuf>,
+    /// Optional AnkiConnect API key resolved from env or dotenv.
+    pub anki_connect_key: Option<String>,
+    /// Optional Python interpreter path for rendering imported Anki packages.
+    pub anki_python: Option<PathBuf>,
     /// Optional safety pin for an isolated test database.
     pub expected_test_database: Option<String>,
     max_connections: u32,
@@ -28,7 +32,9 @@ impl CoreConfig {
         Self {
             database,
             gnubg_binary: "gnubg".into(),
-            assessment_dotenv: None,
+            assessment_dotenv_paths: Vec::new(),
+            anki_connect_key: None,
+            anki_python: None,
             expected_test_database: None,
             max_connections: database_pool::DEFAULT_MAX_CONNECTIONS,
         }
@@ -117,7 +123,9 @@ impl RuntimeConfig {
         let core = CoreConfig {
             database: self.database,
             gnubg_binary: self.gnubg_binary,
-            assessment_dotenv: None,
+            assessment_dotenv_paths: Vec::new(),
+            anki_connect_key: None,
+            anki_python: None,
             expected_test_database: self.expected_test_database,
             max_connections: self.max_connections,
         };
@@ -187,24 +195,26 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
             tracing::warn!(%error, "GNUbg unavailable; analysis jobs will fail until configured")
         }
     }
-    let dotenv = match config.assessment_dotenv {
-        Some(path) => match tokio::fs::read(&path).await {
-            Ok(bytes) => bytes,
+    let mut dotenv_layers = Vec::with_capacity(config.assessment_dotenv_paths.len());
+    for path in config.assessment_dotenv_paths {
+        match tokio::fs::read(&path).await {
+            Ok(bytes) => dotenv_layers.push(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 tracing::warn!(
                     path = %path.display(),
                     %error,
                     "Could not read assessment dotenv file"
                 );
-                Vec::new()
             }
-        },
-        None => Vec::new(),
-    };
-    Ok(api::AppState::new_with_openai(
+        }
+    }
+    Ok(api::AppState::new_with_config(
         pool,
         engine,
-        OpenAi::from_env(&dotenv),
+        OpenAi::from_env_layers(&dotenv_layers),
+        config.anki_connect_key,
+        config.anki_python.map(PathBuf::into_os_string),
     ))
 }
 

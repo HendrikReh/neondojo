@@ -157,11 +157,4 @@ impl BackendFacade {
             play::export_session_sgf_service(&self.state, id).await
         })
     }
-
-    pub fn delete_play_session(&self, id: Uuid) -> FacadeFuture<'_, ()> {
-        Box::pin(async move {
-            let _guard = self.db_access_guard()?;
-            play::delete_session_service(&self.state, id).await
-        })
-    }
 }

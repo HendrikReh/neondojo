@@ -228,10 +228,7 @@ pub(crate) async fn submit(
         ));
     }
     sage.rollouts = Some(capabilities);
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&(&result, &snapshot)).map_err(anyhow::Error::from)?)
-    );
+    let fingerprint = rollout_dedup_fingerprint(&result, &snapshot)?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Engine verification runs outside the parent lock. Retake FOR SHARE on the
     // match and verify the target occurrence still exists so append-only live
@@ -315,6 +312,18 @@ fn cached_rollout_capabilities(
         .and_then(|s| s.rollouts)
 }
 
+fn rollout_dedup_fingerprint(
+    result: &LocalRolloutResult,
+    snapshot: &crate::settings::EngineSnapshot,
+) -> Result<String, DomainError> {
+    let mut canonical = result.clone();
+    canonical.source_revision = 0;
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(&canonical, snapshot)).map_err(anyhow::Error::from)?)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,6 +382,59 @@ mod tests {
         assert_eq!(
             cached_rollout_capabilities(None, &non_default_threads),
             None
+        );
+    }
+
+    #[test]
+    fn rollout_dedup_fingerprint_excludes_source_revision() {
+        let snapshot = crate::settings::EngineSnapshot {
+            engine_id: "bgsage".into(),
+            gnubg_path: "gnubg".into(),
+            engine_version: Some("4.0.0".into()),
+            gnubg_threads: None,
+            gnubg_move_filter: None,
+            open_sage: Some(sample_snapshot("4.0.0", &"a".repeat(64), 4, None)),
+        };
+        let mut a = LocalRolloutResult {
+            subject: RolloutSubject::Cube,
+            occurrence_id: Uuid::nil(),
+            match_uuid: Uuid::nil(),
+            source_revision: 1,
+            game_no: 1,
+            source_action: "double".into(),
+            gnubg_match_id: "cIgAAAAAAAAA".into(),
+            evaluation_match_id: "cIgAAAAAAAAA".into(),
+            before_board: vec![0; 26],
+            choices: Vec::new(),
+            player: 0,
+            responder: false,
+            trials: 1296,
+            truncation_plies: None,
+            seed: 42,
+            stream_seeds: vec![42],
+            checker_plies: 1,
+            cube_plies: 1,
+            bearoff_db: true,
+            cube_enabled: true,
+            beaver: false,
+            max_cube_value: 64,
+            equity_unit: "emg".into(),
+            lines: Vec::new(),
+            pre_roll_probabilities: None,
+            gap: None,
+            gap_interval: None,
+        };
+        let mut b = a.clone();
+        b.source_revision = 99;
+        assert_eq!(
+            rollout_dedup_fingerprint(&a, &snapshot).unwrap(),
+            rollout_dedup_fingerprint(&b, &snapshot).unwrap(),
+            "live-play source_revision increments must not bypass rollout deduplication"
+        );
+        a.trials = 2592;
+        assert_ne!(
+            rollout_dedup_fingerprint(&a, &snapshot).unwrap(),
+            rollout_dedup_fingerprint(&b, &snapshot).unwrap()
         );
     }
 }

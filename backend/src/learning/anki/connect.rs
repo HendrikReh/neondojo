@@ -35,11 +35,13 @@ pub(super) struct Client {
 }
 
 impl Client {
-    pub(super) fn local() -> Self {
+    pub(super) fn from_state(state: &AppState) -> Self {
         Self {
-            key: std::env::var("NEONDOJO_ANKI_CONNECT_KEY")
-                .ok()
-                .filter(|key| !key.is_empty()),
+            key: state
+                .anki_connect_key
+                .clone()
+                .or_else(|| std::env::var("NEONDOJO_ANKI_CONNECT_KEY").ok())
+                .filter(|key| !key.trim().is_empty()),
         }
     }
 
@@ -130,7 +132,7 @@ pub(crate) async fn send_deck_service(
     tokio::fs::write(&package, bytes)
         .await
         .map_err(anyhow::Error::from)?;
-    let client = Client::local();
+    let client = Client::from_state(state);
     let body = package_request(&package, client.key.as_deref())?;
     let reply = client.request("/", &body, None).await?;
     confirm_import(&reply, client.key.as_deref())

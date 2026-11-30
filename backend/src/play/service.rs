@@ -274,19 +274,6 @@ pub(crate) async fn export_session_sgf_service(
     ))
 }
 
-pub(crate) async fn delete_session_service(state: &AppState, id: Uuid) -> Result<(), DomainError> {
-    let deleted = sqlx::query("DELETE FROM play_sessions WHERE id=$1")
-        .bind(id)
-        .execute(&state.pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    if deleted.rows_affected() == 0 {
-        return Err(DomainError::missing());
-    }
-    state.wake_browse_full();
-    Ok(())
-}
-
 pub(super) fn benchmark_conflict() -> DomainError {
     DomainError::conflict("A benchmark is using the engines; retry after it finishes")
 }

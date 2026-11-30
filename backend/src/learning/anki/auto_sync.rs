@@ -32,8 +32,8 @@ pub struct AnkiConnectStatus {
     pub error: Option<String>,
 }
 
-pub(crate) async fn probe_connect_status() -> AnkiConnectStatus {
-    let client = Client::local();
+pub(crate) async fn probe_connect_status(state: &AppState) -> AnkiConnectStatus {
+    let client = Client::from_state(state);
     match Collection::open(&client).await {
         Ok(collection) => AnkiConnectStatus {
             reachable: true,
@@ -408,7 +408,7 @@ async fn sync_now(state: &AppState, id: Uuid, retry: Retry) -> ApiResult<Finishe
             "The link changed or this deck is already synchronizing",
         ));
     };
-    let client = Client::local();
+    let client = Client::from_state(state);
     let collection = probe_collection(state, &client)
         .await
         .and_then(|(collection, open_key)| {
@@ -463,7 +463,7 @@ pub(in crate::learning) async fn set_settings(
 
     let _permit = connect::reserve(&state)?;
     let cards = review_sync::deck_cards(&state.pool, id).await?;
-    let client = Client::local();
+    let client = Client::from_state(&state);
     let collection = Collection::open(&client).await?;
     let key = collection.collection_key(&client).await?;
     if collection.matches(&client, &cards).await?.is_empty() {
@@ -532,7 +532,7 @@ async fn run_once(state: &AppState) -> ApiResult<()> {
         *state.anki_connection.0.write().await = ConnectionState::Checking;
         return Ok(());
     }
-    let client = Client::local();
+    let client = Client::from_state(state);
     let Ok((collection, key)) = probe_collection(state, &client).await else {
         return Ok(());
     };

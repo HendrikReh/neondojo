@@ -898,8 +898,14 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
         .collect();
     xml_names.sort();
 
+    let mut remaining_budget: u64 = MAX_EXPANDED_BYTES;
     for xml_name in xml_names {
-        let data = read_zip_entry_capped(&mut archive, &xml_name, MAX_XML_BYTES)?;
+        let data = read_zip_entry_capped(
+            &mut archive,
+            &xml_name,
+            MAX_XML_BYTES,
+            &mut remaining_budget,
+        )?;
         if let Some(parsed) = parse_theme_xml(&data)? {
             theme_defs.push((xml_name, parsed));
         }
@@ -941,7 +947,12 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
                 matches!(ext.as_str(), "png" | "jpg" | "jpeg"),
                 "Unsupported image extension: {actual}"
             );
-            let bytes = read_zip_entry_capped(&mut archive, actual, MAX_EXPANDED_BYTES as usize)?;
+            let bytes = read_zip_entry_capped(
+                &mut archive,
+                actual,
+                MAX_EXPANDED_BYTES as usize,
+                &mut remaining_budget,
+            )?;
             if require_png {
                 ensure!(
                     bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
@@ -953,14 +964,7 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
                     "Only PNG and JPEG theme artwork is supported"
                 );
             }
-            let decoded = image::load_from_memory(&bytes)
-                .with_context(|| format!("decode image {actual}"))?
-                .to_rgba8();
-            let (w, h) = decoded.dimensions();
-            ensure!(
-                w > 0 && w <= MAX_IMAGE_DIM && h > 0 && h <= MAX_IMAGE_DIM,
-                "Image dimensions outside 1..=8192"
-            );
+            let decoded = decode_theme_image(&bytes, actual)?;
             Ok(Some(decoded))
         };
 
@@ -1167,23 +1171,52 @@ fn validate_archive_rel_path(path: &str) -> Result<()> {
     Ok(())
 }
 
+fn decode_theme_image(bytes: &[u8], actual: &str) -> Result<RgbaImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .with_context(|| format!("guess image format {actual}"))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    limits.max_alloc = Some(u64::from(MAX_IMAGE_DIM) * u64::from(MAX_IMAGE_DIM) * 4);
+    reader.limits(limits);
+    let decoded = reader
+        .decode()
+        .with_context(|| format!("decode image {actual}"))?
+        .to_rgba8();
+    let (w, h) = decoded.dimensions();
+    ensure!(
+        w > 0 && w <= MAX_IMAGE_DIM && h > 0 && h <= MAX_IMAGE_DIM,
+        "Image dimensions outside 1..=8192"
+    );
+    Ok(decoded)
+}
+
 fn read_zip_entry_capped(
     archive: &mut ZipArchive<File>,
     name: &str,
     max_bytes: usize,
+    remaining_budget: &mut u64,
 ) -> Result<Vec<u8>> {
     let entry = archive
         .by_name(name)
         .with_context(|| format!("missing ZIP entry {name}"))?;
+    let cap = (max_bytes as u64).min(*remaining_budget);
     let mut buf = Vec::new();
     entry
-        .take((max_bytes as u64).saturating_add(1))
+        .take(cap.saturating_add(1))
         .read_to_end(&mut buf)
         .with_context(|| format!("read ZIP entry {name}"))?;
+    let read_len = buf.len() as u64;
+    ensure!(
+        read_len <= *remaining_budget,
+        "Expanded ZIP exceeds theme size limits"
+    );
     ensure!(
         buf.len() <= max_bytes,
         "ZIP entry exceeds size limit: {name}"
     );
+    *remaining_budget -= read_len;
     Ok(buf)
 }
 
@@ -1858,6 +1891,68 @@ mod tests {
         let bad_slug = dir.path().join("bad name!.zip");
         File::create(&bad_slug).unwrap();
         assert!(load_bgblitz_zip(&bad_slug).is_err());
+    }
+
+    #[test]
+    fn decode_theme_image_rejects_oversized_dimensions_before_allocation() {
+        // Minimal PNG with a forged IHDR claiming 9000x9000 pixels (exceeds MAX_IMAGE_DIM = 8192).
+        // With pre-decode image::Limits, decoding fails immediately without allocating ~324 MiB.
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(b"IHDR");
+        ihdr.extend_from_slice(&9_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&9_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(&ihdr);
+        // CRC32 for IHDR (IEEE 802.3)
+        let mut crc: u32 = 0xffff_ffff;
+        for &b in &ihdr {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        png.extend_from_slice(&(!crc).to_be_bytes());
+
+        let err = decode_theme_image(&png, "huge.png").unwrap_err();
+        assert!(
+            format!("{err:#}").to_ascii_lowercase().contains("limit")
+                || format!("{err:#}").contains("decode image huge.png"),
+            "unexpected error: {err:#}"
+        );
+    }
+
+    #[test]
+    fn read_zip_entry_capped_enforces_cumulative_decompressed_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("budget.zip");
+        {
+            let file = File::create(&zip_path).unwrap();
+            let mut z = zip::ZipWriter::new(file);
+            let opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            z.start_file("a.bin", opts).unwrap();
+            z.write_all(&vec![b'a'; 600]).unwrap();
+            z.start_file("b.bin", opts).unwrap();
+            z.write_all(&vec![b'b'; 600]).unwrap();
+            z.finish().unwrap();
+        }
+        let mut archive = ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
+        let mut remaining = 1_000u64;
+        let first = read_zip_entry_capped(&mut archive, "a.bin", 2_000, &mut remaining).unwrap();
+        assert_eq!(first.len(), 600);
+        assert_eq!(remaining, 400);
+        let err = read_zip_entry_capped(&mut archive, "b.bin", 2_000, &mut remaining).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("Expanded ZIP exceeds theme size limits")
+        );
     }
 
     #[test]
