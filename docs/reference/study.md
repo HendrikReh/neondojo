@@ -20,6 +20,8 @@ The report list shows date, match name, score and match length, play mode, learn
 
 **Open report** opens a point-match report in Study. Its tabs, **AI assessment** and **Decisions and attempts**, switch with Left/Right and Home/End. Escape closes the report and returns to the archive. **Decisions and attempts** shows first attempts, corrections, and retries. A money-game report opens in the learning review dialog instead. In Playing, **Learning review** is next to **Download SGF** in the move history. Creating a review there opens it automatically. In Analysis, **Learning review** appears beside the match name when a saved report exists. It loads the report on demand and preserves the current board. Opening a saved report reads stored values without running the engine or updating the session.
 
+In the native Reports tab, drag across a table value or assessment passage and press **⌘C** to copy it. **⌘F** searches the displayed report data. **Enter** and **Shift+Enter** move between matches, and **Escape** closes Find before returning to the archive.
+
 In Playing, the review dialog uses the same title grip and keyboard behavior as **Hint**. Summary statistics sit above the scrollable decisions and attempts. On short screens the full report scrolls below the title. **Close** or Escape returns focus to the control that opened it.
 
 Select a decision to see the original position and the saved recommendation. The board uses your chosen theme. **Initial**, **Arrows**, and **Final** show the starting position, move arrows, and projected result. Use the arrow keys or Home/End to move through decisions, and Enter or Space to select one. On narrow screens the preview is brought into view. **Decisions and attempts** returns you to the selected row.

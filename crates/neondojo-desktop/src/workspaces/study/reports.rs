@@ -25,8 +25,8 @@ use crate::ui::table::{
 };
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use gpui_kit::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
+    App, ClickEvent, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
     prelude::FluentBuilder, px,
 };
 use neondojo::match_analysis::Decision;
@@ -444,23 +444,77 @@ pub struct ReportsCallbacks {
     pub on_open_in_analysis: UiCallback3<Uuid, Option<i32>, Option<i32>>,
 }
 
+/// Collect matches from the text actually rendered on this tab, in reading order.
+pub(super) struct ReportText<'a> {
+    pub query: Option<&'a regex::Regex>,
+    pub current: usize,
+    pub count: usize,
+    pub palette: NeonPalette,
+}
+
+impl ReportText<'_> {
+    fn run(
+        &mut self,
+        id: impl Into<SharedString>,
+        value: impl Into<SharedString>,
+    ) -> gpui_kit::base::SelectableText {
+        let value = value.into();
+        let mut run = gpui_kit::base::SelectableText::new(id.into(), value.clone());
+        if let Some(query) = self.query {
+            let mut highlights = Vec::new();
+            for found in query.find_iter(&value) {
+                let active = self.count == self.current;
+                self.count += 1;
+                if active {
+                    run = run.reveal_range(found.range());
+                }
+                highlights.push((
+                    found.range(),
+                    gpui_kit::HighlightStyle {
+                        background_color: Some(if active {
+                            self.palette.accent
+                        } else {
+                            self.palette.warning_bg
+                        }),
+                        color: Some(if active {
+                            self.palette.accent_text
+                        } else {
+                            self.palette.warning_text
+                        }),
+                        ..Default::default()
+                    },
+                ));
+            }
+            run = run.highlights(highlights);
+        }
+        run
+    }
+}
+
+// GPUI also emits a row click on mouse-up after a text selection drag.
+fn activates_report_row(event: &ClickEvent) -> bool {
+    !matches!(event, ClickEvent::Mouse(mouse) if (mouse.up.position - mouse.down.position).magnitude() > 2.)
+}
+
 /// Renders Study → Reports (archive list OR open 2-tab point-match report / learning review).
-pub fn render_study_reports(
+pub(super) fn render_study_reports(
     state: &StudyReportsState,
     palette: NeonPalette,
     cb: ReportsCallbacks,
+    text: &mut ReportText,
     cx: &App,
 ) -> impl IntoElement {
     if state.open_report_id.is_some() {
-        return render_open_report(state, palette, cb, cx).into_any_element();
+        return render_open_report(state, palette, cb, text, cx).into_any_element();
     }
-    render_reports_archive(state, palette, cb, cx).into_any_element()
+    render_reports_archive(state, palette, cb, text, cx).into_any_element()
 }
 
 fn render_reports_archive(
     state: &StudyReportsState,
     palette: NeonPalette,
     cb: ReportsCallbacks,
+    text: &mut ReportText,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
@@ -613,6 +667,7 @@ fn render_reports_archive(
                     reports,
                     palette,
                     cb.on_open_report.clone(),
+                    text,
                     cx,
                 )));
             }
@@ -622,6 +677,7 @@ fn render_reports_archive(
                     reports,
                     palette,
                     cb.on_open_report.clone(),
+                    text,
                     cx,
                 ));
             }
@@ -649,6 +705,7 @@ fn report_table(
     reports: Vec<&StudyReportSummary>,
     palette: NeonPalette,
     on_open: UiCallback<Uuid>,
+    text: &mut ReportText,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
@@ -689,7 +746,11 @@ fn report_table(
             )
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg))
-            .on_click(move |_, window, cx| on_open(rid, window, cx))
+            .on_click(move |event, window, cx| {
+                if activates_report_row(event) {
+                    on_open(rid, window, cx);
+                }
+            })
             .child(
                 cell(1)
                     .v_flex()
@@ -700,32 +761,43 @@ fn report_table(
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.text)
                             .truncate()
-                            .child(title),
+                            .child(text.run(format!("report-title-{rid}"), title)),
                     )
                     .child(
                         div()
                             .text_meta()
                             .tabular_nums()
                             .text_color(palette.muted)
-                            .child(format!(
-                                "{} · {} · {} · {} · {}",
-                                format_datetime_short_local(locale, rep.updated_at),
-                                score,
-                                play_mode_str_label(locale, &rep.play_mode),
-                                I18n::t(
-                                    locale,
-                                    "play-mode",
-                                    if rep.assisted {
-                                        "assisted"
-                                    } else {
-                                        "independent"
-                                    }
+                            .child(text.run(
+                                format!("report-meta-{rid}"),
+                                format!(
+                                    "{} · {} · {} · {} · {}",
+                                    format_datetime_short_local(locale, rep.updated_at),
+                                    score,
+                                    play_mode_str_label(locale, &rep.play_mode),
+                                    I18n::t(
+                                        locale,
+                                        "play-mode",
+                                        if rep.assisted {
+                                            "assisted"
+                                        } else {
+                                            "independent"
+                                        }
+                                    ),
+                                    format_ply(
+                                        locale,
+                                        u32::try_from(rep.analysis_plies).unwrap_or(0)
+                                    ),
                                 ),
-                                format_ply(locale, u32::try_from(rep.analysis_plies).unwrap_or(0)),
                             )),
                     ),
             )
-            .child(cell(2).tabular_nums().text_color(palette.text).child(pr))
+            .child(
+                cell(2)
+                    .tabular_nums()
+                    .text_color(palette.text)
+                    .child(text.run(format!("report-pr-{rid}"), pr)),
+            )
             .child(
                 cell(3)
                     .text_label()
@@ -739,6 +811,7 @@ fn render_open_report(
     state: &StudyReportsState,
     palette: NeonPalette,
     cb: ReportsCallbacks,
+    text: &mut ReportText,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
@@ -835,10 +908,12 @@ fn render_open_report(
 
     if is_point_match && state.detail_tab == ReportDetailTab::Assessment {
         root.child(render_match_assessment_panel(
-            state, session, palette, cb, cx,
+            state, session, palette, cb, text, cx,
         ))
     } else {
-        root.child(render_play_learning_review(state, session, palette, cb, cx))
+        root.child(render_play_learning_review(
+            state, session, palette, cb, text, cx,
+        ))
     }
 }
 
@@ -848,6 +923,7 @@ fn render_match_assessment_panel(
     session: &PlaySession,
     palette: NeonPalette,
     cb: ReportsCallbacks,
+    text: &mut ReportText,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
@@ -926,9 +1002,12 @@ fn render_match_assessment_panel(
                 })
                 .unwrap_or_default();
             left = left
-                .child(div().text_meta().text_color(palette.muted).child(format!(
-                    "{} · {model_name}{ply_suffix}",
-                    I18n::t(locale, "match-assessment", "basis")
+                .child(div().text_meta().text_color(palette.muted).child(text.run(
+                    "assessment-basis",
+                    format!(
+                        "{} · {model_name}{ply_suffix}",
+                        I18n::t(locale, "match-assessment", "basis")
+                    ),
                 )))
                 .child(
                     div()
@@ -941,7 +1020,7 @@ fn render_match_assessment_panel(
                         .bg(palette.surface)
                         .text_body()
                         .text_color(palette.text)
-                        .child(output.summary.clone()),
+                        .child(text.run("summary", output.summary.clone())),
                 )
                 .child(
                     div()
@@ -954,16 +1033,15 @@ fn render_match_assessment_panel(
                         .border_1()
                         .border_color(palette.border)
                         .bg(palette.surface)
-                        .child(div().text_panel().text_color(palette.text).child(I18n::t(
-                            locale,
-                            "match-assessment",
-                            "focus",
+                        .child(div().text_panel().text_color(palette.text).child(text.run(
+                            "heading-focus",
+                            I18n::t(locale, "match-assessment", "focus"),
                         )))
                         .child(
                             div()
                                 .text_body()
                                 .text_color(palette.text)
-                                .child(output.next_match_focus.clone()),
+                                .child(text.run("focus", output.next_match_focus.clone())),
                         ),
                 );
 
@@ -979,10 +1057,9 @@ fn render_match_assessment_panel(
                     .border_1()
                     .border_color(palette.border)
                     .bg(palette.surface)
-                    .child(div().text_panel().text_color(palette.text).child(I18n::t(
-                        locale,
-                        "match-assessment",
-                        "themes",
+                    .child(div().text_panel().text_color(palette.text).child(text.run(
+                        "heading-themes",
+                        I18n::t(locale, "match-assessment", "themes"),
                     )));
                 for (t_idx, topic) in output.topics.iter().enumerate() {
                     let mut chips = div().h_flex().flex_wrap().gap(px(6.0));
@@ -1015,14 +1092,14 @@ fn render_match_assessment_panel(
                                     .text_label()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(palette.text)
-                                    .child(topic_name_label(locale, topic.topic)),
+                                    .child(text.run(
+                                        format!("topic-{t_idx}"),
+                                        topic_name_label(locale, topic.topic),
+                                    )),
                             )
-                            .child(
-                                div()
-                                    .text_body()
-                                    .text_color(palette.text)
-                                    .child(topic.observation.clone()),
-                            )
+                            .child(div().text_body().text_color(palette.text).child(
+                                text.run(format!("observation-{t_idx}"), topic.observation.clone()),
+                            ))
                             .child(chips),
                     );
                 }
@@ -1041,10 +1118,9 @@ fn render_match_assessment_panel(
                     .border_1()
                     .border_color(palette.border)
                     .bg(palette.surface)
-                    .child(div().text_panel().text_color(palette.text).child(I18n::t(
-                        locale,
-                        "match-assessment",
-                        "examples",
+                    .child(div().text_panel().text_color(palette.text).child(text.run(
+                        "heading-examples",
+                        I18n::t(locale, "match-assessment", "examples"),
                     )));
                 for (idx, item) in output.key_decisions.iter().enumerate() {
                     let Some(details) = entries.get(&item.evidence_ref) else {
@@ -1070,19 +1146,22 @@ fn render_match_assessment_panel(
                                             .text_label()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(palette.text)
-                                            .child(format!(
-                                                "{}.{} · {}",
-                                                details.game_no,
-                                                d.decision_no,
-                                                I18n::t(
-                                                    locale,
-                                                    "match-assessment",
-                                                    if d.kind == "cube" {
-                                                        "cube"
-                                                    } else {
-                                                        "checker"
-                                                    }
-                                                )
+                                            .child(text.run(
+                                                format!("key-ref-{idx}"),
+                                                format!(
+                                                    "{}.{} · {}",
+                                                    details.game_no,
+                                                    d.decision_no,
+                                                    I18n::t(
+                                                        locale,
+                                                        "match-assessment",
+                                                        if d.kind == "cube" {
+                                                            "cube"
+                                                        } else {
+                                                            "checker"
+                                                        }
+                                                    )
+                                                ),
                                             )),
                                     )
                                     .child(
@@ -1102,25 +1181,22 @@ fn render_match_assessment_panel(
                                     .text_meta()
                                     .tabular_nums()
                                     .text_color(palette.muted)
-                                    .child(format!(
-                                        "{} → {} · Δ {} EMG",
-                                        localize_decision(locale, &d.played),
-                                        localize_decision(locale, &d.best),
-                                        format_decimal(locale, d.equity_loss, 3, 3)
+                                    .child(text.run(
+                                        format!("comparison-{idx}"),
+                                        format!(
+                                            "{} → {} · Δ {} EMG",
+                                            localize_decision(locale, &d.played),
+                                            localize_decision(locale, &d.best),
+                                            format_decimal(locale, d.equity_loss, 3, 3)
+                                        ),
                                     )),
                             )
-                            .child(
-                                div()
-                                    .text_body()
-                                    .text_color(palette.text)
-                                    .child(item.explanation.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .text_color(palette.muted)
-                                    .child(item.next_question.clone()),
-                            ),
+                            .child(div().text_body().text_color(palette.text).child(
+                                text.run(format!("explanation-{idx}"), item.explanation.clone()),
+                            ))
+                            .child(div().text_meta().text_color(palette.muted).child(
+                                text.run(format!("question-{idx}"), item.next_question.clone()),
+                            )),
                     );
                 }
                 left = left.child(kd_box);
@@ -1138,10 +1214,9 @@ fn render_match_assessment_panel(
                     .border_1()
                     .border_color(palette.border)
                     .bg(palette.surface)
-                    .child(div().text_panel().text_color(palette.text).child(I18n::t(
-                        locale,
-                        "match-assessment",
-                        "training",
+                    .child(div().text_panel().text_color(palette.text).child(text.run(
+                        "heading-training",
+                        I18n::t(locale, "match-assessment", "training"),
                     )));
                 for (t_idx, tr) in output.training.iter().enumerate() {
                     let mut chips = div().h_flex().flex_wrap().gap(px(6.0));
@@ -1159,34 +1234,33 @@ fn render_match_assessment_panel(
                             );
                         }
                     }
-                    tr_box = tr_box.child(
-                        div()
-                            .v_flex()
-                            .gap(px(4.0))
-                            .p(px(8.0))
-                            .rounded(px(6.0))
-                            .bg(palette.surface_alt)
-                            .child(
-                                div()
-                                    .text_label()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(palette.text)
-                                    .child(tr.focus.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_body()
-                                    .text_color(palette.text)
-                                    .child(tr.exercise.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .text_color(palette.muted)
-                                    .child(tr.success_criterion.clone()),
-                            )
-                            .child(chips),
-                    );
+                    tr_box =
+                        tr_box.child(
+                            div()
+                                .v_flex()
+                                .gap(px(4.0))
+                                .p(px(8.0))
+                                .rounded(px(6.0))
+                                .bg(palette.surface_alt)
+                                .child(
+                                    div()
+                                        .text_label()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(palette.text)
+                                        .child(text.run(
+                                            format!("training-focus-{t_idx}"),
+                                            tr.focus.clone(),
+                                        )),
+                                )
+                                .child(div().text_body().text_color(palette.text).child(
+                                    text.run(format!("exercise-{t_idx}"), tr.exercise.clone()),
+                                ))
+                                .child(div().text_meta().text_color(palette.muted).child(text.run(
+                                    format!("criterion-{t_idx}"),
+                                    tr.success_criterion.clone(),
+                                )))
+                                .child(chips),
+                        );
                 }
                 left = left.child(tr_box);
             }
@@ -1203,17 +1277,16 @@ fn render_match_assessment_panel(
                     .border_1()
                     .border_color(palette.border)
                     .bg(palette.surface)
-                    .child(div().text_panel().text_color(palette.text).child(I18n::t(
-                        locale,
-                        "match-assessment",
-                        "limitations",
+                    .child(div().text_panel().text_color(palette.text).child(text.run(
+                        "heading-limitations",
+                        I18n::t(locale, "match-assessment", "limitations"),
                     )));
-                for item in &output.limitations {
+                for (idx, item) in output.limitations.iter().enumerate() {
                     lim_box = lim_box.child(
                         div()
                             .text_meta()
                             .text_color(palette.muted)
-                            .child(format!("• {item}")),
+                            .child(text.run(format!("limitation-{idx}"), format!("• {item}"))),
                     );
                 }
                 left = left.child(lim_box);
@@ -1300,6 +1373,7 @@ fn render_play_learning_review(
     session: &PlaySession,
     palette: NeonPalette,
     cb: ReportsCallbacks,
+    text: &mut ReportText,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
@@ -1328,21 +1402,25 @@ fn render_play_learning_review(
                 I18n::t(locale, "play-mode", "firstPr"),
                 pr_str,
                 palette,
+                text,
             ))
             .child(metric_pill(
                 I18n::t(locale, "play-mode", "totalLoss"),
                 format_decimal(locale, rev.first_attempt_loss, 3, 3),
                 palette,
+                text,
             ))
             .child(metric_pill(
                 I18n::t(locale, "play-mode", "attempts"),
                 format!("{} (↻ {})", rev.first_attempt_count, rev.retry_count),
                 palette,
+                text,
             ))
             .child(metric_pill(
                 I18n::t(locale, "play-mode", "analysisDepth"),
                 format_ply(locale, u32::try_from(rev.analysis_plies).unwrap_or(0)),
                 palette,
+                text,
             ));
     }
 
@@ -1385,10 +1463,13 @@ fn render_play_learning_review(
         let rk_att = entry.key.clone();
         let on_toggle_att = cb.on_toggle_attempts.clone();
 
-        let mut decision = cell(2).v_flex().text_color(palette.text).child(format!(
-            "{} → {}",
-            localize_decision(locale, &d.played),
-            localize_decision(locale, &d.best)
+        let mut decision = cell(2).v_flex().text_color(palette.text).child(text.run(
+            format!("decision-{idx}"),
+            format!(
+                "{} → {}",
+                localize_decision(locale, &d.played),
+                localize_decision(locale, &d.best)
+            ),
         ));
         if expanded && let Some(pd) = matching_attempts {
             let mut att_list = div().v_flex().gap(px(3.0)).pl(px(18.0)).pt(px(4.0));
@@ -1398,13 +1479,16 @@ fn render_play_learning_review(
                         .text_meta()
                         .tabular_nums()
                         .text_color(palette.muted)
-                        .child(format!(
+                        .child(text.run(
+                            format!("attempt-{idx}-{a_idx}"),
+                            format!(
                             "#{}: {} ({})",
                             a_idx + 1,
                             localize_decision(locale, &att.notation),
                             att.loss
                                 .map(|l| format!("−{}", format_decimal(locale, l, 3, 3)))
                                 .unwrap_or_else(|| "—".into())
+                        ),
                         )),
                 );
             }
@@ -1423,13 +1507,20 @@ fn render_play_learning_review(
         })
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
-        .on_click(move |_, window, cx| on_sel(rk.clone(), window, cx))
+        .on_click(move |event, window, cx| {
+            if activates_report_row(event) {
+                on_sel(rk.clone(), window, cx);
+            }
+        })
         .child(
             cell(1)
                 .text_meta()
                 .tabular_nums()
                 .text_color(palette.muted)
-                .child(format!("{}.{}", entry.game_no, d.decision_no)),
+                .child(text.run(
+                    format!("decision-ref-{idx}"),
+                    format!("{}.{}", entry.game_no, d.decision_no),
+                )),
         )
         .child(decision)
         .child(
@@ -1451,7 +1542,10 @@ fn render_play_learning_review(
                             .child(sev_style.label(locale)),
                     )
                 })
-                .child(format!("−{}", format_decimal(locale, d.equity_loss, 3, 3))),
+                .child(text.run(
+                    format!("loss-{idx}"),
+                    format!("−{}", format_decimal(locale, d.equity_loss, 3, 3)),
+                )),
         )
         .child(cell(4).when_some(matching_attempts, |this, pd| {
             this.child(
@@ -1649,7 +1743,12 @@ fn render_archived_decision_preview(
     panel
 }
 
-fn metric_pill(label: &str, value: String, palette: NeonPalette) -> impl IntoElement {
+fn metric_pill(
+    label: &str,
+    value: String,
+    palette: NeonPalette,
+    text: &mut ReportText,
+) -> impl IntoElement + use<> {
     div()
         .v_flex()
         .gap(px(2.0))
@@ -1661,13 +1760,13 @@ fn metric_pill(label: &str, value: String, palette: NeonPalette) -> impl IntoEle
             div()
                 .text_micro()
                 .text_color(palette.muted)
-                .child(label.to_string()),
+                .child(text.run(format!("label-{label}"), label.to_string())),
         )
         .child(
             div()
                 .text_subject()
                 .tabular_nums()
                 .text_color(palette.text)
-                .child(value),
+                .child(text.run(format!("value-{label}"), value)),
         )
 }

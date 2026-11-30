@@ -2265,6 +2265,10 @@
     "invalidResponse": "Das Backend hat unvollständige Einstellungen zurückgegeben."
   },
   "study": {
+    "previousMatch": "Vorheriger Treffer",
+    "nextMatch": "Nächster Treffer",
+    "findInReport": "Im Bericht suchen",
+    "closeFind": "Suche schließen",
     "refreshHistory": "Übungsverlauf aktualisieren",
     "moneySession": "Money-Game-Sitzung",
     "totalScore": "Gesamtpunktestand",
