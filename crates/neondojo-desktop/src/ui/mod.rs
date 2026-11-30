@@ -17,8 +17,8 @@ pub mod text_nav;
 
 use crate::theme::TABLE_CHECKBOX_TARGET_SIZE;
 use gpui_kit::{
-    ElementId, Styled,
-    component::{Sizable, checkbox::Checkbox},
+    App, ElementId, SharedString, Styled, Window,
+    component::{Sizable, checkbox::Checkbox, radio::RadioGroup},
     px,
 };
 
@@ -28,4 +28,27 @@ pub(crate) fn table_checkbox(id: impl Into<ElementId>) -> Checkbox {
         .size(px(TABLE_CHECKBOX_TARGET_SIZE))
         .items_center()
         .justify_center()
+}
+
+/// A missing filter value is the explicit first choice ("Any") in each group.
+pub(crate) fn filter_radios<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    values: &[T],
+    selected: Option<T>,
+    any_label: &'static str,
+    label: impl Fn(T) -> SharedString,
+    on_change: impl Fn(&Option<T>, &mut Window, &mut App) + 'static,
+) -> RadioGroup {
+    let choices: Vec<_> = std::iter::once(None)
+        .chain(values.iter().copied().map(Some))
+        .collect();
+    RadioGroup::horizontal(id)
+        .flex_none()
+        .selected_index(choices.iter().position(|&choice| choice == selected))
+        .children(
+            choices
+                .iter()
+                .map(|choice| choice.map_or_else(|| any_label.into(), &label)),
+        )
+        .on_change(move |&index, window, cx| on_change(&choices[index], window, cx))
 }

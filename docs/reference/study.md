@@ -97,6 +97,8 @@ Each row shows the score and match length (or money game), dice when relevant an
 
 ### Review cards and export to Anki
 
+In the native **Flashcards & Anki** browser, expand **Card type** to choose a card type, review status, or game plan. Each choice immediately refreshes the list from page one and keeps the other filters. The applied filter chips stay visible when you collapse the controls.
+
 **Practice results** above the result table starts a shuffled round of up to 10 or 20 cards, as set by the round size beside it. The round draws from the applied card filters, across decks and result pages. Play the move or choose a cube action. After the answer, use **Mark for review** for positions you want to see again. When the round ends, **Retry errors and marked cards** opens a second pass through those cards. Revealed and removed cards are counted separately. Return to the list and use **Resume practice** to reopen the latest round. These extra rounds use the same decision evaluation and leave the FSRS schedule and review history untouched.
 
 **Card tags** can be entered when adding an analyzed position, edited on selected search results, or edited after revealing a flashcard. Use `::` for subtopics, such as `cube::take-point`. The comma-separated **Topic tags** filter requires every term and matches descendants by segment. **Saved topics** stores the applied filters and deck scope, including the game plan and decision type. Reopening the topic searches the current collection.

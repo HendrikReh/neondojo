@@ -14,9 +14,9 @@ use super::common::{
     ALL_CARDS_DECK, ALL_GAME_PLANS, CARD_SELECTION_LIMIT, CARDS_PER_PAGE, CardSelectionSet,
     DECK_FILTER_THRESHOLD, DEFAULT_CARD_PREVIEW_WIDTH, MAX_CARD_PREVIEW_WIDTH,
     MIN_CARD_PREVIEW_WIDTH, SelectedCardMeta, UiAction, UiCallback, UiCallback2, UiCallback3,
-    UiCallback4, UiCallback5, WITHOUT_DECK_ID, card_kind_str_label, clamp_preview_width,
-    format_cards_count, format_due_count, game_plan_label, position_to_board_position,
-    preview_for_notation,
+    UiCallback4, UiCallback5, WITHOUT_DECK_ID, card_kind_label, card_kind_str_label,
+    clamp_preview_width, format_cards_count, format_due_count, game_plan_label,
+    position_to_board_position, preview_for_notation,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::current_locale;
@@ -25,6 +25,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::banners::{BannerKind, EmptyState, StatusBanner};
 use crate::ui::filter_chips::{AppliedFilterChip, AppliedFilterChips};
+use crate::ui::filter_radios;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::pagination::NumberedSearchPagination;
@@ -114,6 +115,15 @@ pub fn group_decks<'a>(
     groups
 }
 
+fn review_status_label(locale: Locale, status: CardReviewState) -> &'static str {
+    let key = match status {
+        CardReviewState::New => "new",
+        CardReviewState::Due => "due",
+        CardReviewState::Reviewed => "reviewed",
+    };
+    I18n::t(locale, "card-search", key)
+}
+
 /// All 9 search filters of `LearningCardBrowser`.
 #[derive(Debug, Default, Clone)]
 pub struct CardFilterState {
@@ -190,26 +200,15 @@ impl CardFilterState {
             );
         }
         if let Some(kind) = self.kind {
-            let label = match kind {
-                CardKind::Anki => "anki",
-                CardKind::Checker => "checker",
-                CardKind::CubeOffer => "cube_offer",
-                CardKind::CubeResponse => "cube_response",
-            };
             chips.push(
                 AppliedFilterChip::new("kind", I18n::t(locale, "card-search", "kind"))
-                    .value(I18n::t(locale, "card-search", label)),
+                    .value(card_kind_label(locale, kind)),
             );
         }
         if let Some(status) = self.status {
-            let key = match status {
-                CardReviewState::New => "new",
-                CardReviewState::Due => "due",
-                CardReviewState::Reviewed => "reviewed",
-            };
             chips.push(
                 AppliedFilterChip::new("status", I18n::t(locale, "card-search", "status"))
-                    .value(I18n::t(locale, "card-search", key)),
+                    .value(review_status_label(locale, status)),
             );
         }
         if let Some(plan) = self.game_plan {
@@ -964,84 +963,39 @@ pub fn render_flashcards_browser(
         );
 
     if state.show_advanced_filters {
-        let mut kind_row = div().h_flex().flex_wrap().gap(px(4.0)).child({
-            let on_k = cb.on_set_kind.clone();
-            ActionButton::new("card-kind-all")
-                .label(I18n::t(locale, "card-search", "allKinds"))
-                .active(state.filters.kind.is_none())
-                .palette(palette)
-                .on_click(move |_, window, cx| on_k(None, window, cx))
-        });
-        for (k, key) in [
-            (CardKind::Checker, "checker"),
-            (CardKind::CubeOffer, "cube_offer"),
-            (CardKind::CubeResponse, "cube_response"),
-            (CardKind::Anki, "anki"),
-        ] {
-            let on_k = cb.on_set_kind.clone();
-            let active = matches!(
-                (state.filters.kind, k),
-                (Some(CardKind::Checker), CardKind::Checker)
-                    | (Some(CardKind::CubeOffer), CardKind::CubeOffer)
-                    | (Some(CardKind::CubeResponse), CardKind::CubeResponse)
-                    | (Some(CardKind::Anki), CardKind::Anki)
-            );
-            kind_row = kind_row.child(
-                ActionButton::new(SharedString::from(format!("card-kind-{key}")))
-                    .label(I18n::t(locale, "card-search", key))
-                    .active(active)
-                    .palette(palette)
-                    .on_click(move |_, window, cx| on_k(Some(k), window, cx)),
-            );
-        }
-
-        let mut status_row = div().h_flex().flex_wrap().gap(px(4.0)).child({
-            let on_s = cb.on_set_status.clone();
-            ActionButton::new("card-status-all")
-                .label(I18n::t(locale, "card-search", "allStatuses"))
-                .active(state.filters.status.is_none())
-                .palette(palette)
-                .on_click(move |_, window, cx| on_s(None, window, cx))
-        });
-        for (st, key) in [
-            (CardReviewState::New, "new"),
-            (CardReviewState::Due, "due"),
-            (CardReviewState::Reviewed, "reviewed"),
-        ] {
-            let on_s = cb.on_set_status.clone();
-            let active = matches!(
-                (state.filters.status, st),
-                (Some(CardReviewState::New), CardReviewState::New)
-                    | (Some(CardReviewState::Due), CardReviewState::Due)
-                    | (Some(CardReviewState::Reviewed), CardReviewState::Reviewed)
-            );
-            status_row = status_row.child(
-                ActionButton::new(SharedString::from(format!("card-status-{key}")))
-                    .label(I18n::t(locale, "card-search", key))
-                    .active(active)
-                    .palette(palette)
-                    .on_click(move |_, window, cx| on_s(Some(st), window, cx)),
-            );
-        }
-
-        let mut plan_row = div().h_flex().flex_wrap().gap(px(4.0)).child({
-            let on_p = cb.on_set_game_plan.clone();
-            ActionButton::new("card-plan-any")
-                .label(I18n::t(locale, "recurring-mistakes", "any"))
-                .active(state.filters.game_plan.is_none())
-                .palette(palette)
-                .on_click(move |_, window, cx| on_p(None, window, cx))
-        });
-        for &plan in ALL_GAME_PLANS {
-            let on_p = cb.on_set_game_plan.clone();
-            plan_row = plan_row.child(
-                ActionButton::new(SharedString::from(format!("card-plan-{plan:?}")))
-                    .label(game_plan_label(locale, plan))
-                    .active(state.filters.game_plan == Some(plan))
-                    .palette(palette)
-                    .on_click(move |_, window, cx| on_p(Some(plan), window, cx)),
-            );
-        }
+        let kind_row = filter_radios(
+            "card-kind-group",
+            &[
+                CardKind::Checker,
+                CardKind::CubeOffer,
+                CardKind::CubeResponse,
+                CardKind::Anki,
+            ],
+            state.filters.kind,
+            I18n::t(locale, "card-search", "allKinds"),
+            |kind| card_kind_label(locale, kind).into(),
+            move |&kind, window, cx| (cb.on_set_kind)(kind, window, cx),
+        );
+        let status_row = filter_radios(
+            "card-status-group",
+            &[
+                CardReviewState::New,
+                CardReviewState::Due,
+                CardReviewState::Reviewed,
+            ],
+            state.filters.status,
+            I18n::t(locale, "card-search", "allStatuses"),
+            |status| review_status_label(locale, status).into(),
+            move |&status, window, cx| (cb.on_set_status)(status, window, cx),
+        );
+        let plan_row = filter_radios(
+            "card-plan-group",
+            ALL_GAME_PLANS,
+            state.filters.game_plan,
+            I18n::t(locale, "recurring-mistakes", "any"),
+            |plan| game_plan_label(locale, plan).into(),
+            move |&plan, window, cx| (cb.on_set_game_plan)(plan, window, cx),
+        );
 
         filter_bar = filter_bar
             .child(kind_row)
