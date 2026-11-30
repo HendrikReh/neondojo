@@ -59,29 +59,28 @@ impl CubeEvaluationData {
 }
 
 /// True when the opponent would pass a double, yet playing on is worth more
-/// than cashing. Matches `tooGoodToDouble` in `cube-context-api.ts`.
+/// than cashing. Delegates to `neondojo_rules::backgammon::cube::too_good_to_double`.
 pub fn too_good_to_double(evaluation: &CubeEvaluationData, response: bool) -> bool {
-    let sign = if response { -1.0 } else { 1.0 };
-    let no_double = sign * evaluation.no_double;
-    let take = sign * evaluation.double_take;
-    let pass = sign * evaluation.double_pass;
-    pass <= take && no_double > pass
+    neondojo_rules::backgammon::cube::too_good_to_double(
+        evaluation.no_double,
+        evaluation.double_take,
+        evaluation.double_pass,
+        response,
+    )
 }
 
 /// Optimal outcome when both sides act correctly, from either player's perspective.
-/// Matches `properCubeOutcome` in `cube-context-api.ts`.
+/// Delegates to `neondojo_rules::backgammon::cube::proper_cube_outcome`.
 pub fn proper_cube_outcome(evaluation: &CubeEvaluationData, response: bool) -> CubeOutcome {
-    let sign = if response { -1.0 } else { 1.0 };
-    let no_double = sign * evaluation.no_double;
-    let take = sign * evaluation.double_take;
-    let pass = sign * evaluation.double_pass;
-    let takes = take <= pass;
-    if take.min(pass) <= no_double {
-        CubeOutcome::NoDouble
-    } else if takes {
-        CubeOutcome::DoubleTake
-    } else {
-        CubeOutcome::DoublePass
+    match neondojo_rules::backgammon::cube::proper_cube_outcome(
+        evaluation.no_double,
+        evaluation.double_take,
+        evaluation.double_pass,
+        response,
+    ) {
+        neondojo_rules::backgammon::cube::CubeOutcome::NoDouble => CubeOutcome::NoDouble,
+        neondojo_rules::backgammon::cube::CubeOutcome::DoubleTake => CubeOutcome::DoubleTake,
+        neondojo_rules::backgammon::cube::CubeOutcome::DoublePass => CubeOutcome::DoublePass,
     }
 }
 

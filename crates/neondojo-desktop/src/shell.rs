@@ -82,19 +82,10 @@ async fn boot_core_and_snapshot(
     core_config: neondojo::runtime::CoreConfig,
     desktop_defaults: neondojo::configuration::ProfileConfiguration,
 ) -> anyhow::Result<BootSnapshot> {
-    // SQLx's HRTB `Executor` bound inside `BackendFacade::configuration_for_startup`
-    // is not `Send`-general enough for direct `TokioBridge::spawn_write`; run the
-    // one-shot startup boot inside `spawn_blocking` + `Handle::block_on`.
-    let handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        handle.block_on(async move {
-            let runtime = CoreRuntime::start(core_config).await?;
-            let facade = runtime.facade();
-            let config_state = facade.configuration_for_startup(desktop_defaults).await?;
-            Ok((Arc::new(runtime), facade, config_state))
-        })
-    })
-    .await?
+    let runtime = CoreRuntime::start(core_config).await?;
+    let facade = runtime.facade();
+    let config_state = facade.configuration_for_startup(desktop_defaults).await?;
+    Ok((Arc::new(runtime), facade, config_state))
 }
 
 /// Canonical top-level workspaces matching `App.tsx` header tab order.
