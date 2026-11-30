@@ -1726,18 +1726,37 @@ mod tests {
                 }
             }
 
-            // Click chart rolling-window 20 rounds button
-            window.click("similar-chart-window-20", cx);
-            window.render_frame(cx);
+            let windows = "similar-chart-window";
+            let chart = ws.read(cx).similar_view().read(cx).chart().clone();
+            let selected_round = chart.read(cx).selected_round_id();
             assert_eq!(
-                ws.read(cx)
-                    .similar_view()
-                    .read(cx)
-                    .chart()
-                    .read(cx)
-                    .rolling_window(),
-                20
+                window.within(windows).find_by_label("5 rounds").checked(),
+                Some(true)
             );
+            for (index, size) in [(1usize, 10), (2, 20), (0, 5)] {
+                window.within(windows).click(index, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window
+                        .within(windows)
+                        .find_by_label(&format!("{size} rounds"))
+                        .checked(),
+                    Some(true)
+                );
+                assert_eq!(chart.read(cx).rolling_window(), size);
+                assert_eq!(chart.read(cx).selected_round_id(), selected_round);
+            }
+            chart.update(cx, |view, cx| {
+                view.set_items(
+                    vec![
+                        sample_practice_summary(Uuid::new_v4(), 20, 0.025, true),
+                        sample_practice_summary(Uuid::new_v4(), 0, 0.050, false),
+                    ],
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert!(window.try_find(windows).is_none());
             window.click("similar-empty-next", cx);
             window.render_frame(cx);
             let filters = ws.read(cx).similar_view().read(cx).filters();

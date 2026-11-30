@@ -10,14 +10,13 @@
 
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt, tabular_nums_features};
-use crate::ui::action_button::ActionButton;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::{
     App, BorderStyle, Bounds, Context, Corners, FocusHandle, Focusable, Font, FontWeight, Hsla,
     InteractiveElement, IntoElement, KeyDownEvent, LineCap, LineJoin, MouseButton, MouseDownEvent,
     MouseMoveEvent, ParentElement, PathBuilder, PathStyle, Pixels, Point, Render, SharedString,
     StrokeOptions, Styled, TestSupportExt, TextAlign, TextRun, Window, base::StyledExt, canvas,
-    div, point, prelude::FluentBuilder, px, quad, size,
+    component::radio::RadioGroup, div, point, prelude::FluentBuilder, px, quad, size,
 };
 use neondojo::similar_positions::SimilarPracticeSummary;
 use neondojo_i18n::{
@@ -448,37 +447,37 @@ impl Render for SimilarPracticeChartView {
             &[("count", Param::from(layout.rolling_window as i64))],
         );
 
-        let ent = cx.entity();
-        let mut window_controls = div().h_flex().items_center().gap(px(4.0));
-        if layout.show_trend {
-            window_controls = window_controls.child(
-                div()
-                    .text_meta()
-                    .text_color(p.muted)
-                    .mr(px(4.0))
-                    .child(I18n::t(locale, "position-browser", "practiceRollingWindow")),
-            );
-            for &win_size in &ROLLING_WINDOWS {
-                let ent_btn = ent.clone();
-                let lbl = I18n::format(
+        let window_controls = layout.show_trend.then(|| {
+            let windows = RadioGroup::horizontal("similar-chart-window")
+                .flex_none()
+                .selected_index(
+                    ROLLING_WINDOWS
+                        .iter()
+                        .position(|&size| size == self.rolling_window),
+                )
+                .children(ROLLING_WINDOWS.map(|size| {
+                    I18n::format(
+                        locale,
+                        "position-browser",
+                        "practiceRollingWindowRounds",
+                        &[("count", Param::from(size as i64))],
+                    )
+                }))
+                .on_change(cx.listener(|view, &index, _, cx| {
+                    view.set_rolling_window(ROLLING_WINDOWS[index], cx);
+                }));
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(div().text_meta().text_color(p.muted).child(I18n::t(
                     locale,
                     "position-browser",
-                    "practiceRollingWindowRounds",
-                    &[("count", Param::from(win_size as i64))],
-                );
-                window_controls = window_controls.child(
-                    ActionButton::new(SharedString::from(format!(
-                        "similar-chart-window-{win_size}"
-                    )))
-                    .label(lbl)
-                    .active(self.rolling_window == win_size)
-                    .palette(p)
-                    .on_click(move |_, _, cx| {
-                        ent_btn.update(cx, |view, cx| view.set_rolling_window(win_size, cx));
-                    }),
-                );
-            }
-        }
+                    "practiceRollingWindow",
+                )))
+                .child(windows)
+        });
 
         let legend = div()
             .h_flex()
@@ -627,7 +626,7 @@ impl Render for SimilarPracticeChartView {
                         "position-browser",
                         "practiceLossOverTime",
                     )))
-                    .child(window_controls),
+                    .children(window_controls),
             )
             .child(legend)
             .child(
