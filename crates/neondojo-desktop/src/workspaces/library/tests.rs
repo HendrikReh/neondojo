@@ -963,6 +963,17 @@ async fn headless_offline_render_and_mutually_exclusive_accordion_panels(
         );
         assert!(window.find("library-panel-notes").visible());
 
+        assert_eq!(
+            window.find("library-panel-toggle-filters").checked(),
+            Some(false)
+        );
+        assert_eq!(
+            window.find("library-panel-toggle-notes").checked(),
+            Some(true)
+        );
+        window.click("library-notes-query-input", cx);
+        window.input("cube", cx);
+
         let kinds = "library-notes-kind-group";
         assert_eq!(
             window
@@ -1007,6 +1018,15 @@ async fn headless_offline_render_and_mutually_exclusive_accordion_panels(
         window.click("library-panel-toggle-duplicates", cx);
         window.render_frame(cx);
         assert_eq!(workspace.read(cx).active_search_panel, None);
+        assert_eq!(
+            window.find("library-panel-toggle-duplicates").checked(),
+            Some(false)
+        );
+        window.click("library-panel-toggle-notes", cx);
+        assert_eq!(
+            window.find("library-notes-query-input").value(),
+            Some("cube")
+        );
     })
     .expect("update window");
 }

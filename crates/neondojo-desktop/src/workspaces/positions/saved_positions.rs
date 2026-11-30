@@ -1639,20 +1639,21 @@ impl SavedPositionsView {
                     }),
             )
             .child(
-                ActionButton::new("saved-filter-toggle-more")
-                    .icon(ActionIconName::Filter)
-                    .label(pb("filters"))
-                    .active(self.filters_expanded)
-                    .palette(p)
-                    .on_click({
-                        let ent_t = ent.clone();
-                        move |_, _, cx| {
-                            ent_t.update(cx, |v, cx| {
-                                v.filters_expanded = !v.filters_expanded;
-                                cx.notify();
-                            });
-                        }
-                    }),
+                crate::ui::panel_toggle(
+                    "saved-filter-toggle-more",
+                    pb("filters"),
+                    Some(ActionIconName::Filter),
+                    self.filters_expanded,
+                )
+                .on_click({
+                    let ent_t = ent.clone();
+                    move |_, _, cx| {
+                        ent_t.update(cx, |v, cx| {
+                            v.filters_expanded = !v.filters_expanded;
+                            cx.notify();
+                        });
+                    }
+                }),
             )
             .child(
                 ActionButton::new("saved-filter-clear-btn")
@@ -2144,17 +2145,18 @@ impl SavedPositionsView {
                     )
                     .child({
                         let ent_cp = ent.clone();
-                        ActionButton::new("saved-column-picker-btn")
-                            .icon(ActionIconName::Settings)
-                            .label(lib("columns"))
-                            .active(self.column_picker_open)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_cp.update(cx, |v, cx| {
-                                    v.column_picker_open = !v.column_picker_open;
-                                    cx.notify();
-                                });
-                            })
+                        crate::ui::panel_toggle(
+                            "saved-column-picker-btn",
+                            lib("columns"),
+                            Some(ActionIconName::Settings),
+                            self.column_picker_open,
+                        )
+                        .on_click(move |_, _, cx| {
+                            ent_cp.update(cx, |v, cx| {
+                                v.column_picker_open = !v.column_picker_open;
+                                cx.notify();
+                            });
+                        })
                     })
                     .child({
                         let ent_rw = ent.clone();

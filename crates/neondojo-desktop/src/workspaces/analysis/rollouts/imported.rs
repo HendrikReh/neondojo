@@ -269,14 +269,12 @@ impl Render for ImportedDialog {
             .enumerate()
         {
             body = body.child(
-                ActionButton::new(key)
-                    .label(label(locale, key))
-                    .active(self.sections[ix])
-                    .tab_stop()
-                    .on_click(cx.listener(move |s, _, _, cx| {
+                crate::ui::panel_toggle(key, label(locale, key), None, self.sections[ix]).on_click(
+                    cx.listener(move |s, _, _, cx| {
                         s.sections[ix] = !s.sections[ix];
                         cx.notify();
-                    })),
+                    }),
+                ),
             );
             if self.sections[ix] {
                 let values = match ix {

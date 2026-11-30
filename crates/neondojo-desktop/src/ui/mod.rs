@@ -26,6 +26,7 @@ use gpui_kit::{
     App, Context, ElementId, SharedString, Styled, Window,
     component::{
         Sizable,
+        button::{Toggle, ToggleVariants},
         checkbox::Checkbox,
         radio::{Radio, RadioGroup},
     },
@@ -81,4 +82,21 @@ pub(crate) fn radios_by_id<V: 'static, R: Into<Radio>>(
             on_select(view, ids[index], window, cx);
             cx.notify();
         }))
+}
+
+pub(crate) fn panel_toggle(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    icon: Option<icons::ActionIconName>,
+    open: bool,
+) -> Toggle {
+    let label = label.into();
+    let mut toggle = Toggle::new(id)
+        .outline()
+        .checked(open)
+        .tooltip(label.clone());
+    if let Some(icon) = icon {
+        toggle = toggle.icon(icon).gap_1();
+    }
+    toggle.label(label)
 }

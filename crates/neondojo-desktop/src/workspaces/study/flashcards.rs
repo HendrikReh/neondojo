@@ -701,12 +701,13 @@ pub fn render_flashcards_browser(
         .child(menu)
         .child({
             let on_tools = cb.on_toggle_tools.clone();
-            ActionButton::new("flashcards-study-tools")
-                .icon(ActionIconName::Filter)
-                .label(I18n::t(locale, "card-practice", "studyTools"))
-                .active(state.show_tools_drawer)
-                .palette(palette)
-                .on_click(move |_, window, cx| on_tools(window, cx))
+            crate::ui::panel_toggle(
+                "flashcards-study-tools",
+                I18n::t(locale, "card-practice", "studyTools"),
+                Some(ActionIconName::Filter),
+                state.show_tools_drawer,
+            )
+            .on_click(move |_, window, cx| on_tools(window, cx))
         });
 
     toolbar = toolbar.child(left_actions).child(right_actions);
@@ -953,12 +954,13 @@ pub fn render_flashcards_browser(
                         .on_click(move |_, window, cx| on_apply(window, cx)),
                 )
                 .child(
-                    ActionButton::new("card-filter-advanced-toggle")
-                        .icon(ActionIconName::Filter)
-                        .label(I18n::t(locale, "card-search", "kind"))
-                        .active(state.show_advanced_filters)
-                        .palette(palette)
-                        .on_click(move |_, window, cx| on_adv(window, cx)),
+                    crate::ui::panel_toggle(
+                        "card-filter-advanced-toggle",
+                        I18n::t(locale, "card-search", "kind"),
+                        Some(ActionIconName::Filter),
+                        state.show_advanced_filters,
+                    )
+                    .on_click(move |_, window, cx| on_adv(window, cx)),
                 ),
         );
 
@@ -2454,15 +2456,15 @@ pub fn open_anki_sync_overview_modal(
                                             on_pause,
                                         ))
                                         .child(
-                                            ActionButton::new(SharedString::from(format!(
-                                                "anki-hist-{did}"
-                                            )))
-                                            .label(I18n::t(locale, "card-practice", "ankiHistory"))
-                                            .active(expanded)
-                                            .palette(p)
-                                            .on_click(move |_, window, cx| {
-                                                on_hist(did, window, cx)
-                                            }),
+                                            crate::ui::panel_toggle(
+                                                SharedString::from(format!("anki-hist-{did}")),
+                                                I18n::t(locale, "card-practice", "ankiHistory"),
+                                                None,
+                                                expanded,
+                                            )
+                                            .on_click(
+                                                move |_, window, cx| on_hist(did, window, cx),
+                                            ),
                                         ),
                                 ),
                         );

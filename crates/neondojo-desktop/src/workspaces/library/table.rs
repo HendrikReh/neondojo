@@ -203,18 +203,18 @@ impl LibraryWorkspace {
                     })
                     .child({
                         let ent = entity.clone();
-                        ActionButton::new("library-columns-picker-btn")
-                            .tab_stop()
-                            .icon(ActionIconName::Settings)
-                            .label(I18n::t(locale, "library", "columns"))
-                            .active(self.show_column_picker)
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent.update(cx, |this, cx| {
-                                    this.show_column_picker = !this.show_column_picker;
-                                    cx.notify();
-                                });
-                            })
+                        crate::ui::panel_toggle(
+                            "library-columns-picker-btn",
+                            I18n::t(locale, "library", "columns"),
+                            Some(ActionIconName::Settings),
+                            self.show_column_picker,
+                        )
+                        .on_click(move |_, _, cx| {
+                            ent.update(cx, |this, cx| {
+                                this.show_column_picker = !this.show_column_picker;
+                                cx.notify();
+                            });
+                        })
                     })
                     .child({
                         let ent = entity.clone();
