@@ -620,6 +620,59 @@ async fn deleting_source_match_preserves_saved_position_rollouts_and_gates_xg_at
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn deleting_legacy_xg_money_match_with_unreadable_source_preserves_unknown_rules(
+    pool: PgPool,
+) {
+    let (state, source, position, _) = fixture(&pool, 0).await;
+    sqlx::query(
+        "UPDATE matches SET format='xg', original=$2, beaver_enabled=NULL, max_cube_value=NULL
+         WHERE id=$1",
+    )
+    .bind(source)
+    .bind(&b"unreadable-xg"[..])
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO saved_positions(position_uuid) VALUES($1)")
+        .bind(position)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let app = api::router(state);
+    let (status, action) = send(
+        &app,
+        "POST",
+        "/api/library/actions",
+        json!({"action":"delete","match_ids":[source]}),
+    )
+    .await;
+    assert_eq!(status, 200, "{action}");
+    assert_eq!(action["results"][0]["status"], "deleted");
+
+    let (host, beaver, max_cube): (Uuid, Option<bool>, Option<i32>) = sqlx::query_as(
+        "SELECT m.id, m.beaver_enabled, m.max_cube_value
+         FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=$1",
+    )
+    .bind(position)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_ne!(host, source);
+    assert_eq!((beaver, max_cube), (None, None));
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/rollouts",
+        json!({"position_id":position,"subject":"cube","boards":[],"trials":36,"seed":1}),
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["error"], "Original source rules are unavailable");
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn live_play_source_revision_advance_preserves_earlier_rollouts(pool: PgPool) {
     let (state, mat, position, _) = fixture(&pool, 5).await;
     let initial_rev: i64 = sqlx::query_scalar("SELECT source_revision FROM matches WHERE id=$1")
