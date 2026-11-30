@@ -1120,8 +1120,9 @@ mod tests {
             assert!(window.find("settings-picker-dice").visible());
             window.click("settings-picker-dice", cx);
             window.render_frame(cx);
-            assert!(window.find("settings-picker-menu-dice").visible());
-            window.click("settings-dice-walnut", cx);
+            assert_eq!(window.find("settings-picker-dice").expanded(), Some(true));
+            window.press("down", cx);
+            window.press("enter", cx);
             window.render_frame(cx);
             assert!(window.find("settings-board-preview-pane").visible());
 
