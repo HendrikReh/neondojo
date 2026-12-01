@@ -71,7 +71,7 @@ In **Settings → Engines**, choose **Check installation**. It evaluates a real 
 
 The native app includes nine built-in boards. To add your own BGBlitz archives, use **Settings → Board → Import BGBlitz ZIPs…**. [Board artwork](docs/reference/settings.md#board-artwork)
 
-For optional AI assessments, open **Settings → AI provider**. Keep the default URL for OpenAI or enter an HTTPS base URL for a provider that implements Chat Completions. Choose a model, enter the API key, and select **Save to Keychain**. Newly queued assessments use the saved settings immediately. [AI assessment](docs/reference/study.md#ai-assessment)
+For optional AI assessments, open **Settings → AI provider**. Keep the default URL for OpenAI or enter an HTTPS base URL for a provider that implements Chat Completions. Choose a model, enter the API key, and select **Save provider**. Newly queued assessments use the saved settings immediately. [AI assessment](docs/reference/study.md#ai-assessment)
 
 If you use the environment fallback, put `OPENAI_API_KEY` and optionally `NEONDOJO_ASSESSMENT_MODEL` in `~/Library/Application Support/NeonDojo/.env`. When upgrading from a bundle that read the packaging checkout’s `.env`, copy those entries into the per-user file, preserving any existing settings. Quit and reopen the app. This location works after moving or rebuilding the bundle. Values set in the app process’s environment take precedence over the file.
 
