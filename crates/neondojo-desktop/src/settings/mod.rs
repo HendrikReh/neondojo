@@ -59,8 +59,8 @@ use gpui_kit::{
     px,
 };
 use neondojo::configuration::{
-    ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection, ConfigurationPlay,
-    ConfigurationProfile, RestoreConfiguration, UpdateConfiguration,
+    ConfigurationDifference, ConfigurationDirection, ConfigurationPlay, ConfigurationProfile,
+    RestoreConfiguration, UpdateConfiguration,
 };
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
@@ -703,23 +703,12 @@ impl SettingsDialogView {
                 cx.notify();
             }
             GuardedDestination::SwitchProfile(id) => self.activate_profile(id, window, cx),
-            GuardedDestination::OpeningBook => {
-                let book = &self.draft.draft_config.opening_book;
-                let provider = match book.provider {
-                    ConfigurationBookProvider::Off => "off",
-                    ConfigurationBookProvider::Automatic => "automatic",
-                    ConfigurationBookProvider::Backgammondb => "backgammondb",
-                    ConfigurationBookProvider::Xg => "xg",
-                };
-                open_opening_book_dialog(
-                    window,
-                    cx,
-                    self.facade.clone(),
-                    provider.to_string(),
-                    book.path.clone(),
-                    book.xg_path.clone(),
-                );
-            }
+            GuardedDestination::OpeningBook => open_opening_book_dialog(
+                window,
+                cx,
+                self.facade.clone(),
+                Some(&self.draft.draft_config.opening_book),
+            ),
         }
     }
 

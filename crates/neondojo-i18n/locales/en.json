@@ -267,6 +267,8 @@
     "namedCubePerspective": "Values from {player}’s perspective",
     "cubeBeforeRoll": "Cube decision before this roll",
     "noSource": "No analysis recorded for this decision.",
+    "noBookEntry": "No book entry",
+    "bookOff": "Opening book references are off.",
     "noBook": "No book answer for this position, roll and match context. Use the local engine for a new analysis.",
     "loading": "Loading sources…",
     "equityUnit": "Equity unit",
