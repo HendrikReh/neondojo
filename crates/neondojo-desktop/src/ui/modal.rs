@@ -428,6 +428,15 @@ mod tests {
                 window.has_active_dialog(cx),
                 "closing top modal should leave parent modal open"
             );
+            for _ in 0..3 {
+                if window.find(first_id.clone()).focused() == Some(true) {
+                    break;
+                }
+                window.press("tab", cx);
+            }
+            assert_eq!(window.find(first_id).focused(), Some(true));
+            window.press("enter", cx);
+            assert!(!window.has_active_dialog(cx));
         })
         .expect("stacked modals");
     }

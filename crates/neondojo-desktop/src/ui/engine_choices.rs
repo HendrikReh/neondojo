@@ -1,5 +1,6 @@
 //! Engine capabilities and one-click choices for analysis and playing.
 
+use crate::ui::radio_navigation::navigable_radio;
 use gpui_kit::{
     App, Styled, Window,
     component::radio::{Radio, RadioGroup},
@@ -11,6 +12,36 @@ use neondojo::{
 };
 use neondojo_i18n::{I18n, Locale, format_ply};
 use neondojo_rules::options::engine_depths;
+use std::rc::Rc;
+
+fn analysis_choice_group(
+    id: &'static str,
+    choices: Vec<(String, bool)>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> RadioGroup {
+    let enabled: Rc<[usize]> = choices
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (_, available))| available.then_some(index))
+        .collect();
+    let on_change = Rc::new(on_change);
+    let mut group = RadioGroup::horizontal(id)
+        .flex_none()
+        .selected_index(selected);
+    for (index, (label, available)) in choices.into_iter().enumerate() {
+        let mut radio = Radio::new(index).label(label).disabled(!available);
+        if let Some(position) = enabled.iter().position(|&i| i == index) {
+            let enabled = enabled.clone();
+            let select = on_change.clone();
+            radio = navigable_radio(radio, position, enabled.len(), move |next, window, cx| {
+                select(enabled[next], window, cx)
+            });
+        }
+        group = group.child(radio);
+    }
+    group.on_change(move |&index, window, cx| on_change(index, window, cx))
+}
 
 pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngine {
     match engine {
@@ -92,26 +123,26 @@ pub(crate) fn engine_radios(
         (MatchAnalysisEngine::Gnubg, "GNUbg"),
         (MatchAnalysisEngine::Bgsage, "NeonGammon"),
     ];
-    RadioGroup::horizontal(id)
-        .flex_none()
-        .selected_index(options.iter().position(|(engine, _)| *engine == selected))
-        .children(options.map(|(engine, default_name)| {
-            let info = engine_info(engines, engine);
-            let name = info.map_or(default_name, |info| info.name.as_str());
-            let available = purpose.engine_available(engines, engine);
-            let label = if available {
-                name.to_owned()
-            } else {
-                format!(
-                    "{name} ({})",
-                    I18n::t(locale, "app", "versions.unavailable")
-                )
-            };
-            Radio::new(engine_id(engine))
-                .label(label)
-                .disabled(!available)
-        }))
-        .on_change(move |index, window, cx| on_change(&options[*index].0, window, cx))
+    let choices = options.map(|(engine, default_name)| {
+        let info = engine_info(engines, engine);
+        let name = info.map_or(default_name, |info| info.name.as_str());
+        let available = purpose.engine_available(engines, engine);
+        let label = if available {
+            name.to_owned()
+        } else {
+            format!(
+                "{name} ({})",
+                I18n::t(locale, "app", "versions.unavailable")
+            )
+        };
+        (label, available)
+    });
+    analysis_choice_group(
+        id,
+        choices.into(),
+        options.iter().position(|(engine, _)| *engine == selected),
+        move |index, window, cx| on_change(&options[index].0, window, cx),
+    )
 }
 
 pub(crate) fn supported_depth_or_first(depths: &[i32], selected: i32) -> Option<i32> {
@@ -128,11 +159,15 @@ pub(crate) fn depth_radios(
     selected: i32,
     on_change: impl Fn(&i32, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
-    RadioGroup::horizontal(id)
-        .flex_none()
-        .selected_index(depths.iter().position(|&depth| depth == selected))
-        .children(depths.iter().map(|depth| format!("{depth}-ply")))
-        .on_change(move |index, window, cx| on_change(&depths[*index], window, cx))
+    analysis_choice_group(
+        id,
+        depths
+            .iter()
+            .map(|depth| (format!("{depth}-ply"), true))
+            .collect(),
+        depths.iter().position(|&depth| depth == selected),
+        move |index, window, cx| on_change(&depths[index], window, cx),
+    )
 }
 
 /// A playing strength that can also be saved as a profile default.
