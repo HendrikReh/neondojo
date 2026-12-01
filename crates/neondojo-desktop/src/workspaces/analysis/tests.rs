@@ -1840,13 +1840,32 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             Some(gpui_kit::Role::Cell)
         );
         let filters = "analysis-move-filter-bar";
-        assert_eq!(
-            window
-                .within(filters)
-                .find_all_by_role(Role::RadioButton)
-                .len(),
-            6
-        );
+        for (locale, errors_label) in [
+            (neondojo_i18n::Locale::En, "Errors"),
+            (neondojo_i18n::Locale::De, "Fehler"),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            let radios = window.within(filters).find_all_by_role(Role::RadioButton);
+            assert_eq!(radios.len(), 6);
+            assert_eq!(radios[1].label(), Some(errors_label));
+            let history = window.find("analysis-move-history-pane").bounds();
+            let first_move = window.find(format!("move-row-{pos1_id}")).bounds();
+            let top = radios[0].bounds().top();
+            let gap = first_move.top() - top;
+            assert!(
+                gap <= px(32.),
+                "{locale:?}: first move starts {gap} below the filters"
+            );
+            for radio in radios {
+                let bounds = radio.bounds();
+                assert_eq!(bounds.top(), top, "{locale:?}: {:?} wrapped", radio.label());
+                assert!(bounds.left() >= history.left() && bounds.right() <= history.right());
+                assert!(first_move.top() >= bounds.bottom());
+            }
+        }
+        crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
+        window.render_frame(cx);
         window.within(filters).click(4usize, cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).move_filter, MoveHistoryFilter::Blunder);
