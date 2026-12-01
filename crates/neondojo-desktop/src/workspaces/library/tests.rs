@@ -1308,9 +1308,18 @@ fn batch_actions_follow_selection_and_row_keeps_its_job_outcome(cx: &mut gpui_ki
         assert!(window.try_find("library-batch-edit-btn").is_none());
         window.find("library-batch-export-btn");
         assert_eq!(
-            window.find(progress_row).label(),
+            window.find(progress_row.clone()).label(),
             Some("Batch · Failed / Completed")
         );
+
+        workspace.update(cx, |ws, cx| {
+            let completed = sample_job(Uuid::new_v4(), match_id, "completed", 100);
+            ws.bulk_tracker.track_jobs(&[(completed, db)], false);
+            ws.sync_match_rows(cx);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find(progress_row).label(), Some("Completed"));
     })
     .unwrap();
 }
