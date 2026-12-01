@@ -1893,6 +1893,14 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                             probabilities: vec![0.53, 0.14, 0.01, 0.47, 0.12, 0.01],
                             plies: Some(3),
                         },
+                        Candidate {
+                            rank: 3,
+                            notation: "24/23 13/10".into(),
+                            path: None,
+                            equity: 0.140,
+                            probabilities: vec![0.52, 0.14, 0.01, 0.48, 0.12, 0.01],
+                            plies: Some(3),
+                        },
                     ],
                 }),
             });
@@ -1921,6 +1929,12 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert_eq!(
             window.find("candidate-equity-0").role(),
             Some(gpui_kit::Role::Cell)
+        );
+        let notation = window.find("candidate-move-2").bounds();
+        let depth = window.find("candidate-depth-2").bounds();
+        assert!(
+            depth.left() >= notation.right() && depth.top() < notation.bottom(),
+            "candidate notation and depth must fit side by side",
         );
         let filters = "analysis-move-filter-bar";
         for (locale, errors_label) in [

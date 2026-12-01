@@ -156,7 +156,7 @@ pub fn render_checker_inspector(
     let body = match props.active_subtab {
         CheckerSubTab::Candidates => {
             let card_action = props.card_action.take();
-            render_candidates_subtab(&props, card_action, cx).into_any_element()
+            render_candidates_subtab(&props, card_action, window, cx).into_any_element()
         }
         CheckerSubTab::Compare => render_compare_subtab(&props, window, cx).into_any_element(),
         CheckerSubTab::Dice => render_dice_subtab(&props, cx).into_any_element(),
@@ -199,9 +199,29 @@ fn checker_rollout_button(
     )
 }
 
+fn table_text_width(window: &Window, text: &str, size: f32, weight: FontWeight) -> Pixels {
+    let mut style = window.text_style();
+    style.font_weight = weight;
+    style.font_features = tabular_nums_features();
+    text.lines()
+        .map(|line| {
+            window
+                .text_system()
+                .shape_line(
+                    line.to_owned().into(),
+                    px(size),
+                    &[style.to_run(line.len())],
+                    None,
+                )
+                .width
+        })
+        .fold(px(0.), Pixels::max)
+}
+
 fn render_candidates_subtab(
     props: &CheckerViewProps<'_>,
     card_action: Option<gpui_kit::AnyElement>,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
@@ -297,9 +317,27 @@ fn render_candidates_subtab(
             })
             .into_any_element()
     } else {
+        let move_gap = px(4.);
+        let mut move_width = px(100.);
+        let mut candidate_rows = Vec::with_capacity(candidates.len());
+        for cand in &candidates {
+            let notation = candidate_notation(locale, pos, &cand.notation);
+            let depth = cand.depth.as_deref().unwrap_or("—");
+            let is_played = board_key(pos, cand.preview()) == played_key;
+            let weight = if cand.rank() == 1 || is_played {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            };
+            let notation_width = table_text_width(window, &notation, FONT_SIZE_TABLE, weight);
+            let depth_width = table_text_width(window, depth, FONT_SIZE_MICRO, FontWeight::NORMAL);
+            move_width = move_width.max(notation_width.ceil() + move_gap + depth_width.ceil());
+            candidate_rows.push((cand, notation, depth, is_played, weight));
+        }
+
         let widths = [
             Fixed(22.),
-            Fixed(100.),
+            Fixed(move_width.into()),
             Fixed(72.),
             Fixed(56.),
             Fixed(52.),
@@ -334,16 +372,20 @@ fn render_candidates_subtab(
             ),
         );
 
-        for (ix, cand) in candidates.iter().enumerate() {
+        for (ix, (cand, notation, depth, is_played, weight)) in
+            candidate_rows.into_iter().enumerate()
+        {
             let loss = cand.loss(best);
             let is_best = cand.rank() == 1;
-            let is_played = board_key(pos, cand.preview()) == played_key;
             let is_preview = props
                 .preview
                 .is_some_and(|p| p.route.eq_ignore_ascii_case(cand.preview()));
             let notation_click = cand.preview().to_owned();
             let raw_path = notation_click.clone();
             let on_preview = props.callbacks.on_preview_candidate.clone();
+            let rollout_button = cand.rollout.map(|(id, slot)| {
+                super::rollouts::imported_button(id, Some(slot), notation.clone(), locale)
+            });
 
             let outcomes = cand.outcomes();
             let prob_cell = |idx: usize| -> String {
@@ -379,37 +421,36 @@ fn render_candidates_subtab(
                         .apply(table::cell(2))
                         .h_flex()
                         .items_center()
-                        .gap(px(4.0))
+                        .gap(move_gap)
                         .flex_wrap()
                         .child(
                             div()
-                                .font_weight(if is_best || is_played {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(p.text)
-                                .id(SharedString::from(format!("candidate-move-{ix}")))
-                                .test_support()
-                                .tooltip(move |w, cx| Tooltip::new(raw_path.clone()).build(w, cx))
-                                .child(candidate_notation(locale, pos, &cand.notation)),
+                                .h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(move_gap)
+                                .whitespace_nowrap()
+                                .child(
+                                    div()
+                                        .font_weight(weight)
+                                        .text_color(p.text)
+                                        .id(SharedString::from(format!("candidate-move-{ix}")))
+                                        .test_support()
+                                        .tooltip(move |w, cx| {
+                                            Tooltip::new(raw_path.clone()).build(w, cx)
+                                        })
+                                        .child(notation),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("candidate-depth-{ix}")))
+                                        .test_support()
+                                        .text_micro()
+                                        .text_color(p.muted)
+                                        .child(depth.to_owned()),
+                                ),
                         )
-                        .when_some(cand.rollout, |el, (id, slot)| {
-                            el.child(super::rollouts::imported_button(
-                                id,
-                                Some(slot),
-                                candidate_notation(locale, pos, &cand.notation),
-                                locale,
-                            ))
-                        })
-                        .child({
-                            div()
-                                .id(SharedString::from(format!("candidate-depth-{ix}")))
-                                .test_support()
-                                .text_micro()
-                                .text_color(p.muted)
-                                .child(cand.depth.clone().unwrap_or_else(|| "—".into()))
-                        }),
+                        .when_some(rollout_button, |el, button| el.child(button)),
                 )
                 .child(
                     widths[2]
@@ -916,25 +957,8 @@ fn render_compare_subtab(
     let played = I18n::t(locale, "app", "common.played");
     // Measure the visible notation and its badge in the fonts used below. Unusually
     // long moves can wrap while the numeric columns keep the same start in every row.
-    let text_width = |text: &str, size: f32, weight| {
-        let mut style = window.text_style();
-        style.font_weight = weight;
-        style.font_features = tabular_nums_features();
-        text.lines()
-            .map(|line| {
-                window
-                    .text_system()
-                    .shape_line(
-                        line.to_owned().into(),
-                        px(size),
-                        &[style.to_run(line.len())],
-                        None,
-                    )
-                    .width
-            })
-            .fold(px(0.), Pixels::max)
-    };
-    let badge_width = text_width(played, FONT_SIZE_MICRO, FontWeight::NORMAL) + px(12.);
+    let badge_width =
+        table_text_width(window, played, FONT_SIZE_MICRO, FontWeight::NORMAL) + px(12.);
     let move_labels = rows
         .iter()
         .map(|row| candidate_notation(locale, pos, row.display_notation))
@@ -948,7 +972,7 @@ fn render_compare_subtab(
             } else {
                 FontWeight::NORMAL
             };
-            text_width(label, FONT_SIZE_TABLE, weight)
+            table_text_width(window, label, FONT_SIZE_TABLE, weight)
                 + if row.played { badge_width } else { px(0.) }
         })
         .fold(px(48.), Pixels::max)
