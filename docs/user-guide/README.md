@@ -261,11 +261,32 @@ The Checker tab shows the move history, the board and the evaluation of the sele
 - **Wins** and **Losses** show total, gammon and backgammon chances. Total includes gammons and backgammons; the gammon column excludes backgammons.
 - Select a move, or press **Enter** on it, to preview it on the board. **Up**/**Down** move to the next or previous candidate. **Left** shows *Initial* and **Right** shows *Final*.
 - **What the plays do differently** compares the best play with the chosen play on the board. It counts facts such as hits, the opponent's shots and their pip cost, points held, the longest row of adjacent points, checkers out of play or stacked, blots, and gammon chances. The counts describe the plays; the engine's equity decides which one is better. **Terms** explains equity, equity loss, PR and ply.
-- **Opening book** expands a reference from BackgammonDB or the XG Opening Book, if one is configured.
+- Expand **Opening book** to see a BackgammonDB or XG Opening Book reference. [Opening-book states and test steps](#opening-book)
 
 > **Novice:** You don't need to read every column. Compare the **Loss** of your move with the grade colors. Then switch to **Arrows** and look at what the best move does differently on the board.
 
 Details: [Candidate comparison and decision review](../reference/analysis.md#candidate-comparison-and-decision-review)
+
+#### Opening book
+
+In **Analysis → Checker → Candidate moves**, the **Opening book** panel shows the lookup status for the selected checker decision. When a matching reference is available, the panel shows **Available**.
+
+| Status | Meaning |
+| --- | --- |
+| **No book entry** | The books have no matching reference for the selected decision. |
+| **Off** | Opening books are disabled in Settings. |
+| **Book unavailable** | NeonDojo could not read any configured book that applies to the selected decision. |
+
+When the panel shows **Book unavailable**, choose **Manage opening books** directly from the panel, even when it is collapsed. You can also open the dialog from **Settings → Analysis → Manage opening books**. **Save** refreshes the lookup for the current decision.
+
+##### Test the opening-book states
+
+Use the saved path to simulate a missing BackgammonDB file. Keep the installed files in place and note your current **Opening-book source** and both paths before you begin. After saving from Settings, close Settings to return to Analysis.
+
+1. Choose **Automatic** in the opening-book dialog and save. In a match with standard rules, select a later checker decision, such as a bear-off move. The panel should show **No book entry**.
+2. Select **Off** in the dialog and save. The same decision should show **Off**.
+3. Select an opening checker decision, such as **3–1 at 0–0 in a 7-point match**. In the dialog, choose **BackgammonDB** and append `.missing-test` to **BackgammonDB file on the backend** so the path points to a file that does not exist. Save and return to Analysis. The panel should show **Book unavailable** and offer **Manage opening books**.
+4. Choose **Manage opening books** from the **Opening book** panel. Restore the original source and paths, then save. If the restored source covers the opening decision, the panel shows **Available** again.
 
 #### Compare moves
 
