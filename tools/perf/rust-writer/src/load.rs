@@ -1,5 +1,7 @@
 //! Foreground storage latency while replaying parsed SGFs and snapshotting a live database.
-use super::{Db, Mutation, Result, Writer, mutation};
+mod wal_trace;
+
+use super::{Db, Mutation, Result, Writer, timed_mutation};
 use serde_json::value::RawValue;
 use sqlx::{Connection, QueryBuilder, Sqlite};
 use std::{
@@ -84,8 +86,23 @@ async fn insert_match(
 
 // A passive checkpoint uses SQLite's checkpoint lock. Only the import/note connection
 // changes library rows. Coalesce kicks so a pinned backup cannot build a maintenance queue.
-fn checkpoint_worker(path: PathBuf) -> (mpsc::Sender<()>, tokio::task::JoinHandle<Result<()>>) {
-    let (send, mut recv) = mpsc::channel(1);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckpointPolicy {
+    Coalesced,
+    Wait,
+    Managed,
+}
+
+type CheckpointRequest = Option<oneshot::Sender<()>>;
+
+fn checkpoint_worker(
+    path: PathBuf,
+    policy: CheckpointPolicy,
+) -> (
+    mpsc::Sender<CheckpointRequest>,
+    tokio::task::JoinHandle<Result<()>>,
+) {
+    let (send, mut recv) = mpsc::channel::<CheckpointRequest>(1);
     let task = tokio::task::spawn_blocking(move || -> Result<()> {
         let db = rusqlite::Connection::open_with_flags(
             &path,
@@ -93,30 +110,51 @@ fn checkpoint_worker(path: PathBuf) -> (mpsc::Sender<()>, tokio::task::JoinHandl
         )?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON")?;
         let wal = path.with_extension("sqlite-wal");
-        let checkpoint = |sql| -> Result<_> {
+        if policy == CheckpointPolicy::Managed {
+            db.busy_timeout(Duration::ZERO)?;
+        }
+        let checkpoint = |kind: &'static str| -> Result<_> {
+            let sql = format!("PRAGMA wal_checkpoint({kind})");
             let bytes = std::fs::metadata(&wal)?.len();
             let start = Instant::now();
             let (busy, frames, copied): (i32, i32, i32) =
-                db.query_one(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                db.query_one(&sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let end = Instant::now();
+            wal_trace::maintenance(start, end, kind);
             Ok((
                 bytes,
                 busy,
                 frames,
                 copied,
-                start.elapsed().as_micros() as u64,
+                (end - start).as_micros() as u64,
             ))
         };
         let mut passes = Vec::new();
-        while recv.blocking_recv().is_some() {
-            passes.push(checkpoint("PRAGMA wal_checkpoint(PASSIVE)")?);
+        let mut recycle = Vec::new();
+        while let Some(completed) = recv.blocking_recv() {
+            let pass = checkpoint("PASSIVE")?;
+            // Recycle a fully backfilled WAL off the mutation connection. An active
+            // reader/writer wins the lock immediately; a later batch can retry.
+            if policy == CheckpointPolicy::Managed && pass.2 >= 8192 && pass.2 == pass.3 {
+                recycle.push(checkpoint("TRUNCATE")?);
+            }
+            passes.push(pass);
+            if let Some(done) = completed {
+                let _ = done.send(());
+            }
         }
-        let final_pass = checkpoint("PRAGMA wal_checkpoint(FULL)")?;
+        if policy == CheckpointPolicy::Managed {
+            db.busy_timeout(Duration::from_secs(5))?;
+        }
+        let final_pass = checkpoint("FULL")?;
         if final_pass.1 != 0 || final_pass.2 != final_pass.3 {
             return Err("final import checkpoint incomplete".into());
         }
         std::fs::write(
             path.with_extension("checkpoints.json"),
-            serde_json::to_vec(&serde_json::json!({"passive":passes,"final":final_pass}))?,
+            serde_json::to_vec(
+                &serde_json::json!({"passive":passes,"recycle":recycle,"final":final_pass}),
+            )?,
         )?;
         Ok(())
     });
@@ -129,10 +167,11 @@ async fn import(
     first: i32,
     count: i32,
     checkpoint_path: Option<PathBuf>,
+    policy: CheckpointPolicy,
     mut snapshot_after: Option<(i32, oneshot::Sender<()>)>,
 ) -> Result<Vec<Row>> {
     let bind = checkpoint_path.is_some();
-    let checkpoint = checkpoint_path.map(checkpoint_worker);
+    let checkpoint = checkpoint_path.map(|path| checkpoint_worker(path, policy));
     let (send, mut recv) = mpsc::channel(2);
     let parser = tokio::task::spawn_blocking(move || -> Result<()> {
         let mut child = Command::new(fixture)
@@ -178,18 +217,24 @@ async fn import(
             ]),
         });
         next += 1;
-        if let Some((send, _)) = &checkpoint
-            && (next - first) % 32 == 0
-        {
-            // A full channel already has a checkpoint pending.
-            let _ = send.try_send(());
-        }
         if snapshot_after
             .as_ref()
             .is_some_and(|(threshold, _)| next - first == *threshold)
             && let Some((_, signal)) = snapshot_after.take()
         {
             let _ = signal.send(());
+        }
+        if let Some((send, _)) = &checkpoint {
+            let committed_matches = next - first;
+            if policy != CheckpointPolicy::Coalesced && committed_matches % 8 == 0 {
+                // Yield only the producer. Notes retain access to the durable writer while
+                // the worker performs one PASSIVE attempt, including when a backup pins the WAL.
+                let (done, completed) = oneshot::channel();
+                send.send(Some(done)).await?;
+                completed.await?;
+            } else if policy == CheckpointPolicy::Coalesced && committed_matches % 32 == 0 {
+                let _ = send.try_send(None);
+            }
         }
     }
     parser.await??;
@@ -295,7 +340,13 @@ struct Row {
 }
 
 pub(super) async fn run(args: &[String]) -> Result<()> {
-    let [root, engine, mode, fixture, bin, seed, count] = args else {
+    let traced = args.last().is_some_and(|s| s == "--trace");
+    let input = if traced {
+        &args[..args.len() - 1]
+    } else {
+        args
+    };
+    let [root, engine, mode, fixture, bin, seed, count] = input else {
         return Err("load ROOT ENGINE MODE FIXTURE PG_BIN SEED COUNT".into());
     };
     let root = Path::new(root);
@@ -306,18 +357,37 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
     let pg = engine == "postgres";
     let name = if mode == "seed" { "seed" } else { "trial" };
     let writer = Arc::new(Mutex::new(Db::open_named(root, engine, false, name).await?));
-    let bind = engine == "sqlite-prepared";
+    let policy = match engine.as_str() {
+        "sqlite-backpressure" => CheckpointPolicy::Wait,
+        "sqlite-managed" => CheckpointPolicy::Managed,
+        _ => CheckpointPolicy::Coalesced,
+    };
+    let bind = engine == "sqlite-prepared" || policy != CheckpointPolicy::Coalesced;
     if bind && let Db::Lite(db) = &mut *writer.lock().await {
         sqlx::query("PRAGMA cache_size=-16384")
             .execute(&mut *db)
             .await?;
-        sqlx::query("PRAGMA wal_autocheckpoint=32768")
-            .execute(db)
-            .await?;
+        let setting = if policy == CheckpointPolicy::Managed
+            && (combined || mode == "import" || mode == "seed")
+        {
+            "PRAGMA wal_autocheckpoint=0"
+        } else {
+            "PRAGMA wal_autocheckpoint=32768"
+        };
+        sqlx::query(setting).execute(db).await?;
     }
     let checkpoint_path = bind.then(|| root.join(format!("{name}.sqlite")));
     if mode == "seed" {
-        import(writer, fixture.into(), 1, seed, checkpoint_path, None).await?;
+        import(
+            writer,
+            fixture.into(),
+            1,
+            seed,
+            checkpoint_path,
+            policy,
+            None,
+        )
+        .await?;
         return Ok(());
     }
     let importer = if pg {
@@ -327,6 +397,9 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
     };
     let mut reader = Db::open_named(root, engine, true, name).await?;
     let epoch = Instant::now();
+    if traced && let Db::Lite(db) = &mut *writer.lock().await {
+        wal_trace::install(db, epoch).await?;
+    }
     let (stop, done) = watch::channel(false);
     let notes_done = done.clone();
     let browse = tokio::spawn(async move {
@@ -354,11 +427,12 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
             timer.tick().await;
             let seq = rows.len() as i32 + 1;
             let start = Instant::now();
-            let sample = mutation(&writer, Mutation::Save(seq), seq).await?;
+            let (sample, submitted, committed) =
+                timed_mutation(&writer, Mutation::Save(seq), seq).await?;
             rows.push(Row {
                 op: "save",
-                start,
-                end: Instant::now(),
+                start: if traced { submitted } else { start },
+                end: if traced { committed } else { Instant::now() },
                 phases: sample.phases,
             });
         }
@@ -377,6 +451,7 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
                 seed + 1,
                 count,
                 checkpoint_path,
+                policy,
                 Some((snapshot_after, signal)),
             )
             .await?;
@@ -419,6 +494,7 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
     stop.send(true)?;
     rows.extend(browse.await??);
     rows.extend(notes.await??);
+    wal_trace::save(root)?;
     for row in rows {
         let p = row
             .phases

@@ -174,6 +174,14 @@ struct Sample {
 }
 
 async fn mutation(writer: &Writer, op: Mutation, seq: i32) -> Result<Sample> {
+    Ok(timed_mutation(writer, op, seq).await?.0)
+}
+
+async fn timed_mutation(
+    writer: &Writer,
+    op: Mutation,
+    seq: i32,
+) -> Result<(Sample, Instant, Instant)> {
     let name = match op {
         Mutation::Note(_) | Mutation::Save(_) => "note",
         Mutation::Event(..) => "event",
@@ -183,17 +191,21 @@ async fn mutation(writer: &Writer, op: Mutation, seq: i32) -> Result<Sample> {
     let admitted = Instant::now();
     let (began, executed, committed) = conn.write(op).await?;
     drop(conn);
-    Ok(Sample {
-        op: name,
-        seq,
-        total: committed - submitted,
-        phases: Some([
-            admitted - submitted,
-            began - admitted,
-            executed - began,
-            committed - executed,
-        ]),
-    })
+    Ok((
+        Sample {
+            op: name,
+            seq,
+            total: committed - submitted,
+            phases: Some([
+                admitted - submitted,
+                began - admitted,
+                executed - began,
+                committed - executed,
+            ]),
+        },
+        submitted,
+        committed,
+    ))
 }
 
 async fn pace(epoch: Instant, seq: i32) -> Instant {

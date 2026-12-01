@@ -98,7 +98,9 @@ def summarize(rows, mode, metrics):
 
 def driver(args, root, engine, mode):
     return subprocess.check_output([args.binary, "load", root, engine, mode, args.fixture,
-                                    args.pg_bin, str(args.seed), str(args.count)], text=True, timeout=180)
+                                    args.pg_bin, str(args.seed), str(args.count),
+                                    *(["--trace"] if (args.trace_stalls or args.trace_managed) and mode != "seed" else [])],
+                                   text=True, timeout=180)
 
 
 def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
@@ -121,10 +123,26 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
         check(sum(r["op"] == "match" for r in rows) == args.count, "missing match commits")
         lo, hi = windows["import"]
         report["matches_per_second"] = args.count * 1e9 / (hi - lo)
-    if engine == "sqlite-prepared" and "import" in windows:
+    if engine in ("sqlite-prepared", "sqlite-backpressure", "sqlite-managed") and "import" in windows:
         path = root / "trial.checkpoints.json"
         report["checkpoints"] = json.loads(path.read_text())
         path.unlink()
+    if (args.trace_stalls or args.trace_managed) and not pg:
+        wal = json.loads((root / "wal-trace.json").read_text())
+        writes = sorted((r for r in rows if r["op"] in ("save", "match")), key=lambda r: int(r["end_ns"]))
+        check(len(writes) == len(wal["commits"]), "missing SQLite commit hook")
+        for r, commit in zip(writes, wal["commits"], strict=True):
+            end = int(r["end_ns"])
+            check(end - int(r["commit_ns"]) <= commit["before_commit_ns"] <= commit["wal_hook_ns"]
+                  <= commit["hook_exit_ns"] <= end, "commit hook outside transaction COMMIT")
+            check((commit["inline_checkpoint_rc"] is not None) ==
+                  (0 < wal["autocheckpoint_frames"] <= commit["frames"]), "incorrect fallback threshold")
+        passes = report.get("checkpoints")
+        check(len(wal["checkpoints"]) == (len(passes["passive"]) + len(passes.get("recycle", [])) + 1 if passes else 0),
+              "missing maintenance interval")
+        dest = f"wal-{block}-{mode}-{engine}.json"
+        shutil.move(root / "wal-trace.json", args.out / dest)
+        report["wal_trace"] = dest
     if "backup" in windows:
         archive = root / ("snapshot.dump" if pg else "snapshot.sqlite")
         report["backup_bytes"] = archive.stat().st_size
@@ -169,8 +187,12 @@ def run(root, args):
     variants = ("sqlite-prepared", "postgres")
     if args.compare_writers:
         variants = ("sqlite-single", *variants)
+    if args.trace_stalls:
+        variants = ("sqlite-prepared", "sqlite-backpressure", "postgres")
+    if args.trace_managed:
+        variants = ("sqlite-prepared", "sqlite-managed", "postgres")
     orders = [variants, variants[::-1]]
-    if args.compare_writers:
+    if len(variants) == 3:
         # Rotate the first engine, then reverse direction for the next three blocks.
         forward = [variants[i:] + variants[:i] for i in range(3)]
         orders = forward + [order[::-1] for order in forward]
@@ -225,7 +247,12 @@ if __name__ == "__main__":
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--midpoint", action="store_true", help="only run backups starting halfway through import")
     modes.add_argument("--import-only", action="store_true", help="only run the import without backup")
-    p.add_argument("--compare-writers", action="store_true",
+    variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--trace-stalls", action="store_true",
+                          help="trace commits and compare checkpoint backpressure, prepared SQLite and PostgreSQL")
+    variants.add_argument("--trace-managed", action="store_true",
+                          help="compare off-writer WAL recycling, prepared SQLite and PostgreSQL with tracing")
+    variants.add_argument("--compare-writers", action="store_true",
                    help="compare the original and revised SQLite writer against native PostgreSQL")
     args = p.parse_args()
     check(args.seed > 0 and args.count >= 2 and args.blocks > 0, "invalid dimensions")
