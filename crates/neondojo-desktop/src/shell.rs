@@ -31,7 +31,8 @@ use crate::keybindings::{
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
 use crate::settings::{
-    AppliedSettingsEvent, SavedPlayDefaults, SettingsDialogView, open_settings_dialog,
+    AppliedSettingsEvent, GnubgInstallationVerified, SavedPlayDefaults, SettingsDialogView,
+    open_settings_dialog,
 };
 use crate::theme::{
     NeonPalette, NeonPaletteId, NeonTheme, NeonTypographyExt, ResolvedMode, ThemeMode,
@@ -812,7 +813,12 @@ impl AppShell {
                 };
                 shell.set_engine_status(
                     FooterEngineStatus {
-                        gnubg_health: health("gnubg"),
+                        // Settings can verify GNUbg while the startup probe is running.
+                        gnubg_health: if shell.engine_status.gnubg_health == EngineHealth::Busy {
+                            health("gnubg")
+                        } else {
+                            shell.engine_status.gnubg_health
+                        },
                         neongammon_health: health("bgsage"),
                     },
                     cx,
@@ -1458,6 +1464,12 @@ impl AppShell {
                 });
             })),
         );
+        cx.subscribe(&view, |shell, _, _: &GnubgInstallationVerified, cx| {
+            let mut status = shell.engine_status.clone();
+            status.gnubg_health = EngineHealth::Ready;
+            shell.set_engine_status(status, cx);
+        })
+        .detach();
         self.active_settings_view = Some(view);
         cx.notify();
     }
