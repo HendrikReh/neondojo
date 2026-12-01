@@ -1,9 +1,6 @@
 # UI typography
 
-All workspaces share the tokens in `web/src/styles/typography.css`, which
-`web/src/styles/stylesheets.ts` loads for the whole app. Use the same token for the same text role,
-including dialogs and previews. Workspace-specific CSS can adjust spacing
-without introducing a different type scale.
+In the macOS app, use the helpers in `NeonTypographyExt` for workspace text, dialogs, and previews. For example, `text_panel()` styles a panel heading and `text_body()` styles ordinary text. The archived browser client expresses the same roles through the CSS tokens in the table. [Native type scale and helpers](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/theme.rs) · [Browser typography](https://github.com/HendrikReh/neondojo/blob/main/web/src/styles/typography.css)
 
 | Role                  | Size  | Token                       | Weight                |
 | --------------------- | ----- | --------------------------- | --------------------- |

@@ -37,7 +37,7 @@ For the bundled database, start PostgreSQL and wait for its health check. Compos
 docker compose up -d --wait db
 ```
 
-If you already have a library on another server or port, set `database_url` in `~/Library/Application Support/NeonDojo/bootstrap.json` before launch. If the app reports a connection failure, choose **Retry** to edit the connection URI and reconnect. [Desktop connection settings](crates/neondojo-desktop/src/app_context.rs)
+If you already have a library on another server or port, set `database_url` in `~/Library/Application Support/NeonDojo/bootstrap.json` before launch. If the app reports a connection failure, choose **Try again**, enter the connection URI for your library, and choose **Try again** to reconnect. [Connection troubleshooting](docs/user-guide/README.md#12-troubleshooting)
 
 ### Native macOS desktop app (GPUI)
 
@@ -56,6 +56,7 @@ In **Settings → Engines**, choose **Check installation**. It evaluates a real 
 2. In the header, open the numbered game between the arrows (for example, **Game 1/10 (0–0)**), or use the arrows to step through the games. Select a checker play in the move history to see the board before the play. Open **Checker → Candidate moves** to inspect the available analysis.
 3. To analyze just that game, open **Analysis options** (the gear beside **Analyze**). Choose GNUbg, a depth, and the numbered game under **Analysis scope**, then click **Start**. The header shows the job’s progress. Choose **Entire match** when you want every game.
 4. Once the job finishes, open the analysis selector in the header (initially **Automatic**). Under **Displayed analysis**, choose the saved GNUbg result. Select a move to compare the played line with the engine’s candidates, or open **Cube** to review cube decisions. [Analysis reference](docs/reference/analysis.md#analysis-workspace)
+5. To practice that decision later, open **Study cards**, choose a deck (or enter a name and click **Create deck**), and select **Add current position**. In **Study → Flashcards & Anki**, select that deck and click **Review due cards**. Check your answer and rate the card to schedule the next review. [Studying a card](docs/user-guide/README.md#studying-a-card)
 
 ## Features
 
@@ -139,7 +140,7 @@ Read the [NeonDojo documentation on GitHub Pages](https://hendrikreh.github.io/n
 | | [Verification and tests](docs/development/testing.md) | Quality checks, PostgreSQL and GNUbg integration tests, import corpus, browser tests and native play tests |
 | | [Architecture and data](docs/development/architecture.md) | Repository layout, schema baseline, storage of matches and positions, private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md) and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens and Lucide action icons for interface changes |
-| | [Local NeonGammon setup](docs/open-sage-local.md) | Installing and checking NeonGammon 4.0.0, measurements and limits |
+| | [Local NeonGammon setup](docs/open-sage-local.md) | Installing and verifying the pinned NeonGammon release, measurements and limits |
 | | [Engine duel CPU budget](docs/engine-duel-cpu-budget.md) | Concept for comparing engines with the same computing budget |
 | | [Import corpus results](docs/import-corpus-results.md) | Results of importing the local match corpus |
 | | [Repository guidance](AGENTS.md) | Rules for changes to this repository |
