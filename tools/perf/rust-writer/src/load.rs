@@ -1,7 +1,7 @@
 //! Foreground storage latency while replaying parsed SGFs and snapshotting a live database.
 use super::{Db, Mutation, Result, Writer, mutation};
 use serde_json::value::RawValue;
-use sqlx::Connection;
+use sqlx::{Connection, QueryBuilder, Sqlite};
 use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -13,37 +13,114 @@ use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 type Match = (i32, String, Box<RawValue>);
 
-async fn insert_match(db: &mut Db, (id, sgf, positions): Match) -> Result<()> {
+enum Decisions {
+    Json(Box<RawValue>),
+    Bound(QueryBuilder<Sqlite>),
+}
+
+fn prepare_decisions(id: i32, positions: Box<RawValue>, bind: bool) -> Result<Decisions> {
+    if !bind {
+        return Ok(Decisions::Json(positions));
+    }
+    let raw: Vec<&RawValue> = serde_json::from_str(positions.get())?;
+    let mut keys = Vec::with_capacity(raw.len());
+    for record in raw {
+        // The entire occurrence remains the payload. Decode just the columns used by the indexes.
+        let fields: Vec<&RawValue> = serde_json::from_str(record.get())?;
+        let [ordinal, _, _, board, context, _, _, _] = fields.as_slice() else {
+            return Err("invalid decision field count".into());
+        };
+        keys.push((
+            serde_json::from_str::<i32>(ordinal.get())?,
+            serde_json::from_str::<String>(board.get())?,
+            serde_json::from_str::<String>(context.get())?,
+            record.get(),
+        ));
+    }
+    let mut query = QueryBuilder::new("INSERT INTO decision ");
+    query.push_values(keys, |mut row, (ordinal, board, context, payload)| {
+        row.push_bind(id)
+            .push_bind(ordinal)
+            .push_bind(board)
+            .push_bind(context)
+            .push_bind(payload);
+    });
+    Ok(Decisions::Bound(query))
+}
+
+async fn insert_match(
+    db: &mut Db,
+    id: i32,
+    sgf: String,
+    positions: Decisions,
+) -> Result<(Instant, Instant)> {
     macro_rules! insert {
-        ($db:expr, $begin:literal, $rows:literal) => {{
+        ($db:expr, $begin:literal, $statement:expr) => {{
             let mut tx = $db.begin_with($begin).await?;
+            let began = Instant::now();
             sqlx::query("INSERT INTO match_record VALUES ($1,$2)")
                 .bind(id)
                 .bind(sgf)
                 .execute(&mut *tx)
                 .await?;
-            let result = sqlx::query($rows)
-                .bind(id)
-                .bind(positions.get())
-                .execute(&mut *tx)
-                .await?;
-            assert_eq!(result.rows_affected(), 460);
+            let result = $statement.execute(&mut *tx).await?;
+            if result.rows_affected() != 460 {
+                return Err("incomplete imported match".into());
+            }
+            let executed = Instant::now();
             tx.commit().await?;
+            (began, executed)
         }};
     }
-    match db {
-        Db::Pg(db) => insert!(
-            db,
-            "BEGIN",
-            "INSERT INTO decision SELECT $1,(v->>0)::int,v->>3,v->>4,v::text FROM json_array_elements($2::text::json) v"
-        ),
-        Db::Lite(db) => insert!(
-            db,
-            "BEGIN IMMEDIATE",
-            "INSERT INTO decision SELECT $1,json_extract(value,'$[0]'),json_extract(value,'$[3]'),json_extract(value,'$[4]'),value FROM json_each($2)"
-        ),
-    }
-    Ok(())
+    Ok(match (db, positions) {
+        (Db::Pg(db), Decisions::Json(rows)) => insert!(db, "BEGIN",
+            sqlx::query("INSERT INTO decision SELECT $1,(v->>0)::int,v->>3,v->>4,v::text FROM json_array_elements($2::text::json) v").bind(id).bind(rows.get())),
+        (Db::Lite(db), Decisions::Json(rows)) => insert!(db, "BEGIN IMMEDIATE",
+            sqlx::query("INSERT INTO decision SELECT $1,json_extract(value,'$[0]'),json_extract(value,'$[3]'),json_extract(value,'$[4]'),value FROM json_each($2)").bind(id).bind(rows.get())),
+        (Db::Lite(db), Decisions::Bound(mut rows)) => insert!(db, "BEGIN IMMEDIATE", rows.build()),
+        _ => return Err("bound SQLite import requires SQLite".into()),
+    })
+}
+
+// A passive checkpoint uses SQLite's checkpoint lock. Only the import/note connection
+// changes library rows. Coalesce kicks so a pinned backup cannot build a maintenance queue.
+fn checkpoint_worker(path: PathBuf) -> (mpsc::Sender<()>, tokio::task::JoinHandle<Result<()>>) {
+    let (send, mut recv) = mpsc::channel(1);
+    let task = tokio::task::spawn_blocking(move || -> Result<()> {
+        let db = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?;
+        db.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON")?;
+        let wal = path.with_extension("sqlite-wal");
+        let checkpoint = |sql| -> Result<_> {
+            let bytes = std::fs::metadata(&wal)?.len();
+            let start = Instant::now();
+            let (busy, frames, copied): (i32, i32, i32) =
+                db.query_one(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Ok((
+                bytes,
+                busy,
+                frames,
+                copied,
+                start.elapsed().as_micros() as u64,
+            ))
+        };
+        let mut passes = Vec::new();
+        while recv.blocking_recv().is_some() {
+            passes.push(checkpoint("PRAGMA wal_checkpoint(PASSIVE)")?);
+        }
+        let final_pass = checkpoint("PRAGMA wal_checkpoint(FULL)")?;
+        if final_pass.1 != 0 || final_pass.2 != final_pass.3 {
+            return Err("final import checkpoint incomplete".into());
+        }
+        std::fs::write(
+            path.with_extension("checkpoints.json"),
+            serde_json::to_vec(&serde_json::json!({"passive":passes,"final":final_pass}))?,
+        )?;
+        Ok(())
+    });
+    (send, task)
 }
 
 async fn import(
@@ -51,8 +128,11 @@ async fn import(
     fixture: PathBuf,
     first: i32,
     count: i32,
+    checkpoint_path: Option<PathBuf>,
     mut snapshot_after: Option<(i32, oneshot::Sender<()>)>,
-) -> Result<()> {
+) -> Result<Vec<Row>> {
+    let bind = checkpoint_path.is_some();
+    let checkpoint = checkpoint_path.map(checkpoint_worker);
     let (send, mut recv) = mpsc::channel(2);
     let parser = tokio::task::spawn_blocking(move || -> Result<()> {
         let mut child = Command::new(fixture)
@@ -61,7 +141,8 @@ async fn import(
             .spawn()?;
         let result = (|| -> Result<()> {
             for line in BufReader::new(child.stdout.take().unwrap()).lines() {
-                send.blocking_send(serde_json::from_str::<Match>(&line?)?)?;
+                let (id, sgf, positions) = serde_json::from_str::<Match>(&line?)?;
+                send.blocking_send((id, sgf, prepare_decisions(id, positions, bind)?))?;
             }
             Ok(())
         })();
@@ -76,10 +157,33 @@ async fn import(
         Ok(())
     });
     let mut next = first;
-    while let Some(record) = recv.recv().await {
-        assert_eq!(record.0, next);
-        insert_match(&mut *writer.lock().await, record).await?;
+    let mut samples = Vec::with_capacity(count as usize);
+    while let Some((id, sgf, positions)) = recv.recv().await {
+        assert_eq!(id, next);
+        let submitted = Instant::now();
+        let mut connection = writer.lock().await;
+        let admitted = Instant::now();
+        let (began, executed) = insert_match(&mut connection, id, sgf, positions).await?;
+        let committed = Instant::now();
+        drop(connection);
+        samples.push(Row {
+            op: "match",
+            start: admitted,
+            end: committed,
+            phases: Some([
+                admitted - submitted,
+                began - admitted,
+                executed - began,
+                committed - executed,
+            ]),
+        });
         next += 1;
+        if let Some((send, _)) = &checkpoint
+            && (next - first) % 32 == 0
+        {
+            // A full channel already has a checkpoint pending.
+            let _ = send.try_send(());
+        }
         if snapshot_after
             .as_ref()
             .is_some_and(|(threshold, _)| next - first == *threshold)
@@ -89,8 +193,12 @@ async fn import(
         }
     }
     parser.await??;
+    if let Some((send, task)) = checkpoint {
+        drop(send);
+        task.await??;
+    }
     assert_eq!(next, first + count);
-    Ok(())
+    Ok(samples)
 }
 
 async fn page(db: &mut Db, seq: i32, seed: i32) -> Result<()> {
@@ -198,8 +306,19 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
     let pg = engine == "postgres";
     let name = if mode == "seed" { "seed" } else { "trial" };
     let writer = Arc::new(Mutex::new(Db::open_named(root, engine, false, name).await?));
+    let bind = engine == "sqlite-prepared";
+    if bind && let Db::Lite(db) = &mut *writer.lock().await {
+        sqlx::query("PRAGMA cache_size=-16384")
+            .execute(&mut *db)
+            .await?;
+        sqlx::query("PRAGMA wal_autocheckpoint=32768")
+            .execute(db)
+            .await?;
+    }
+    let checkpoint_path = bind.then(|| root.join(format!("{name}.sqlite")));
     if mode == "seed" {
-        return import(writer, fixture.into(), 1, seed, None).await;
+        import(writer, fixture.into(), 1, seed, checkpoint_path, None).await?;
+        return Ok(());
     }
     let importer = if pg {
         Arc::new(Mutex::new(Db::open_named(root, engine, false, name).await?))
@@ -252,24 +371,28 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
         let fixture = PathBuf::from(fixture);
         tokio::spawn(async move {
             let start = Instant::now();
-            import(
+            let mut matches = import(
                 importer,
                 fixture,
                 seed + 1,
                 count,
+                checkpoint_path,
                 Some((snapshot_after, signal)),
             )
             .await?;
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(Row {
+            matches.push(Row {
                 op: "import",
                 start,
                 end: Instant::now(),
                 phases: None,
-            })
+            });
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(matches)
         })
     });
-    if combined {
-        ready.await?;
+    if combined && ready.await.is_err() {
+        // Surface the import error that prevented the snapshot trigger.
+        importing.ok_or("missing import task")?.await??;
+        return Err("import ended before snapshot trigger".into());
     }
     if mode == "backup" || combined {
         let (start, end) = backup(root.to_owned(), pg, bin.into()).await?;
@@ -281,7 +404,7 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
         });
     }
     if let Some(task) = importing {
-        rows.push(task.await??);
+        rows.extend(task.await??);
     }
     if mode == "idle" {
         let start = Instant::now();
@@ -310,4 +433,58 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::SqliteConnection;
+
+    #[tokio::test]
+    async fn malformed_last_decision_rolls_back_the_match_and_allows_retry() -> Result<()> {
+        let mut connection = SqliteConnection::connect("sqlite::memory:").await?;
+        sqlx::raw_sql(
+            "CREATE TABLE match_record(id INTEGER PRIMARY KEY, sgf TEXT);
+             CREATE TABLE decision(match_key INTEGER REFERENCES match_record(id), ordinal INTEGER,
+                 board TEXT, context TEXT, payload TEXT, PRIMARY KEY(match_key,ordinal));",
+        )
+        .execute(&mut connection)
+        .await?;
+        let mut db = Db::Lite(connection);
+        for duplicate in [true, false] {
+            let rows: Vec<_> = (0..460)
+                .map(|i| {
+                    let key = if duplicate && i == 459 { 0 } else { i };
+                    serde_json::json!([key, 1, 1, "board", "context", "", [], []])
+                })
+                .collect();
+            let raw = serde_json::value::to_raw_value(&rows)?;
+            let decisions = prepare_decisions(1, raw, true)?;
+            let result = insert_match(&mut db, 1, "SGF".into(), decisions).await;
+            if duplicate {
+                assert!(
+                    result
+                        .unwrap_err()
+                        .downcast_ref::<sqlx::Error>()
+                        .and_then(sqlx::Error::as_database_error)
+                        .is_some_and(|e| e.is_unique_violation())
+                );
+            } else {
+                result?;
+            }
+            let Db::Lite(conn) = &mut db else {
+                unreachable!()
+            };
+            let (matches, decisions): (i64, i64) = sqlx::query_as(
+                "SELECT (SELECT count(*) FROM match_record), (SELECT count(*) FROM decision)",
+            )
+            .fetch_one(conn)
+            .await?;
+            assert_eq!(
+                (matches, decisions),
+                if duplicate { (0, 0) } else { (1, 460) }
+            );
+        }
+        Ok(())
+    }
 }

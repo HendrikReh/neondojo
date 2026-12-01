@@ -69,6 +69,15 @@ def summarize(rows, mode, metrics):
     counts = defaultdict(int)
     for r in rows:
         op = r["op"]
+        if op == "match":
+            admitted, committed = int(r["start_ns"]), int(r["end_ns"])
+            duration = committed - admitted
+            check(windows["import"][0] <= admitted < committed <= windows["import"][1], "match outside import")
+            check(sum(int(r[k]) for k in PHASES[1:]) == duration, "invalid writer hold")
+            metrics[r["engine"], mode, "match", "hold"].append(duration)
+            for phase in PHASES:
+                metrics[r["engine"], mode, "match", phase[:-3]].append(int(r[phase]))
+            continue
         if op not in ("browse", "save"):
             continue
         begin, finish = int(r["start_ns"]), int(r["end_ns"])
@@ -108,6 +117,14 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
     check(state == (limit, sum(r["op"] == "save" for r in rows)), "lost source writes")
     report = dict(block=block, engine=engine, mode=mode, windows_ns=windows,
                   foreground_count=dict(active), final_matches_revision=state)
+    if "import" in windows:
+        check(sum(r["op"] == "match" for r in rows) == args.count, "missing match commits")
+        lo, hi = windows["import"]
+        report["matches_per_second"] = args.count * 1e9 / (hi - lo)
+    if engine == "sqlite-prepared" and "import" in windows:
+        path = root / "trial.checkpoints.json"
+        report["checkpoints"] = json.loads(path.read_text())
+        path.unlink()
     if "backup" in windows:
         archive = root / ("snapshot.dump" if pg else "snapshot.sqlite")
         report["backup_bytes"] = archive.stat().st_size
@@ -145,9 +162,19 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
 def run(root, args):
     env = host_environment(root)
     env.update(seed=args.seed, imported=args.count, blocks=args.blocks, midpoint=args.midpoint,
+               import_only=args.import_only,
                started_utc=datetime.now(timezone.utc).isoformat(),
                driver_sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(),
                parser_sha256=hashlib.sha256(args.fixture.read_bytes()).hexdigest())
+    variants = ("sqlite-prepared", "postgres")
+    if args.compare_writers:
+        variants = ("sqlite-single", *variants)
+    orders = [variants, variants[::-1]]
+    if args.compare_writers:
+        # Rotate the first engine, then reverse direction for the next three blocks.
+        forward = [variants[i:] + variants[:i] for i in range(3)]
+        orders = forward + [order[::-1] for order in forward]
+    env["variants"] = variants
     fixture = json.loads(subprocess.check_output([args.fixture, "1", "1"]))
     metrics = defaultdict(list)
     trials = []
@@ -166,11 +193,16 @@ def run(root, args):
         with (args.out / "samples.csv").open("x") as f:
             raw = csv.DictWriter(f, fieldnames=COLUMNS)
             raw.writeheader()
-            modes = ("midpoint",) if args.midpoint else MODES
+            modes = MODES
+            if args.midpoint:
+                modes = ("midpoint",)
+            elif args.import_only:
+                modes = ("import",)
             for block in range(args.blocks):
                 for i in range(len(modes)):
                     mode = modes[(i + block) % len(modes)]
-                    for engine in (ENGINES if (block + modes.index(mode)) % 2 == 0 else ENGINES[::-1]):
+                    order = block + modes.index(mode)
+                    for engine in orders[order % len(orders)]:
                         trials.append(trial(root, args, admin, fixture, block, engine, mode, raw, metrics))
                         f.flush()
                         (args.out / "trials.json").write_text(json.dumps(trials, indent=2) + "\n")
@@ -190,7 +222,11 @@ if __name__ == "__main__":
     p.add_argument("--seed", type=int, default=512)
     p.add_argument("--count", type=int, default=384)
     p.add_argument("--blocks", type=int, default=4)
-    p.add_argument("--midpoint", action="store_true", help="only run paired backups starting halfway through import")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--midpoint", action="store_true", help="only run backups starting halfway through import")
+    modes.add_argument("--import-only", action="store_true", help="only run the import without backup")
+    p.add_argument("--compare-writers", action="store_true",
+                   help="compare the original and revised SQLite writer against native PostgreSQL")
     args = p.parse_args()
     check(args.seed > 0 and args.count >= 2 and args.blocks > 0, "invalid dimensions")
     args.out.mkdir(parents=True, exist_ok=False)

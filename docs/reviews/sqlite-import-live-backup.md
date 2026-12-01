@@ -37,7 +37,7 @@ Both engines started each trial with 512 matches and 235,520 decision occurrence
 
 ## Reproduction
 
-Run from the standalone worktree on macOS with a native PostgreSQL 17.12 bin directory and a Python environment containing psycopg 3. The runner creates and stops its own socket-only PostgreSQL cluster and disposable SQLite files under a private temporary directory. Each output directory must be new.
+The original driver and paired defaults are at commit `2969b58d`. The [shorter writer-hold experiment](sqlite-atomic-import.md) reruns the original writer as a same-session control. To reproduce this historical pair, run from that revision on macOS with a native PostgreSQL 17.12 bin directory and a Python environment containing psycopg 3. The runner creates and stops its own socket-only PostgreSQL cluster and disposable SQLite files under a private temporary directory. Each output directory must be new.
 
 ```sh
 cargo build --release --locked -p neondojo --example storage_import_fixture --target-dir target/import-fixture
