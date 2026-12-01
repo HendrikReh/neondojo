@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import psycopg
@@ -29,13 +29,13 @@ def check(condition, message):
         raise RuntimeError(message)
 
 
-def open_db(engine, root):
+def open_db(engine, root, sqlite_filename="library.sqlite"):
     if engine == "postgres":
         db = psycopg.connect(host=str(root), dbname="postgres", user="probe",
                              autocommit=True, prepare_threshold=0)
         db.execute("SET jit=off")
         return db
-    db = sqlite3.connect(root / "library.sqlite", isolation_level=None)
+    db = sqlite3.connect(root / sqlite_filename, isolation_level=None)
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=FULL")
     db.execute("PRAGMA fullfsync=ON")
@@ -142,23 +142,35 @@ def run_block(db, engine, root, block, mixed, samples):
             samples.extend(events)
 
 
-def run(root, out, pg_bin):
+@contextmanager
+def private_server(root, pg_bin):
     pgdata = root / "pgdata"
     subprocess.run([pg_bin / "initdb", "-D", pgdata, "-U", "probe", "--locale=en_US.UTF-8",
                     "--encoding=UTF8", "--auth-local=trust", "--auth-host=reject"],
                    check=True, stdout=subprocess.DEVNULL)
     ctl = [pg_bin / "pg_ctl", "-D", pgdata, "-w"]
-    env = {"macOS": platform.mac_ver()[0], "arch": platform.machine(),
-           "python": platform.python_version(), "psycopg": psycopg.__version__,
-           "cpu": subprocess.check_output(["sysctl","-n","machdep.cpu.brand_string"], text=True).strip(),
-           "ram_bytes": int(subprocess.check_output(["sysctl","-n","hw.memsize"])),
-           "volume": subprocess.check_output(["df","-k",root],text=True).splitlines()[-1].split()[0]}
-    samples = []
     # mkdtemp in /private/tmp provides a short, owner-only socket path.
     subprocess.run(ctl + ["-l", root / "postgres.log", "-o",
                    f"-k {root} -c listen_addresses='' -c wal_sync_method=fsync_writethrough", "start"],
                    check=True)
     try:
+        yield
+    finally:
+        subprocess.run(ctl + ["stop", "-m", "fast"], check=True)
+
+
+def host_environment(root):
+    return {"macOS": platform.mac_ver()[0], "arch": platform.machine(),
+           "python": platform.python_version(), "psycopg": psycopg.__version__,
+           "cpu": subprocess.check_output(["sysctl","-n","machdep.cpu.brand_string"], text=True).strip(),
+           "ram_bytes": int(subprocess.check_output(["sysctl","-n","hw.memsize"])),
+           "volume": subprocess.check_output(["df","-k",root],text=True).splitlines()[-1].split()[0]}
+
+
+def run(root, out, pg_bin):
+    samples = []
+    env = host_environment(root)
+    with private_server(root, pg_bin):
         for engine in ("postgres", "sqlite"):
             with closing(open_db(engine, root)) as db:
                 digest = seed(db, engine)
@@ -196,8 +208,6 @@ def run(root, out, pg_bin):
             for engine in ("postgres","sqlite"):
                 values = sorted(r[-1] for r in samples if r[0]==engine and r[2:4]==(mode,name))
                 print(mode, name, engine, len(values), f"p50 {statistics.median(values):.4f} p95 {values[math.ceil(.95*len(values))-1]:.4f} ms")
-    finally:
-        subprocess.run(ctl + ["stop", "-m", "fast"], check=True)
 
 
 if __name__ == "__main__":

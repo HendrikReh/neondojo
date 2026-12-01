@@ -43,4 +43,4 @@ python3 -m venv /private/tmp/nd-storage-venv
 
 To repeat the dependency check, extract the evidence archive and run `cargo run --locked --manifest-path rust-probe/Cargo.toml -- "$PWD/probe.sqlite"` with a fresh database path. The archive includes the exact source and lockfile.
 
-The next discriminating measurement is a Rust adapter run with one SQLite writer and the same offered trace, recording queue wait and commit time separately. The longer concurrent-backup/long-reader trace, real import, large query fixtures and input-to-frame measurements remain open in the [comparison plan](../superpowers/plans/2026-12-01-postgres-sqlite-performance.md).
+The [Rust single-writer follow-up](sqlite-rust-single-writer.md) repeats this offered trace, recording queue wait and commit time separately. The longer concurrent-backup/long-reader trace, real import, large query fixtures and input-to-frame measurements remain open in the [comparison plan](../superpowers/plans/2026-12-01-postgres-sqlite-performance.md).
