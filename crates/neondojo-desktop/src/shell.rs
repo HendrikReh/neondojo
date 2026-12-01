@@ -73,7 +73,7 @@ use std::sync::Arc;
 
 /// External documentation links surfaced in the Help menu.
 pub const USER_GUIDE_URL: &str = "https://hendrikreh.github.io/neondojo/user-guide/";
-pub const NEONGAMMON_MANUAL_URL: &str = "https://neondojo.org/docs/neongammon-manual";
+pub const NEONGAMMON_MANUAL_URL: &str = "https://hendrikreh.github.io/neongammon/";
 
 type BootSnapshot = (
     Arc<CoreRuntime>,
@@ -3048,7 +3048,7 @@ mod tests {
     use neondojo::runtime::CoreConfig;
 
     #[gpui_kit::test]
-    fn help_opens_the_published_neondojo_user_guide(cx: &mut gpui_kit::TestAppContext) {
+    fn help_opens_the_published_manuals(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::{WindowOptions, test::TestWindowExt};
 
         let (window, _) = cx.update(|cx| {
@@ -3059,18 +3059,26 @@ mod tests {
             })
             .unwrap()
         });
-        cx.update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.click("header-help-button", cx);
-            window.render_frame(cx);
-            window.click("help-user-guide", cx);
-        })
-        .unwrap();
+        for (button, url) in [
+            (
+                "help-user-guide",
+                "https://hendrikreh.github.io/neondojo/user-guide/",
+            ),
+            (
+                "help-neongammon-manual",
+                "https://hendrikreh.github.io/neongammon/",
+            ),
+        ] {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click("header-help-button", cx);
+                window.render_frame(cx);
+                window.click(button, cx);
+            })
+            .unwrap();
 
-        assert_eq!(
-            cx.opened_url().as_deref(),
-            Some("https://hendrikreh.github.io/neondojo/user-guide/")
-        );
+            assert_eq!(cx.opened_url().as_deref(), Some(url), "{button}");
+        }
     }
 
     #[gpui_kit::test]
