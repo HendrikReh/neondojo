@@ -1,6 +1,6 @@
 use super::*;
 use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
-use neondojo::configuration::{ConfigurationEngine, ConfigurationScope};
+use neondojo::configuration::{ConfigurationBookProvider, ConfigurationEngine, ConfigurationScope};
 
 fn open_settings(
     cx: &mut TestAppContext,

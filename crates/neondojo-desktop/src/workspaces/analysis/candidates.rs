@@ -51,7 +51,7 @@ use neondojo::{
     analysis_catalog::{AnalysisCatalogEntry, SelectedPositionAnalysis},
     api::MatchAnalysisEngine,
     model::{DiceStats, Position},
-    opening_book::BookLookup,
+    opening_book::{BookLookup, BookLookupStatus},
 };
 use neondojo_i18n::{
     I18n, Locale, Param, format_decimal, format_equity, format_percent, format_ply,
@@ -584,12 +584,16 @@ fn render_opening_book_section(
 ) -> impl IntoElement {
     let locale = current_locale(cx);
     let on_toggle = callbacks.on_toggle_opening_book.clone();
-    let hit_badge = match lookup {
-        Some(b) if b.hit => I18n::t(locale, "position-browser", "ready"),
-        Some(_) => I18n::t(locale, "position-browser", "missing"),
+    let status = lookup.map(BookLookup::status);
+    let status_label = match status {
+        Some(BookLookupStatus::Ready) => I18n::t(locale, "position-browser", "ready"),
+        Some(BookLookupStatus::NoEntry) => I18n::t(locale, "analysis-source", "noBookEntry"),
+        Some(BookLookupStatus::Off) => I18n::t(locale, "analysis-source", "off"),
+        Some(BookLookupStatus::Unavailable) => I18n::t(locale, "analysis-source", "unavailable"),
         None if loading => I18n::t(locale, "analysis-source", "loading"),
         None => "—",
     };
+    let book_label = I18n::t(locale, "analysis-source", "book");
 
     let mut box_el = div()
         .id("analysis-opening-book-section")
@@ -602,7 +606,7 @@ fn render_opening_book_section(
         .child(
             gpui_kit::base::Button::new("analysis-opening-book-toggle")
                 .aria_expanded(expanded)
-                .accessibility_label(I18n::t(locale, "analysis-source", "book"))
+                .accessibility_label(format!("{book_label}. {status_label}"))
                 .h_flex()
                 .items_center()
                 .justify_between()
@@ -615,21 +619,40 @@ fn render_opening_book_section(
                         .text_label()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
-                        .child(I18n::t(locale, "analysis-source", "book")),
+                        .child(book_label),
                 )
                 .child(
                     div()
                         .h_flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(div().text_micro().text_color(p.muted).child(hit_badge))
+                        .child(div().text_micro().text_color(p.muted).child(status_label))
                         .child(div().text_micro().text_color(p.accent).child(if expanded {
                             "▾"
                         } else {
                             "▸"
                         })),
                 ),
-        );
+        )
+        .when(status == Some(BookLookupStatus::Unavailable), |section| {
+            section.child(
+                div().px(px(10.0)).pb(px(7.0)).child(
+                    ActionButton::new("analysis-manage-opening-books")
+                        .compact()
+                        .icon(ActionIconName::Open)
+                        .label(I18n::t(locale, "settings", "manageBooks"))
+                        .palette(p)
+                        .on_click(|_, window, cx| {
+                            let facade = cx
+                                .try_global::<crate::app_context::DesktopAppContext>()
+                                .and_then(|app| app.facade());
+                            crate::settings::analysis::open_opening_book_dialog(
+                                window, cx, facade, None,
+                            );
+                        }),
+                ),
+            )
+        });
 
     if !expanded {
         return box_el;
@@ -658,9 +681,13 @@ fn render_opening_book_section(
 
             if !book.hit {
                 body = body.child(div().text_meta().text_color(p.muted).child(
-                    book.reason.clone().unwrap_or_else(|| {
-                        I18n::t(locale, "analysis-source", "noBook").to_string()
-                    }),
+                    if status == Some(BookLookupStatus::Off) {
+                        I18n::t(locale, "analysis-source", "bookOff").to_string()
+                    } else {
+                        book.reason.clone().unwrap_or_else(|| {
+                            I18n::t(locale, "analysis-source", "noBook").to_string()
+                        })
+                    },
                 ));
             }
 
