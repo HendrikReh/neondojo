@@ -2,7 +2,7 @@
 
 **Revised draft experiment plan · 1 December 2026 · companion to the [standalone migration](2026-12-01-standalone-mac-sqlite.md)**
 
-Can a single user on the target Mac browse, study and save work responsively while NeonDojo imports matches or records analysis? Measure the native PostgreSQL app people use today and the proposed SQLite app, including startup cost, background throughput, disk use, memory and recovery. No comparative measurements have been taken for this draft. Timing values from earlier PostgreSQL tests are labeled with their fixture and measurement layer.
+Can a single user on the target Mac browse, study and save work responsively while NeonDojo imports matches or records analysis? Measure the native PostgreSQL app people use today and the proposed SQLite app, including startup cost, background throughput, disk use, memory and recovery. The [first paired storage measurements](../../reviews/sqlite-native-storage-screen.md) cover a short synthetic trace and an isolated Rust dependency check. Full application qualification remains pending.
 
 ## 1. Capture the PostgreSQL baseline first
 
