@@ -1,0 +1,174 @@
+{
+  "fixture_sha256": "5785ae4d210dc07bca9d1adb8ac8e0d077d5bff00e0162fd9b6a2a6f5183445f",
+  "postgres": "postgres (PostgreSQL) 16.13 (Homebrew)",
+  "sqlite": "3.51.3",
+  "macos": "27.0.1",
+  "chip": "Apple M4 Pro",
+  "catalogs": {
+    "move_kinds": {
+      "checker": 460,
+      "cube": 24,
+      "resign": 3
+    },
+    "analysis_kinds": {
+      "checker": 460,
+      "cube": 278
+    },
+    "late_analysis": {
+      "game_no": 10,
+      "checker_ply": 65,
+      "source_move_no": 67,
+      "position_id": "FAAAGAAAAAAAAA",
+      "gnubg_match_id": "EQFuAZAASAAE",
+      "played": "1/off 1/off",
+      "dice": [
+        4,
+        3
+      ],
+      "engine": "eXtreme Gammon",
+      "engine_version": null,
+      "method": "evaluation",
+      "depth": "3-ply",
+      "depth_plies": 3
+    },
+    "late_candidate": {
+      "rank": 1,
+      "notation": "1/off 1/off",
+      "equity": 1.0,
+      "equity_kind": "cubeful",
+      "probabilities": {
+        "lose_backgammon": 0.0,
+        "lose_gammon": 0.0,
+        "lose": 0.0,
+        "win": 1.0,
+        "win_gammon": 0.0,
+        "win_backgammon": 0.0
+      },
+      "depth": "3-ply",
+      "depth_plies": 3,
+      "method": "evaluation"
+    }
+  },
+  "samples": [
+    {
+      "pair": 1,
+      "engine": "SQLite",
+      "open_ms": 49.57,
+      "import_ms": 101.596,
+      "select_ms": 3.923,
+      "save_ms": 10.571,
+      "restart_open_ms": 51.658,
+      "reopen_ms": 13.487,
+      "restart_editor_ms": 347.284,
+      "restart_process_ms": 604.816
+    },
+    {
+      "pair": 1,
+      "engine": "PostgreSQL",
+      "open_ms": 1791.595,
+      "import_ms": 330.824,
+      "select_ms": 9.874,
+      "save_ms": 7.083,
+      "restart_open_ms": 100.899,
+      "reopen_ms": 28.938,
+      "restart_editor_ms": 377.777,
+      "restart_process_ms": 689.152
+    },
+    {
+      "pair": 2,
+      "engine": "PostgreSQL",
+      "open_ms": 1749.236,
+      "import_ms": 229.195,
+      "select_ms": 3.555,
+      "save_ms": 6.56,
+      "restart_open_ms": 73.919,
+      "reopen_ms": 17.263,
+      "restart_editor_ms": 325.701,
+      "restart_process_ms": 341.467
+    },
+    {
+      "pair": 2,
+      "engine": "SQLite",
+      "open_ms": 25.896,
+      "import_ms": 92.902,
+      "select_ms": 5.828,
+      "save_ms": 4.477,
+      "restart_open_ms": 46.063,
+      "reopen_ms": 1.225,
+      "restart_editor_ms": 291.336,
+      "restart_process_ms": 307.486
+    },
+    {
+      "pair": 3,
+      "engine": "SQLite",
+      "open_ms": 52.141,
+      "import_ms": 107.471,
+      "select_ms": 2.499,
+      "save_ms": 4.865,
+      "restart_open_ms": 54.764,
+      "reopen_ms": 2.284,
+      "restart_editor_ms": 337.79,
+      "restart_process_ms": 357.407
+    },
+    {
+      "pair": 3,
+      "engine": "PostgreSQL",
+      "open_ms": 1667.739,
+      "import_ms": 300.371,
+      "select_ms": 6.772,
+      "save_ms": 8.454,
+      "restart_open_ms": 92.053,
+      "reopen_ms": 30.968,
+      "restart_editor_ms": 414.254,
+      "restart_process_ms": 434.052
+    },
+    {
+      "pair": 4,
+      "engine": "PostgreSQL",
+      "open_ms": 1682.023,
+      "import_ms": 346.198,
+      "select_ms": 7.342,
+      "save_ms": 9.714,
+      "restart_open_ms": 105.499,
+      "reopen_ms": 33.703,
+      "restart_editor_ms": 418.449,
+      "restart_process_ms": 446.863
+    },
+    {
+      "pair": 4,
+      "engine": "SQLite",
+      "open_ms": 51.859,
+      "import_ms": 111.504,
+      "select_ms": 2.455,
+      "save_ms": 5.42,
+      "restart_open_ms": 49.992,
+      "reopen_ms": 12.411,
+      "restart_editor_ms": 380.565,
+      "restart_process_ms": 450.368
+    },
+    {
+      "pair": 5,
+      "engine": "SQLite",
+      "open_ms": 54.407,
+      "import_ms": 125.808,
+      "select_ms": 2.164,
+      "save_ms": 6.585,
+      "restart_open_ms": 50.123,
+      "reopen_ms": 2.816,
+      "restart_editor_ms": 382.724,
+      "restart_process_ms": 736.005
+    },
+    {
+      "pair": 5,
+      "engine": "PostgreSQL",
+      "open_ms": 1781.328,
+      "import_ms": 234.679,
+      "select_ms": 3.871,
+      "save_ms": 7.632,
+      "restart_open_ms": 81.163,
+      "reopen_ms": 16.716,
+      "restart_editor_ms": 352.909,
+      "restart_process_ms": 371.112
+    }
+  ]
+}

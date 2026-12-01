@@ -15,14 +15,15 @@ use crate::{
 };
 use anyhow::{Context as _, Result};
 use gpui_kit::{
-    App, AppContext, Context, Entity, IntoElement, ParentElement, PathPromptOptions, Render,
-    Styled, TitlebarOptions, Window, WindowOptions,
+    App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    PathPromptOptions, Render, StatefulInteractiveElement, Styled, TestSupportExt, TitlebarOptions,
+    Window, WindowOptions,
     component::input::{InputEvent, Textarea, TextareaState},
     div, px,
 };
 use neondojo::decision_library::{Decision, DecisionLibrary};
 use neondojo_board::BoardView;
-use neondojo_i18n::I18n;
+use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 gpui_kit::actions!(decision_review, [SaveDecisionNote]);
@@ -269,6 +270,8 @@ impl Review {
                                 ordinal = d.position.ordinal,
                                 game = d.position.game_no,
                                 ply = d.position.ply,
+                                source_event = d.source_move_no,
+                                analysis_records = d.analysis.len(),
                                 version = d.version,
                                 note_chars = d.comment.chars().count(),
                                 elapsed_us = start.elapsed().as_micros() as u64,
@@ -320,6 +323,78 @@ impl Review {
         })
         .detach();
     }
+}
+
+fn imported_analysis(d: &Decision, locale: Locale) -> impl IntoElement {
+    let source = |key| I18n::t(locale, "analysis-source", key);
+    let mut lines = vec![format!(
+        "{} · {} {}",
+        source("imported"),
+        source("decision"),
+        d.source_move_no
+    )];
+    for record in &d.analysis {
+        let kind = if record.kind == "cube" {
+            source("cube")
+        } else {
+            source("checker")
+        };
+        let depth = record.depth.as_deref().unwrap_or(source("unknownDepth"));
+        lines.push(format!(
+            "{} · {} · {} · {}",
+            record.engine, kind, record.method, depth
+        ));
+        for candidate in &record.candidates {
+            let equity = candidate
+                .equity
+                .map(|v| format_equity(locale, v))
+                .unwrap_or_else(|| "—".into());
+            let mut line = format!(
+                "{}. {} · {} {}",
+                candidate.rank, candidate.notation, candidate.equity_kind, equity
+            );
+            if let Some(win) = candidate.probabilities["win"].as_f64() {
+                line.push_str(&format!(
+                    " · {} {}",
+                    I18n::t(locale, "candidate", "gameWin"),
+                    format_percent(locale, win, 1)
+                ));
+            }
+            lines.push(line);
+        }
+        if let Some(cube) = &record.cube {
+            let values: Vec<_> = [
+                ("no_double", "noDouble"),
+                ("double_take", "doubleTake"),
+                ("double_pass", "doublePass"),
+            ]
+            .into_iter()
+            .filter_map(|(key, label)| {
+                cube[key]
+                    .as_f64()
+                    .map(|v| format!("{} {}", source(label), format_equity(locale, v)))
+            })
+            .collect();
+            if !values.is_empty() {
+                lines.push(format!(
+                    "{} · {}",
+                    cube["equity_kind"].as_str().unwrap_or("—"),
+                    values.join(" · ")
+                ));
+            }
+        }
+    }
+    if d.analysis.is_empty() {
+        lines.push(source("noSource").into());
+    }
+    div()
+        .id("review-imported-analysis")
+        .test_support()
+        .role(gpui_kit::accesskit::Role::Group)
+        .aria_label(lines.join("\n"))
+        .max_h(px(125.))
+        .overflow_y_scroll()
+        .child(div().flex().flex_col().children(lines))
 }
 
 impl Render for Review {
@@ -387,6 +462,7 @@ impl Render for Review {
                 ))
                 .child(div().flex_1().min_h(px(100.)).child(self.board.clone()))
                 .child(format!("GNUbg   {}:{}", p.position_id, p.gnubg_match_id))
+                .child(imported_analysis(d, locale))
                 .child(
                     Textarea::new(&self.editor)
                         .aria_label(label("note"))

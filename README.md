@@ -59,7 +59,7 @@ On the standalone branch, build the separate app bundle and launch it from Finde
 open "target/local-desktop/NeonDojo Standalone.app"
 ```
 
-Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg). Choose **Last** to jump to game 10, ply 65, enter a decision note, and click **Save note**. After quitting and relaunching, the reviewer opens the most recently saved note and its board. The standalone library lives at `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. [SQLite and native PostgreSQL workflow comparison](docs/reviews/sqlite-gpui-decision-workflow.md)
+Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg). Choose **Last** to jump to game 10, ply 65, inspect the imported 3-ply bearoff evaluation, enter a decision note, and click **Save note**. After quitting and relaunching, the reviewer opens the most recently saved note and its board. The standalone library lives at `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. [SQLite and native PostgreSQL catalog comparison](docs/reviews/sqlite-gpui-import-catalogs.md)
 
 ## Analyze your first match
 

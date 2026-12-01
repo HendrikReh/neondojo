@@ -1,8 +1,10 @@
 //! Storage boundary for the standalone XG decision reviewer.
+mod catalog;
 mod sqlite;
 
 use crate::{
     annotations::{AnnotationKind, AnnotationUpdate},
+    imported_analysis::ImportedAnalysisData,
     model::Position,
     runtime::{CoreConfig, CoreRuntime},
 };
@@ -25,6 +27,8 @@ pub struct Decision {
     pub players: [String; 2],
     pub count: i32,
     pub position: Position,
+    pub source_move_no: i32,
+    pub analysis: Vec<ImportedAnalysisData>,
     pub comment: String,
     pub version: i64,
     tags: Vec<String>,
@@ -99,8 +103,8 @@ impl DecisionLibrary {
             Self::Postgres(core) => {
                 let facade = core.facade();
                 let summary = facade.get_match(id).await?;
-                let target = sqlx::query_scalar(
-                    "SELECT id FROM positions WHERE match_uuid=$1 AND ordinal=$2",
+                let (target,source_move_no) = sqlx::query_as::<_,(Uuid,i32)>(
+                    "SELECT p.id,m.move_no FROM positions p JOIN match_moves m ON m.position_uuid=p.id WHERE p.match_uuid=$1 AND p.ordinal=$2",
                 )
                 .bind(id)
                 .bind(ordinal)
@@ -115,6 +119,13 @@ impl DecisionLibrary {
                     players: [summary.white, summary.black],
                     count: summary.position_count,
                     position,
+                    source_move_no,
+                    analysis: facade
+                        .get_position_imported_analysis(target)
+                        .await?
+                        .into_iter()
+                        .map(|r| r.data)
+                        .collect(),
                     comment: note.comment,
                     version: note.version,
                     tags: note.tags,

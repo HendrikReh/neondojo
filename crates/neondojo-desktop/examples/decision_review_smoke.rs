@@ -114,6 +114,15 @@ fn advance(stage: &mut u8, w: &mut Window, cx: &mut App) -> bool {
     if !ready {
         return false;
     }
+    if last.disabled() == Some(true) {
+        let analysis = w.find("review-imported-analysis");
+        assert_eq!(
+            analysis.label(),
+            Some(
+                "Imported analysis · Source decision 67\neXtreme Gammon · Checker · evaluation · 3-ply\n1. 1/off 1/off · cubeful +1.000 · Win 100.0%"
+            )
+        );
+    }
     match *stage {
         0 if last.disabled() != Some(true) => {
             w.click("last", cx);

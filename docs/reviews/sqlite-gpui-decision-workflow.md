@@ -2,6 +2,8 @@
 
 The standalone GPUI reviewer opened Akiko Yazawa vs Douglas Mayfield, accepted a note on the final checker decision, and recovered its board and note after a process restart. The native PostgreSQL reviewer passed the same checks. Both used the same GPUI board, note editor, navigation buttons and desktop Tokio bridge.
 
+These measurements describe commit `2006b1e9`. The [follow-up benchmark](sqlite-gpui-import-catalogs.md) includes the played-move and imported-analysis catalogs in SQLite.
+
 ## What was verified
 
 - The source was the 196,780-byte binary [WC2014.xg](../../backend/tests/fixtures/WC2014.xg). Each library contained one source match, ten games and 460 checker decisions. The original bytes matched the fixture. The comparison checked every decision’s ordinal, game, ply, player, ordered dice, board, GNUbg Position ID, GNUbg Match ID and notation.

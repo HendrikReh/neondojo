@@ -1,4 +1,7 @@
-use super::Decision;
+use super::{
+    Decision,
+    catalog::{self, Catalog},
+};
 use crate::{
     annotations::AnnotationUpdate,
     import::{convert_xg, parse_sgf},
@@ -24,6 +27,7 @@ struct Match {
     sgf: String,
     players: [String; 2],
     games: String,
+    catalog: Catalog,
     rows: Vec<([u8; 16], String)>,
 }
 
@@ -43,6 +47,7 @@ impl Match {
         );
         let id = Uuid::new_v4();
         let mut rows = Vec::with_capacity(parsed.positions.len());
+        let mut occurrences = std::collections::HashMap::with_capacity(parsed.positions.len());
         for (i, p) in parsed.positions.into_iter().enumerate() {
             let position = Position {
                 id: Uuid::new_v4(),
@@ -58,6 +63,7 @@ impl Match {
                 gnubg_match_id: p.match_id,
                 notation: p.notation,
             };
+            occurrences.insert((p.game_no, p.ply), position.id);
             rows.push((*position.id.as_bytes(), serde_json::to_string(&position)?));
         }
         Ok(Self {
@@ -69,6 +75,7 @@ impl Match {
                 .into(),
             hash: Sha256::digest(&original).to_vec(),
             original,
+            catalog: Catalog::prepare(&converted.sgf, id, &occurrences)?,
             sgf: converted.sgf,
             players: parsed.players,
             games: serde_json::to_string(&parsed.games)?,
@@ -107,6 +114,7 @@ impl Match {
         for (i, (target, position)) in self.rows.iter().enumerate() {
             insert.execute(params![target, id, i, position])?;
         }
+        self.catalog.insert(tx, self.id)?;
         Ok(self.id)
     }
 }
@@ -139,7 +147,7 @@ fn writer(path: &Path) -> Result<Connection> {
     let version = identity(&db)?;
     const APP_ID: i32 = 0x4e444a31;
     ensure!(
-        version == (0, 0, 0) || (version.0, version.1) == (APP_ID, 1),
+        version == (0, 0, 0) || version.0 == APP_ID && (1..=2).contains(&version.1),
         "Unsupported decision library"
     );
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
@@ -150,18 +158,20 @@ fn writer(path: &Path) -> Result<Connection> {
         "Decision library requires 4 KiB WAL pages"
     );
     db.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint=32768")?;
-    if version == (0, 0, 0) {
+    if version.1 < 2 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = identity(&tx)?;
         if current == (0, 0, 0) {
             tx.execute_batch(include_str!("schema.sql"))?;
             tx.pragma_update(None, "application_id", APP_ID)?;
-            tx.pragma_update(None, "user_version", 1)?;
         } else {
             ensure!(
-                (current.0, current.1) == (APP_ID, 1),
+                current.0 == APP_ID && (1..=2).contains(&current.1),
                 "Unsupported decision library"
             );
+        }
+        if current.1 < 2 {
+            catalog::migrate(&tx)?;
         }
         tx.commit()?;
     }
@@ -265,9 +275,9 @@ impl Library {
 
     pub(super) async fn decision(&self, id: Uuid, ordinal: i32) -> Result<Decision> {
         self.read(move |db| {
-            let (filename, white, black, count, position, comment, version) = db.query_row(
-                "SELECT m.filename,m.white,m.black,m.decision_count,d.position,d.comment,d.version
-                FROM matches m JOIN decisions d ON m.id=d.match_id WHERE m.id=? AND d.ordinal=?",
+            let (filename, white, black, count, position, comment, version, source_move_no) = db.query_row(
+                "SELECT m.filename,m.white,m.black,m.decision_count,d.position,d.comment,d.version,e.move_no
+                FROM matches m JOIN decisions d ON m.id=d.match_id JOIN match_moves e ON e.position_uuid=d.id WHERE m.id=? AND d.ordinal=?",
                 params![id.as_bytes(), ordinal],
                 |r| {
                     Ok((
@@ -277,15 +287,18 @@ impl Library {
                         r.get(3)?,
                         r.get::<_, String>(4)?,
                         r.get(5)?,
-                        r.get(6)?,
+                        r.get(6)?,r.get(7)?,
                     ))
                 },
             )?;
+            let position:Position = serde_json::from_str(&position)?;
             Ok(Decision {
                 filename,
                 players: [white, black],
                 count,
-                position: serde_json::from_str(&position)?,
+                source_move_no,
+                analysis: catalog::analysis(&db,position.id)?,
+                position,
                 comment,
                 version,
                 tags: vec![],
@@ -389,6 +402,52 @@ mod tests {
     }
 
     #[test]
+    fn version_one_catalog_backfill_preserves_occurrences_and_rolls_back_on_error() -> Result<()> {
+        for damaged in [false, true] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("library.sqlite");
+            let mut db = writer(&path)?;
+            let data = Match::prepare(&wc2014())?;
+            let target = data.rows.last().unwrap().0;
+            let tx = db.transaction()?;
+            data.insert(&tx)?;
+            tx.execute(
+                "UPDATE decisions SET comment='Bearoff note',version=1 WHERE id=?",
+                [target],
+            )?;
+            tx.execute("INSERT INTO resume VALUES(1,?)", [target])?;
+            // Recreate the prior schema with its existing saved note and occurrence IDs.
+            tx.execute_batch(
+                "DROP TABLE imported_analyses; DROP TABLE match_moves; PRAGMA user_version=1",
+            )?;
+            if damaged {
+                tx.execute("UPDATE matches SET sgf='invalid'", [])?;
+            }
+            tx.commit()?;
+            drop(db);
+            let opened = writer(&path);
+            assert_eq!(opened.is_err(), damaged);
+            let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let version: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            assert_eq!(version, if damaged { 1 } else { 2 });
+            let (id, note, revision): ([u8;16],String,i32) = db.query_row(
+                "SELECT d.id,d.comment,d.version FROM resume r JOIN decisions d ON d.id=r.decision_id",
+                [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+            assert_eq!((id, note.as_str(), revision), (target, "Bearoff note", 1));
+            if damaged {
+                let tables:i32 = db.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN ('match_moves','imported_analyses')",[], |r|r.get(0))?;
+                assert_eq!(tables, 0);
+            } else {
+                let records = catalog::analysis(&db, Uuid::from_bytes(target))?;
+                assert_eq!(records.len(), 1);
+                assert_eq!(records[0].source_move_no, 67);
+                assert_eq!(records[0].candidates[0].equity, Some(1.0));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn pending_note_and_match_share_the_commit_outcome() -> Result<()> {
         for fail_commit in [false, true] {
             let dir = tempfile::tempdir()?;
@@ -418,11 +477,19 @@ mod tests {
             assert_eq!(imported.try_recv()?.is_err(), fail_commit);
             assert_eq!(saved.try_recv()?.is_err(), fail_commit);
             let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let counts: (i32,i32,i32) = reader.query_row(
-                "SELECT (SELECT count(*) FROM matches),count(*),coalesce(sum(version),0) FROM decisions",
-                [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+            let counts: (i32,i32,i32,i32,i32) = reader.query_row(
+                "SELECT (SELECT count(*) FROM matches),count(*),coalesce(sum(version),0),
+                 (SELECT count(*) FROM match_moves),(SELECT count(*) FROM imported_analyses) FROM decisions",
+                [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
             )?;
-            assert_eq!(counts, if fail_commit { (0, 0, 0) } else { (1, 460, 1) });
+            assert_eq!(
+                counts,
+                if fail_commit {
+                    (0, 0, 0, 0, 0)
+                } else {
+                    (1, 460, 1, 487, 738)
+                }
+            );
         }
         Ok(())
     }

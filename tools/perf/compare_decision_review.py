@@ -11,6 +11,8 @@ import statistics
 import subprocess
 import sys
 import time
+from collections import Counter
+from uuid import UUID
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,6 +75,50 @@ def pg_snapshot(psql):
                            ") ORDER BY ordinal) FROM positions"))
 
 
+def compare_catalogs(path, psql):
+    move_fields = ("game_no", "move_no", "kind", "player", "notation", "board", "dice",
+                   "position_id", "gnubg_match_id")
+    with sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True) as db:
+        moves = []
+        for game, event, mid, match_id, target, ordinal, data in db.execute(
+            "SELECT m.game_no,m.move_no,m.id,m.match_uuid,m.position_uuid,d.ordinal,m.data "
+            "FROM match_moves m LEFT JOIN decisions d ON d.id=m.position_uuid ORDER BY m.game_no,m.move_no"
+        ):
+            move = json.loads(data)
+            require((game, event) == (move["game_no"], move["move_no"]), "Move event key")
+            require(move["id"] == str(UUID(bytes=mid)) and move["match_uuid"] == str(UUID(bytes=match_id))
+                    and move["position_uuid"] == (str(UUID(bytes=target)) if target else None), "Move identity")
+            moves.append([ordinal] + [move[k] for k in move_fields])
+        analyses = [
+            [order, game, event, ordinal, json.loads(data)]
+            for order, game, event, ordinal, data in db.execute(
+                "SELECT a.source_ordinal,a.game_no,a.source_move_no,d.ordinal,a.data "
+                "FROM imported_analyses a LEFT JOIN decisions d ON d.id=a.position_uuid ORDER BY a.source_ordinal"
+            )
+        ]
+    pg_moves = json.loads(psql(
+        "SELECT json_agg(json_build_array(p.ordinal," + ",".join("m." + k for k in move_fields)
+        + ") ORDER BY m.game_no,m.move_no) FROM match_moves m LEFT JOIN positions p ON p.id=m.position_uuid"
+    ))
+    pg_analyses = json.loads(psql(
+        "SELECT json_agg(json_build_array(a.source_ordinal,a.game_no,a.source_move_no,p.ordinal,a.data) "
+        "ORDER BY a.source_ordinal) FROM imported_analyses a LEFT JOIN positions p ON p.id=a.position_uuid"
+    ))
+    require(len(moves) == 487 and moves == pg_moves, "Played-event payload or occurrence mismatch")
+    require(len(analyses) == 738 and analyses == pg_analyses, "Imported-analysis payload or occurrence mismatch")
+    late = [row for row in analyses if row[3] == 459]
+    require(len(late) == 1 and late[0][1:3] == [10, 67], "Final analysis event")
+    record = late[0][-1]
+    require(len(record["candidates"]) == 1, "Final candidate count")
+    return {
+        "move_kinds": dict(Counter(m[3] for m in moves)),
+        "analysis_kinds": dict(Counter(a[-1]["kind"] for a in analyses)),
+        "late_analysis": {k: record[k] for k in ("game_no","checker_ply","source_move_no","position_id",
+                          "gnubg_match_id","played","dice","engine","engine_version","method","depth","depth_plies")},
+        "late_candidate": {k: v for k,v in record["candidates"][0].items() if k != "raw"},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-dir", type=Path, required=True, help="new directory on the test volume")
@@ -111,7 +157,7 @@ def main():
                 reopened, second_pid, wall_ms = phase(options.driver, "reopen", store, env, directory / f"{prefix}-reopen.log")
                 require(first_pid != second_pid, "Restart did not create a new process")
                 saved, recovered = initial["save"], reopened["reopen"]
-                for key in ("occurrence", "ordinal", "game", "ply", "version", "note_chars"):
+                for key in ("occurrence", "ordinal", "game", "ply", "version", "note_chars", "source_event", "analysis_records"):
                     require(saved[key] == recovered[key], f"{engine} restart changed {key}")
                 require([recovered[k] for k in ("ordinal","game","ply","version","note_chars")]
                         == ["459","10","65","1",str(len(NOTE))], "Unexpected recovered decision")
@@ -129,11 +175,12 @@ def main():
             positions = sql_snapshot(path)
             require(len(positions) == 460 and positions == pg_snapshot(psql), "Decision payload mismatch")
             require(positions[-1][-3:] == ["FAAAGAAAAAAAAA", "EQFuAZAASAAE", "1/off 1/off"], "Late decision IDs")
-            print(f"Pair {index+1} passed all 460 decision comparisons", flush=True)
+            catalogs = compare_catalogs(path, psql)
+            print(f"Pair {index+1} matched 460 decisions, 487 events and 738 complete analysis records", flush=True)
         report = {"fixture_sha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
                   "postgres": run(pg/"postgres", "--version"), "sqlite": initial["sqlite_version"],
                   "macos": run("sw_vers", "-productVersion"), "chip": run("sysctl", "-n", "machdep.cpu.brand_string"),
-                  "samples": samples}
+                  "catalogs": catalogs, "samples": samples}
         (directory/"results.json").write_text(json.dumps(report, indent=2)+"\n")
         for engine in ("SQLite","PostgreSQL"):
             rows = [s for s in samples if s["engine"] == engine]
