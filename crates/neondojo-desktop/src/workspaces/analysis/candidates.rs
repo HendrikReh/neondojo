@@ -51,7 +51,7 @@ use neondojo::{
     analysis_catalog::{AnalysisCatalogEntry, SelectedPositionAnalysis},
     api::MatchAnalysisEngine,
     model::{DiceStats, Position},
-    opening_book::BookLookup,
+    opening_book::{BookLookup, BookLookupStatus},
 };
 use neondojo_i18n::{
     I18n, Locale, Param, format_decimal, format_equity, format_percent, format_ply,
@@ -156,7 +156,7 @@ pub fn render_checker_inspector(
     let body = match props.active_subtab {
         CheckerSubTab::Candidates => {
             let card_action = props.card_action.take();
-            render_candidates_subtab(&props, card_action, window, cx).into_any_element()
+            render_candidates_subtab(&props, card_action, cx).into_any_element()
         }
         CheckerSubTab::Compare => render_compare_subtab(&props, window, cx).into_any_element(),
         CheckerSubTab::Dice => render_dice_subtab(&props, cx).into_any_element(),
@@ -202,7 +202,6 @@ fn checker_rollout_button(
 fn render_candidates_subtab(
     props: &CheckerViewProps<'_>,
     card_action: Option<gpui_kit::AnyElement>,
-    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
@@ -300,7 +299,7 @@ fn render_candidates_subtab(
     } else {
         let widths = [
             Fixed(22.),
-            Fill(110.),
+            Fixed(100.),
             Fixed(72.),
             Fixed(56.),
             Fixed(52.),
@@ -324,23 +323,15 @@ fn render_candidates_subtab(
             "LG",
             "LBG",
         ];
-        // Continuous desktop scaling per docs/typography.md:40-44 (12..=14px headings, 13..=16px cells).
-        let viewport_w = f32::from(window.viewport_size().width);
-        let type_scale = ((viewport_w - 1440.0) / 1560.0).clamp(0.0, 1.0);
-        let heading_font_px = 12.0 + 2.0 * type_scale;
-        let cell_font_px = 13.0 + 3.0 * type_scale;
-
         let mut container = table::sized("analysis-candidate-table", p, widths, 4.).child(
-            table::header("headings", p)
-                .gap(px(4.))
-                .text_size(px(heading_font_px))
-                .children(headings.into_iter().enumerate().map(|(i, label)| {
+            table::header("headings", p).gap(px(4.)).children(
+                headings.into_iter().enumerate().map(|(i, label)| {
                     widths[i]
                         .apply(table::head(i + 1))
-                        .text_size(px(heading_font_px))
                         .when(i > 2, |cell| cell.text_right())
                         .child(label)
-                })),
+                }),
+            ),
         );
 
         for (ix, cand) in candidates.iter().enumerate() {
@@ -376,9 +367,6 @@ fn render_candidates_subtab(
                     p.surface
                 })
                 .cursor_pointer()
-                .text_table()
-                .text_size(px(cell_font_px))
-                .tabular_nums()
                 .on_click(move |_, w, cx| on_preview(notation_click.clone(), w, cx))
                 .child(
                     widths[0]
@@ -584,12 +572,16 @@ fn render_opening_book_section(
 ) -> impl IntoElement {
     let locale = current_locale(cx);
     let on_toggle = callbacks.on_toggle_opening_book.clone();
-    let hit_badge = match lookup {
-        Some(b) if b.hit => I18n::t(locale, "position-browser", "ready"),
-        Some(_) => I18n::t(locale, "position-browser", "missing"),
+    let status = lookup.map(BookLookup::status);
+    let status_label = match status {
+        Some(BookLookupStatus::Ready) => I18n::t(locale, "position-browser", "ready"),
+        Some(BookLookupStatus::NoEntry) => I18n::t(locale, "analysis-source", "noBookEntry"),
+        Some(BookLookupStatus::Off) => I18n::t(locale, "analysis-source", "off"),
+        Some(BookLookupStatus::Unavailable) => I18n::t(locale, "analysis-source", "unavailable"),
         None if loading => I18n::t(locale, "analysis-source", "loading"),
         None => "—",
     };
+    let book_label = I18n::t(locale, "analysis-source", "book");
 
     let mut box_el = div()
         .id("analysis-opening-book-section")
@@ -602,7 +594,7 @@ fn render_opening_book_section(
         .child(
             gpui_kit::base::Button::new("analysis-opening-book-toggle")
                 .aria_expanded(expanded)
-                .accessibility_label(I18n::t(locale, "analysis-source", "book"))
+                .accessibility_label(format!("{book_label}. {status_label}"))
                 .h_flex()
                 .items_center()
                 .justify_between()
@@ -615,21 +607,40 @@ fn render_opening_book_section(
                         .text_label()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
-                        .child(I18n::t(locale, "analysis-source", "book")),
+                        .child(book_label),
                 )
                 .child(
                     div()
                         .h_flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(div().text_micro().text_color(p.muted).child(hit_badge))
+                        .child(div().text_micro().text_color(p.muted).child(status_label))
                         .child(div().text_micro().text_color(p.accent).child(if expanded {
                             "▾"
                         } else {
                             "▸"
                         })),
                 ),
-        );
+        )
+        .when(status == Some(BookLookupStatus::Unavailable), |section| {
+            section.child(
+                div().px(px(10.0)).pb(px(7.0)).child(
+                    ActionButton::new("analysis-manage-opening-books")
+                        .compact()
+                        .icon(ActionIconName::Open)
+                        .label(I18n::t(locale, "settings", "manageBooks"))
+                        .palette(p)
+                        .on_click(|_, window, cx| {
+                            let facade = cx
+                                .try_global::<crate::app_context::DesktopAppContext>()
+                                .and_then(|app| app.facade());
+                            crate::settings::analysis::open_opening_book_dialog(
+                                window, cx, facade, None,
+                            );
+                        }),
+                ),
+            )
+        });
 
     if !expanded {
         return box_el;
@@ -658,9 +669,13 @@ fn render_opening_book_section(
 
             if !book.hit {
                 body = body.child(div().text_meta().text_color(p.muted).child(
-                    book.reason.clone().unwrap_or_else(|| {
-                        I18n::t(locale, "analysis-source", "noBook").to_string()
-                    }),
+                    if status == Some(BookLookupStatus::Off) {
+                        I18n::t(locale, "analysis-source", "bookOff").to_string()
+                    } else {
+                        book.reason.clone().unwrap_or_else(|| {
+                            I18n::t(locale, "analysis-source", "noBook").to_string()
+                        })
+                    },
                 ));
             }
 

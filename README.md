@@ -3,7 +3,7 @@
 # NeonDojo
 
 <!-- The repository is private. Update the release badge and its tag link when publishing a release. -->
-[![NeonDojo 1.6.0 release notes](https://img.shields.io/badge/release-1.6.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v1.6.0)
+[![NeonDojo 1.6.1 release notes](https://img.shields.io/badge/release-1.6.1-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v1.6.1)
 [![Requirements: macOS 14+ on Apple Silicon](https://img.shields.io/badge/macOS_14%2B-Apple_Silicon-24292F?logo=apple&logoColor=white)](#requirements)
 [![View CI runs on main](https://img.shields.io/badge/CI-workflow_runs-0969DA?logo=githubactions&logoColor=white)](https://github.com/HendrikReh/neondojo/actions/workflows/ci.yml?query=branch%3Amain)
 [![NeonDojo Noncommercial License 1.0](https://img.shields.io/badge/license-Noncommercial-6E5494)](LICENSE)
@@ -62,7 +62,7 @@ In **Settings → Engines**, choose **Check installation**. It evaluates a real 
 
 - **Match library.** Import MAT (including plain-text `.txt` transcripts), XG, SGF, BGF, and OGXM files individually or by folder. Review import notes, find duplicate matches, and export the original file, SGF, or XG. [Match library](docs/reference/library.md#match-databases)
 - **Positions.** Search for an exact GNUbg Position ID to find each occurrence in its game and match context. Search analyzed decisions, save positions and searches, and practice similar positions. [Saved positions](docs/reference/library.md#saved-positions-and-searches)
-- **Analysis.** Evaluate positions, games, and matches with GNUbg up to 5-ply or NeonGammon up to 4-ply. Review dice equity, error statistics, and opening books. Inspect imported XG rollouts or use a verified NeonGammon 4.0.0 installation to roll out two checker plays or a cube decision. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
+- **Analysis.** Evaluate positions, games, and matches with GNUbg up to 5-ply or NeonGammon up to 4-ply. Review dice equity, error statistics, and opening books. Inspect imported XG rollouts or use a verified NeonGammon 4.0.1 installation to roll out two checker plays or a cube decision. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
 - **Playing.** Play in Competition, Training, Coach, or Tutor mode. NeonGammon offers difficulty presets and a 2-ply + Top-2 option for close checker decisions. [Playing](docs/reference/playing.md#playing-against-an-engine)
 - **Study.** Review reports, optional AI assessments, and recurring mistakes. Practice with FSRS-scheduled flashcards and exchange decks and reviews with Anki. [Study](docs/reference/study.md#study)
 - **Players and extras.** Merge player aliases, group profiles, run engine benchmarks and duels, or back up your library. [Player database](docs/reference/library.md#player-database) · [Extras](docs/reference/extras.md)

@@ -156,6 +156,9 @@ impl MatchColumn {
                 let mut labels = Vec::new();
                 let mut includes_stored_status = false;
                 for job in ws.bulk_tracker.jobs_for_match(item.id) {
+                    if stored == Some("completed") && job.status == "completed" {
+                        continue;
+                    }
                     includes_stored_status |= Some(job.status.as_str()) == stored;
                     let status = format_library_analysis_status(Some(&job.status), locale);
                     let progress = if job.status == "running" {
