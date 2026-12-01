@@ -2,7 +2,7 @@
 
 Use NeonDojo on your Mac to play against an engine, review matches, and practice decisions from your own games. Your PostgreSQL library holds the matches, notes, and study history. If you request an AI assessment, NeonDojo sends the game and decision data needed for that report to your configured provider. [AI assessment](../reference/study.md#ai-assessment)
 
-The chapters follow the workspaces in the macOS app. The screenshots come from the archived browser client, so some controls have a different position or label on the Mac. The [feature reference](../index.md#feature-reference) covers rules, limits, and engine behavior in detail.
+The chapters follow the workspaces in the macOS app. The screenshots show the native app with the Graphite interface theme in Dark mode and the BGBlitz X22 board. The [feature reference](../index.md#feature-reference) covers rules, limits, and engine behavior in detail.
 
 | Level | You are … | Start with |
 | --- | --- | --- |
@@ -218,9 +218,9 @@ Details: [Playing against an engine](../reference/playing.md#playing-against-an-
 
 **Analysis** is the main review screen for a match. It opens with a welcome panel until you open a match.
 
-![The Analysis welcome panel with Open match and Import match](images/analysis-welcome.webp)
+![The native Analysis welcome panel with a drop area for match files and folders](images/analysis-welcome.webp)
 
-Select **Open match** to go to the Match database, select **Import match**, or drop match files or a whole folder on the panel. See [Importing](#importing) for the supported formats.
+Drop match files or a folder on the panel, or press **⌘O** to choose files. To reopen a match, select it in **Match database**. See [Importing](#importing) for the supported formats.
 
 ### Screen layout
 
@@ -239,9 +239,9 @@ Select **Open match** to go to the Match database, select **Import match**, or d
 | 9 | **Evaluation pane** | **Candidate moves**, **Compare moves**, **Dice equity** and **Game rolls**. |
 | 10 | **Position ID** | GNUbg's 14-character identifier of the board. Use it to search for the exact position. |
 
-The arrows below the board step to the previous and next move. With no control focused, **Left** and **Right** do the same. **Game plan** below the board classifies each side's structure, as described in the [glossary](#13-glossary).
+The arrows above the board step to the previous and next decision. With no control focused, **Left** and **Right** do the same. **Game plan** below the board classifies each side's structure, as described in the [glossary](#13-glossary).
 
-**Move history colors:** Each row shows the equity loss of the move. `0.000` means the best move was played and a dash means the move has not been evaluated. Colored badges mark the grades from *Questionable* to *Large Blunder*, as defined in the [error grades](#error-grades) table. Hover over a value to see its grade, source and depth. Use the menu at the top of the list to show **All moves**, **All errors** or a single grade. The filter does not change the board selection.
+**Move history colors:** Each row shows the equity loss of the move. `0.000` means the best move was played and a dash means the move has not been evaluated. Colored badges mark the grades from *Questionable* to *Large Blunder*, as defined in the [error grades](#error-grades) table. Hover over a value to see its grade, source and depth. Use the filters at the top of the list to show every move, all errors or a single grade. The filter preserves the board selection.
 
 **Resizing the board:** Drag the divider beside the board, or focus it and use **Left**/**Right**. Hold **Shift** for larger steps. **Home** and **End** jump to the smallest and largest width. Double-click the divider to make the board as large as the window allows, and press **Enter** to restore the default size. Each tab remembers its own board width.
 
@@ -303,7 +303,7 @@ Choose **Game rolls** to count the rolls recorded in the selected game, or **Mat
 
 ### Analysis options and Analyze game
 
-![Analysis options with engine, depth, Recalculate position and Recalculate dice equity](images/analysis-options.webp)
+![Analysis options with engine, depth, game or match scope, and Start](images/analysis-options.webp)
 
 - Open the gear beside **Analyze**, choose the engine and depth, and set **Analysis scope** to the numbered game or **Entire match**. Choose **Start**. For several matches, use **Analyze selected matches** in the Match database. [Bulk actions](#bulk-actions)
 - For a single decision, open **Checker → Candidate moves → Recalculate position**. For all possible rolls from that board, open **Checker → Dice equity → Recalculate dice equity**.
@@ -386,7 +386,7 @@ Details: [Tags and comments](../reference/analysis.md#tags-and-comments)
 
 ### Study cards
 
-![Study cards tab with deck choice, minimum loss, player and Suggest positions](images/analysis-study-cards.webp)
+![Study cards tab with deck controls, Add current position, Add match errors, and suggested positions](images/analysis-study-cards.webp)
 
 Use this tab to turn analyzed positions into flashcards.
 
@@ -417,7 +417,7 @@ Details: [Study](../reference/study.md#study)
 
 ### Flashcards & Anki
 
-![Flashcards & Anki with the card search, deck, actions and card preview](images/study-flashcards.webp)
+![Flashcards & Anki with the Training deck selected, card search, and review actions](images/study-flashcards.webp)
 
 - **Choose deck** selects the deck. **Manage decks** creates, renames and deletes decks.
 - Search cards by text, player on roll, deck or **More filters**, which include topic tags, game plan, card type and review status. Select up to 200 cards for the bulk actions **Add to deck**, **Move cards**, **Remove from this deck** and **Delete permanently**. Only the last one deletes review history, and it asks for confirmation.
@@ -467,7 +467,7 @@ Details: [Flashcards and Anki](../reference/study.md#flashcards-and-anki)
 
 ### Reports
 
-![Reports archive with money sessions and match reports](images/study-reports.webp)
+![Reports archive showing two saved match reports](images/study-reports.webp)
 
 A **learning review** records your decisions in a game or match from Playing. Money games are reviewed automatically after each game. For a point match, create the review with **Learning review** in the move history, or with **Create AI assessment** when the match ends. Reports lists all saved reviews grouped by money session or match. Each entry shows the date, score, play mode, whether learning aids were used, the analysis depth and the first-attempt PR. Select **Open report** to see it.
 
@@ -529,7 +529,7 @@ This is your personal collection of decisions. You add positions with **Save pos
 
 ### All analyzed decisions
 
-![All analyzed decisions for one player, sorted by equity loss, with a preview of a wrong take](images/positions-decisions.webp)
+![All analyzed decisions for one player, sorted by equity loss, with a checker-play preview](images/positions-decisions.webp)
 
 This view searches **every** checker and cube decision of one player in the displayed analyses, whether or not you saved the position.
 
@@ -654,7 +654,7 @@ Details: [Engine benchmark](../reference/extras.md#engine-benchmark)
 
 ### Engine duels
 
-![Engine duels with the series list and the results of a running series](images/extras-duels.webp)
+![Engine duels with the series list and the results of a completed series](images/extras-duels.webp)
 
 Engine duels let two engines play each other many times so you can compare their strength.
 

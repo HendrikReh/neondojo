@@ -1,5 +1,5 @@
-// Recaptures the screenshots in docs/user-guide/images from Playwright's
-// disposable database. It seeds the database only with the public fixtures in
+// Captures the archived browser reference with Playwright's disposable
+// database. It seeds the database only with the public fixtures in
 // backend/tests/fixtures, runs real GNUbg and NeonGammon work and writes WebP
 // files with `cwebp`. Opt in with NEONDOJO_GUIDE_SCREENSHOTS=1 and set
 // NEONDOJO_SAGE_PYTHON to the NeonGammon interpreter. NEONDOJO_GUIDE_INTERFACE_THEME,
@@ -24,7 +24,7 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 const fixtures = join(root, 'backend/tests/fixtures');
 const output =
   process.env.NEONDOJO_GUIDE_SCREENSHOTS_DIR ??
-  join(root, 'docs/user-guide/images');
+  join(root, 'local-data/browser-guide-screenshots');
 const sagePython = process.env.NEONDOJO_SAGE_PYTHON;
 
 // Optional appearance for the captures. Unset values keep the default
