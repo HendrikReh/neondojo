@@ -431,8 +431,11 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
         "sqlite-managed" => ImportPolicy::Managed,
         _ => ImportPolicy::Coalesced,
     };
-    let bind = matches!(engine.as_str(), "sqlite-prepared" | "sqlite-group")
-        || policy != ImportPolicy::Coalesced;
+    let grouped = matches!(
+        engine.as_str(),
+        "sqlite-group" | "sqlite-group-1k" | "sqlite-group-grace"
+    );
+    let bind = grouped || engine == "sqlite-prepared" || policy != ImportPolicy::Coalesced;
     if bind && let Db::Lite(db) = &mut *writer.lock().await {
         sqlx::query("PRAGMA cache_size=-16384")
             .execute(&mut *db)
@@ -441,6 +444,15 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
             && (combined || mode == "import" || mode == "seed")
         {
             "PRAGMA wal_autocheckpoint=0"
+        } else if engine == "sqlite-group-1k" {
+            let page: i64 = sqlx::query_scalar("PRAGMA page_size")
+                .fetch_one(&mut *db)
+                .await?;
+            if page != 1024 {
+                return Err("expected 1 KiB SQLite database".into());
+            }
+            // Match the control WAL byte threshold, including the 24-byte frame header.
+            "PRAGMA wal_autocheckpoint=128820"
         } else {
             "PRAGMA wal_autocheckpoint=32768"
         };
@@ -465,8 +477,9 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
     if traced && let Db::Lite(db) = &mut *writer.lock().await {
         wal_trace::install(db, epoch).await?;
     }
-    let writer = if engine == "sqlite-group" {
-        LoadWriter::Group(group::Group::start(writer))
+    let writer = if grouped {
+        let grace_until_match = (engine == "sqlite-group-grace").then_some(seed + count);
+        LoadWriter::Group(group::Group::start(writer, grace_until_match))
     } else {
         LoadWriter::Direct(writer)
     };

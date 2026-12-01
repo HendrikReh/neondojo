@@ -19,7 +19,7 @@ pub(super) struct Group {
 }
 
 impl Group {
-    pub(super) fn start(writer: Writer) -> Self {
+    pub(super) fn start(writer: Writer, grace_until_match: Option<i32>) -> Self {
         let (imports, mut work) = mpsc::channel::<Request<Import>>(1);
         let (notes, mut pending) = mpsc::channel::<Request<i32>>(1);
         tokio::spawn(async move {
@@ -27,20 +27,37 @@ impl Group {
             let Db::Lite(db) = &mut *connection else {
                 unreachable!()
             };
+            let mut between_matches = false;
             loop {
-                // Both producers await their reply before submitting again. A ready
-                // import gets one chance to take the ready note before its COMMIT.
-                tokio::select! {
+                let mut held_note = None;
+                let job = tokio::select! {
                     biased;
-                    Some(job) = work.recv() => {
-                        let result = import(db, job.submitted, job.data, &mut pending).await;
-                        let _ = job.reply.send(result);
-                    }
+                    Some(job) = work.recv() => Some(job),
                     Some(note) = pending.recv() => {
-                        let result = solo_note(db, note.submitted, note.data).await;
-                        let _ = note.reply.send(result);
+                        let deadline = note.submitted + Duration::from_millis(1);
+                        held_note = Some(note);
+                        if between_matches && deadline > Instant::now() {
+                            tokio::time::timeout_at(deadline.into(), work.recv()).await.ok().flatten()
+                        } else {
+                            None
+                        }
                     }
                     else => break,
+                };
+                if let Some(job) = job {
+                    let id = job.data.0;
+                    let result = import(db, job.submitted, job.data, || {
+                        held_note.take().or_else(|| pending.try_recv().ok())
+                    })
+                    .await;
+                    between_matches =
+                        result.is_ok() && grace_until_match.is_some_and(|last| id < last);
+                    let _ = job.reply.send(result);
+                }
+                // A failed match before note admission leaves the held note available.
+                if let Some(note) = held_note {
+                    let result = solo_note(db, note.submitted, note.data).await;
+                    let _ = note.reply.send(result);
                 }
             }
         });
@@ -110,7 +127,7 @@ async fn import(
     db: &mut SqliteConnection,
     submitted: Instant,
     (id, sgf, decisions): Import,
-    pending: &mut mpsc::Receiver<Request<i32>>,
+    take_note: impl FnOnce() -> Option<Request<i32>>,
 ) -> Result<Row> {
     let Decisions::Bound(mut rows) = decisions else {
         return Err("group import requires prepared decisions".into());
@@ -120,7 +137,7 @@ async fn import(
     let began = Instant::now();
     insert_bound_match(&mut tx, id, sgf, &mut rows).await?;
     // A malformed match rolls back before we take a queued note.
-    let note = pending.try_recv().ok();
+    let note = take_note();
     let joined = Instant::now();
     if let Some(req) = &note
         && let Err(error) = update_note(&mut tx, req.data).await
@@ -188,6 +205,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn between_match_wait_finishes_a_note_when_the_next_match_is_late() -> Result<()> {
+        let mut db = SqliteConnection::connect("sqlite::memory:").await?;
+        sqlx::raw_sql(
+            "CREATE TABLE match_record(id INTEGER PRIMARY KEY, sgf TEXT);
+            CREATE TABLE decision(match_key INTEGER REFERENCES match_record(id), ordinal INTEGER,
+                board TEXT, context TEXT, payload TEXT, PRIMARY KEY(match_key,ordinal));
+            CREATE TABLE note(id INTEGER PRIMARY KEY, revision INTEGER, body TEXT);
+            INSERT INTO note VALUES(1,0,'Study note 0');",
+        )
+        .execute(&mut db)
+        .await?;
+        let writer = Group::start(
+            std::sync::Arc::new(tokio::sync::Mutex::new(Db::Lite(db))),
+            Some(2),
+        );
+        writer.import(1, "SGF".into(), positions(false)?).await?;
+        let row = tokio::time::timeout(Duration::from_secs(2), writer.save(1)).await??;
+        assert_eq!(row.op, "save");
+        // A subsequent revision can only succeed after the standalone commit.
+        tokio::time::timeout(Duration::from_secs(2), writer.save(2)).await??;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn match_and_joined_note_are_acknowledged_only_after_a_successful_commit() -> Result<()> {
         let mut db = SqliteConnection::connect("sqlite::memory:").await?;
         sqlx::raw_sql(
@@ -223,7 +264,7 @@ mod tests {
                         &mut db,
                         Instant::now(),
                         (1, "SGF".into(), positions(true)?),
-                        &mut pending
+                        || pending.try_recv().ok()
                     )
                     .await
                     .is_err()
@@ -234,7 +275,7 @@ mod tests {
                 &mut db,
                 Instant::now(),
                 (1, "SGF".into(), positions(false)?),
-                &mut pending,
+                || pending.try_recv().ok(),
             )
             .await;
             let note = result.await?;

@@ -34,6 +34,9 @@ SCHEMA = [
 ]
 
 
+GROUP_WRITERS = ("sqlite-group", "sqlite-group-1k", "sqlite-group-grace")
+
+
 def connection(root, engine, name):
     if engine == "postgres":
         return psycopg.connect(host=str(root), port=5432, user="probe", dbname=name, autocommit=True)
@@ -113,10 +116,11 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
     if pg:
         admin.execute("CREATE DATABASE trial TEMPLATE seed")
     else:
-        shutil.copyfile(root / "seed.sqlite", root / "trial.sqlite")
+        seed_dir = root / "small-pages" if engine == "sqlite-group-1k" else root
+        shutil.copyfile(seed_dir / "seed.sqlite", root / "trial.sqlite")
     lines = driver(args, root, engine, mode)
     rows = [dict(zip(COLUMNS, [block, engine, mode, *line], strict=True)) for line in csv.reader(lines.splitlines())]
-    if engine == "sqlite-group":
+    if engine in GROUP_WRITERS:
         for r in rows:
             if r["op"] == "save":
                 r["durable_ns"] = int(r["start_ns"]) + sum(int(r[k]) for k in PHASES)
@@ -126,14 +130,19 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
     limit = args.seed + (args.count if "import" in windows else 0)
     with closing(connection(root, engine, "trial")) as db:
         state = verify(db, fixture, args.seed, limit)
+        if args.small_pages and not pg:
+            page_size = db.execute("PRAGMA page_size").fetchone()[0]
+            check(page_size == (1024 if engine == "sqlite-group-1k" else 4096), "wrong trial page size")
     check(state == (limit, sum(r["op"] == "save" for r in rows)), "lost source writes")
     report = dict(block=block, engine=engine, mode=mode, windows_ns=windows,
                   foreground_count=dict(active), final_matches_revision=state)
+    if args.small_pages and not pg:
+        report["page_size"] = page_size
     if "import" in windows:
         check(sum(r["op"] == "match" for r in rows) == args.count, "missing match commits")
         lo, hi = windows["import"]
         report["matches_per_second"] = args.count * 1e9 / (hi - lo)
-    if engine in ("sqlite-prepared", "sqlite-backpressure", "sqlite-managed", "sqlite-paced", "sqlite-group") and "import" in windows:
+    if engine in ("sqlite-prepared", "sqlite-backpressure", "sqlite-managed", "sqlite-paced", *GROUP_WRITERS) and "import" in windows:
         path = root / "trial.checkpoints.json"
         report["checkpoints"] = json.loads(path.read_text())
         path.unlink()
@@ -146,7 +155,7 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
         check(len(physical) == len(wal["commits"]), "missing SQLite commit hook")
         for (end, members), commit in zip(physical, wal["commits"], strict=True):
             ops = sorted(r["op"] for r in members)
-            check(len(ops) == 1 or (engine == "sqlite-group" and ops == ["match", "save"]),
+            check(len(ops) == 1 or (engine in GROUP_WRITERS and ops == ["match", "save"]),
                   "invalid physical commit members")
             match_count += "match" in ops
             revision += "save" in ops
@@ -165,7 +174,7 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
                 check(sum(m["errors"] for m in io.values()) == 0, "macOS storage call failed")
                 check(io["fullfsync"]["calls"] >= 1 and io["pwrite"]["bytes"] + io["write"]["bytes"] > 0,
                       "missing write or durable flush in committed WAL transaction")
-        if engine == "sqlite-group":
+        if engine in GROUP_WRITERS:
             report["shared_commits"] = shared
         passes = report.get("checkpoints")
         check(len(wal["checkpoints"]) == (len(passes["passive"]) + len(passes.get("recycle", [])) + 1 if passes else 0),
@@ -226,6 +235,10 @@ def run(root, args):
     if args.io_probe:
         variants = ("sqlite-prepared", "sqlite-group" if args.group_commit else "sqlite-paced", "postgres")
         env["probe_sha256"] = hashlib.sha256(args.io_probe.read_bytes()).hexdigest()
+    if args.small_pages:
+        variants = ("sqlite-group", "sqlite-group-1k", "postgres")
+    if args.group_grace:
+        variants = ("sqlite-group", "sqlite-group-grace", "postgres")
     orders = [variants, variants[::-1]]
     if len(variants) == 3:
         # Rotate the first engine, then reverse direction for the next three blocks.
@@ -237,12 +250,19 @@ def run(root, args):
     trials = []
     with private_server(root, args.pg_bin), closing(connection(root, "postgres", "postgres")) as admin:
         admin.execute("CREATE DATABASE seed")
-        for engine in ENGINES:
-            with closing(connection(root, engine, "seed")) as db:
+        seeds = [(root, engine, None) for engine in ENGINES]
+        if args.small_pages:
+            small_seed = root / "small-pages"
+            small_seed.mkdir()
+            seeds.append((small_seed, "sqlite-single", 1024))
+        for seed_dir, engine, page_size in seeds:
+            with closing(connection(seed_dir, engine, "seed")) as db:
+                if page_size:
+                    db.execute(f"PRAGMA page_size={page_size}")
                 for sql in SCHEMA:
                     db.execute(sql)
-            driver(args, root, engine, "seed")
-            with closing(connection(root, engine, "seed")) as db:
+            driver(args, seed_dir, engine, "seed")
+            with closing(connection(seed_dir, engine, "seed")) as db:
                 db.execute("INSERT INTO note VALUES(1,1,0,'Study note 0')")
                 if engine == "sqlite-single":
                     check(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0, "seed checkpoint")
@@ -291,10 +311,13 @@ if __name__ == "__main__":
                           help="trace macOS commit I/O and compare paced imports, prepared SQLite and PostgreSQL")
     variants.add_argument("--compare-writers", action="store_true",
                    help="compare the original and revised SQLite writer against native PostgreSQL")
-    p.add_argument("--group-commit", action="store_true", help="compare shared note and match commits with --io-probe")
+    grouping = p.add_mutually_exclusive_group()
+    grouping.add_argument("--group-grace", action="store_true", help="compare immediate dispatch and a 1 ms group-commit window")
+    grouping.add_argument("--small-pages", action="store_true", help="compare 1 KiB and 4 KiB group writers with --io-probe")
+    grouping.add_argument("--group-commit", action="store_true", help="compare shared note and match commits with --io-probe")
     args = p.parse_args()
-    if args.group_commit and not args.io_probe:
-        p.error("--group-commit requires --io-probe to verify physical flushes")
+    if (args.group_commit or args.small_pages or args.group_grace) and not args.io_probe:
+        p.error("group writer comparisons require --io-probe to verify physical flushes")
     check(args.seed > 0 and args.count >= 2 and args.blocks > 0, "invalid dimensions")
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="nd-load-", dir="/private/tmp") as tmp:

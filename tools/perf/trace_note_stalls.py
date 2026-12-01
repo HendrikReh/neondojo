@@ -134,6 +134,7 @@ def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows)
         info = dict(series=series, block=key[0], engine=key[1], mode=key[2])
         matches = [r for r in rows if r["op"] == "match"]
         matches.sort(key=lambda r: int(r["start_ns"]))
+        match_ordinals = {int(r["end_ns"]): i for i, r in enumerate(matches, start=1)}
         writes = sorted((r for r in rows if r["op"] in ("save", "match")), key=lambda r: int(r["end_ns"]))
         wal = read_wal(t["wal_trace"]) if "wal_trace" in t else None
         hooks = None
@@ -163,6 +164,25 @@ def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows)
             if duration > THRESHOLD_NS:
                 all_stalls += 1
                 event = breakdown(r, all_saves, matches if key[1] != "postgres" else [], hooks, passes)
+                if hooks:
+                    end = int(r.get("durable_ns") or r["end_ns"])
+                    hook = hooks[end]
+                    event["joined_match_ordinal"] = match_ordinals.get(end, "")
+                    if hook.get("io"):
+                        io = hook["io"]
+                        event.update(fullfsync_calls=io["fullfsync"]["calls"],
+                                     commit_write_bytes=io["pwrite"]["bytes"] + io["write"]["bytes"],
+                                     native_remainder_ns=event["note_native_commit_ns"] - sum(m["ns"] for m in io.values()))
+                if "backup" in windows:
+                    lo, hi = windows["backup"]
+                    end = int(r["end_ns"])
+                    if end <= lo:
+                        relation, gap = "before", lo - end
+                    elif start >= hi:
+                        relation, gap = "after", start - hi
+                    else:
+                        relation, gap = "overlap", 0
+                    event.update(backup_relation=relation, backup_gap_ns=gap)
                 outliers.append({**info, "active": "+".join(active) or "outside", **event})
         if len(values) != t["foreground_count"]["save"] or all_saves != t["final_matches_revision"][1]:
             raise ValueError("unreconciled note samples")

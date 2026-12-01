@@ -64,3 +64,19 @@ class NoteStallTraceTests(unittest.TestCase):
         [row] = commit_io_rows({}, physical, hooks, [])
         self.assertEqual((row["op"], row["ordinal"]), ("match+save", "1+1"))
         self.assertEqual((row["end_ns"], row["fullfsync_calls"]), (100, 1))
+
+    def test_group_stalls_join_to_physical_commit_and_backup_window(self):
+        archive = Path(__file__).resolve().parents[1] / "docs/reviews/sqlite-group-commit.zip"
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "trace"
+            run([archive], output)
+            with (output / "outliers.csv").open() as f:
+                grouped = [r for r in csv.DictReader(f) if r["engine"] == "sqlite-group"]
+        self.assertEqual(len(grouped), 15)
+        longest = max(grouped, key=lambda r: int(r["total_ns"]))
+        self.assertEqual((longest["note_revision"], longest["joined_match_ordinal"]), ("293", "269"))
+        self.assertEqual(int(longest["note_fullfsync_ns"]), 1_002_844_375)
+        midpoint = [r for r in grouped if r["mode"] == "midpoint"]
+        self.assertCountEqual([r["backup_relation"] for r in midpoint], ["before"] * 8 + ["after"])
+        self.assertTrue(all(int(r["backup_gap_ns"]) > 0 for r in midpoint))
+        self.assertEqual(sum(r["joined_match_ordinal"] == "" for r in midpoint), 5)
