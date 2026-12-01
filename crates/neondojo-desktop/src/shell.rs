@@ -72,7 +72,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// External documentation links surfaced in the Help menu.
-pub const USER_GUIDE_URL: &str = "https://neondojo.org/docs/user-guide";
+pub const USER_GUIDE_URL: &str = "https://hendrikreh.github.io/neondojo/user-guide/";
 pub const NEONGAMMON_MANUAL_URL: &str = "https://neondojo.org/docs/neongammon-manual";
 
 type BootSnapshot = (
@@ -3046,6 +3046,32 @@ mod tests {
     use super::*;
     use neondojo::configuration::{ConfigurationLocale, UpdateConfiguration};
     use neondojo::runtime::CoreConfig;
+
+    #[gpui_kit::test]
+    fn help_opens_the_published_neondojo_user_guide(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("header-help-button", cx);
+            window.render_frame(cx);
+            window.click("help-user-guide", cx);
+        })
+        .unwrap();
+
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("https://hendrikreh.github.io/neondojo/user-guide/")
+        );
+    }
 
     #[gpui_kit::test]
     fn retention_hidden_analysis_ticks_reuse_shell_in_play(cx: &mut gpui_kit::TestAppContext) {
