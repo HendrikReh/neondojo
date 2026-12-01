@@ -9,8 +9,15 @@ use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTypographyExt};
 use gpui_kit::{
     App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt, UniformListScrollHandle, base::StyledExt,
-    div, prelude::FluentBuilder, px, rgb, uniform_list,
+    StatefulInteractiveElement, Styled, TestSupportExt, UniformListScrollHandle,
+    base::StyledExt,
+    component::{
+        Sizable,
+        radio::{Radio, RadioGroup},
+    },
+    div,
+    prelude::FluentBuilder,
+    px, rgb, uniform_list,
 };
 use neondojo::model::{GameResult, GameResultReason, MatchGame};
 use neondojo_i18n::{I18n, Param, format_decimal, localize_decision};
@@ -121,9 +128,10 @@ pub fn render_move_history_pane(
     let list_players = players.clone();
 
     let on_filter = callbacks.on_select_filter.clone();
-    let filter_bar = gpui_kit::component::radio::RadioGroup::horizontal("analysis-move-filter-bar")
-        .px(px(8.0))
-        .py(px(6.0))
+    let filter_bar = RadioGroup::horizontal("analysis-move-filter-bar")
+        .flex_none()
+        .px(px(6.0))
+        .py(px(3.0))
         .border_b_1()
         .border_color(p.border)
         .selected_index(
@@ -134,10 +142,14 @@ pub fn render_move_history_pane(
         .children(MoveHistoryFilter::ALL.map(|value| {
             let label = filter_label(locale, value);
             let name = match value {
-                MoveHistoryFilter::All | MoveHistoryFilter::Errors => label.clone(),
+                MoveHistoryFilter::All => I18n::t(locale, "workspace", "all").into(),
+                MoveHistoryFilter::Errors => label.clone(),
                 _ => I18n::t(locale, "app", &format!("severity.{}", value.id())).into(),
             };
-            gpui_kit::component::radio::Radio::new(value.id())
+            Radio::new(value.id())
+                .xsmall()
+                .gap_x(px(4.0))
+                .py(px(2.0))
                 .label(label)
                 .accessibility_label(name)
         }))
@@ -485,7 +497,9 @@ fn render_game_result_footer(
 
 fn filter_label(locale: neondojo_i18n::Locale, filter: MoveHistoryFilter) -> SharedString {
     match filter {
-        MoveHistoryFilter::All => SharedString::from(I18n::t(locale, "workspace", "all")),
+        MoveHistoryFilter::All => {
+            SharedString::from(I18n::t(locale, "app", "moveHistory.allShort"))
+        }
         MoveHistoryFilter::Errors => {
             SharedString::from(I18n::t(locale, "review-statistics", "errors"))
         }

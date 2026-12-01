@@ -491,6 +491,7 @@
     "moveHistory.gameCount": "Game {game} · {moves, plural, one {# move} other {# moves}}",
     "moveHistory.filter": "Filter moves by severity",
     "moveHistory.all": "All moves",
+    "moveHistory.allShort": "All",
     "moveHistory.errors": "All errors",
     "moveHistory.loading": "Loading move evaluations …",
     "moveHistory.unrated": "No move evaluations are available for this game.",

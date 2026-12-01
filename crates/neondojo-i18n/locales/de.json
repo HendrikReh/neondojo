@@ -491,6 +491,7 @@
     "moveHistory.gameCount": "Spiel {game} · {moves, plural, one {# Zug} other {# Züge}}",
     "moveHistory.filter": "Züge nach Fehlergrad filtern",
     "moveHistory.all": "Alle Züge",
+    "moveHistory.allShort": "Alle",
     "moveHistory.errors": "Alle Fehler",
     "moveHistory.loading": "Zugbewertungen werden geladen …",
     "moveHistory.unrated": "Für dieses Spiel liegen keine Zugbewertungen vor.",
