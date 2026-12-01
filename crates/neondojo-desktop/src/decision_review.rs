@@ -22,7 +22,7 @@ use gpui_kit::{
     div, px,
 };
 use neondojo::decision_library::{Decision, DecisionLibrary};
-use neondojo_board::BoardView;
+use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
@@ -121,10 +121,12 @@ pub fn open_window(
     Ok(window)
 }
 
+#[derive(Clone)]
 enum Operation {
     Reopen,
     Import(PathBuf),
     Select(i32),
+    Event(uuid::Uuid),
     Save(String),
 }
 
@@ -224,7 +226,7 @@ impl Review {
         let name = match op {
             Operation::Reopen => "reopen",
             Operation::Import(_) => "import",
-            Operation::Select(_) => "select",
+            Operation::Select(_) | Operation::Event(_) => "select",
             Operation::Save(_) => "save",
         };
         let start = Instant::now();
@@ -233,9 +235,10 @@ impl Review {
                 Operation::Reopen => db.reopen().await,
                 Operation::Import(path) => db.import(path).await.map(Some),
                 Operation::Select(n) => db
-                    .decision(current.context("Select a match")?.position.match_uuid, n)
+                    .decision(current.context("Select a match")?.played.match_uuid, n)
                     .await
                     .map(Some),
+                Operation::Event(id) => db.event(id).await.map(Some),
                 Operation::Save(text) => {
                     let mut d = current.context("Select a decision")?;
                     d.version = db.save(&d, text.clone()).await?;
@@ -252,25 +255,19 @@ impl Review {
                 match result {
                     Ok(decision) => {
                         if let Some(d) = &decision {
-                            sync_board_view(
-                                &view.board,
-                                Some(&d.position),
-                                None,
-                                &BoardPreviewState::default(),
-                                [&d.players[0], &d.players[1]],
-                                cx,
-                            );
+                            show_board(&view.board, d, cx);
                             view.editor.update(cx, |field, cx| {
                                 field.set_value(d.comment.clone(), window, cx)
                             });
                             tracing::info!(
                                 storage = view.name,
                                 operation = name,
-                                occurrence = %d.position.id,
-                                ordinal = d.position.ordinal,
-                                game = d.position.game_no,
-                                ply = d.position.ply,
-                                source_event = d.source_move_no,
+                                occurrence = %d.played.position_uuid.unwrap_or(d.played.id),
+                                ordinal = d.checker.as_ref().map(|p|p.ordinal),
+                                game = d.played.game_no,
+                                ply = d.checker.as_ref().map(|p|p.ply),
+                                kind = %d.played.kind,
+                                source_event = d.played.move_no,
                                 analysis_records = d.analysis.len(),
                                 version = d.version,
                                 note_chars = d.comment.chars().count(),
@@ -325,13 +322,50 @@ impl Review {
     }
 }
 
+fn show_board(board_view: &Entity<BoardView>, d: &Decision, cx: &mut App) {
+    if let Some(position) = &d.checker {
+        sync_board_view(
+            board_view,
+            Some(position),
+            None,
+            &BoardPreviewState::default(),
+            [&d.players[0], &d.players[1]],
+            cx,
+        );
+    } else {
+        let m = &d.played;
+        let mut board = [0; 26];
+        for (point, count) in board.iter_mut().zip(&m.board) {
+            *point = *count;
+        }
+        board_view.update(cx, |view, cx| {
+            view.set_position(
+                BoardPosition {
+                    board,
+                    player: u8::from(m.player == 1),
+                    dice: vec![],
+                    notation: String::new(),
+                    gnubg_match_id: m.gnubg_match_id.clone(),
+                },
+                cx,
+            );
+            view.set_cube_offer_pending(
+                m.notation.eq_ignore_ascii_case("take") || m.notation.eq_ignore_ascii_case("drop"),
+                cx,
+            );
+            view.set_players(d.players[0].as_str(), d.players[1].as_str(), cx);
+            view.set_preview(None, BoardViewMode::Before, cx);
+        });
+    }
+}
+
 fn imported_analysis(d: &Decision, locale: Locale) -> impl IntoElement {
     let source = |key| I18n::t(locale, "analysis-source", key);
     let mut lines = vec![format!(
         "{} · {} {}",
         source("imported"),
         source("decision"),
-        d.source_move_no
+        d.played.move_no
     )];
     for record in &d.analysis {
         let kind = if record.kind == "cube" {
@@ -381,6 +415,9 @@ fn imported_analysis(d: &Decision, locale: Locale) -> impl IntoElement {
                     cube["equity_kind"].as_str().unwrap_or("—"),
                     values.join(" · ")
                 ));
+                if cube["perspective"] == "doubler" {
+                    lines.push(source("doublerPerspective").into());
+                }
             }
         }
     }
@@ -426,42 +463,86 @@ impl Render for Review {
                     .child(self.name),
             );
         if let Some(d) = &self.decision {
-            let p = &d.position;
+            let p = &d.played;
+            let ordinal = d.checker.as_ref().map(|position| position.ordinal);
             let mut nav = div().flex().gap_2();
-            for (key, n) in [
-                ("first", 0),
-                ("previous", p.ordinal - 1),
-                ("next", p.ordinal + 1),
-                ("last", d.count - 1),
+            for (key, operation) in [
+                (
+                    "first",
+                    (ordinal != Some(0)).then_some(Operation::Select(0)),
+                ),
+                (
+                    "previous",
+                    d.neighbors.previous_checker.map(Operation::Event),
+                ),
+                ("next", d.neighbors.next_checker.map(Operation::Event)),
+                (
+                    "last",
+                    (ordinal != Some(d.count - 1)).then_some(Operation::Select(d.count - 1)),
+                ),
+                (
+                    "previousCube",
+                    d.neighbors.previous_cube.map(Operation::Event),
+                ),
+                ("nextCube", d.neighbors.next_cube.map(Operation::Event)),
             ] {
                 nav = nav.child(
                     ActionButton::new(key)
                         .label(label(key))
-                        .disabled(locked || n == p.ordinal || !(0..d.count).contains(&n))
+                        .disabled(locked || operation.is_none())
                         .on_click(cx.listener(move |view, _, w, cx| {
-                            view.perform(Operation::Select(n), w, cx)
+                            if let Some(op) = operation.clone() {
+                                view.perform(op, w, cx);
+                            }
                         })),
                 );
             }
+            let title = match &d.checker {
+                Some(checker) => format!(
+                    "{} {}   ·   {} {}   ·   {} {}/{}   ·   {}",
+                    label("game"),
+                    p.game_no,
+                    label("ply"),
+                    checker.ply,
+                    label("decision"),
+                    checker.ordinal + 1,
+                    d.count,
+                    p.notation
+                ),
+                None => format!(
+                    "{} {}   ·   {} {}   ·   {} · {}",
+                    label("game"),
+                    p.game_no,
+                    label("cubeAction"),
+                    p.move_no,
+                    d.players[usize::from(p.player == 1)],
+                    p.notation
+                ),
+            };
+            let ids = format!("GNUbg   {}:{}", p.position_id, p.gnubg_match_id);
             layout = layout
                 .child(format!(
                     "{}   ·   {} / {}",
                     d.filename, d.players[0], d.players[1]
                 ))
                 .child(nav)
-                .child(format!(
-                    "{} {}   ·   {} {}   ·   {} {}/{}   ·   {}",
-                    label("game"),
-                    p.game_no,
-                    label("ply"),
-                    p.ply,
-                    label("decision"),
-                    p.ordinal + 1,
-                    d.count,
-                    p.notation
-                ))
+                .child(
+                    div()
+                        .id("review-decision")
+                        .test_support()
+                        .role(gpui_kit::accesskit::Role::Group)
+                        .aria_label(title.clone())
+                        .child(title),
+                )
                 .child(div().flex_1().min_h(px(100.)).child(self.board.clone()))
-                .child(format!("GNUbg   {}:{}", p.position_id, p.gnubg_match_id))
+                .child(
+                    div()
+                        .id("review-gnubg")
+                        .test_support()
+                        .role(gpui_kit::accesskit::Role::Group)
+                        .aria_label(ids.clone())
+                        .child(ids),
+                )
                 .child(imported_analysis(d, locale))
                 .child(
                     Textarea::new(&self.editor)
@@ -486,8 +567,8 @@ impl Render for Review {
                                 .label(label("reload"))
                                 .disabled(self.busy)
                                 .on_click(cx.listener({
-                                    let n = p.ordinal;
-                                    move |view, _, w, cx| view.perform(Operation::Select(n), w, cx)
+                                    let id = p.id;
+                                    move |view, _, w, cx| view.perform(Operation::Event(id), w, cx)
                                 })),
                         )
                         .child(format!("{} {}", label("revision"), d.version)),

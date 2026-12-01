@@ -61,6 +61,8 @@ open "target/local-desktop/NeonDojo Standalone.app"
 
 Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg). Choose **Last** to jump to game 10, ply 65, inspect the imported 3-ply bearoff evaluation, enter a decision note, and click **Save note**. After quitting and relaunching, the reviewer opens the most recently saved note and its board. The standalone library lives at `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. [SQLite and native PostgreSQL catalog comparison](docs/reviews/sqlite-gpui-import-catalogs.md)
 
+**Next cube** and **Previous cube** step through played cube actions across games. From the first WC2014 position, **Next cube** opens Douglas Mayfield’s game 1 double. The next cube action is Akiko Yazawa’s drop. Each has its own note and imported analysis. Saving a cube note makes that action the one the reviewer reopens on launch. [Cube decision and restart comparison](docs/reviews/sqlite-gpui-cube-review.md)
+
 ## Analyze your first match
 
 1. Press **⌘O** and choose the included [WC2014.xg](backend/tests/fixtures/WC2014.xg). It opens in **Analysis** with Akiko Yazawa and Douglas Mayfield, 10 games, and 460 positions. You can also import the smaller [tutorial.mat](backend/tests/fixtures/tutorial.mat).

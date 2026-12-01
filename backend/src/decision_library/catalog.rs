@@ -1,8 +1,5 @@
 //! Prepare the same played events and immutable source analyses as the PostgreSQL importer.
-use crate::{
-    imported_analysis::{ImportedAnalysisData, extract_with_moves},
-    move_catalog::StoredMove,
-};
+use crate::{imported_analysis::extract_with_moves, move_catalog::StoredMove};
 use anyhow::{Context, Result};
 use rusqlite::{Transaction, params};
 use std::collections::HashMap;
@@ -78,6 +75,11 @@ impl Catalog {
         Ok(Self { moves, analyses })
     }
 
+    #[cfg(test)]
+    pub(super) fn first_checker_event_id(&self) -> Uuid {
+        self.moves.iter().find(|m| m.position.is_some()).unwrap().id
+    }
+
     pub(super) fn insert(&self, tx: &Transaction<'_>, id: Uuid) -> Result<()> {
         let mut moves = tx.prepare_cached("INSERT INTO match_moves(id,match_uuid,game_no,move_no,position_uuid,data) VALUES(?,?,?,?,?,?)")?;
         for m in &self.moves {
@@ -124,13 +126,16 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn analysis(
+pub(super) fn event_analysis(
     db: &rusqlite::Connection,
-    target: Uuid,
-) -> Result<Vec<ImportedAnalysisData>> {
+    event: &StoredMove,
+) -> Result<Vec<crate::imported_analysis::ImportedAnalysisData>> {
     let mut query = db.prepare(
-        "SELECT data FROM imported_analyses WHERE position_uuid=? ORDER BY source_ordinal",
+        "SELECT data FROM imported_analyses WHERE match_uuid=? AND game_no=? AND source_move_no=? ORDER BY source_ordinal",
     )?;
-    let rows = query.query_map([target.as_bytes()], |r| r.get::<_, String>(0))?;
+    let rows = query.query_map(
+        params![event.match_uuid.as_bytes(), event.game_no, event.move_no],
+        |r| r.get::<_, String>(0),
+    )?;
     rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
 }

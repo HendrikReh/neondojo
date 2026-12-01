@@ -1,9 +1,12 @@
 {
   "decisionReview": {
+    "previousCube": "Vorherige Doppleraktion",
+    "nextCube": "Nächste Doppleraktion",
+    "cubeAction": "Doppleraktion",
     "import": "XG importieren…",
     "first": "Erste",
-    "previous": "Zurück",
-    "next": "Weiter",
+    "previous": "Vorheriger Zug",
+    "next": "Nächster Zug",
     "last": "Letzte",
     "game": "Partie",
     "ply": "Halbzug",

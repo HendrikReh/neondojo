@@ -1,9 +1,12 @@
 {
   "decisionReview": {
+    "previousCube": "Previous cube",
+    "nextCube": "Next cube",
+    "cubeAction": "Cube action",
     "import": "Import XG…",
     "first": "First",
-    "previous": "Previous",
-    "next": "Next",
+    "previous": "Previous checker",
+    "next": "Next checker",
     "last": "Last",
     "game": "Game",
     "ply": "Ply",

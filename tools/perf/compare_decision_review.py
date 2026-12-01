@@ -18,6 +18,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "backend/tests/fixtures/WC2014.xg"
 NOTE = "Recheck the final bearoff in game 10."
+CUBE_NOTE = "Revisit the opening-game double before the drop."
 FIELDS = ("ordinal", "game_no", "ply", "player", "dice", "board", "position_id",
           "gnubg_match_id", "notation")
 
@@ -31,14 +32,14 @@ def run(*args, **kwargs):
     return subprocess.run(args, text=True, capture_output=True, check=True, **kwargs).stdout.strip()
 
 
-def phase(driver, action, store, env, log):
+def phase(driver, action, store, env, log, cube):
     start = time.monotonic_ns()
-    result = subprocess.run([driver, action, store], env=env, text=True, capture_output=True,
+    result = subprocess.run([driver, action, store] + (["--cube"] if cube else []), env=env, text=True, capture_output=True,
                             timeout=45)
     wall_ms = (time.monotonic_ns() - start) / 1e6
     log.write_text(result.stdout + result.stderr)
     require(result.returncode == 0, f"GPUI {action} failed. See {log}")
-    pid = re.search(r"Verified WC2014 final decision and editor text in PID (\d+) editor_ready_us=(\d+)", result.stdout)
+    pid = re.search(r"Verified WC2014 selected decision and editor text in PID (\d+) editor_ready_us=(\d+)", result.stdout)
     require(pid, f"Missing UI assertion in {log}")
     events = {"editor_ready_ms": int(pid[2]) / 1000}
     runtime = re.search(r"Review SQLite runtime ([0-9.]+)", result.stdout)
@@ -51,26 +52,34 @@ def phase(driver, action, store, env, log):
     return events, pid[1], wall_ms
 
 
-def sql_snapshot(path):
+def sql_snapshot(path, cube):
     with sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True) as db:
         source, games = db.execute("SELECT original,games FROM matches").fetchone()
         require(source == FIXTURE.read_bytes() and len(json.loads(games)) == 10, "SQLite source/games")
         require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "SQLite integrity")
         require(not db.execute("PRAGMA foreign_key_check").fetchall(), "SQLite foreign keys")
         notes = db.execute("SELECT ordinal,comment,version FROM decisions WHERE version>0").fetchall()
-        require(notes == [(459, NOTE, 1)], "SQLite persisted note")
+        require(notes == ([] if cube else [(459, NOTE, 1)]), "SQLite checker note")
+        cube_notes = db.execute("SELECT e.game_no,e.move_no,n.comment,n.version FROM cube_notes n "
+                                "JOIN match_moves e ON e.id=n.move_id").fetchall()
+        require(cube_notes == ([(1, 9, CUBE_NOTE, 1)] if cube else []), "SQLite cube note")
         rows = [json.loads(p) for p, in db.execute("SELECT position FROM decisions ORDER BY ordinal")]
         return [[row[k] for k in FIELDS] for row in rows]
 
 
-def pg_snapshot(psql):
+def pg_snapshot(psql, cube):
     fingerprint = hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
     require(psql("SELECT encode(sha256(original),'hex') FROM matches") == fingerprint,
             "PostgreSQL original XG")
     require(psql("SELECT count(*) FROM match_games") == "10", "PostgreSQL games")
-    notes = psql("SELECT json_build_array(p.ordinal,a.comment,a.version) FROM annotations a "
-                 "JOIN positions p ON p.id=a.position_uuid")
-    require(json.loads(notes) == [459, NOTE, 1], "PostgreSQL persisted note")
+    checker_note = psql("SELECT json_build_array(p.ordinal,a.comment,a.version) FROM annotations a "
+                        "JOIN positions p ON p.id=a.position_uuid")
+    cube_note = psql("SELECT json_build_array(e.game_no,e.move_no,a.comment,a.version) FROM annotations a "
+                     "JOIN match_moves e ON e.id=a.move_uuid")
+    if cube:
+        require(not checker_note and json.loads(cube_note) == [1, 9, CUBE_NOTE, 1], "PostgreSQL cube note")
+    else:
+        require(not cube_note and json.loads(checker_note) == [459, NOTE, 1], "PostgreSQL checker note")
     return json.loads(psql("SELECT json_agg(json_build_array(" + ",".join(FIELDS) +
                            ") ORDER BY ordinal) FROM positions"))
 
@@ -124,6 +133,7 @@ def main():
     parser.add_argument("--work-dir", type=Path, required=True, help="new directory on the test volume")
     parser.add_argument("--pg-bin", type=Path, required=True)
     parser.add_argument("--driver", type=Path, default=ROOT / "target/local-desktop/release/examples/decision_review_smoke")
+    parser.add_argument("--cube", action="store_true", help="navigate to the opening-game double and recover its note")
     parser.add_argument("--pairs", type=int, default=5)
     options = parser.parse_args()
     require(sys.platform == "darwin" and options.pairs > 0, "Use a Mac and at least one pair")
@@ -153,14 +163,18 @@ def main():
             for engine in order:
                 store = str(path) if engine == "SQLite" else "--postgres-review"
                 prefix = f"{dbname}-{engine}"
-                initial, first_pid, _ = phase(options.driver, "import", store, env, directory / f"{prefix}-import.log")
-                reopened, second_pid, wall_ms = phase(options.driver, "reopen", store, env, directory / f"{prefix}-reopen.log")
+                initial, first_pid, _ = phase(options.driver, "import", store, env, directory / f"{prefix}-import.log", options.cube)
+                reopened, second_pid, wall_ms = phase(options.driver, "reopen", store, env, directory / f"{prefix}-reopen.log", options.cube)
                 require(first_pid != second_pid, "Restart did not create a new process")
                 saved, recovered = initial["save"], reopened["reopen"]
-                for key in ("occurrence", "ordinal", "game", "ply", "version", "note_chars", "source_event", "analysis_records"):
+                keys = ("occurrence", "game", "kind", "version", "note_chars", "source_event", "analysis_records")
+                for key in keys:
                     require(saved[key] == recovered[key], f"{engine} restart changed {key}")
-                require([recovered[k] for k in ("ordinal","game","ply","version","note_chars")]
-                        == ["459","10","65","1",str(len(NOTE))], "Unexpected recovered decision")
+                expected = ("1", "cube", "1", str(len(CUBE_NOTE)), "9", "1") if options.cube else (
+                    "10", "checker", "1", str(len(NOTE)), "67", "1")
+                require(tuple(recovered[k] for k in keys[1:]) == expected, "Unexpected recovered decision")
+                if not options.cube:
+                    require((recovered["ordinal"], recovered["ply"]) == ("459","65"), "Unexpected checker")
                 sample = {"pair": index+1, "engine": engine}
                 for key in ("open","import","select","save"):
                     sample[key+"_ms"] = int(initial[key]["elapsed_us"])/1000
@@ -172,10 +186,22 @@ def main():
             def psql(query):
                 return run(pg / "psql", "-XAt", "-v", "ON_ERROR_STOP=1",
                            "-h", socket, "-U", "review", "-d", dbname, "-c", query)
-            positions = sql_snapshot(path)
-            require(len(positions) == 460 and positions == pg_snapshot(psql), "Decision payload mismatch")
+            positions = sql_snapshot(path, options.cube)
+            require(len(positions) == 460 and positions == pg_snapshot(psql, options.cube), "Decision payload mismatch")
             require(positions[-1][-3:] == ["FAAAGAAAAAAAAA", "EQFuAZAASAAE", "1/off 1/off"], "Late decision IDs")
             catalogs = compare_catalogs(path, psql)
+            if options.cube:
+                with sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True) as db:
+                    move, analysis = db.execute(
+                        "SELECT e.data,a.data FROM resume r JOIN match_moves e ON e.id=r.move_id "
+                        "JOIN imported_analyses a ON (a.match_uuid,a.game_no,a.source_move_no)=(e.match_uuid,e.game_no,e.move_no)"
+                    ).fetchone()
+                move, analysis = json.loads(move), json.loads(analysis)
+                require((move["game_no"],move["move_no"],move["notation"],move["position_id"],move["gnubg_match_id"])
+                        == (1,9,"Double","4NvBAWBjnikBMA","cAlgAQAAAAAE"), "Unexpected saved cube")
+                catalogs["selected_cube"] = {key: move[key] for key in ("game_no","move_no","kind","player","notation",
+                                                                       "board","dice","position_id","gnubg_match_id")}
+                catalogs["selected_analysis"] = {key:analysis[key] for key in ("played","engine","method","depth","cube")}
             print(f"Pair {index+1} matched 460 decisions, 487 events and 738 complete analysis records", flush=True)
         report = {"fixture_sha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
                   "postgres": run(pg/"postgres", "--version"), "sqlite": initial["sqlite_version"],

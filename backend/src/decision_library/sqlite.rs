@@ -1,5 +1,5 @@
 use super::{
-    Decision,
+    Decision, NEIGHBORS, Neighbors,
     catalog::{self, Catalog},
 };
 use crate::{
@@ -147,7 +147,7 @@ fn writer(path: &Path) -> Result<Connection> {
     let version = identity(&db)?;
     const APP_ID: i32 = 0x4e444a31;
     ensure!(
-        version == (0, 0, 0) || version.0 == APP_ID && (1..=2).contains(&version.1),
+        version == (0, 0, 0) || version.0 == APP_ID && (1..=3).contains(&version.1),
         "Unsupported decision library"
     );
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
@@ -158,7 +158,7 @@ fn writer(path: &Path) -> Result<Connection> {
         "Decision library requires 4 KiB WAL pages"
     );
     db.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint=32768")?;
-    if version.1 < 2 {
+    if version.1 < 3 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = identity(&tx)?;
         if current == (0, 0, 0) {
@@ -166,12 +166,15 @@ fn writer(path: &Path) -> Result<Connection> {
             tx.pragma_update(None, "application_id", APP_ID)?;
         } else {
             ensure!(
-                current.0 == APP_ID && (1..=2).contains(&current.1),
+                current.0 == APP_ID && (1..=3).contains(&current.1),
                 "Unsupported decision library"
             );
         }
         if current.1 < 2 {
             catalog::migrate(&tx)?;
+        }
+        if current.1 < 3 {
+            tx.execute_batch(include_str!("cube_review.sql"))?;
         }
         tx.commit()?;
     }
@@ -259,52 +262,61 @@ impl Library {
         .await?
     }
 
-    pub(super) async fn reopen(&self) -> Result<Option<(Uuid, i32)>> {
+    pub(super) async fn reopen(&self) -> Result<Option<Uuid>> {
         self.read(|db| {
-            let saved = db.query_row(
-                "SELECT match_id,ordinal FROM decisions WHERE id=(SELECT decision_id FROM resume WHERE slot=1)",
-                [], |r| Ok((r.get::<_, [u8;16]>(0)?,r.get(1)?)),
-            ).optional()?;
-            let target = match saved {
-                Some(target) => Some(target),
-                None => db.query_row("SELECT id,0 FROM matches ORDER BY rowid DESC LIMIT 1", [], |r| Ok((r.get(0)?,r.get(1)?))).optional()?,
-            };
-            Ok(target.map(|(id,ordinal)| (Uuid::from_bytes(id),ordinal)))
+            let id: Option<[u8; 16]> = db.query_row(
+                "SELECT coalesce((SELECT move_id FROM resume WHERE slot=1),
+                    (SELECT e.id FROM matches m JOIN decisions d ON d.match_id=m.id AND d.ordinal=0
+                     JOIN match_moves e ON e.position_uuid=d.id ORDER BY m.rowid DESC LIMIT 1))",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok(id.map(Uuid::from_bytes))
+        })
+        .await
+    }
+
+    pub(super) async fn checker_event(&self, id: Uuid, ordinal: i32) -> Result<Uuid> {
+        self.read(move |db| {
+            let event_id = db.query_row(
+                "SELECT e.id FROM decisions d JOIN match_moves e ON e.position_uuid=d.id WHERE d.match_id=? AND d.ordinal=?",
+                params![id.as_bytes(), ordinal],
+                |r| r.get(0),
+            )?;
+            Ok(Uuid::from_bytes(event_id))
         }).await
     }
 
-    pub(super) async fn decision(&self, id: Uuid, ordinal: i32) -> Result<Decision> {
+    pub(super) async fn event(&self, id: Uuid) -> Result<Decision> {
         self.read(move |db| {
-            let (filename, white, black, count, position, comment, version, source_move_no) = db.query_row(
-                "SELECT m.filename,m.white,m.black,m.decision_count,d.position,d.comment,d.version,e.move_no
-                FROM matches m JOIN decisions d ON m.id=d.match_id JOIN match_moves e ON e.position_uuid=d.id WHERE m.id=? AND d.ordinal=?",
-                params![id.as_bytes(), ordinal],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get(5)?,
-                        r.get(6)?,r.get(7)?,
-                    ))
-                },
+            let (filename, white, black, count, data, position, comment, version) = db.query_row(
+                "SELECT m.filename,m.white,m.black,m.decision_count,e.data,d.position,
+                        coalesce(d.comment,n.comment,''),coalesce(d.version,n.version,0)
+                 FROM match_moves e JOIN matches m ON m.id=e.match_uuid
+                 LEFT JOIN decisions d ON d.id=e.position_uuid LEFT JOIN cube_notes n ON n.move_id=e.id
+                 WHERE e.id=? AND e.kind IN ('checker','cube')",
+                [id.as_bytes()],
+                |r| Ok((
+                    r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,
+                    r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?, r.get(6)?, r.get(7)?,
+                )),
             )?;
-            let position:Position = serde_json::from_str(&position)?;
+            let played: crate::move_catalog::StoredMove = serde_json::from_str(&data)?;
+            let coords = params![played.match_uuid.as_bytes(), played.game_no, played.move_no];
+            let neighbors = db.query_row(NEIGHBORS, coords, |row| {
+                let key = |i| Ok::<_, rusqlite::Error>(row.get::<_, Option<[u8; 16]>>(i)?.map(Uuid::from_bytes));
+                Ok(Neighbors {
+                    previous_checker: key(0)?, next_checker: key(1)?,
+                    previous_cube: key(2)?, next_cube: key(3)?,
+                })
+            })?;
             Ok(Decision {
-                filename,
-                players: [white, black],
-                count,
-                source_move_no,
-                analysis: catalog::analysis(&db,position.id)?,
-                position,
-                comment,
-                version,
-                tags: vec![],
+                filename, players: [white, black], count, neighbors,
+                analysis: catalog::event_analysis(&db, &played)?,
+                played, checker: position.as_deref().map(serde_json::from_str).transpose()?,
+                comment, version, tags: vec![],
             })
-        })
-        .await
+        }).await
     }
 }
 
@@ -334,12 +346,21 @@ fn write_group(
         }
         if let Some((id, update, _)) = &note {
             let target = id.as_bytes();
-            let changed = tx.execute(
-                "UPDATE decisions SET comment=?,version=version+1 WHERE id=? AND version=?",
-                params![update.comment, target, update.expected_version],
-            )?;
+            let checker = tx.query_row("SELECT position_uuid FROM match_moves WHERE id=? AND kind IN ('checker','cube')",
+                [target], |row|row.get::<_, Option<[u8;16]>>(0)).optional()?;
+            let changed = match checker {
+                Some(Some(position)) => tx.execute(
+                    "UPDATE decisions SET comment=?,version=version+1 WHERE id=? AND version=?",
+                    params![update.comment, position, update.expected_version])?,
+                Some(None) if update.expected_version==0 => tx.execute(
+                    "INSERT INTO cube_notes(move_id,comment,version) VALUES(?,?,1) ON CONFLICT(move_id) DO NOTHING",
+                    params![target,update.comment])?,
+                Some(None) => tx.execute("UPDATE cube_notes SET comment=?,version=version+1 WHERE move_id=? AND version=?",
+                    params![update.comment,target,update.expected_version])?,
+                None => 0,
+            };
             if changed == 1 {
-                tx.execute("INSERT INTO resume VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET decision_id=excluded.decision_id", [&target])?;
+                tx.execute("INSERT INTO resume VALUES(1,?) ON CONFLICT(slot) DO UPDATE SET move_id=excluded.move_id", [target])?;
                 saved = Some(update.expected_version + 1);
             }
         }
@@ -378,22 +399,22 @@ mod tests {
         let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
         let first = library.import(wc2014()).await?;
         assert_eq!(first.count, 460);
-        let late = library.decision(first.position.match_uuid, 459).await?;
-        assert_eq!((late.position.game_no, late.position.ply), (10, 65));
+        let late = library.decision(first.played.match_uuid, 459).await?;
+        assert_eq!(
+            (late.played.game_no, late.checker.as_ref().unwrap().ply),
+            (10, 65)
+        );
         assert_eq!(library.save(&late, "Study bearoff".into()).await?, 1);
         assert!(library.save(&late, "Stale draft".into()).await.is_err());
-        assert_eq!(
-            library.import(wc2014()).await?.position.id,
-            first.position.id
-        );
+        assert_eq!(library.import(wc2014()).await?.played.id, first.played.id);
         drop(library);
         let reopened = DecisionLibrary::Sqlite(Library::open(path).await?)
             .reopen()
             .await?
             .unwrap();
-        assert_eq!(reopened.position.id, late.position.id);
-        assert_eq!(reopened.position.position_id, "FAAAGAAAAAAAAA");
-        assert_eq!(reopened.position.gnubg_match_id, "EQFuAZAASAAE");
+        assert_eq!(reopened.played.id, late.played.id);
+        assert_eq!(reopened.played.position_id, "FAAAGAAAAAAAAA");
+        assert_eq!(reopened.played.gnubg_match_id, "EQFuAZAASAAE");
         assert_eq!(
             (reopened.comment.as_str(), reopened.version),
             ("Study bearoff", 1)
@@ -401,12 +422,52 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn cube_notes_distinguish_offer_from_response_and_recover_after_restart() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("cube.sqlite");
+        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let first = library.import(wc2014()).await?;
+        let offer = library.event(first.neighbors.next_cube.unwrap()).await?;
+        let response = library.event(offer.neighbors.next_cube.unwrap()).await?;
+        assert_eq!(offer.played.position_id, response.played.position_id);
+        assert_ne!(offer.played.gnubg_match_id, response.played.gnubg_match_id);
+        assert_eq!(response.neighbors.previous_cube, Some(offer.played.id));
+        assert!(offer.neighbors.previous_cube.is_none());
+        assert_eq!(offer.analysis[0].source_move_no, 9);
+        assert_eq!(response.analysis[0].source_move_no, 10);
+        let next_checker = library
+            .event(response.neighbors.next_checker.unwrap())
+            .await?;
+        assert_eq!(next_checker.played.game_no, 2);
+        assert_eq!(library.save(&offer, "Double".into()).await?, 1);
+        assert_eq!(library.save(&response, "Drop".into()).await?, 1);
+        assert!(library.save(&offer, "Stale".into()).await.is_err());
+        let current = library.event(offer.played.id).await?;
+        assert_eq!(current.comment, "Double");
+        assert_eq!(library.save(&current, "Updated double".into()).await?, 2);
+        drop(library);
+        let library = DecisionLibrary::Sqlite(Library::open(path).await?);
+        let recovered = library.reopen().await?.unwrap();
+        assert_eq!(recovered.played.id, offer.played.id);
+        assert_eq!(
+            (recovered.version, recovered.comment.as_str()),
+            (2, "Updated double")
+        );
+        assert_eq!(library.event(response.played.id).await?.comment, "Drop");
+        Ok(())
+    }
+
     #[test]
-    fn version_one_catalog_backfill_preserves_occurrences_and_rolls_back_on_error() -> Result<()> {
-        for damaged in [false, true] {
+    fn existing_libraries_preserve_saved_occurrences_and_roll_back_on_error() -> Result<()> {
+        for (prior, damaged) in [(1, false), (1, true), (2, false)] {
             let dir = tempfile::tempdir()?;
             let path = dir.path().join("library.sqlite");
-            let mut db = writer(&path)?;
+            let mut db = Connection::open(&path)?;
+            db.pragma_update(None, "application_id", 0x4e444a31)?;
+            db.execute_batch(include_str!("schema.sql"))?;
+            db.execute_batch(include_str!("catalogs.sql"))?;
+            db.pragma_update(None, "user_version", 2)?;
             let data = Match::prepare(&wc2014())?;
             let target = data.rows.last().unwrap().0;
             let tx = db.transaction()?;
@@ -417,9 +478,11 @@ mod tests {
             )?;
             tx.execute("INSERT INTO resume VALUES(1,?)", [target])?;
             // Recreate the prior schema with its existing saved note and occurrence IDs.
-            tx.execute_batch(
-                "DROP TABLE imported_analyses; DROP TABLE match_moves; PRAGMA user_version=1",
-            )?;
+            if prior == 1 {
+                tx.execute_batch(
+                    "DROP TABLE imported_analyses; DROP TABLE match_moves; PRAGMA user_version=1",
+                )?;
+            }
             if damaged {
                 tx.execute("UPDATE matches SET sgf='invalid'", [])?;
             }
@@ -429,16 +492,21 @@ mod tests {
             assert_eq!(opened.is_err(), damaged);
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-            assert_eq!(version, if damaged { 1 } else { 2 });
+            assert_eq!(version, if damaged { 1 } else { 3 });
             let (id, note, revision): ([u8;16],String,i32) = db.query_row(
-                "SELECT d.id,d.comment,d.version FROM resume r JOIN decisions d ON d.id=r.decision_id",
+                if damaged { "SELECT d.id,d.comment,d.version FROM resume r JOIN decisions d ON d.id=r.decision_id" } else { "SELECT d.id,d.comment,d.version FROM resume r JOIN match_moves e ON e.id=r.move_id JOIN decisions d ON d.id=e.position_uuid" },
                 [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
             assert_eq!((id, note.as_str(), revision), (target, "Bearoff note", 1));
             if damaged {
                 let tables:i32 = db.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN ('match_moves','imported_analyses')",[], |r|r.get(0))?;
                 assert_eq!(tables, 0);
             } else {
-                let records = catalog::analysis(&db, Uuid::from_bytes(target))?;
+                let data: String = db.query_row(
+                    "SELECT data FROM match_moves WHERE position_uuid=?",
+                    [target],
+                    |row| row.get(0),
+                )?;
+                let records = catalog::event_analysis(&db, &serde_json::from_str(&data)?)?;
                 assert_eq!(records.len(), 1);
                 assert_eq!(records[0].source_move_no, 67);
                 assert_eq!(records[0].candidates[0].equity, Some(1.0));
@@ -458,7 +526,7 @@ mod tests {
                     CREATE TRIGGER reject_group AFTER INSERT ON resume BEGIN INSERT INTO failure VALUES('missing'); END;")?;
             }
             let data = Match::prepare(&wc2014())?;
-            let target = Uuid::from_bytes(data.rows.last().unwrap().0);
+            let target = data.catalog.first_checker_event_id();
             let (send_note, mut queued) = mpsc::channel(1);
             let (note_reply, mut saved) = oneshot::channel();
             send_note

@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const CUBE_NOTE: &str = "Revisit the opening-game double before the drop.";
 const NOTE: &str = "Recheck the final bearoff in game 10.";
 
 fn main() -> Result<()> {
@@ -29,9 +30,10 @@ fn main() -> Result<()> {
     );
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     ensure!(
-        args.len() == 2,
-        "Usage: decision_review_smoke import|reopen SQLITE_PATH|--postgres-review"
+        args.len() == 2 || (args.len() == 3 && args[2] == "--cube"),
+        "Usage: decision_review_smoke import|reopen SQLITE_PATH|--postgres-review [--cube]"
     );
+    let cube = args.len() == 3;
     let importing = args[0] == "import";
     ensure!(
         importing || args[0] == "reopen",
@@ -71,12 +73,12 @@ fn main() -> Result<()> {
                                     .map(|e| (e.path().last(), e.label(), e.value(), e.disabled()))
                                     .collect::<Vec<_>>()
                             );
-                            advance(&mut stage, w, cx)
+                            advance(&mut stage, cube, w, cx)
                         })
                         .expect("review window closed");
                     if done {
                         println!(
-                            "Verified WC2014 final decision and editor text in PID {} editor_ready_us={}",
+                            "Verified WC2014 selected decision and editor text in PID {} editor_ready_us={}",
                             std::process::id(), launch.elapsed().as_micros()
                         );
                         outcome.set(true);
@@ -97,7 +99,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn advance(stage: &mut u8, w: &mut Window, cx: &mut App) -> bool {
+fn advance(stage: &mut u8, cube: bool, w: &mut Window, cx: &mut App) -> bool {
     let Some(last) = w.try_find("last") else {
         return false;
     };
@@ -114,34 +116,46 @@ fn advance(stage: &mut u8, w: &mut Window, cx: &mut App) -> bool {
     if !ready {
         return false;
     }
-    if last.disabled() == Some(true) {
-        let analysis = w.find("review-imported-analysis");
-        assert_eq!(
-            analysis.label(),
-            Some(
-                "Imported analysis · Source decision 67\neXtreme Gammon · Checker · evaluation · 3-ply\n1. 1/off 1/off · cubeful +1.000 · Win 100.0%"
-            )
-        );
+    let note = if cube { CUBE_NOTE } else { NOTE };
+    let title = w.find("review-decision");
+    let selected = if cube {
+        title.label() == Some("Game 1   ·   Cube action 9   ·   Douglas Mayfield · Double")
+    } else {
+        last.disabled() == Some(true) && title.label().is_some_and(|s| s.contains("Ply 65"))
+    };
+    if selected {
+        let ids = if cube {
+            "GNUbg   4NvBAWBjnikBMA:cAlgAQAAAAAE"
+        } else {
+            "GNUbg   FAAAGAAAAAAAAA:EQFuAZAASAAE"
+        };
+        assert_eq!(w.find("review-gnubg").label(), Some(ids));
+        let expected = if cube {
+            "Imported analysis · Source decision 9\neXtreme Gammon · Cube · xgroller · XGRoller++\ncubeful · No double +1.044 · Double / take +1.704 · Double / pass +1.000\nValues from the doubler’s perspective"
+        } else {
+            "Imported analysis · Source decision 67\neXtreme Gammon · Checker · evaluation · 3-ply\n1. 1/off 1/off · cubeful +1.000 · Win 100.0%"
+        };
+        assert_eq!(w.find("review-imported-analysis").label(), Some(expected));
     }
     match *stage {
-        0 if last.disabled() != Some(true) => {
-            w.click("last", cx);
+        0 => {
+            w.click(if cube { "nextCube" } else { "last" }, cx);
             *stage = 1;
         }
-        1 if last.disabled() == Some(true) && field.value() == Some("") => {
+        1 if selected && field.value() == Some("") => {
             w.click(
                 field.path().last().expect("identified note editor").clone(),
                 cx,
             );
-            w.input(NOTE, cx);
+            w.input(note, cx);
             *stage = 2;
         }
-        2 if field.value() == Some(NOTE) && w.find("review-save").disabled() != Some(true) => {
+        2 if field.value() == Some(note) && w.find("review-save").disabled() != Some(true) => {
             w.click("review-save", cx);
             *stage = 3;
         }
-        3 if last.disabled() == Some(true)
-            && field.value() == Some(NOTE)
+        3 if selected
+            && field.value() == Some(note)
             && w.find("review-save").disabled() == Some(true) =>
         {
             return true;
