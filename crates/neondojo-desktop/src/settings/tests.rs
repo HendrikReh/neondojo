@@ -6,9 +6,17 @@ fn open_settings(
     cx: &mut TestAppContext,
     category: SettingsCategory,
 ) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
+    open_settings_with_state(cx, category, LocalUiState::default())
+}
+
+fn open_settings_with_state(
+    cx: &mut TestAppContext,
+    category: SettingsCategory,
+    state: LocalUiState,
+) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::configure_app(LocalUiState::default(), false, cx);
+        crate::configure_app(state, false, cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| {
                 SettingsDialogView::new(
@@ -594,14 +602,23 @@ async fn board_import_installs_valid_selection_and_keeps_existing_files(cx: &mut
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
     let invalid = tmp.path().join("broken.zip");
     std::fs::write(&invalid, b"not a theme").unwrap();
-    let (window, settings) = open_settings(cx, SettingsCategory::Board);
-    cx.update(|cx| {
-        let mut ctx = cx.global::<DesktopAppContext>().clone();
-        ctx.bootstrap.custom_themes_dir = Some(installed.clone());
-        cx.set_global(ctx);
-    });
+    let mut state = LocalUiState {
+        board_theme: "bgblitz:synthetic-board".into(),
+        ..LocalUiState::default()
+    };
+    state.bootstrap.custom_themes_dir = Some(installed.clone());
+    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        assert_eq!(
+            window.find("settings-board-preview-pane").label(),
+            Some("Preview: Forest")
+        );
+        assert_eq!(
+            settings.read(cx).draft.draft_config.appearance.board_theme,
+            "bgblitz:synthetic-board"
+        );
+        assert!(!settings.read(cx).is_dirty());
         window.click("settings-import-themes", cx);
     })
     .unwrap();
@@ -610,7 +627,12 @@ async fn board_import_installs_valid_selection_and_keeps_existing_files(cx: &mut
         Some(vec![invalid, good.clone(), good.clone()])
     });
     cx.run_until_parked();
-    cx.update_window(window, |_, _, cx| {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("settings-board-preview-pane").label(),
+            Some("Preview: Synthetic")
+        );
         let view = settings.read(cx);
         assert!(
             view.bgblitz_themes
@@ -621,6 +643,11 @@ async fn board_import_installs_valid_selection_and_keeps_existing_files(cx: &mut
         assert!(
             status.contains("broken.zip") && status.contains("already installed"),
             "{status}"
+        );
+        assert!(
+            window
+                .find("settings-board-tile-wrap-bgblitz:synthetic-board")
+                .visible()
         );
     })
     .unwrap();

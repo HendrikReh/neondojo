@@ -13,7 +13,7 @@ use crate::geometry::{
     NATIVE_OFF_TRAY, NATIVE_POINT_PITCH, NATIVE_WIDTH, NumberOrientation, POINT_COLUMNS,
     PlayOrientation, board_flips, borne_off_counts, checker_center, checker_face_rect, cube_rect,
     decode_match_context, destination_dot_center, dice_placements, interactive_point_rects,
-    move_arrow_geometry, number_strip_rects, pip_counts, point_stack_geometry, relative_point,
+    move_arrow_geometry, number_image_rect, pip_counts, point_stack_geometry, relative_point,
     tray_counts_for_frame, underlay_board,
 };
 use crate::themes::{
@@ -669,7 +669,7 @@ type DiceSpritePair = (Arc<RenderImage>, Arc<RenderImage>);
 #[derive(Clone, Default)]
 struct FrameThemeTextures {
     bgblitz_background: Option<Arc<RenderImage>>,
-    bgblitz_numbers: Option<[SizedSprite; 2]>,
+    bgblitz_numbers: Option<Arc<[SizedSprite]>>,
     bgblitz_white_checkers: Option<Vec<SizedSprite>>,
     bgblitz_black_checkers: Option<Vec<SizedSprite>>,
     bgblitz_cube_face: Option<Arc<RenderImage>>,
@@ -962,13 +962,7 @@ impl Render for BoardView {
                 atlas.get_bgblitz_cached_mut(&self.theme_config.board_theme)
             {
                 let metrics = bg_board.metrics.clone();
-                textures.bgblitz_numbers =
-                    bg_board.numbers.get(&number_orientation).map(|strips| {
-                        [
-                            (Arc::clone(&strips[0].0), strips[0].1),
-                            (Arc::clone(&strips[1].0), strips[1].1),
-                        ]
-                    });
+                textures.bgblitz_numbers = bg_board.numbers.get(&number_orientation).cloned();
                 let (bg_img, flip_req) = atlas.lookup_or_request_bgblitz_background(
                     &self.theme_config.board_theme,
                     flip_x < 0.0,
@@ -1404,18 +1398,14 @@ fn paint_board(
                     false,
                 );
                 if let Some(strips) = &s.textures.bgblitz_numbers {
-                    let strip_rects = number_strip_rects(
-                        metrics,
-                        s.number_orientation,
-                        [strips[0].1, strips[1].1],
-                    );
-                    for (idx, rect) in strip_rects.into_iter().enumerate() {
+                    for ((image, size), y) in strips.iter().zip(metrics.numbers_y) {
+                        let rect = number_image_rect(metrics, s.number_orientation, y, *size);
                         let b = transform.map_rect(rect);
                         let _ = window.paint_image(
                             b,
                             b,
                             Corners::default(),
-                            Arc::clone(&strips[idx].0),
+                            Arc::clone(image),
                             0,
                             false,
                         );
