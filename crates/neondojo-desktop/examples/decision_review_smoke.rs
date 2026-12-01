@@ -29,6 +29,26 @@ fn main() -> Result<()> {
         neondojo::decision_library::sqlite_version()
     );
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    ensure!(args.len() >= 2, "Expected a workflow and storage argument");
+    let storage = if args[1] == "--postgres-review" {
+        Storage::Postgres
+    } else {
+        Storage::Sqlite(PathBuf::from(&args[1]))
+    };
+    if args[0] == "library" {
+        ensure!(
+            args.len() == 3,
+            "Usage: decision_review_smoke library STORAGE DIRECTORY"
+        );
+        return run_smoke(
+            storage,
+            Some(PathBuf::from(&args[2])),
+            0,
+            advance_library,
+            launch,
+            "match library",
+        );
+    }
     ensure!(
         args.len() == 2 || (args.len() == 3 && args[2] == "--cube"),
         "Usage: decision_review_smoke import|reopen SQLITE_PATH|--postgres-review [--cube]"
@@ -39,14 +59,27 @@ fn main() -> Result<()> {
         importing || args[0] == "reopen",
         "Expected import or reopen"
     );
-    let storage = if args[1] == "--postgres-review" {
-        Storage::Postgres
-    } else {
-        Storage::Sqlite(PathBuf::from(&args[1]))
-    };
     let source = importing.then(|| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/WC2014.xg")
     });
+    run_smoke(
+        storage,
+        source,
+        if importing { 0 } else { 3 },
+        move |stage, w, cx| advance(stage, cube, w, cx),
+        launch,
+        "WC2014 selected decision and editor text",
+    )
+}
+
+fn run_smoke(
+    storage: Storage,
+    source: Option<PathBuf>,
+    mut stage: u8,
+    advance: impl Fn(&mut u8, &mut Window, &mut App) -> bool + 'static,
+    launch: Instant,
+    description: &'static str,
+) -> Result<()> {
     let passed = std::rc::Rc::new(std::cell::Cell::new(false));
     let outcome = passed.clone();
     gpui_kit::application()
@@ -57,7 +90,6 @@ fn main() -> Result<()> {
                 decision_review::open_window(storage, source, cx).expect("open native window");
             cx.spawn(async move |cx| {
                 let start = Instant::now();
-                let mut stage = if importing { 0 } else { 3 };
                 let mut controls = String::new();
                 while start.elapsed() < Duration::from_secs(30) {
                     cx.background_executor()
@@ -73,13 +105,14 @@ fn main() -> Result<()> {
                                     .map(|e| (e.path().last(), e.label(), e.value(), e.disabled()))
                                     .collect::<Vec<_>>()
                             );
-                            advance(&mut stage, cube, w, cx)
+                            advance(&mut stage, w, cx)
                         })
                         .expect("review window closed");
                     if done {
                         println!(
-                            "Verified WC2014 selected decision and editor text in PID {} editor_ready_us={}",
-                            std::process::id(), launch.elapsed().as_micros()
+                            "Verified {description} in PID {} editor_ready_us={}",
+                            std::process::id(),
+                            launch.elapsed().as_micros()
                         );
                         outcome.set(true);
                         break;
@@ -159,6 +192,64 @@ fn advance(stage: &mut u8, cube: bool, w: &mut Window, cx: &mut App) -> bool {
             && w.find("review-save").disabled() == Some(true) =>
         {
             return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+fn advance_library(stage: &mut u8, window: &mut Window, cx: &mut App) -> bool {
+    let Some(search) = window.try_find("library-search") else {
+        if *stage == 3
+            && let Some(ids) = window.try_find("review-gnubg")
+        {
+            assert_eq!(ids.label(), Some("GNUbg   4HPwATDgc/ABMA:cAlrAQAAAAAE"));
+            let analysis = window.find("review-imported-analysis");
+            assert!(
+                analysis
+                    .label()
+                    .unwrap()
+                    .starts_with("Imported analysis · Source decision 1\neXtreme Gammon · Checker")
+            );
+            return true;
+        }
+        return false;
+    };
+    if search.disabled() == Some(true) {
+        return false;
+    }
+    let Some(input) = window
+        .elements()
+        .into_iter()
+        .find(|e| e.label() == Some("Filename or player (3+ characters)") && e.value().is_some())
+    else {
+        return false;
+    };
+    let enter = |window: &mut Window, cx: &mut App, query: &str| {
+        window.click(input.path().last().expect("search field").clone(), cx);
+        window.press("cmd-a", cx);
+        window.input(query, cx);
+        window.press("enter", cx);
+    };
+    match *stage {
+        0 => {
+            assert_eq!(
+                window.find("library-import-summary").label(),
+                Some("2 imported · 1 duplicates · 1 failed · 1 skipped")
+            );
+            assert!(window.try_find("library-match-1").is_some());
+            enter(window, cx, "wc2014.xg");
+            *stage = 1;
+        }
+        1 | 2 if window.try_find("library-match-1").is_none() => {
+            assert_eq!(window.find("library-match-0").label(), Some("WC2014.xg"));
+            if *stage == 1 {
+                enter(window, cx, "mAYFIELD");
+                *stage = 2;
+            } else {
+                window.click("library-match-0", cx);
+                *stage = 3;
+            }
         }
         _ => {}
     }

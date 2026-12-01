@@ -1,5 +1,16 @@
 {
   "decisionReview": {
+    "importFolder": "XG-Ordner importieren…",
+    "library": "Match-Bibliothek",
+    "backToMatch": "Zurück zum Match",
+    "search": "Suchen",
+    "searchPlaceholder": "Dateiname oder Spieler (ab 3 Zeichen)",
+    "noMatches": "Keine Matches gefunden.",
+    "previousPage": "Vorherige Seite",
+    "nextPage": "Nächste Seite",
+    "page": "Seite {page}",
+    "folderSummary": "{imported} importiert · {duplicates} Duplikate · {failed} fehlgeschlagen · {skipped} übersprungen",
+    "matchDetails": "{white} / {black} · {count} Zugentscheidungen",
     "previousCube": "Vorherige Doppleraktion",
     "nextCube": "Nächste Doppleraktion",
     "cubeAction": "Doppleraktion",

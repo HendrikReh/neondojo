@@ -1,5 +1,16 @@
 {
   "decisionReview": {
+    "importFolder": "Import XG folder…",
+    "library": "Match library",
+    "backToMatch": "Back to match",
+    "search": "Search",
+    "searchPlaceholder": "Filename or player (3+ characters)",
+    "noMatches": "No matches found.",
+    "previousPage": "Previous page",
+    "nextPage": "Next page",
+    "page": "Page {page}",
+    "folderSummary": "{imported} imported · {duplicates} duplicates · {failed} failed · {skipped} skipped",
+    "matchDetails": "{white} / {black} · {count} checker decisions",
     "previousCube": "Previous cube",
     "nextCube": "Next cube",
     "cubeAction": "Cube action",

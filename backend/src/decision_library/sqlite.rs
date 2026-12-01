@@ -1,5 +1,5 @@
 use super::{
-    Decision, NEIGHBORS, Neighbors,
+    Decision, LibraryMatch, NEIGHBORS, Neighbors, PAGE_SIZE,
     catalog::{self, Catalog},
 };
 use crate::{
@@ -119,7 +119,7 @@ impl Match {
     }
 }
 
-type Import = (Match, oneshot::Sender<Result<Uuid>>);
+type Import = (Match, oneshot::Sender<Result<(Uuid, bool)>>);
 type Note = (Uuid, AnnotationUpdate, oneshot::Sender<Result<i64>>);
 
 pub struct Library {
@@ -147,7 +147,7 @@ fn writer(path: &Path) -> Result<Connection> {
     let version = identity(&db)?;
     const APP_ID: i32 = 0x4e444a31;
     ensure!(
-        version == (0, 0, 0) || version.0 == APP_ID && (1..=3).contains(&version.1),
+        version == (0, 0, 0) || version.0 == APP_ID && (1..=4).contains(&version.1),
         "Unsupported decision library"
     );
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
@@ -158,7 +158,7 @@ fn writer(path: &Path) -> Result<Connection> {
         "Decision library requires 4 KiB WAL pages"
     );
     db.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint=32768")?;
-    if version.1 < 3 {
+    if version.1 < 4 {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = identity(&tx)?;
         if current == (0, 0, 0) {
@@ -166,7 +166,7 @@ fn writer(path: &Path) -> Result<Connection> {
             tx.pragma_update(None, "application_id", APP_ID)?;
         } else {
             ensure!(
-                current.0 == APP_ID && (1..=3).contains(&current.1),
+                current.0 == APP_ID && (1..=4).contains(&current.1),
                 "Unsupported decision library"
             );
         }
@@ -175,6 +175,9 @@ fn writer(path: &Path) -> Result<Connection> {
         }
         if current.1 < 3 {
             tx.execute_batch(include_str!("cube_review.sql"))?;
+        }
+        if current.1 < 4 {
+            tx.execute_batch(include_str!("library_search.sql"))?;
         }
         tx.commit()?;
     }
@@ -229,7 +232,7 @@ impl Library {
         })
     }
 
-    pub(super) async fn import(&self, path: PathBuf) -> Result<Uuid> {
+    pub(super) async fn import(&self, path: PathBuf) -> Result<(Uuid, bool)> {
         let data = tokio::task::spawn_blocking(move || Match::prepare(&path)).await??;
         let (reply, result) = oneshot::channel();
         self.imports
@@ -260,6 +263,45 @@ impl Library {
             )?)
         })
         .await?
+    }
+
+    pub(super) async fn matches(
+        &self,
+        query: String,
+        before: Option<i64>,
+    ) -> Result<Vec<LibraryMatch>> {
+        self.read(move |db| {
+            let from = if query.is_empty() {
+                "FROM matches m WHERE m.rowid<?1"
+            } else {
+                "FROM match_search JOIN matches m ON m.id=match_search.match_id
+                 WHERE m.rowid<?1 AND match_search MATCH ?3"
+            };
+            let mut statement = db.prepare(&format!(
+                "SELECT m.id,m.filename,m.white,m.black,m.decision_count,m.rowid
+                 {from} ORDER BY m.rowid DESC LIMIT ?2"
+            ))?;
+            statement.raw_bind_parameter(1, before.unwrap_or(i64::MAX))?;
+            statement.raw_bind_parameter(2, PAGE_SIZE + 1)?;
+            if !query.is_empty() {
+                // A quoted FTS phrase treats punctuation and operator names as text.
+                statement.raw_bind_parameter(3, format!("\"{}\"", query.replace('"', "\"\"")))?;
+            }
+            let mut rows = statement.raw_query();
+            let mut items = Vec::new();
+            while let Some(row) = rows.next()? {
+                items.push(LibraryMatch {
+                    id: Uuid::from_bytes(row.get(0)?),
+                    filename: row.get(1)?,
+                    white: row.get(2)?,
+                    black: row.get(3)?,
+                    position_count: row.get(4)?,
+                    sequence: row.get(5)?,
+                });
+            }
+            Ok(items)
+        })
+        .await
     }
 
     pub(super) async fn reopen(&self) -> Result<Option<Uuid>> {
@@ -339,7 +381,15 @@ fn write_group(
     let result: Result<()> = (|| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some((data, _)) = &job {
-            imported = Some(data.insert(&tx)?);
+            let id = data.insert(&tx)?;
+            if id == data.id {
+                tx.execute(
+                    "INSERT INTO match_search(match_id,search_text)
+                     SELECT id,white || ' ' || black || ' ' || filename FROM matches WHERE id=?",
+                    [id.as_bytes()],
+                )?;
+            }
+            imported = Some(id);
             if note.is_none() {
                 note = pending.try_recv().ok();
             }
@@ -367,20 +417,23 @@ fn write_group(
         tx.commit()?;
         Ok(())
     })();
-    let new_match = result.is_ok()
-        && job
-            .as_ref()
-            .is_some_and(|(data, _)| Some(data.id) == imported);
+    let new_match = job
+        .as_ref()
+        .is_some_and(|(data, _)| Some(data.id) == imported);
     let committed = || result.as_ref().map_err(|e| anyhow!("{e:#}"));
     if let Some((_, reply)) = job {
-        let _ = reply.send(committed().and_then(|_| imported.context("Match import failed")));
+        let _ = reply.send(committed().and_then(|_| {
+            imported
+                .map(|id| (id, !new_match))
+                .context("Match import failed")
+        }));
     }
     if let Some((_, _, reply)) = note {
         let _ = reply.send(
             committed().and_then(|_| saved.context("Annotation changed; reload before saving")),
         );
     }
-    new_match
+    result.is_ok() && new_match
 }
 
 #[cfg(test)]
@@ -390,6 +443,38 @@ mod tests {
 
     fn wc2014() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg")
+    }
+
+    #[tokio::test]
+    async fn search_pages_without_skipping_matches_and_treats_punctuation_literally() -> Result<()>
+    {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("library.sqlite");
+        let mut db = writer(&path)?;
+        let tx = db.transaction()?;
+        for index in 0..27 {
+            tx.execute(
+                "INSERT INTO matches(id,filename,hash,original,sgf,white,black,games,decision_count)
+                 VALUES(randomblob(16),?,randomblob(32),x'','', 'Müller','Mayfield','[]',1)",
+                [format!("Round {index:02} \"100%\".xg")],
+            )?;
+        }
+        // Exercise the real version-three backfill and search an existing library.
+        tx.execute_batch("DROP TABLE match_search; PRAGMA user_version=3;")?;
+        tx.commit()?;
+        drop(db);
+        let library = DecisionLibrary::Sqlite(Library::open(path).await?);
+        for query in ["", "MÜLLER", "100%", "\"100%\""] {
+            let first = library.matches(query.into(), None).await?;
+            assert_eq!(first.items.len(), 25);
+            assert!(first.items[0].filename.starts_with("Round 26"));
+            let second = library.matches(query.into(), first.next).await?;
+            assert_eq!(second.items.len(), 2);
+            assert!(second.items[0].filename.starts_with("Round 01"));
+            assert!(second.next.is_none());
+        }
+        assert!(library.matches("___".into(), None).await?.items.is_empty());
+        Ok(())
     }
 
     #[tokio::test]
@@ -492,7 +577,7 @@ mod tests {
             assert_eq!(opened.is_err(), damaged);
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-            assert_eq!(version, if damaged { 1 } else { 3 });
+            assert_eq!(version, if damaged { 1 } else { 4 });
             let (id, note, revision): ([u8;16],String,i32) = db.query_row(
                 if damaged { "SELECT d.id,d.comment,d.version FROM resume r JOIN decisions d ON d.id=r.decision_id" } else { "SELECT d.id,d.comment,d.version FROM resume r JOIN match_moves e ON e.id=r.move_id JOIN decisions d ON d.id=e.position_uuid" },
                 [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;

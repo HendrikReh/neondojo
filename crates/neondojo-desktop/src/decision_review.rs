@@ -1,4 +1,6 @@
 //! Native first-workflow view shared by the standalone library and its PostgreSQL baseline.
+mod library;
+
 use crate::{
     app_context::DesktopAppContext,
     assets::NeonAssets,
@@ -21,7 +23,8 @@ use gpui_kit::{
     component::input::{InputEvent, Textarea, TextareaState},
     div, px,
 };
-use neondojo::decision_library::{Decision, DecisionLibrary};
+use library::{FolderImport, LibraryView, import_folder};
+use neondojo::decision_library::{Decision, DecisionLibrary, MatchPage};
 use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -110,7 +113,7 @@ pub fn open_window(
     let importer = review.clone();
     cx.on_action(move |_: &ImportMatchFiles, cx| {
         let _ = window.update(cx, |_, w, cx| {
-            importer.update(cx, |view, cx| view.prompt(w, cx))
+            importer.update(cx, |view, cx| view.prompt(false, w, cx))
         });
     });
     cx.on_action(move |_: &SaveDecisionNote, cx| {
@@ -125,9 +128,21 @@ pub fn open_window(
 enum Operation {
     Reopen,
     Import(PathBuf),
+    OpenMatch(uuid::Uuid),
+    Browse(String, Vec<Option<i64>>),
     Select(i32),
     Event(uuid::Uuid),
     Save(String),
+}
+
+enum Outcome {
+    Decision(Option<Box<Decision>>),
+    Matches {
+        page: MatchPage,
+        query: String,
+        cursors: Vec<Option<i64>>,
+    },
+    Imported(FolderImport),
 }
 
 struct Review {
@@ -136,6 +151,7 @@ struct Review {
     decision: Option<Decision>,
     board: Entity<BoardView>,
     editor: Entity<TextareaState>,
+    library: LibraryView,
     busy: bool,
     error: Option<String>,
 }
@@ -203,6 +219,7 @@ impl Review {
             name,
             board,
             editor,
+            library: LibraryView::new(window, cx),
             busy: true,
             error: None,
             decision: None,
@@ -222,38 +239,92 @@ impl Review {
         }
         self.busy = true;
         self.error = None;
-        let current = self.decision.clone();
+        let current_match = self.decision.as_ref().map(|d| d.played.match_uuid);
+        let current = match op {
+            Operation::Save(_) => self.decision.clone(),
+            _ => None,
+        };
         let name = match op {
             Operation::Reopen => "reopen",
             Operation::Import(_) => "import",
+            Operation::OpenMatch(_) => "match_open",
+            Operation::Browse(..) => "search",
             Operation::Select(_) | Operation::Event(_) => "select",
             Operation::Save(_) => "save",
         };
         let start = Instant::now();
         let work = TokioBridge::write(cx, move || async move {
-            let result: Result<Option<Decision>> = match op {
-                Operation::Reopen => db.reopen().await,
-                Operation::Import(path) => db.import(path).await.map(Some),
-                Operation::Select(n) => db
-                    .decision(current.context("Select a match")?.played.match_uuid, n)
-                    .await
-                    .map(Some),
-                Operation::Event(id) => db.event(id).await.map(Some),
+            let decision = match op {
+                Operation::Reopen => db.reopen().await?,
+                Operation::Import(path) if tokio::fs::metadata(&path).await?.is_dir() => {
+                    return Ok(Outcome::Imported(import_folder(&db, path).await?));
+                }
+                Operation::Import(path) => Some(db.import(path).await?),
+                Operation::OpenMatch(id) => Some(db.decision(id, 0).await?),
+                Operation::Browse(query, cursors) => {
+                    let page = db
+                        .matches(query.clone(), cursors.last().copied().flatten())
+                        .await?;
+                    return Ok(Outcome::Matches {
+                        page,
+                        query,
+                        cursors,
+                    });
+                }
+                Operation::Select(n) => Some(
+                    db.decision(current_match.context("Select a match")?, n)
+                        .await?,
+                ),
+                Operation::Event(id) => Some(db.event(id).await?),
                 Operation::Save(text) => {
                     let mut d = current.context("Select a decision")?;
                     d.version = db.save(&d, text.clone()).await?;
                     d.comment = text;
-                    Ok(Some(d))
+                    Some(d)
                 }
             };
-            result
+            Ok::<_, anyhow::Error>(Outcome::Decision(decision.map(Box::new)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = this.update_in(cx, |view, window, cx| {
                 view.busy = false;
                 match result {
-                    Ok(decision) => {
+                    Ok(Outcome::Matches {
+                        page,
+                        query,
+                        cursors,
+                    }) => {
+                        tracing::info!(
+                            storage = view.name,
+                            operation = name,
+                            results = page.items.len(),
+                            elapsed_us = start.elapsed().as_micros() as u64,
+                            "decision review"
+                        );
+                        view.library.page = Some(page);
+                        view.library.query = query;
+                        view.library.cursors = cursors;
+                        view.library.visible = true;
+                        cx.notify();
+                    }
+                    Ok(Outcome::Imported(report)) => {
+                        tracing::info!(
+                            storage = view.name,
+                            operation = "folder_import",
+                            imported = report.imported,
+                            duplicates = report.duplicates,
+                            failed = report.failures.len(),
+                            elapsed_us = start.elapsed().as_micros() as u64,
+                            "decision review"
+                        );
+                        view.library.imported = Some(report);
+                        view.library.reset_input(window, cx);
+                        view.library.page = None;
+                        view.library.visible = true;
+                        view.library_search(window, cx);
+                    }
+                    Ok(Outcome::Decision(decision)) => {
                         if let Some(d) = &decision {
                             show_board(&view.board, d, cx);
                             view.editor.update(cx, |field, cx| {
@@ -275,7 +346,11 @@ impl Review {
                                 "decision review"
                             );
                         }
-                        view.decision = decision;
+                        view.library.visible = false;
+                        view.decision = decision.map(|decision| *decision);
+                        if view.decision.is_none() {
+                            view.show_library(window, cx);
+                        }
                         cx.notify();
                     }
                     Err(e) => view.fail(e, cx),
@@ -299,13 +374,39 @@ impl Review {
         }
     }
 
-    fn prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.library.visible = true;
+        self.library_page(self.library.cursors.clone(), window, cx);
+    }
+
+    fn library_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.perform(
+            Operation::Browse(self.library.query_input(cx), vec![None]),
+            window,
+            cx,
+        );
+    }
+
+    fn library_page(
+        &mut self,
+        cursors: Vec<Option<i64>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.perform(
+            Operation::Browse(self.library.query.clone(), cursors),
+            window,
+            cx,
+        );
+    }
+
+    fn prompt(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.db.is_none() || self.dirty(cx) {
             return;
         }
         let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
+            files: !folder,
+            directories: folder,
             multiple: false,
             prompt: None,
         });
@@ -314,7 +415,9 @@ impl Review {
                 && let Some(path) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |view, window, cx| {
-                    view.perform(Operation::Import(path), window, cx)
+                    if !view.dirty(cx) {
+                        view.perform(Operation::Import(path), window, cx);
+                    }
                 });
             }
         })
@@ -458,11 +561,35 @@ impl Render for Review {
                         ActionButton::new("review-import")
                             .label(label("import"))
                             .disabled(locked || self.db.is_none())
-                            .on_click(cx.listener(|view, _, w, cx| view.prompt(w, cx))),
+                            .on_click(cx.listener(|view, _, w, cx| view.prompt(false, w, cx))),
+                    )
+                    .child(
+                        ActionButton::new("review-import-folder")
+                            .label(label("importFolder"))
+                            .disabled(locked || self.db.is_none())
+                            .on_click(cx.listener(|view, _, w, cx| view.prompt(true, w, cx))),
+                    )
+                    .child(
+                        ActionButton::new("review-library")
+                            .label(label("library"))
+                            .disabled(locked || self.db.is_none() || self.library.visible)
+                            .on_click(cx.listener(|view, _, w, cx| view.show_library(w, cx))),
+                    )
+                    .child(
+                        ActionButton::new("library-back")
+                            .label(label("backToMatch"))
+                            .disabled(self.busy || !self.library.visible || self.decision.is_none())
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.library.visible = false;
+                                view.error = None;
+                                cx.notify();
+                            })),
                     )
                     .child(self.name),
             );
-        if let Some(d) = &self.decision {
+        if self.library.visible {
+            layout = layout.child(self.library.render(self.busy, cx));
+        } else if let Some(d) = &self.decision {
             let p = &d.played;
             let ordinal = d.checker.as_ref().map(|position| position.ordinal);
             let mut nav = div().flex().gap_2();

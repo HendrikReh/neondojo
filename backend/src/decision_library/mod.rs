@@ -37,6 +37,24 @@ pub struct Decision {
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
+pub struct LibraryMatch {
+    pub id: Uuid,
+    pub filename: String,
+    pub white: String,
+    pub black: String,
+    pub position_count: i32,
+    pub(super) sequence: i64,
+}
+
+#[derive(Debug)]
+pub struct MatchPage {
+    pub items: Vec<LibraryMatch>,
+    pub next: Option<i64>,
+}
+
+const PAGE_SIZE: usize = 25;
+
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Neighbors {
     pub previous_checker: Option<Uuid>,
     pub next_checker: Option<Uuid>,
@@ -63,22 +81,61 @@ impl DecisionLibrary {
     }
 
     pub async fn import(&self, path: PathBuf) -> Result<Decision> {
+        let (id, _) = self.import_file(path).await?;
+        self.decision(id, 0).await
+    }
+
+    /// The boolean indicates an existing match with the same source.
+    pub async fn import_file(&self, path: PathBuf) -> Result<(Uuid, bool)> {
         ensure!(
             path.extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("xg")),
             "Choose an XG match"
         );
-        let id = match self {
-            Self::Sqlite(db) => db.import(path).await?,
+        match self {
+            Self::Sqlite(db) => db.import(path).await,
             Self::Postgres(core) => {
-                core.facade()
-                    .import_match_path(&path, None)
-                    .await?
-                    .r#match
-                    .id
+                let imported = core.facade().import_match_path(&path, None).await?;
+                Ok((imported.r#match.id, imported.duplicate))
+            }
+        }
+    }
+
+    /// Browse newest imports first. A nonempty query matches a literal substring
+    /// in the combined filename and player names. Reuse the cursor with the same query.
+    pub async fn matches(&self, query: String, before: Option<i64>) -> Result<MatchPage> {
+        let query = query.trim().to_owned();
+        ensure!(
+            query.is_empty()
+                || ((3..=200).contains(&query.chars().count()) && !query.contains('\0')),
+            "Search needs 3–200 characters"
+        );
+        let mut items = match self {
+            Self::Sqlite(db) => db.matches(query, before).await?,
+            Self::Postgres(core) => {
+                sqlx::query_as::<_, LibraryMatch>(
+                    "SELECT id, filename, white, black, position_count, match_no AS sequence
+                 FROM matches
+                 WHERE database_id=(SELECT id FROM databases WHERE is_default)
+                   AND format='xg' AND NOT collection_only AND position_count>0
+                   AND ($1::bigint IS NULL OR match_no<$1)
+                   AND ($2::text IS NULL OR search_text LIKE $2)
+                 ORDER BY match_no DESC LIMIT $3",
+                )
+                .bind(before)
+                .bind((!query.is_empty()).then(|| crate::search::literal_pattern(&query)))
+                .bind((PAGE_SIZE + 1) as i64)
+                .fetch_all(&core.state().pool)
+                .await?
             }
         };
-        self.decision(id, 0).await
+        let next = if items.len() > PAGE_SIZE {
+            items.pop();
+            items.last().map(|row| row.sequence)
+        } else {
+            None
+        };
+        Ok(MatchPage { items, next })
     }
 
     /// Reopen the last annotated occurrence, or the first checker of the newest XG.

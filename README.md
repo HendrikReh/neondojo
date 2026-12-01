@@ -63,6 +63,8 @@ Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg)
 
 **Next cube** and **Previous cube** step through played cube actions across games. From the first WC2014 position, **Next cube** opens Douglas Mayfield’s game 1 double. The next cube action is Akiko Yazawa’s drop. Each has its own note and imported analysis. Saving a cube note makes that action the one the reviewer reopens on launch. [Cube decision and restart comparison](docs/reviews/sqlite-gpui-cube-review.md)
 
+Choose **Import XG folder…** to import XG files from a folder and its subfolders. The importer skips hidden files and reports duplicates, failures, and unsupported files. Open **Match library** to browse the latest imports, or search for a filename or player using at least three characters. Clear the query and submit it to browse all matches again. Select a filename to open its first checker decision. [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
+
 ## Analyze your first match
 
 1. Press **⌘O** and choose the included [WC2014.xg](backend/tests/fixtures/WC2014.xg). It opens in **Analysis** with Akiko Yazawa and Douglas Mayfield, 10 games, and 460 positions. You can also import the smaller [tutorial.mat](backend/tests/fixtures/tutorial.mat).
