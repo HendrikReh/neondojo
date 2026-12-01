@@ -1,8 +1,8 @@
 # NeonDojo User Guide
 
-NeonDojo is a local backgammon workbench. You can play against an engine, import and analyze matches, search your library for positions, and turn your own mistakes into practice material. Everything runs on your own computer. Your matches, notes and learning progress stay in your local database.
+Use NeonDojo on your Mac to play against an engine, review matches, and practice decisions from your own games. Your PostgreSQL library holds the matches, notes, and study history. If you request an AI assessment, NeonDojo sends the game and decision data needed for that report to your configured provider. [AI assessment](../reference/study.md#ai-assessment)
 
-This guide walks through every workspace in the header and each of its tabs. Each chapter starts with what a newcomer needs and ends with details for stronger players. Exact rules, limits and edge cases are in the [reference](../index.md#feature-reference); a *Details* link at the end of a section leads to the matching part.
+The chapters follow the workspaces in the macOS app. The screenshots come from the archived browser client, so some controls have a different position or label on the Mac. The [feature reference](../index.md#feature-reference) covers rules, limits, and engine behavior in detail.
 
 | Level | You are … | Start with |
 | --- | --- | --- |
@@ -38,20 +38,20 @@ Tips for a particular level are marked with these labels:
 
 ## 1. Finding your way around
 
-Open **NeonDojo.app** in Finder. [Build and launch the macOS app](https://github.com/HendrikReh/neondojo#native-macos-desktop-app-gpui). The header is the same in every workspace.
+Open **NeonDojo.app** in Finder. On your first launch, **Home** offers match import and quick access to the workspaces. To try it with an included match, press **⌘O** and choose `backend/tests/fixtures/WC2014.xg` from the checkout. The match opens in **Analysis**. [Build and launch the app](https://github.com/HendrikReh/neondojo/blob/main/README.md#quick-start) · [First-match walkthrough](https://github.com/HendrikReh/neondojo/blob/main/README.md#analyze-your-first-match)
 
 ![The NeonDojo header with its seven workspaces, Help, the profile selector and Settings](images/header.webp)
 
 | # | Header item | What you do there |
 | --- | --- | --- |
 | 1 | **Playing** | Play a match or money session against GNUbg or NeonGammon, with optional feedback. |
-| 2 | **Analysis** | Review a match move by move, compare candidate moves, and study cube decisions and statistics. NeonDojo opens here. |
+| 2 | **Analysis** | Review a match move by move, compare candidate moves, and study cube decisions and statistics. |
 | 3 | **Study** | Review flashcards, read learning reports, and practice your recurring mistakes. |
 | 4 | **Positions** | Browse saved positions and search every analyzed decision of a player. |
 | 5 | **Match database** | Import matches, organize them into databases, search, filter, export, and start bulk analyses. |
 | 6 | **Player database** | Look up players, their aliases, PR and match history. |
 | 7 | **Extras** | Run engine benchmarks and engine duels, back up the database, and check versions. |
-| 8 | **Help** | Choose **NeonDojo manual** or **NeonGammon manual** to open the corresponding guide in a new browser tab. |
+| 8 | **Help** | Choose **NeonDojo manual** or **NeonGammon manual** to open the corresponding guide in your browser. |
 | 9 | **Profile** | Switch configuration profiles and see whether the current settings differ from the saved profile. |
 | 10 | **Settings** (gear) | Set the language, appearance, engines, error thresholds, playing defaults and board artwork. |
 
@@ -93,16 +93,16 @@ flowchart LR
   E --> E3["Database backup"]
   E --> E4["Versions"]
 
-  SET --> SET1["General · Appearance · Analysis · Playing · Board · Engines · Profiles"]
+  SET --> SET1["General · Appearance · Analysis · Playing · Board · Engines · AI provider · Profiles"]
 ```
 
 **Keyboard:** Focus a header tab and use **Left**/**Right** to move between workspaces. **Home** selects Playing and **End** selects Extras. The same keys work in the tab rows inside each workspace. Press **Tab** from the selected workspace tab to reach **Help**, then **Enter** to open it or **Escape** to close it.
 
 **Navigation style:** The current tab is shown with the accent color and an underline. Buttons with an icon show a tooltip when you hover over them or focus them with **Tab**. If a button has a keyboard shortcut, the tooltip names it.
 
-**Home:** Select the NeonDojo logo to see the last analysis board and continue at the displayed game and move. Quick start opens computer match setup and position search. You can also reopen your unfinished computer match or study available cards. On your first visit, select **Import match**, drop a file or folder, or open an existing match from the database.
+Click the NeonDojo logo or press **⌘0** to return **Home**. After you have opened a match, **Quick start** offers to resume the last analysis. **⌘1** through **⌘7** open the seven workspaces in header order. **⌘K** lets you search for a command or workspace by name.
 
-**What NeonDojo remembers:** Each browser tab keeps its own database selection, search filters, sort order, study deck and analysis filters. Column choices, column widths and board sizes are stored in the browser. The selected match, game and move are restored after a reload. Details: [Configuration profiles](../reference/settings.md#configuration-profiles)
+The Mac app remembers the last match, game and position, window bounds, and table and board widths in `~/Library/Application Support/NeonDojo/ui-state.json`. Configuration profiles in the library hold preferences such as engine depth and error thresholds. [Configuration profiles](../reference/settings.md#configuration-profiles)
 
 ### The typical workflow
 
@@ -110,7 +110,7 @@ Most users follow the same loop. You can enter it at any point.
 
 ```mermaid
 flowchart LR
-  I["Import a match<br/>(Match database)"] --> AN["Analyze it<br/>(Analyze game / Analyze selected matches)"]
+  I["Import a match<br/>(Match database)"] --> AN["Analyze it<br/>(Analysis options / Analyze selected matches)"]
   PL["Play the engine<br/>(Playing)"] --> AN
   AN --> R["Review errors<br/>(Analysis: Checker, Cube, Statistics)"]
   R --> SV["Save positions<br/>and create flashcards"]
@@ -134,11 +134,11 @@ flowchart LR
 The **New match** dialog opens over the board. Your current match stays visible behind it.
 
 1. Check **Your name** and choose the **Bot engine** and its **Playing strength**. These start from your settings and apply only to this match.
-   - With a verified **NeonGammon** installation that supports presets, **Playing strength** offers four **Difficulty presets** (**Beginner**, **Casual**, **Intermediate**, and **Full Strength**) alongside fixed depths (`1-ply`, `2-ply`) and **2-ply + Top-2 (10 mEq)**. For five-point matches, the presets show about 20.3, 15.8, 9.3, and 1.0 PR, respectively. Full Strength uses 3-ply for checker moves and 2-ply for cube decisions. In **2-ply + Top-2**, NeonGammon re-evaluates the two leading checker plays at 3-ply in contact positions when they are within 0.010 equity at 2-ply, while other checker moves and all cube decisions stay at 2-ply. Switching **Bot engine** to NeonGammon for a match starts at `2-ply`.
+   - With a verified NeonGammon installation that supports presets, **Playing strength** offers four **Difficulty presets** (**Beginner**, **Casual**, **Intermediate**, and **Full Strength**) alongside the verified fixed depths and **2-ply + Top-2 (10 mEq)**. For five-point matches, the presets show about 20.3, 15.8, 9.3, and 1.0 PR, respectively. Full Strength uses 3-ply for checker moves and 2-ply for cube decisions. In **2-ply + Top-2**, NeonGammon re-evaluates the two leading checker plays at 3-ply in contact positions when they are within 0.010 equity at 2-ply, while other checker moves and all cube decisions stay at 2-ply. Switching **Bot engine** to NeonGammon for a match starts at `2-ply`.
 2. Choose **Your checkers**: **White** or **Black**. Your checkers are always shown at the bottom of the board.
 3. Choose the **Match length**: a **Money game** or a match of 1, 3, 5, 7, 9, 11, 15, 21 or 25 points.
 4. Choose a **Play mode**. The modes are described in the next section.
-5. Select **Start match**.
+5. Select **Start match** or press **⌘Enter**.
 
 The line above the button shows which engine analyzes your decisions and which rules engine runs the game. Select the gear button beside it to change the saved engine defaults in **Settings → Playing**. A match keeps the engine settings it was started with. Close the dialog with **Close** or Escape, or select **Back to match** (or **Resume match** if paused) when a match is open; without a match, **New match** above the board opens it again.
 
@@ -189,6 +189,8 @@ Details: [Playing feedback modes](../reference/playing.md#playing-feedback-modes
 3. **Undo step** (**Z**) takes back one unconfirmed step at a time.
 4. **Confirm turn** (**Enter**) completes the move.
 
+To play a checker turn with the keyboard, Tab to **Choose a checker move** below the board and press **Return**. Use the arrow keys and **Return** to choose each step, then confirm the turn.
+
 **The doubling cube**
 
 - Click the cube, or select **Double** (**D**), to offer a double before you roll. When the cube lifts as you hover over it, you are allowed to double.
@@ -198,7 +200,7 @@ Details: [Playing feedback modes](../reference/playing.md#playing-feedback-modes
 
 **Resigning, pausing and forfeiting**
 
-- **Resign game** lets you offer a single, gammon or backgammon resignation. The dialog shows the points at stake and the resulting score. GNUbg decides whether to accept.
+- **Resign game** lets you offer a single, gammon or backgammon resignation. The dialog shows the points at stake and the resulting score. The bot engine decides whether to accept. GNUbg applies the result to the game.
 - **Pause match** saves the last confirmed position, including the score, dice and any pending decision. Resume it later from the paused board or from **Match database → Paused Matches**.
 - **Forfeit match** in the **⋯** menu concedes a point match after confirmation.
 
@@ -230,7 +232,7 @@ Select **Open match** to go to the Match database, select **Import match**, or d
 | 2 | **Displayed analysis** | Chooses which saved analysis is shown everywhere in this match. The trash button deletes the selected analysis after confirmation. |
 | 3 | **Game selector** | Choose a game, or use the arrows for the previous and next game. Each entry shows the starting score, the number of moves and the Crawford status. |
 | 4 | **Analysis tabs** | **Checker**, **Statistics**, **Cube**, **Notes** and **Study cards**. |
-| 5 | **Analyze game / Analysis options** | Start an analysis of the selected game, or choose the engine and depth and recalculate a single position or its dice equity. The progress bar shows running jobs. |
+| 5 | **Analyze / Analysis options** | Choose the engine, depth and scope for a new calculation. The header shows the progress of running jobs. |
 | 6 | **Move history** | Every move of the game with notation, player, dice and equity loss. Doubles, takes and passes appear between the checker moves. |
 | 7 | **Board views** | **Initial**, **Arrows** and **Final** show the position before, during and after the selected move. |
 | 8 | **Save position / Search this position** | Bookmark the decision into [Positions](#5-positions), or search the library for the same board. |
@@ -277,19 +279,25 @@ Details: [Candidate comparison and decision review](../reference/analysis.md#can
 
 > **Pro:** Compare moves starts with the deepest loaded result for each engine. The local columns show their equity minus XG's equity only where the values are comparable. Equities are never compared across different units.
 
+#### Position rollouts
+
+When two checker plays look close, you can have NeonGammon simulate games from each resulting board. With a verified NeonGammon installation that supports rollouts, choose **Roll out selected moves** in **Candidate moves** or **Compare moves**, pick two different legal plays, and choose **Start rollout**. Reopen the same decision to find the run under **Saved rollouts**. **Too close to call** means the approximate 95% interval for the equity difference includes zero.
+
+For a cube offer or response, select the decision in **Cube** and choose **Roll out cube decision**. If an imported XG file already contains a rollout, **Rollout details** opens the recorded result directly. [Rollout settings and interpretation](../reference/analysis.md#position-rollouts)
+
 #### Dice equity
 
 ![Dice equity grid with 36 cells, color-coded by the expected equity of each roll](images/analysis-dice.webp)
 
 **Dice equity** shows how good each roll would be in the current position. The 6 × 6 grid covers all 36 ordered rolls. They come from 21 distinct pairs: each double counts once (1/36) and each other pair counts twice (2/36). **Ø** is the weighted average over all rolls. Green cells are at or above the average and yellow cells are below it. Select a cell to see the best play for that roll and its probability, and to show that play on the board. When a roll has no legal move, the forced pass is evaluated.
 
-If no saved result exists, NeonDojo starts the calculation automatically with the engine and depth of your active profile. After a failure, select **Dice equity** again to retry. Use **Analysis options → Recalculate dice equity …** to calculate again at a different depth. **Delete dice equity** beside **Ø** removes the displayed result after confirmation.
+If the active engine has no saved result or pending calculation for this position, opening **Dice equity** starts a job at the profile’s depth. If it fails, choose **Retry**. Choose **Recalculate dice equity** in the dice panel to run it at another depth. **Delete dice equity** beside **Ø** asks for confirmation before removing the displayed result.
 
 > **Advanced:** Dice equity shows which rolls you are playing for and which rolls hurt you. It helps when you are deciding between a safe play and a bold one.
 
 #### Game rolls
 
-**Game rolls** shows how often each roll came up in the selected game (observed frequencies, not an equity analysis). It loads on demand when you open the tab so switching games paints the board without waiting for roll counts; if loading fails, choose **Try again**. Use it to check whether a game was decided by the dice.
+Choose **Game rolls** to count the rolls recorded in the selected game, or **Match rolls** for totals across the match. The counts show how often each roll occurred. To see what those rolls would be worth at a particular position, open **Dice equity**.
 
 ![Game rolls shows the distribution of rolls in the selected game](images/analysis-rolls.webp)
 
@@ -297,8 +305,8 @@ If no saved result exists, NeonDojo starts the calculation automatically with th
 
 ![Analysis options with engine, depth, Recalculate position and Recalculate dice equity](images/analysis-options.webp)
 
-- **Analyze game** analyzes the selected game with the engine and depth shown in **Analysis options**. The time estimate is based on your [benchmarks](#benchmark). To analyze whole matches, use [Analyze selected matches …](#bulk-actions) in the Match database.
-- **Recalculate position …** and **Recalculate dice equity …** calculate only the current position at the depth you choose.
+- Open the gear beside **Analyze**, choose the engine and depth, and set **Analysis scope** to the numbered game or **Entire match**. Choose **Start**. For several matches, use **Analyze selected matches** in the Match database. [Bulk actions](#bulk-actions)
+- For a single decision, open **Checker → Candidate moves → Recalculate position**. For all possible rolls from that board, open **Checker → Dice equity → Recalculate dice equity**.
 - Analyses run as background jobs. They keep running when you switch tabs or close the dialog. Progress and remaining time appear in the header.
 
 NeonDojo numbers depths the same way for GNUbg and NeonGammon, like XG: 1-ply is the raw evaluation. GNUbg's own manual calls that level 0-ply, so NeonDojo's 3-ply is GNUbg's 2-ply.
@@ -318,7 +326,7 @@ flowchart TD
   SEL -- "Explicit choice" --> EXP["exactly that analysis,<br/>kept across reloads"]
   AUTO --> USE["Checker and Cube review, move colors,<br/>Statistics, new flashcards"]
   EXP --> USE
-  NEW["Analyze game / Recalculate"] -. "uses the engine and depth<br/>from Analysis options" .-> C
+  NEW["Start a new calculation"] -. "stores the result with its<br/>engine, depth and scope" .-> C
 ```
 
 - Positions that the chosen analysis does not cover stay **unavailable**. NeonDojo never fills the gaps with values from another analysis.
@@ -383,7 +391,7 @@ Details: [Tags and comments](../reference/analysis.md#tags-and-comments)
 Use this tab to turn analyzed positions into flashcards.
 
 1. **Choose deck**, or create one with **Create deck**.
-2. Select **Add current position**, or set a **Minimum loss** and a **Player** and select **Add errors from game &lt;N&gt;** (or **Add match errors** when no game is selected) to import that player's errors from the selected game.
+2. For the selected checker decision, choose **Add current position**. To collect errors from the whole match, choose **Add match errors**. The Mac app includes both players and uses a minimum loss of 0.040 for this action.
 3. **Suggest positions** proposes up to ten decisions from the whole match. Up to three of them come from mistake groups that recur for this player in other matches, and the rest are the largest losses. Choose the cards you want to keep.
 4. Optional **Topic tags** help you filter cards later. Use `::` for subtopics, for example `cube::take-point`.
 
@@ -401,7 +409,7 @@ Details: [Create and manage decks](../reference/study.md#create-and-manage-decks
 
 ![Study overview with the next step, due flashcards and recurring mistakes](images/study-overview.webp)
 
-- **Next step** suggests what to do now. **Study due cards** opens the deck that holds the card that has been due longest. If no cards are due, **Practice mistake group** opens your costliest mistake group.
+- **Next step** suggests what to do now. **Review due cards** opens the deck that holds the card that has been due longest. If no cards are due, **Practice mistake group** opens your costliest mistake group.
 - **Due flashcards** shows today's due reviews and new cards. **New cards per day** (0 to 1,000, 10 by default) limits how many cards you see for the first time each day. Set it to 0 to pause new cards. Due reviews are always offered.
 - **My recurring mistakes** shows up to three mistake groups of your player that occur in at least two matches. **Open mistake overview** opens the full list.
 
@@ -464,7 +472,7 @@ Details: [Flashcards and Anki](../reference/study.md#flashcards-and-anki)
 A **learning review** records your decisions in a game or match from Playing. Money games are reviewed automatically after each game. For a point match, create the review with **Learning review** in the move history, or with **Create AI assessment** when the match ends. Reports lists all saved reviews grouped by money session or match. Each entry shows the date, score, play mode, whether learning aids were used, the analysis depth and the first-attempt PR. Select **Open report** to see it.
 
 - **Decisions and attempts** lists your first attempts, retries and corrections. Select a decision to see the original position and the engine's recommendation, with **Initial**, **Arrows** and **Final** views.
-- **AI assessment** (optional, point matches only) writes a summary covering ten topics, up to three key decisions and practice tasks. It is created only when you start it. An OpenAI API key must be configured on the backend. Personal names, notes and raw SGF are left out of the request.
+- **AI assessment** (optional, point matches only) summarizes your play and suggests practice tasks. Set up a provider and model under **Settings → AI provider** and choose **Save provider**. Starting an assessment sends the game and decision data for the report. The request omits personal names, free-text notes and raw SGF.
 
 Use **Left**/**Right** to switch between the report tabs and **Escape** to return to the archive.
 
@@ -664,8 +672,8 @@ Details: [Engine duels](../reference/extras.md#engine-duels)
 
 ![Database backup with Export backup and Restore backup](images/extras-backup.webp)
 
-- **Export backup** downloads a single `.neondojo-backup` file. It contains all match databases, original files, notes, analyses, saved positions, player profiles, settings and learning history.
-- **Restore backup** **replaces all data** of the installation with the backup.
+- Choose **Export backup** and a location for the `.neondojo-backup` file. It holds the library, including the original match files, saved analyses, notes, profiles, and study history.
+- On the destination Mac, **Choose backup file** opens a preview. Select **Review database replacement** to compare the two libraries. **Replace database** overwrites the destination library. Export it first if you want to keep a copy. The destination keeps its local engine installations and opening-book paths.
 
 ```mermaid
 sequenceDiagram
@@ -723,7 +731,7 @@ Select the gear in the header. Choose a category on the left. **Apply** saves yo
 <td><img src="images/settings-playing.webp" alt="Settings: Playing"><br><b>Playing</b>: bot engine and strength (including <b>2-ply + Top-2 (10 mEq)</b> for NeonGammon), default play mode, <i>Open training analysis automatically</i>, game sounds and bear-off direction.</td>
 </tr>
 <tr>
-<td><img src="images/settings-board.webp" alt="Settings: Board"><br><b>Board</b>: choose a playing surface from the gallery. The <b>Checker set</b> and <b>Doubling cube</b> menus start at <b>Match board</b>. Choose another theme in either menu to preview a mix. The dice come with the checker set. Use <b>Apply</b> to save your combination.</td>
+<td><img src="images/settings-board.webp" alt="Settings: Board"><br><b>Board</b>: choose a playing surface from the gallery. Choose <b>Checker set</b>, <b>Doubling cube</b> and <b>Dice</b> independently. <b>Match board</b> follows the surface. For dice, <b>Match checkers</b> follows the checker set. Use <b>Import BGBlitz ZIPs…</b> to add artwork and <b>Apply</b> to save your selection.</td>
 <td><img src="images/settings-profiles.webp" alt="Settings: Profiles"><br><b>Profiles</b>: the active profile and its changes, <b>Save in profile</b>, <b>Save as new profile</b>, and <b>Profile actions</b> (Rename, Delete).</td>
 </tr>
 </table>
@@ -778,7 +786,7 @@ flowchart LR
 1. Play short matches in **Tutor** mode. When a warning appears, choose **Try again** before you look at **Show solution**.
 2. After each match, open the report in **Study → Reports** and walk through *Decisions and attempts*.
 3. Save positions you want to remember, and add them to a deck from **Positions** or **Analysis → Study cards**.
-4. Spend five minutes a day in **Study → Overview → Study due cards**.
+4. Spend five minutes a day in **Study → Overview → Review due cards**.
 5. Look up unfamiliar terms in the [glossary](#13-glossary).
 
 **Advanced: find and fix your leaks**
@@ -792,7 +800,7 @@ flowchart LR
 **Professional: precise preparation**
 
 1. Choose the **Displayed analysis** deliberately. Use **Compare saved analyses** to see how much a deeper analysis changes the PR and the error counts.
-2. Use **Compare moves** and its **|Δ|** sorting to find positions where the engines disagree. These positions usually deserve a rollout in XG.
+2. Use **Compare moves** and its **|Δ|** sorting to find positions where the engines disagree. Use a [position rollout](#position-rollouts) to compare two legal plays from that decision.
 3. Use **All analyzed decisions** with score and cube filters to build drill sets for specific match situations.
 4. Organize flashcards with hierarchical **topic tags**, sync them with Anki, and measure progress with **Transfer practice**.
 5. Use **Benchmark** and **Engine duels** to choose the depth that fits your hardware and time budget.
@@ -803,6 +811,10 @@ flowchart LR
 
 | Where | Key | Action |
 | --- | --- | --- |
+| macOS app | **⌘0**, **⌘1** – **⌘7** | Home, then Playing, Analysis, Study, Positions, Match database, Player database, Extras |
+| | **⌘O** / **⌘⇧O** | Import match files / folders |
+| | **⌘N** / **⌘Enter** | Open New match / start the match from setup |
+| | **⌘K** / **⌘,** | Open the command palette / Settings |
 | Header and tab rows | **Left** / **Right**, **Home** / **End** | Previous or next tab, first or last tab |
 | Analysis | **Left** / **Right** | Previous or next move, when no control has focus |
 | | **E** / **Shift+E** | Next or previous error in the active review |
@@ -824,7 +836,7 @@ flowchart LR
 | Settings | **Up** / **Down**, **Home** / **End** | Switch categories |
 | Dialogs and menus | **Escape** | Close and return focus to the button that opened them |
 
-Shortcuts are ignored while you type in a text field. When a dialog is open, only its own buttons react to shortcuts.
+Single-letter play and review shortcuts act on the focused workspace. Tab to a dialog button and press **Return** to activate it.
 
 ---
 
@@ -832,14 +844,14 @@ Shortcuts are ignored while you type in a text field. When a dialog is open, onl
 
 | Symptom | What to check |
 | --- | --- |
-| The footer shows *Backend / GNUbg unavailable* | In the native app, check the database connection and use **Settings → Engines → Check installation**. For the browser reference, open <http://127.0.0.1:8787/api/health>. It reports whether the database responds and which GNUbg version was found. If the page does not load, the NeonDojo backend is not running; see the [project README](https://github.com/HendrikReh/neondojo/blob/main/README.md). |
+| NeonDojo cannot connect to the library | Start PostgreSQL. If you use the bundled database, run `docker compose up -d --wait db` from the checkout. In the connection banner choose **Try again**, check the database name and port in the URI, then choose **Try again** to reconnect. [Database setup](https://github.com/HendrikReh/neondojo/blob/main/README.md#database-and-engine) |
 | Analyses fail | **Settings → Engines → Check installation**. GNUbg needs its neural-network weights. Playing also needs GNUbg's embedded Python. |
-| NeonGammon is unavailable (or difficulty presets are disabled) | Under **Settings → Engines → NeonGammon**, enter the full path to the environment’s `bin/python` and choose **Verify and save**. Use the locked 4.0.0 build for all features. With a verified 3.0.0 installation, choose a ply-based strength. See [NeonGammon setup](../open-sage-local.md). |
-| A move shows a dash instead of a loss | The displayed analysis does not cover this position. Run **Analyze game**, or choose another **Displayed analysis**. |
+| NeonGammon is unavailable or a preset is disabled | In **Settings → Engines**, enter the full path to the Python executable in the NeonGammon environment and choose **Verify and save**. The install guide pins 4.0.1 for new installations. Named presets require a supported release with preset support (3.1.0 onward) and the checker depth for that preset. [Installation](../open-sage-local.md#reproducible-installation) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
+| A move shows a dash instead of a loss | The displayed analysis does not cover this position. Analyze the numbered game under **Analysis options**, or choose a saved result that covers the decision under **Displayed analysis**. |
 | No PR is shown | PR needs a **complete** native GNUbg analysis of the match. Imported, NeonGammon and partial analyses don't supply PR. Bot matches played with learning aids show no PR. |
 | *My recurring mistakes* shows nothing | Choose a player, and check the database, minimum-loss and *Only matches played without learning aids* filters. The player's matches need an analysis; **Analyze in Player database** leads to **Analyze unrated matches …**. |
 | An import is rejected | Check the format and its limitations in [Importing](#importing). The error message names the file and the reason. |
-| *Apply* reports a conflict | Another browser window saved newer settings. **Apply** retries your changed settings against the newer version. If the conflict remains, choose **Load latest and discard draft**, or save your changes as a new profile in **Settings → Profiles**. |
+| *Apply* reports a conflict | Another window saved newer settings. Note the changes you want to keep, choose **Load latest and discard draft**, then edit the current settings and apply again. |
 | A benchmark is running and other work waits | This is intended. Engine work resumes when the benchmark finishes or is cancelled. |
 
 For installation and server details, see the [project README](https://github.com/HendrikReh/neondojo/blob/main/README.md). Detailed behavior is described in the [reference](../index.md#feature-reference).
@@ -850,7 +862,7 @@ For installation and server details, see the [project README](https://github.com
 
 | Term | Meaning |
 | --- | --- |
-| **Equity** | The expected result of a position for the player on roll, in points per game. +1.0 means a certain single win. |
+| **Equity** | The expected value of a decision from the indicated player’s perspective. In money play, an equity of +1 at a unit cube means one point in expectation. Read the unit shown beside the result when comparing analyses. |
 | **Equity loss / normalized equity loss** | How much worse a decision is than the best one. *Normalized* makes match-play values comparable with money play. |
 | **Error grades** | *Questionable*, *Error*, *Blunder* and *Large Blunder*, defined by the [thresholds](#error-grades). |
 | **PR (performance rating)** | 500 × normalized equity loss per decision. Lower is better. Strong experts average in the low single digits. GNUbg and XG count decisions differently, so compare PR values from the same source. |

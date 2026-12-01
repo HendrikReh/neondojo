@@ -2,7 +2,13 @@
 
 NeonDojo is a local backgammon study app for Apple Silicon Macs. Import matches, review checker plays and cube decisions, and practice positions from your own games.
 
-[Install NeonDojo](https://github.com/HendrikReh/neondojo/blob/main/README.md#quick-start) or open the [illustrated user guide](user-guide/README.md) for a walkthrough of every workspace.
+## Getting started on macOS
+
+1. Build and open the app, connect your PostgreSQL library, and check GNUbg in **Settings → Engines**. [Installation and first launch](https://github.com/HendrikReh/neondojo/blob/main/README.md#quick-start)
+2. Press **⌘O** to import a match. The walkthrough uses an included tournament match and shows how to analyze one game and compare your move with the engine’s choice. [Analyze your first match](https://github.com/HendrikReh/neondojo/blob/main/README.md#analyze-your-first-match)
+3. Keep a decision for practice. In **Analysis → Study cards**, choose or create a deck and select **Add current position**. In **Study → Flashcards & Anki**, select the deck and click **Review due cards**. Check your answer and rate the card to schedule its next review. [Creating cards](user-guide/README.md#study-cards) · [Studying a card](user-guide/README.md#studying-a-card)
+
+To play against the computer, press **⌘N** and choose a play mode. **Tutor** can warn you before you commit a move. [Starting a match](user-guide/README.md#starting-a-match) · [Illustrated user guide](user-guide/README.md)
 
 ## Feature reference
 

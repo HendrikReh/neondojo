@@ -68,6 +68,24 @@ def sidecar_replies(depth, identity, frames):
 
 
 class GameParity(unittest.TestCase):
+    @unittest.skipIf(tuple(map(int, version('neongammon').split('.'))) < (4, 0, 1),
+                     'requires the corrected bearoff calculation')
+    def test_cubeless_duel_bearoff(self):
+        board = [0] * 26
+        board[1:7] = [2, 3, 0, 0, 3, 6]
+        board[21:23] = [-1, -3]
+        release = RELEASES[version('neongammon')]
+        identity, moves = sidecar_exchange([
+            dict(operation='initialize', profile=dict(plies=2, threads=4, cubeless=True,
+                                                      artifact_fingerprint=release['fingerprint'])),
+            dict(operation='checker', board=board, dice=[2, 1],
+                 context=dict(cube_value=1, cube_owner='centered', away1=0, away2=0,
+                              is_crawford=False, jacoby=False)),
+        ])
+        self.assertEqual(identity['package_version'], version('neongammon'))
+        probability = next(move['probabilities'][0] for move in moves if move['notation'] == '6/5 2/off')
+        self.assertAlmostEqual(probability, 78 / 65535**2, delta=2e-15)
+
     def test_all_decisions(self):
         checkers, cubes = fixture()
         self.assertEqual((len(checkers), len(cubes)), (44, 43))

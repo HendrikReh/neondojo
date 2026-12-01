@@ -896,6 +896,89 @@ fn init_headless_test_env(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn opening_book_status_offers_management_only_when_unavailable(cx: &mut TestAppContext) {
+    use neondojo::opening_book::{BookConfig, lookup, lookup_with_rules};
+
+    init_headless_test_env(cx);
+    let match_id = Uuid::new_v4();
+    let imported = neondojo::import::parse_sgf("(;GM[6]RU[Jacoby];W[31hefe])").unwrap();
+    let opening = &imported.positions[0];
+    let position = Position {
+        player: opening.player,
+        board: opening.board.clone(),
+        position_id: opening.position_id.clone(),
+        gnubg_match_id: opening.match_id.clone(),
+        ..sample_position(match_id, 1, 1)
+    };
+    let missing_books = tempdir().unwrap();
+    let mut config = BookConfig {
+        version: 1,
+        provider: "off".into(),
+        path: missing_books
+            .path()
+            .join("missing.sqlite")
+            .display()
+            .to_string(),
+        xg_path: missing_books
+            .path()
+            .join("missing.ob")
+            .display()
+            .to_string(),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let off = runtime.block_on(lookup(&config, &position, None)).unwrap();
+    config.provider = "automatic".into();
+    let unavailable = runtime.block_on(lookup(&config, &position, None)).unwrap();
+    let no_entry = runtime
+        .block_on(lookup_with_rules(&config, &position, None, None))
+        .unwrap();
+
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(match_id);
+            let position_id = position.id;
+            ws.positions = vec![position];
+            ws.select_checker_position(position_id, window, cx);
+        });
+        let toggle = "analysis-opening-book-toggle";
+        let shortcut = "analysis-manage-opening-books";
+        for (result, label) in [
+            (off, "Off"),
+            (no_entry, "No book entry"),
+            (unavailable, "Book unavailable"),
+        ] {
+            workspace.update(cx, |ws, cx| {
+                ws.opening_book = Some(result);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let expected = format!("Opening book. {label}");
+            assert_eq!(window.find(toggle).label(), Some(expected.as_str()));
+            assert_eq!(
+                window.try_find(shortcut).is_some(),
+                label == "Book unavailable"
+            );
+        }
+        assert_eq!(window.find(shortcut).label(), Some("Manage opening books"));
+        window.click(shortcut, cx);
+        window.render_frame(cx);
+        assert!(window.find("book-bgdb-path-input").visible());
+        assert!(window.find("book-xg-path-input").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAppContext) {
     init_headless_test_env(cx);
     let (window, workspace) = cx.update(|cx| {
@@ -1840,13 +1923,32 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             Some(gpui_kit::Role::Cell)
         );
         let filters = "analysis-move-filter-bar";
-        assert_eq!(
-            window
-                .within(filters)
-                .find_all_by_role(Role::RadioButton)
-                .len(),
-            6
-        );
+        for (locale, errors_label) in [
+            (neondojo_i18n::Locale::En, "Errors"),
+            (neondojo_i18n::Locale::De, "Fehler"),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            let radios = window.within(filters).find_all_by_role(Role::RadioButton);
+            assert_eq!(radios.len(), 6);
+            assert_eq!(radios[1].label(), Some(errors_label));
+            let history = window.find("analysis-move-history-pane").bounds();
+            let first_move = window.find(format!("move-row-{pos1_id}")).bounds();
+            let top = radios[0].bounds().top();
+            let gap = first_move.top() - top;
+            assert!(
+                gap <= px(32.),
+                "{locale:?}: first move starts {gap} below the filters"
+            );
+            for radio in radios {
+                let bounds = radio.bounds();
+                assert_eq!(bounds.top(), top, "{locale:?}: {:?} wrapped", radio.label());
+                assert!(bounds.left() >= history.left() && bounds.right() <= history.right());
+                assert!(first_move.top() >= bounds.bottom());
+            }
+        }
+        crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
+        window.render_frame(cx);
         window.within(filters).click(4usize, cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).move_filter, MoveHistoryFilter::Blunder);

@@ -635,16 +635,19 @@ impl AppShell {
             local.appearance.mode,
             &local,
         );
-        let credentials = cx.read_credentials(crate::settings::provider::KEYCHAIN_SERVICE);
+        let credentials = cx.background_executor().spawn(async {
+            use crate::settings::provider::{credentials_path, load_credentials};
+            match credentials_path() {
+                Some(path) => load_credentials(&path),
+                None => Ok(None),
+            }
+        });
         let task = TokioBridge::spawn_write(cx, async move {
             let mut core_config = core_config;
-            core_config.desktop_provider = match credentials
-                .await
-                .and_then(crate::settings::provider::decode_credentials)
-            {
+            core_config.desktop_provider = match credentials.await {
                 Ok(provider) => provider,
                 Err(_) => {
-                    tracing::warn!("AI assessment Keychain item could not be read");
+                    tracing::warn!("AI assessment credentials file could not be read");
                     Some(neondojo::match_assessment::AssessmentProvider::unavailable())
                 }
             };

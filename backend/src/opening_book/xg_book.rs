@@ -596,6 +596,32 @@ mod tests {
         assert!(!book.index.keys().next().unwrap().beaver);
     }
     #[tokio::test]
+    async fn automatic_miss_is_no_entry_when_only_xg_is_readable() {
+        use super::super::{BookConfig, BookLookupStatus, lookup};
+
+        let directory = tempfile::tempdir().unwrap();
+        let xg_path = directory.path().join("book.ob");
+        std::fs::write(&xg_path, fixture()).unwrap();
+        let config = BookConfig {
+            version: 1,
+            provider: "automatic".into(),
+            path: directory
+                .path()
+                .join("missing.sqlite")
+                .display()
+                .to_string(),
+            xg_path: xg_path.display().to_string(),
+        };
+        let p = position("(;GM[6]MI[length:7];W[31hefe])", 0);
+        let result = lookup(&config, &p, None).await.unwrap();
+        assert_eq!(result.status(), BookLookupStatus::NoEntry);
+        assert_eq!(
+            result.reason.as_deref(),
+            Some("No XG position reference for this board and rule context")
+        );
+    }
+
+    #[tokio::test]
     #[ignore = "requires official installed XG opening book"]
     async fn official_point_match_inert_beaver_record_remains_reachable() {
         let p = position("(;GM[6]MI[length:1];W[41mihg];B[42qusu])", 1);
