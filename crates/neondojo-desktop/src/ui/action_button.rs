@@ -413,6 +413,7 @@ impl RenderOnce for ActionButton {
             .clone();
 
         let mut el = BaseButton::new(self.id)
+            .key_context(crate::keybindings::CTX_ACTION_BUTTON)
             .disabled(self.disabled)
             .selected(self.active)
             .tab_stop(self.tab_stop)

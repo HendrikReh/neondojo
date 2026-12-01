@@ -2,10 +2,11 @@
 //! `BoardReview` keyboard action helper (`useBoardReviewShortcuts.ts`).
 
 use crate::i18n::current_locale;
-use crate::keybindings::{CTX_BOARD_REVIEW, CTX_TEXT_NAV, NavFirst, NavLast, NavNext, NavPrev};
+use crate::keybindings::CTX_BOARD_REVIEW;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::{ActionButton, ActionButtonVariant};
 use crate::ui::icons::ActionIconName;
+use crate::ui::radio_navigation::navigable_radio;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
@@ -69,25 +70,9 @@ pub(crate) fn board_view_radios(
             let label = view_mode_label(locale, mode);
             let radio = Radio::new(label).label(label);
             let radio = radio.when_some(on_mode.clone(), |radio, handler| {
-                let select = move |target: usize, window: &mut Window, cx: &mut App| {
-                    for _ in target..index {
-                        window.focus_prev(cx);
-                    }
-                    for _ in index..target {
-                        window.focus_next(cx);
-                    }
-                    handler(modes[target], window, cx);
-                };
-                let prev = select.clone();
-                let next = select.clone();
-                let first = select.clone();
-                let count = modes.len();
-                radio
-                    .key_context(CTX_TEXT_NAV)
-                    .on_action(move |_: &NavPrev, w, cx| prev((index + count - 1) % count, w, cx))
-                    .on_action(move |_: &NavNext, w, cx| next((index + 1) % count, w, cx))
-                    .on_action(move |_: &NavFirst, w, cx| first(0, w, cx))
-                    .on_action(move |_: &NavLast, w, cx| select(count - 1, w, cx))
+                navigable_radio(radio, index, modes.len(), move |target, window, cx| {
+                    handler(modes[target], window, cx)
+                })
             });
             match mode {
                 Before => radio.tooltip(format!("{label} (←)")),

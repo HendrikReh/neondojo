@@ -15,6 +15,7 @@ pub const CTX_BOARD_REVIEW: &str = "NeonBoardReview";
 pub const CTX_MODAL: &str = "NeonModal";
 pub const CTX_TABLE: &str = "NeonTable";
 pub const CTX_TEXT_NAV: &str = "NeonTextNav";
+pub const CTX_ACTION_BUTTON: &str = "NeonActionButton";
 pub const CTX_SPLITTER: &str = "NeonSplitter";
 pub const CTX_TEXT_INPUT: &str = "Input";
 
@@ -180,6 +181,13 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("4", RateEasy, study_ctx),
         // Modal escape
         KeyBinding::new("escape", CloseModal, modal_ctx),
+        // Let the focused button handle Return, including its normal key-up click.
+        // Elsewhere in a dialog, GPUI Kit's default Confirm binding still applies.
+        KeyBinding::new(
+            "enter",
+            gpui_kit::NoAction {},
+            Some("Dialog > NeonActionButton"),
+        ),
         // Roving text navigation
         KeyBinding::new("left", NavPrev, nav_ctx),
         KeyBinding::new("right", NavNext, nav_ctx),

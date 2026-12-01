@@ -1474,6 +1474,21 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         );
         window.within(depths).click(4usize, cx);
         assert_eq!(jobs.read(cx).options.plies, 5);
+        window.render_frame(cx);
+        for _ in 0..64 {
+            if window.within(depths).find(4usize).focused() == Some(true) {
+                break;
+            }
+            window.focus_next(cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.within(depths).find(4usize).focused(), Some(true));
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(jobs.read(cx).options.plies, 1);
+        window.press("left", cx);
+        window.render_frame(cx);
+        assert_eq!(jobs.read(cx).options.plies, 5);
         jobs.update(cx, |jobs, _| {
             jobs.estimate = Some(neondojo::benchmarks::estimate::AnalysisTimeEstimate {
                 match_id,
