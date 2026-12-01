@@ -8,9 +8,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [1.6.0] - 2026-12-01
 
-Build the native Apple Silicon app from source using the [macOS quick start](README.md#quick-start). Existing libraries are upgraded when the app connects. The [M4 Pro rehearsal](docs/reviews/packaged-upgrade-rehearsal-8a5e7f52.md) verified match history, notes, and study schedules across upgrade and backup restore.
-
-Migrations `0098` through `0107` run at startup. They add engine duel checkpoints, saved position rollouts and AI assessment settings, and repair records used in analysis and player statistics.
+Build the native Apple Silicon app from source using the [macOS quick start](README.md#quick-start).
 
 ### Added
 
