@@ -6,6 +6,8 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+- Save AI assessment credentials in a private local file to avoid Keychain prompts. If you previously saved a key in Keychain, enter it again in **Settings → AI provider**. The `.env` fallback still works. [AI assessments](docs/reference/study.md#ai-assessment)
+
 ## [1.6.1] - 2026-12-01
 
 - Pin NeonGammon 4.0.1 for Apple Silicon. Its corrected bearoff calculation lets cubeless engine duels continue through positions with a very small win probability. Install and verify the new wheel, then repeat an affected series with its original seed. [Engine setup](docs/open-sage-local.md)

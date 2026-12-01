@@ -756,6 +756,8 @@ async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mu
 async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     cx: &mut TestAppContext,
 ) {
+    let tmp = tempfile::tempdir().unwrap();
+    let credential_path = tmp.path().join("assessment-provider.json");
     let (window, settings) = open_settings(cx, SettingsCategory::AiProvider);
     let facade = cx.update(|cx| {
         TokioBridge::init(cx).unwrap();
@@ -769,9 +771,11 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
                 .with_openai_key(""),
         )
     });
+    let fallback_model = facade.state().assessment_model();
     cx.update_window(window, |_, window, cx| {
         settings.update(cx, |view, cx| {
             view.facade = Some(facade.clone());
+            view.provider.credentials_path = Some(credential_path.clone());
             cx.notify();
         });
         window.render_frame(cx);
@@ -792,6 +796,19 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     let saved = facade.state().desktop_assessment_provider().unwrap();
     assert!(saved.configured());
     assert_eq!(saved.model(), "my-assessment-model");
+    assert_eq!(facade.state().assessment_model(), saved.model());
+    let restored = super::provider::load_credentials(&credential_path)
+        .unwrap()
+        .unwrap();
+    assert!(restored.configured());
+    assert_eq!(restored.model(), saved.model());
+    assert_eq!(restored.base_url(), saved.base_url());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = std::fs::metadata(&credential_path).unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o777, 0o600);
+    }
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("remove-assessment-provider", cx);
@@ -799,4 +816,11 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     .unwrap();
     cx.run_until_parked();
     assert!(facade.state().desktop_assessment_provider().is_none());
+    assert_eq!(facade.state().assessment_model(), fallback_model);
+    assert!(!credential_path.exists());
+    assert!(
+        super::provider::load_credentials(&credential_path)
+            .unwrap()
+            .is_none()
+    );
 }

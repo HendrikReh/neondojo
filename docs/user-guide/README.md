@@ -472,7 +472,7 @@ Details: [Flashcards and Anki](../reference/study.md#flashcards-and-anki)
 A **learning review** records your decisions in a game or match from Playing. Money games are reviewed automatically after each game. For a point match, create the review with **Learning review** in the move history, or with **Create AI assessment** when the match ends. Reports lists all saved reviews grouped by money session or match. Each entry shows the date, score, play mode, whether learning aids were used, the analysis depth and the first-attempt PR. Select **Open report** to see it.
 
 - **Decisions and attempts** lists your first attempts, retries and corrections. Select a decision to see the original position and the engine's recommendation, with **Initial**, **Arrows** and **Final** views.
-- **AI assessment** (optional, point matches only) summarizes your play and suggests practice tasks. Set up a provider and model under **Settings → AI provider** and choose **Save to Keychain**. Starting an assessment sends the game and decision data for the report. The request omits personal names, free-text notes and raw SGF.
+- **AI assessment** (optional, point matches only) summarizes your play and suggests practice tasks. Set up a provider and model under **Settings → AI provider** and choose **Save provider**. Starting an assessment sends the game and decision data for the report. The request omits personal names, free-text notes and raw SGF.
 
 Use **Left**/**Right** to switch between the report tabs and **Escape** to return to the archive.
 
