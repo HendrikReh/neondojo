@@ -47,6 +47,7 @@ def breakdown(row, revision, matches, hooks, passes):
     overlap_by_phase = dict.fromkeys(PHASES[1:], 0)
     native_wait = inline_wait = 0
     blocking_frames = []
+    queue_io = defaultdict(int)
     for ordinal, match in enumerate(matches, start=1):
         lo, hi = int(match["start_ns"]), int(match["end_ns"])
         if not overlap(*q, lo, hi):
@@ -57,7 +58,14 @@ def breakdown(row, revision, matches, hooks, passes):
         if hooks is not None:
             hook = hooks[hi]
             blocking_frames.append(str(hook["frames"]))
-            native_wait += overlap(*q, hook["before_commit_ns"], hook["wal_hook_ns"])
+            native = hook["wal_hook_ns"] - hook["before_commit_ns"]
+            observed = overlap(*q, hook["before_commit_ns"], hook["wal_hook_ns"])
+            native_wait += observed
+            for key, metric in (hook.get("io") or {}).items():
+                # Counters cover the whole commit. Bound how much could have
+                # occurred before submission or after this note left the queue.
+                queue_io[f"queue_{key}_lower_ns"] += max(0, metric["ns"] - (native - observed))
+                queue_io[f"queue_{key}_upper_ns"] += min(observed, metric["ns"])
             if hook["inline_checkpoint_rc"] is not None:
                 inline_wait += overlap(*q, hook["wal_hook_ns"], hook["hook_exit_ns"])
     result["blocking_import_ordinals"] = "|".join(blocking)
@@ -65,6 +73,9 @@ def breakdown(row, revision, matches, hooks, passes):
     result["queue_other_ns"] = durations["queue"] - sum(overlap_by_phase.values())
     if hooks is not None:
         hook = hooks[b]
+        if hook.get("io"):
+            result.update({f"note_{key}_ns": m["ns"] for key, m in hook["io"].items()})
+            result.update(queue_io)
         result.update(
             blocking_wal_frames="|".join(blocking_frames),
             note_wal_frames=hook["frames"],
@@ -86,7 +97,26 @@ def percentile(values, fraction):
     return sorted(values)[math.ceil(len(values) * fraction) - 1]
 
 
-def analyze(series, samples, trials, read_wal, outliers, rates, pooled):
+def commit_io_rows(info, writes, hooks, passes):
+    ordinals = defaultdict(int)
+    for txn in writes:
+        op = txn["op"]
+        ordinals[op] += 1
+        end = int(txn["end_ns"])
+        h = hooks[end]
+        if not h.get("io"):
+            continue
+        start = end - int(txn["commit_ns"])
+        background = sum(overlap(start, end, p["start_ns"], p["end_ns"]) for p in passes)
+        native = h["wal_hook_ns"] - h["before_commit_ns"]
+        yield dict(**info, op=op, ordinal=ordinals[op], end_ns=end,
+                   commit_ns=end-start, native_ns=native, background_overlap_ns=background,
+                   inline=h["inline_checkpoint_rc"] is not None,
+                   other_native_ns=native-sum(m["ns"] for m in h["io"].values()),
+                   **{f"{name}_{field}": value for name, m in h["io"].items() for field, value in m.items()})
+
+
+def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows):
     groups = defaultdict(list)
     for r in samples:
         groups[int(r["block"]), r["engine"], r["mode"]].append(r)
@@ -103,6 +133,7 @@ def analyze(series, samples, trials, read_wal, outliers, rates, pooled):
         if wal:
             hooks = {int(r["end_ns"]): h for r, h in zip(writes, wal["commits"], strict=True)}
             passes = wal["checkpoints"]
+            io_rows.extend(commit_io_rows(info, writes, hooks, passes))
         windows = t["windows_ns"]
         values = []
         queue = []
@@ -153,13 +184,13 @@ def analyze(series, samples, trials, read_wal, outliers, rates, pooled):
 
 
 def run(paths, destination):
-    outliers, rates = [], []
+    outliers, rates, io_rows = [], [], []
     pooled = defaultdict(lambda: defaultdict(list))
     for path in paths:
         if path.is_dir():
             with (path / "samples.csv").open() as f:
                 analyze(path.name, csv.DictReader(f), json.loads((path / "trials.json").read_text()),
-                        lambda n: json.loads((path / n).read_text()), outliers, rates, pooled)
+                        lambda n: json.loads((path / n).read_text()), outliers, rates, pooled, io_rows)
         else:
             with zipfile.ZipFile(path) as archive:
                 for name in sorted(n for n in archive.namelist() if n.endswith("/samples.csv")):
@@ -168,7 +199,7 @@ def run(paths, destination):
                         return json.loads(archive.read(prefix + "/" + n))
                     with archive.open(name) as f:
                         analyze(prefix, csv.DictReader(io.TextIOWrapper(f)), read_json("trials.json"),
-                                read_json, outliers, rates, pooled)
+                                read_json, outliers, rates, pooled, io_rows)
     destination.mkdir(parents=True, exist_ok=False)
     summaries = []
     for (engine, mode), group in sorted(pooled.items()):
@@ -180,7 +211,10 @@ def run(paths, destination):
                               queue_p95_ms=percentile(group["queue"], .95) / 1e6,
                               commit_p95_ms=percentile(group["commit"], .95) / 1e6,
                               median_matches_s=statistics.median(group["rate"]) if group["rate"] else ""))
-    for name, rows in [("rates.csv", rates), ("outliers.csv", outliers), ("pooled.csv", summaries)]:
+    tables = [("rates.csv", rates), ("outliers.csv", outliers), ("pooled.csv", summaries)]
+    if io_rows:
+        tables.append(("commits.csv", io_rows))
+    for name, rows in tables:
         fields = list(dict.fromkeys(k for row in rows for k in row))
         if not fields and name == "outliers.csv":
             fields = ["series", "block", "engine", "mode", "active", "note_revision", "total_ns"]

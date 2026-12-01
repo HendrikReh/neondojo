@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import shutil
 import sqlite3
 import statistics
@@ -97,10 +98,13 @@ def summarize(rows, mode, metrics):
 
 
 def driver(args, root, engine, mode):
+    env = None
+    if args.io_probe and engine != "postgres" and mode != "seed":
+        env = dict(os.environ, ND_TRACE_COMMIT_IO="1", DYLD_INSERT_LIBRARIES=str(args.io_probe))
     return subprocess.check_output([args.binary, "load", root, engine, mode, args.fixture,
                                     args.pg_bin, str(args.seed), str(args.count),
-                                    *(["--trace"] if (args.trace_stalls or args.trace_managed) and mode != "seed" else [])],
-                                   text=True, timeout=180)
+                                    *(["--trace"] if (args.trace_stalls or args.trace_managed or args.io_probe) and mode != "seed" else [])],
+                                   text=True, timeout=180, env=env)
 
 
 def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
@@ -123,11 +127,11 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
         check(sum(r["op"] == "match" for r in rows) == args.count, "missing match commits")
         lo, hi = windows["import"]
         report["matches_per_second"] = args.count * 1e9 / (hi - lo)
-    if engine in ("sqlite-prepared", "sqlite-backpressure", "sqlite-managed") and "import" in windows:
+    if engine in ("sqlite-prepared", "sqlite-backpressure", "sqlite-managed", "sqlite-paced") and "import" in windows:
         path = root / "trial.checkpoints.json"
         report["checkpoints"] = json.loads(path.read_text())
         path.unlink()
-    if (args.trace_stalls or args.trace_managed) and not pg:
+    if (args.trace_stalls or args.trace_managed or args.io_probe) and not pg:
         wal = json.loads((root / "wal-trace.json").read_text())
         writes = sorted((r for r in rows if r["op"] in ("save", "match")), key=lambda r: int(r["end_ns"]))
         check(len(writes) == len(wal["commits"]), "missing SQLite commit hook")
@@ -137,6 +141,13 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
                   <= commit["hook_exit_ns"] <= end, "commit hook outside transaction COMMIT")
             check((commit["inline_checkpoint_rc"] is not None) ==
                   (0 < wal["autocheckpoint_frames"] <= commit["frames"]), "incorrect fallback threshold")
+            if args.io_probe:
+                io = commit["io"]
+                elapsed = commit["wal_hook_ns"] - commit["before_commit_ns"]
+                check(sum(m["ns"] for m in io.values()) <= elapsed, "I/O exceeds native commit interval")
+                check(sum(m["errors"] for m in io.values()) == 0, "macOS storage call failed")
+                check(io["fullfsync"]["calls"] >= 1 and io["pwrite"]["bytes"] + io["write"]["bytes"] > 0,
+                      "missing write or durable flush in committed WAL transaction")
         passes = report.get("checkpoints")
         check(len(wal["checkpoints"]) == (len(passes["passive"]) + len(passes.get("recycle", [])) + 1 if passes else 0),
               "missing maintenance interval")
@@ -191,6 +202,9 @@ def run(root, args):
         variants = ("sqlite-prepared", "sqlite-backpressure", "postgres")
     if args.trace_managed:
         variants = ("sqlite-prepared", "sqlite-managed", "postgres")
+    if args.io_probe:
+        variants = ("sqlite-prepared", "sqlite-paced", "postgres")
+        env["probe_sha256"] = hashlib.sha256(args.io_probe.read_bytes()).hexdigest()
     orders = [variants, variants[::-1]]
     if len(variants) == 3:
         # Rotate the first engine, then reverse direction for the next three blocks.
@@ -215,7 +229,7 @@ def run(root, args):
         with (args.out / "samples.csv").open("x") as f:
             raw = csv.DictWriter(f, fieldnames=COLUMNS)
             raw.writeheader()
-            modes = MODES
+            modes = ("import", "midpoint") if args.io_probe else MODES
             if args.midpoint:
                 modes = ("midpoint",)
             elif args.import_only:
@@ -252,6 +266,8 @@ if __name__ == "__main__":
                           help="trace commits and compare checkpoint backpressure, prepared SQLite and PostgreSQL")
     variants.add_argument("--trace-managed", action="store_true",
                           help="compare off-writer WAL recycling, prepared SQLite and PostgreSQL with tracing")
+    variants.add_argument("--io-probe", type=lambda s: Path(s).resolve(),
+                          help="trace macOS commit I/O and compare paced imports, prepared SQLite and PostgreSQL")
     variants.add_argument("--compare-writers", action="store_true",
                    help="compare the original and revised SQLite writer against native PostgreSQL")
     args = p.parse_args()

@@ -87,8 +87,9 @@ async fn insert_match(
 // A passive checkpoint uses SQLite's checkpoint lock. Only the import/note connection
 // changes library rows. Coalesce kicks so a pinned backup cannot build a maintenance queue.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CheckpointPolicy {
+enum ImportPolicy {
     Coalesced,
+    Paced,
     Wait,
     Managed,
 }
@@ -97,7 +98,7 @@ type CheckpointRequest = Option<oneshot::Sender<()>>;
 
 fn checkpoint_worker(
     path: PathBuf,
-    policy: CheckpointPolicy,
+    policy: ImportPolicy,
 ) -> (
     mpsc::Sender<CheckpointRequest>,
     tokio::task::JoinHandle<Result<()>>,
@@ -110,7 +111,7 @@ fn checkpoint_worker(
         )?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON")?;
         let wal = path.with_extension("sqlite-wal");
-        if policy == CheckpointPolicy::Managed {
+        if policy == ImportPolicy::Managed {
             db.busy_timeout(Duration::ZERO)?;
         }
         let checkpoint = |kind: &'static str| -> Result<_> {
@@ -135,7 +136,7 @@ fn checkpoint_worker(
             let pass = checkpoint("PASSIVE")?;
             // Recycle a fully backfilled WAL off the mutation connection. An active
             // reader/writer wins the lock immediately; a later batch can retry.
-            if policy == CheckpointPolicy::Managed && pass.2 >= 8192 && pass.2 == pass.3 {
+            if policy == ImportPolicy::Managed && pass.2 >= 8192 && pass.2 == pass.3 {
                 recycle.push(checkpoint("TRUNCATE")?);
             }
             passes.push(pass);
@@ -143,7 +144,7 @@ fn checkpoint_worker(
                 let _ = done.send(());
             }
         }
-        if policy == CheckpointPolicy::Managed {
+        if policy == ImportPolicy::Managed {
             db.busy_timeout(Duration::from_secs(5))?;
         }
         let final_pass = checkpoint("FULL")?;
@@ -167,7 +168,7 @@ async fn import(
     first: i32,
     count: i32,
     checkpoint_path: Option<PathBuf>,
-    policy: CheckpointPolicy,
+    policy: ImportPolicy,
     mut snapshot_after: Option<(i32, oneshot::Sender<()>)>,
 ) -> Result<Vec<Row>> {
     let bind = checkpoint_path.is_some();
@@ -226,15 +227,23 @@ async fn import(
         }
         if let Some((send, _)) = &checkpoint {
             let committed_matches = next - first;
-            if policy != CheckpointPolicy::Coalesced && committed_matches % 8 == 0 {
+            if matches!(policy, ImportPolicy::Wait | ImportPolicy::Managed)
+                && committed_matches % 8 == 0
+            {
                 // Yield only the producer. Notes retain access to the durable writer while
                 // the worker performs one PASSIVE attempt, including when a backup pins the WAL.
                 let (done, completed) = oneshot::channel();
                 send.send(Some(done)).await?;
                 completed.await?;
-            } else if policy == CheckpointPolicy::Coalesced && committed_matches % 32 == 0 {
+            } else if matches!(policy, ImportPolicy::Coalesced | ImportPolicy::Paced)
+                && committed_matches % 32 == 0
+            {
                 let _ = send.try_send(None);
             }
+        }
+        if policy == ImportPolicy::Paced && next < first + count {
+            // Fixed minimum start interval; never accumulate burst credit while a flush stalls.
+            tokio::time::sleep_until((submitted + Duration::from_millis(33)).into()).await;
         }
     }
     parser.await??;
@@ -358,16 +367,17 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
     let name = if mode == "seed" { "seed" } else { "trial" };
     let writer = Arc::new(Mutex::new(Db::open_named(root, engine, false, name).await?));
     let policy = match engine.as_str() {
-        "sqlite-backpressure" => CheckpointPolicy::Wait,
-        "sqlite-managed" => CheckpointPolicy::Managed,
-        _ => CheckpointPolicy::Coalesced,
+        "sqlite-backpressure" => ImportPolicy::Wait,
+        "sqlite-paced" => ImportPolicy::Paced,
+        "sqlite-managed" => ImportPolicy::Managed,
+        _ => ImportPolicy::Coalesced,
     };
-    let bind = engine == "sqlite-prepared" || policy != CheckpointPolicy::Coalesced;
+    let bind = engine == "sqlite-prepared" || policy != ImportPolicy::Coalesced;
     if bind && let Db::Lite(db) = &mut *writer.lock().await {
         sqlx::query("PRAGMA cache_size=-16384")
             .execute(&mut *db)
             .await?;
-        let setting = if policy == CheckpointPolicy::Managed
+        let setting = if policy == ImportPolicy::Managed
             && (combined || mode == "import" || mode == "seed")
         {
             "PRAGMA wal_autocheckpoint=0"

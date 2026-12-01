@@ -41,3 +41,16 @@ class NoteStallTraceTests(unittest.TestCase):
         self.assertEqual(result["note_inline_checkpoint_ns"], 0)
         self.assertEqual(result["response_background_checkpoint_ns"], 55)
         self.assertEqual(result["note_commit_background_checkpoint_ns"], 15)
+
+    def test_partial_blocking_commit_bounds_possible_flush_time(self):
+        match = dict(op="match", start_ns=0, end_ns=100, begin_ns=1, statement_ns=9, commit_ns=90)
+        note = dict(op="save", start_ns=70, end_ns=120, queue_ns=30, begin_ns=1,
+                    statement_ns=1, commit_ns=18)
+        def hook(start, end, flush):
+            return dict(before_commit_ns=start, wal_hook_ns=end, hook_exit_ns=end, frames=1,
+                        inline_checkpoint_rc=None, io={"fullfsync": {"ns": flush}})
+        hooks = {100: hook(10, 100, 80), 120: hook(102, 120, 12)}
+        result = breakdown(note, 1, [match], hooks, [])
+        self.assertEqual(result["queue_fullfsync_lower_ns"], 20)
+        self.assertEqual(result["queue_fullfsync_upper_ns"], 30)
+        self.assertEqual(result["note_fullfsync_ns"], 12)
