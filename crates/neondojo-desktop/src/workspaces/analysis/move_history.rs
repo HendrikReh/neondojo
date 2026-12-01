@@ -64,7 +64,11 @@ impl AnalysisMoveHistoryView {
                 });
             }),
             on_select_row: Rc::new(move |target, window, cx| {
-                let _ = select.update(cx, |ws, cx| ws.select_history_target(target, window, cx));
+                let _ = select.update(cx, |ws, cx| {
+                    // The selected row can be rebuilt or scrolled out of view on the next step.
+                    ws.focus_handle.focus(window, cx);
+                    ws.select_history_target(target, window, cx);
+                });
             }),
         };
         Self {
