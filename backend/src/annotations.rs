@@ -357,7 +357,7 @@ pub(crate) fn normalize_tag(tag: &str) -> ApiResult<String> {
     Ok(tag)
 }
 
-fn validate_update(mut update: AnnotationUpdate) -> ApiResult<AnnotationUpdate> {
+pub(crate) fn validate_update(mut update: AnnotationUpdate) -> ApiResult<AnnotationUpdate> {
     if update.expected_version < 0 {
         return Err(ApiError::invalid("expected_version must be nonnegative"));
     }

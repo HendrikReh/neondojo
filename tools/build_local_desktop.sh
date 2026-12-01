@@ -58,12 +58,24 @@ fi
 if [ -f "$target/CACHEDIR.TAG" ]; then
     cargo clean --release --package neondojo --target-dir "$target"
 fi
-cargo build --release --package neondojo-desktop --bin neondojo-desktop --target-dir "$target" "$@"
+app_name=NeonDojo
+build=(cargo build)
+package_options=()
+if [[ ${1:-} == --standalone-sqlite ]]; then
+    shift
+    app_name="NeonDojo Standalone"
+    build=("$root/tools/with_standalone_sqlite.sh" cargo build --features standalone-sqlite)
+    package_options=(--standalone-sqlite)
+fi
+"${build[@]}" --release --package neondojo-desktop --bin neondojo-desktop --target-dir "$target" "$@"
 
 binary="$target/release/neondojo-desktop"
-app_out="$target/NeonDojo.app"
+app_out="$target/$app_name.app"
+if [[ $app_name == "NeonDojo Standalone" ]]; then
+    [[ $("$binary" --sqlite-version) == 3.51.3 ]] || { echo "Standalone SQLite linkage mismatch" >&2; exit 1; }
+fi
 
-"$root/tools/package_macos_app.sh" --binary "$binary" --output "$app_out"
+"$root/tools/package_macos_app.sh" --binary "$binary" --output "$app_out" ${package_options[@]+"${package_options[@]}"}
 
 printf 'Local desktop binary: %s\n' "$binary"
 printf 'Local macOS app bundle: %s\n' "$app_out"

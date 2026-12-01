@@ -1,4 +1,19 @@
 {
+  "decisionReview": {
+    "import": "Import XG…",
+    "first": "First",
+    "previous": "Previous",
+    "next": "Next",
+    "last": "Last",
+    "game": "Game",
+    "ply": "Ply",
+    "decision": "Decision",
+    "note": "Decision note",
+    "save": "Save note",
+    "reload": "Discard edits and reload",
+    "revision": "Revision",
+    "working": "Working…"
+  },
   "rollouts": {
     "details": "Rollout details",
     "neongammon": "NeonGammon rollout",

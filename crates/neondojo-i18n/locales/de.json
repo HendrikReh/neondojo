@@ -1,4 +1,19 @@
 {
+  "decisionReview": {
+    "import": "XG importieren…",
+    "first": "Erste",
+    "previous": "Zurück",
+    "next": "Weiter",
+    "last": "Letzte",
+    "game": "Partie",
+    "ply": "Halbzug",
+    "decision": "Entscheidung",
+    "note": "Entscheidungsnotiz",
+    "save": "Notiz speichern",
+    "reload": "Änderungen verwerfen und neu laden",
+    "revision": "Revision",
+    "working": "Wird geladen…"
+  },
   "rollouts": {
     "details": "Rollout-Details",
     "neongammon": "NeonGammon-Rollout",

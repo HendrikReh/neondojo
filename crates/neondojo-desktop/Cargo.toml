@@ -3,6 +3,9 @@ name = "neondojo-desktop"
 version = "1.6.1"
 edition = "2024"
 
+[features]
+standalone-sqlite = []
+
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }

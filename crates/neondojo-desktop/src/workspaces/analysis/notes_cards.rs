@@ -43,7 +43,7 @@ use neondojo_i18n::{I18n, format_decimal};
 use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
-pub(super) fn note_comment_input(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {
+pub(crate) fn note_comment_input(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {
     cx.new(|cx| {
         cx.observe_global_in::<LocaleGlobal>(window, |input: &mut TextareaState, window, cx| {
             input.set_placeholder(

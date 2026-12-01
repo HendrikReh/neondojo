@@ -85,4 +85,5 @@ pub mod schema_migrations;
 
 pub mod analysis_catalog;
 
+pub mod decision_library;
 mod worker_lease;

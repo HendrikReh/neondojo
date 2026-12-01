@@ -50,6 +50,17 @@ open target/local-desktop/NeonDojo.app
 
 In **Settings → Engines**, choose **Check installation**. It evaluates a real position to verify GNUbg and its weights. If Finder cannot locate GNUbg, enter its full executable path, run the check, and choose **Apply**. For development, `cargo run --locked -p neondojo-desktop` starts the app from the checkout.
 
+### Standalone SQLite decision review
+
+On the standalone branch, build the separate app bundle and launch it from Finder or the terminal.
+
+```sh
+./tools/build_local_desktop.sh --standalone-sqlite --locked
+open "target/local-desktop/NeonDojo Standalone.app"
+```
+
+Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg). Choose **Last** to jump to game 10, ply 65, enter a decision note, and click **Save note**. After quitting and relaunching, the reviewer opens the most recently saved note and its board. The standalone library lives at `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. [SQLite and native PostgreSQL workflow comparison](docs/reviews/sqlite-gpui-decision-workflow.md)
+
 ## Analyze your first match
 
 1. Press **⌘O** and choose the included [WC2014.xg](backend/tests/fixtures/WC2014.xg). It opens in **Analysis** with Akiko Yazawa and Douglas Mayfield, 10 games, and 460 positions. You can also import the smaller [tutorial.mat](backend/tests/fixtures/tutorial.mat).

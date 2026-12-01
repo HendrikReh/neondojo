@@ -4,6 +4,7 @@ pub mod anki_webview;
 pub mod app_context;
 pub mod assets;
 pub mod command_palette;
+pub mod decision_review;
 pub mod events;
 pub mod i18n;
 pub mod keybindings;
