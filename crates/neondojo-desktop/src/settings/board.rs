@@ -31,6 +31,7 @@ pub type BoardThemeHandler = Rc<dyn Fn(String, &mut Window, &mut App) + 'static>
 pub struct BoardSectionCallbacks {
     pub on_import: super::engines::EngineActionHandler,
     pub on_remove: BoardThemeHandler,
+    pub gallery_scroll: gpui_kit::ScrollHandle,
     pub theme_file_status: Option<String>,
     pub changing_theme_files: bool,
     pub on_board_theme: BoardThemeHandler,
@@ -57,28 +58,6 @@ pub fn preview_board_position() -> BoardPosition {
         gnubg_match_id: "EYHpACAAGAAE".to_string(),
         ..BoardPosition::default()
     }
-}
-
-fn builtin_theme_label(id: BuiltInThemeId) -> &'static str {
-    match id {
-        BuiltInThemeId::Forest => "Forest",
-        BuiltInThemeId::Walnut => "Walnut",
-        BuiltInThemeId::Slate => "Slate",
-        BuiltInThemeId::Moonstone => "Moonstone",
-        BuiltInThemeId::Viridian => "Viridian",
-        BuiltInThemeId::TerraRossa => "Terra Rossa",
-        BuiltInThemeId::Ion => "Ion",
-        BuiltInThemeId::Pelagic => "Pelagic",
-        BuiltInThemeId::Carbon => "Carbon",
-    }
-}
-
-fn resolve_theme_label(id: &str, theme_options: &[(String, SharedString)]) -> SharedString {
-    theme_options
-        .iter()
-        .find(|(opt_id, _)| opt_id == id)
-        .map(|(_, label)| label.clone())
-        .unwrap_or_else(|| SharedString::from(id.to_string()))
 }
 
 #[derive(Clone, Hash)]
@@ -121,7 +100,7 @@ pub fn render_board_section(
         .map(|id| {
             (
                 id.as_str().to_string(),
-                SharedString::from(builtin_theme_label(id)),
+                SharedString::from(id.display_name()),
             )
         })
         .collect();
@@ -129,12 +108,21 @@ pub fn render_board_section(
         theme_options.push((entry.id.clone(), SharedString::from(entry.name.clone())));
     }
 
-    let selected_board_name = resolve_theme_label(&appearance.board_theme, &theme_options);
+    // A profile may refer to artwork installed on another Mac. Match the
+    // renderer's fallback while retaining the saved ID for a later import.
+    let (selected_id, selected_board_name) = theme_options
+        .iter()
+        .find(|(id, _)| id == &appearance.board_theme)
+        .map(|(id, name)| (id.as_str(), name.as_ref()))
+        .unwrap_or((
+            BuiltInThemeId::Forest.as_str(),
+            BuiltInThemeId::Forest.display_name(),
+        ));
     let preview_title = I18n::format(
         locale,
         "settings",
         "preview",
-        &[("theme", Param::from(selected_board_name.as_ref()))],
+        &[("theme", Param::from(selected_board_name))],
     );
 
     let selected_badge = Some((
@@ -143,15 +131,27 @@ pub fn render_board_section(
     ));
 
     // Left column (1fr): independently scrollable 2-column gallery matching `settings.css`.
-    let mut gallery_grid = div().flex().flex_row().flex_wrap().gap(px(10.0));
+    let mut gallery_grid = div()
+        .id("settings-board-gallery-scroll")
+        .test_support()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .content_start()
+        .gap(px(10.0))
+        .pr(px(4.0))
+        .overflow_y_scroll()
+        .track_scroll(&cb.gallery_scroll);
     for builtin in BuiltInThemeId::ALL {
         let id = builtin.as_str().to_string();
-        let selected = appearance.board_theme == id;
+        let selected = selected_id == id;
         let on_board = cb.on_board_theme.clone();
         let target = id.clone();
         let tile = BoardGalleryTile {
             theme_id: id.clone(),
-            label: SharedString::from(builtin_theme_label(builtin)),
+            label: SharedString::from(builtin.display_name()),
             selected,
             bgblitz_entry: None,
             accent: palette.accent,
@@ -177,7 +177,7 @@ pub fn render_board_section(
 
     for entry in bgblitz_themes {
         let id = entry.id.clone();
-        let selected = appearance.board_theme == id;
+        let selected = selected_id == id;
         let on_board = cb.on_board_theme.clone();
         let target = id.clone();
         let tile = BoardGalleryTile {
@@ -244,16 +244,7 @@ pub fn render_board_section(
         .when_some(cb.theme_file_status, |view, message| {
             view.child(div().text_meta().child(message))
         })
-        .child(
-            div()
-                .id("settings-board-gallery-scroll")
-                .test_support()
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .pr(px(4.0))
-                .child(gallery_grid),
-        );
+        .child(gallery_grid);
 
     // Right column: pinned live preview card with 3 compact dropdown pickers above the board.
     let mut picker = |id,
@@ -340,6 +331,8 @@ pub fn render_board_section(
 
     let right_preview = div()
         .id("settings-board-preview-pane")
+        .role(gpui_kit::Role::Group)
+        .aria_label(preview_title.clone())
         .test_support()
         .relative()
         .v_flex()
@@ -394,13 +387,24 @@ pub fn render_board_section(
 }
 
 impl super::SettingsDialogView {
-    fn finish_theme_change(&mut self, status: Option<String>, cx: &mut gpui_kit::Context<Self>) {
+    fn finish_theme_change(
+        &mut self,
+        status: Option<String>,
+        reveal_id: Option<&str>,
+        cx: &mut gpui_kit::Context<Self>,
+    ) {
         self.changing_theme_files = false;
         self.theme_file_status = status;
         if let Some(app) = cx.try_global::<crate::app_context::DesktopAppContext>()
             && let Ok(atlas) = app.board_atlas.lock()
         {
             self.bgblitz_themes = atlas.bgblitz_entries().into_iter().cloned().collect();
+        }
+        if let Some(index) =
+            reveal_id.and_then(|id| self.bgblitz_themes.iter().position(|entry| entry.id == id))
+        {
+            self.gallery_scroll
+                .scroll_to_top_of_item(BuiltInThemeId::ALL.len() + index);
         }
         cx.notify();
     }
@@ -426,7 +430,7 @@ impl super::SettingsDialogView {
         cx.spawn(async move |this, cx| {
             let selection = prompt.await;
             let mut message = None;
-            let mut imported = false;
+            let mut first_imported = None;
             if let Ok(Ok(Some(paths))) = selection {
                 let (entries, failures) = cx
                     .background_executor()
@@ -452,7 +456,7 @@ impl super::SettingsDialogView {
                     failures.join(", ")
                 ));
                 if let Ok(mut atlas) = atlas.lock() {
-                    imported = !entries.is_empty();
+                    first_imported = entries.first().map(|entry| entry.id.clone());
                     for entry in entries {
                         atlas.install_bgblitz_entry(entry);
                     }
@@ -460,10 +464,12 @@ impl super::SettingsDialogView {
             } else if !matches!(selection, Ok(Ok(None))) {
                 message = Some(I18n::t(locale, "settings", "themePickerFailed").into());
             }
-            if imported {
+            if first_imported.is_some() {
                 cx.update(neondojo_board::BoardAtlasGeneration::bump);
             }
-            let _ = this.update(cx, |view, cx| view.finish_theme_change(message, cx));
+            let _ = this.update(cx, |view, cx| {
+                view.finish_theme_change(message, first_imported.as_deref(), cx)
+            });
         })
         .detach();
     }
@@ -574,7 +580,7 @@ impl super::SettingsDialogView {
                     .to_string(),
                 });
             }
-            let _ = this.update(cx, |view, cx| view.finish_theme_change(status, cx));
+            let _ = this.update(cx, |view, cx| view.finish_theme_change(status, None, cx));
         })
         .detach();
     }

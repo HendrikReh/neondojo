@@ -1145,17 +1145,23 @@ pub fn number_strip_rects(
     orientation: NumberOrientation,
     strip_sizes: [(f32, f32); 2],
 ) -> [LogicalRect; 2] {
-    let outer_sum =
-        m.columns[1] + m.columns[13] + 2.0 * m.checker_offset_x + m.white_checker_size.0;
-    std::array::from_fn(|i| {
-        let (sw, sh) = strip_sizes[i];
-        let x = if orientation.is_left_to_right() {
-            outer_sum - m.numbers_x - sw
-        } else {
-            m.numbers_x
-        };
-        LogicalRect::new(x, m.numbers_y[i], sw, sh)
-    })
+    std::array::from_fn(|i| number_image_rect(m, orientation, m.numbers_y[i], strip_sizes[i]))
+}
+
+pub(crate) fn number_image_rect(
+    m: &BgBlitzMetrics,
+    orientation: NumberOrientation,
+    y: f32,
+    (width, height): (f32, f32),
+) -> LogicalRect {
+    let x = if orientation.is_left_to_right() {
+        let outer_sum =
+            m.columns[1] + m.columns[13] + 2.0 * m.checker_offset_x + m.white_checker_size.0;
+        outer_sum - m.numbers_x - width
+    } else {
+        m.numbers_x
+    };
+    LogicalRect::new(x, y, width, height)
 }
 
 /// Interactive half-board point/bar/tray target rectangle in logical space

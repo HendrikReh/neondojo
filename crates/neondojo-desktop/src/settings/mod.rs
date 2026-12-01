@@ -145,6 +145,7 @@ pub struct SettingsDialogView {
     profile_differences: Vec<ConfigurationDifference>,
     bgblitz_themes: Vec<BgBlitzThemeEntry>,
 
+    gallery_scroll: gpui_kit::ScrollHandle,
     theme_file_status: Option<String>,
     changing_theme_files: bool,
 
@@ -452,6 +453,7 @@ impl SettingsDialogView {
             active_profile_revision: 1,
             profile_differences: Vec::new(),
             bgblitz_themes,
+            gallery_scroll: gpui_kit::ScrollHandle::new(),
             theme_file_status: None,
             changing_theme_files: false,
             player_name_input,
@@ -1582,6 +1584,7 @@ impl Render for SettingsDialogView {
                 disabled,
                 p,
                 BoardSectionCallbacks {
+                    gallery_scroll: self.gallery_scroll.clone(),
                     theme_file_status: self.theme_file_status.clone(),
                     changing_theme_files: self.changing_theme_files,
                     on_import: Rc::new({

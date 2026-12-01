@@ -721,7 +721,7 @@ pub struct DecodedBgBlitzTheme {
     pub white_dice: [RgbaImage; 6],
     pub black_dice: [RgbaImage; 6],
     pub cubes: HashMap<String, RgbaImage>,
-    pub numbers: HashMap<NumberOrientation, [RgbaImage; 2]>,
+    pub numbers: HashMap<NumberOrientation, Vec<RgbaImage>>,
 }
 
 impl DecodedBgBlitzTheme {
@@ -778,7 +778,7 @@ pub struct BgBlitzGpuTheme {
     pub white_dice: [(Arc<RenderImage>, Arc<RenderImage>); 6],
     pub black_dice: [(Arc<RenderImage>, Arc<RenderImage>); 6],
     pub cubes: HashMap<String, SizedSprite>,
-    pub numbers: HashMap<NumberOrientation, [SizedSprite; 2]>,
+    pub numbers: HashMap<NumberOrientation, Arc<[SizedSprite]>>,
 }
 
 impl BgBlitzGpuTheme {
@@ -821,12 +821,12 @@ impl BgBlitzGpuTheme {
         let numbers = decoded
             .numbers
             .into_iter()
-            .map(|(orient, pair)| {
-                let gpu_pair = pair.map(|img| {
+            .map(|(orient, images)| {
+                let sprites = images.into_iter().map(|img| {
                     let dims = (img.width() as f32, img.height() as f32);
                     (render_image_from_rgba(img), dims)
                 });
-                (orient, gpu_pair)
+                (orient, sprites.collect())
             })
             .collect();
 
@@ -904,8 +904,8 @@ impl BgBlitzGpuTheme {
             out.push(Arc::clone(dim));
         }
         out.extend(self.cubes.values().map(|(img, _)| Arc::clone(img)));
-        for pair in self.numbers.values() {
-            for (img, _) in pair {
+        for images in self.numbers.values() {
+            for (img, _) in images.iter() {
                 out.push(Arc::clone(img));
             }
         }
@@ -914,7 +914,7 @@ impl BgBlitzGpuTheme {
 }
 
 /// Parses and validates a single BGBlitz `.zip` theme directly in Rust with
-/// full `tools/prepare_themes.py` security and format parity.
+/// bounded archive reads and image decoding.
 pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
     let meta = std::fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
     ensure!(meta.len() <= MAX_ARCHIVE_BYTES, "ZIP exceeds 32 MiB");
@@ -985,71 +985,73 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
     let base_dir = def_name.rsplit_once('/').map_or("", |(dir, _)| dir);
 
     ensure!(
-        xml.numbers_type == "twoImage"
+        matches!(xml.numbers_type.as_str(), "oneImage" | "twoImage")
             && xml.dice_type == "sixImage"
             && xml.cube_type == "sixImage",
-        "This adapter requires two-image numbers and separate dice/cube images"
+        "Expected one- or two-image numbers and separate dice/cube images"
     );
 
     let mut remaining_rgba_bytes = 512_u64 * 1024 * 1024;
-    let mut load_img =
-        |rel_name: &str, require_png: bool, optional: bool| -> Result<Option<RgbaImage>> {
-            validate_archive_rel_path(rel_name)?;
-            let requested = if base_dir.is_empty() {
-                rel_name.to_string()
-            } else {
-                format!("{base_dir}/{rel_name}")
-            };
-            let Some(actual) = entries.get(&requested.to_ascii_lowercase()) else {
-                if optional {
-                    return Ok(None);
-                }
-                bail!("Missing image: {requested}");
-            };
-            let ext = Path::new(actual)
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            ensure!(
-                matches!(ext.as_str(), "png" | "jpg" | "jpeg"),
-                "Unsupported image extension: {actual}"
-            );
-            let bytes = read_zip_entry_capped(
-                &mut archive,
-                actual,
-                MAX_EXPANDED_BYTES as usize,
-                &mut remaining_budget,
-            )?;
-            if require_png {
-                ensure!(
-                    bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-                    "Checker artwork must be PNG"
-                );
-            } else {
-                ensure!(
-                    bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(b"\xff\xd8"),
-                    "Only PNG and JPEG theme artwork is supported"
-                );
-            }
-            let reader =
-                image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
-            let (w, h) = reader.into_dimensions()?;
-            ensure!(
-                w > 0 && w <= MAX_IMAGE_DIM && h > 0 && h <= MAX_IMAGE_DIM,
-                "Image dimensions outside 1..=8192"
-            );
-            let pixels = u64::from(w) * u64::from(h);
-            ensure!(
-                !require_png || pixels <= MAX_CHECKER_PIXELS,
-                "Checker artwork has more than 1024 x 1024 pixels"
-            );
-            remaining_rgba_bytes = remaining_rgba_bytes
-                .checked_sub(4 * pixels)
-                .context("Decoded theme artwork exceeds 512 MiB")?;
-            let decoded = decode_theme_image(&bytes, actual)?;
-            Ok(Some(decoded))
+    let mut load_img = |rel_name: &str,
+                        checker: bool,
+                        optional: bool|
+     -> Result<Option<RgbaImage>> {
+        validate_archive_rel_path(rel_name)?;
+        let requested = if base_dir.is_empty() {
+            rel_name.to_string()
+        } else {
+            format!("{base_dir}/{rel_name}")
         };
+        let Some(actual) = entries.get(&requested.to_ascii_lowercase()) else {
+            if optional {
+                return Ok(None);
+            }
+            bail!("Missing image: {requested}");
+        };
+        let ext = Path::new(actual)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        ensure!(
+            matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif"),
+            "Unsupported image extension: {actual}"
+        );
+        let bytes = read_zip_entry_capped(
+            &mut archive,
+            actual,
+            MAX_EXPANDED_BYTES as usize,
+            &mut remaining_budget,
+        )?;
+        let reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
+        let format = reader.format();
+        ensure!(
+            matches!(
+                format,
+                Some(image::ImageFormat::Png | image::ImageFormat::Gif | image::ImageFormat::Jpeg)
+            ),
+            "Only PNG, GIF and JPEG theme artwork is supported"
+        );
+        ensure!(
+            !checker || format != Some(image::ImageFormat::Jpeg),
+            "Checker artwork must be PNG or GIF"
+        );
+        let (w, h) = reader.into_dimensions()?;
+        ensure!(
+            w > 0 && w <= MAX_IMAGE_DIM && h > 0 && h <= MAX_IMAGE_DIM,
+            "Image dimensions outside 1..=8192"
+        );
+        let pixels = u64::from(w) * u64::from(h);
+        ensure!(
+            !checker || pixels <= MAX_CHECKER_PIXELS,
+            "Checker artwork has more than 1024 x 1024 pixels"
+        );
+        remaining_rgba_bytes = remaining_rgba_bytes
+            .checked_sub(4 * pixels)
+            .context("Decoded theme artwork exceeds 512 MiB")?;
+        let decoded = decode_theme_image(&bytes, actual)?;
+        Ok(Some(decoded))
+    };
 
     let background = load_img(&xml.background_name, false, false)?
         .ok_or_else(|| anyhow!("Missing background image"))?;
@@ -1151,11 +1153,18 @@ pub fn load_bgblitz_zip(path: &Path) -> Result<DecodedBgBlitzTheme> {
             .numbers
             .get(&orient)
             .ok_or_else(|| anyhow!("Missing number orientation {}", orient.as_str()))?;
-        let top = load_img(&pattern.replace('?', "1"), false, false)?
-            .ok_or_else(|| anyhow!("Missing number strip 1 for {}", orient.as_str()))?;
-        let bottom = load_img(&pattern.replace('?', "2"), false, false)?
-            .ok_or_else(|| anyhow!("Missing number strip 2 for {}", orient.as_str()))?;
-        numbers.insert(orient, [top, bottom]);
+        let names = match xml.numbers_type.as_str() {
+            "oneImage" => vec![pattern.clone()],
+            _ => vec![pattern.replace('?', "1"), pattern.replace('?', "2")],
+        };
+        let images = names
+            .iter()
+            .map(|name| {
+                load_img(name, false, false)?
+                    .with_context(|| format!("Missing number image {name}"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        numbers.insert(orient, images);
     }
 
     let metrics = BgBlitzMetrics {
@@ -2195,6 +2204,53 @@ mod tests {
             err.to_string()
                 .contains("Expanded ZIP exceeds theme size limits")
         );
+    }
+
+    #[test]
+    fn imports_single_number_image_and_gif_checkers() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("single.zip");
+        let fixture = include_bytes!("../../../tests/fixtures/synthetic-board.zip");
+        let mut original = ZipArchive::new(std::io::Cursor::new(fixture)).unwrap();
+        let mut writer = zip::ZipWriter::new(File::create(&source).unwrap());
+        for index in 0..original.len() {
+            let mut entry = original.by_index(index).unwrap();
+            let name = entry.name().to_owned();
+            if name.ends_with("/theme.xml") {
+                let mut xml = String::new();
+                entry.read_to_string(&mut xml).unwrap();
+                let xml = xml
+                    .replace("twoImage", "oneImage")
+                    .replace("D?.png", "D1.png")
+                    .replace("U?.png", "U1.png")
+                    .replace("red?.png", "red.gif");
+                writer
+                    .start_file(name, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(xml.as_bytes()).unwrap();
+            } else if name.ends_with("/red.png") {
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                let image = image::load_from_memory(&bytes).unwrap();
+                writer
+                    .start_file(
+                        name.replace("red.png", "red.gif"),
+                        SimpleFileOptions::default(),
+                    )
+                    .unwrap();
+                let mut gif = std::io::Cursor::new(Vec::new());
+                image.write_to(&mut gif, image::ImageFormat::Gif).unwrap();
+                writer.write_all(gif.get_ref()).unwrap();
+            } else {
+                writer.raw_copy_file(entry).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+        let installed = import_bgblitz_theme(&source, &temp.path().join("installed")).unwrap();
+        let gpu = BgBlitzGpuTheme::from_decoded(load_bgblitz_zip(&installed.zip_path).unwrap());
+        for orientation in NumberOrientation::ALL {
+            assert_eq!(gpu.numbers[&orientation].len(), 1);
+        }
     }
 
     #[test]
