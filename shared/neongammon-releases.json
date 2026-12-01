@@ -72,5 +72,15 @@
     "revision": "b59fd863675613881183b9923635392060ddd880",
     "deep_checker_batch": true,
     "console_script": "neongammon"
+  },
+  "4.0.1": {
+    "presets": true,
+    "rollouts": true,
+    "checker_batch": true,
+    "shared_models": true,
+    "fingerprint": "189b62e3f3817ab4aeb23f16f46bb05f6cda1379d06f9934abaad94e48c00356",
+    "revision": "92bc8ce09671dd80d625d8a3eea77b4b7aa3ee17",
+    "deep_checker_batch": true,
+    "console_script": "neongammon"
   }
 }
