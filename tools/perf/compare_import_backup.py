@@ -17,6 +17,7 @@ from pathlib import Path
 
 import psycopg
 
+from trace_note_stalls import physical_writes
 from compare_storage import check, host_environment, private_server
 
 ENGINES = ("sqlite-single", "postgres")
@@ -115,6 +116,11 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
         shutil.copyfile(root / "seed.sqlite", root / "trial.sqlite")
     lines = driver(args, root, engine, mode)
     rows = [dict(zip(COLUMNS, [block, engine, mode, *line], strict=True)) for line in csv.reader(lines.splitlines())]
+    if engine == "sqlite-group":
+        for r in rows:
+            if r["op"] == "save":
+                r["durable_ns"] = int(r["start_ns"]) + sum(int(r[k]) for k in PHASES)
+                check(r["durable_ns"] <= int(r["end_ns"]), "ack preceded group commit")
     windows, active = summarize(rows, mode, metrics)
     raw.writerows(rows)
     limit = args.seed + (args.count if "import" in windows else 0)
@@ -127,17 +133,28 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
         check(sum(r["op"] == "match" for r in rows) == args.count, "missing match commits")
         lo, hi = windows["import"]
         report["matches_per_second"] = args.count * 1e9 / (hi - lo)
-    if engine in ("sqlite-prepared", "sqlite-backpressure", "sqlite-managed", "sqlite-paced") and "import" in windows:
+    if engine in ("sqlite-prepared", "sqlite-backpressure", "sqlite-managed", "sqlite-paced", "sqlite-group") and "import" in windows:
         path = root / "trial.checkpoints.json"
         report["checkpoints"] = json.loads(path.read_text())
         path.unlink()
     if (args.trace_stalls or args.trace_managed or args.io_probe) and not pg:
         wal = json.loads((root / "wal-trace.json").read_text())
         writes = sorted((r for r in rows if r["op"] in ("save", "match")), key=lambda r: int(r["end_ns"]))
-        check(len(writes) == len(wal["commits"]), "missing SQLite commit hook")
-        for r, commit in zip(writes, wal["commits"], strict=True):
-            end = int(r["end_ns"])
-            check(end - int(r["commit_ns"]) <= commit["before_commit_ns"] <= commit["wal_hook_ns"]
+        physical = physical_writes(writes)
+        shared = []
+        match_count = revision = 0
+        check(len(physical) == len(wal["commits"]), "missing SQLite commit hook")
+        for (end, members), commit in zip(physical, wal["commits"], strict=True):
+            ops = sorted(r["op"] for r in members)
+            check(len(ops) == 1 or (engine == "sqlite-group" and ops == ["match", "save"]),
+                  "invalid physical commit members")
+            match_count += "match" in ops
+            revision += "save" in ops
+            if len(ops) == 2:
+                shared.append((args.seed + match_count, revision, commit["io"]["fullfsync"]["calls"]))
+            starts = {end - int(r["commit_ns"]) for r in members}
+            check(len(starts) == 1, "shared COMMIT has mismatched start times")
+            check(starts.pop() <= commit["before_commit_ns"] <= commit["wal_hook_ns"]
                   <= commit["hook_exit_ns"] <= end, "commit hook outside transaction COMMIT")
             check((commit["inline_checkpoint_rc"] is not None) ==
                   (0 < wal["autocheckpoint_frames"] <= commit["frames"]), "incorrect fallback threshold")
@@ -148,6 +165,8 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
                 check(sum(m["errors"] for m in io.values()) == 0, "macOS storage call failed")
                 check(io["fullfsync"]["calls"] >= 1 and io["pwrite"]["bytes"] + io["write"]["bytes"] > 0,
                       "missing write or durable flush in committed WAL transaction")
+        if engine == "sqlite-group":
+            report["shared_commits"] = shared
         passes = report.get("checkpoints")
         check(len(wal["checkpoints"]) == (len(passes["passive"]) + len(passes.get("recycle", [])) + 1 if passes else 0),
               "missing maintenance interval")
@@ -174,6 +193,8 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
         if mode in ("both", "midpoint"):
             threshold = args.count // 2 if mode == "midpoint" else 1
             check(args.seed + threshold <= n < limit, "snapshot missed the import")
+        for match_id, note_revision, _ in report.get("shared_commits", []):
+            check((match_id <= n) == (note_revision <= rev), "snapshot split a shared transaction")
         report["restored_matches_revision"] = (n, rev)
         archive.unlink()
         if pg:
@@ -203,7 +224,7 @@ def run(root, args):
     if args.trace_managed:
         variants = ("sqlite-prepared", "sqlite-managed", "postgres")
     if args.io_probe:
-        variants = ("sqlite-prepared", "sqlite-paced", "postgres")
+        variants = ("sqlite-prepared", "sqlite-group" if args.group_commit else "sqlite-paced", "postgres")
         env["probe_sha256"] = hashlib.sha256(args.io_probe.read_bytes()).hexdigest()
     orders = [variants, variants[::-1]]
     if len(variants) == 3:
@@ -227,7 +248,7 @@ def run(root, args):
                     check(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0, "seed checkpoint")
                 check(verify(db, fixture, args.seed, args.seed) == (args.seed, 0), "seed state")
         with (args.out / "samples.csv").open("x") as f:
-            raw = csv.DictWriter(f, fieldnames=COLUMNS)
+            raw = csv.DictWriter(f, fieldnames=[*COLUMNS, "durable_ns"])
             raw.writeheader()
             modes = ("import", "midpoint") if args.io_probe else MODES
             if args.midpoint:
@@ -270,7 +291,10 @@ if __name__ == "__main__":
                           help="trace macOS commit I/O and compare paced imports, prepared SQLite and PostgreSQL")
     variants.add_argument("--compare-writers", action="store_true",
                    help="compare the original and revised SQLite writer against native PostgreSQL")
+    p.add_argument("--group-commit", action="store_true", help="compare shared note and match commits with --io-probe")
     args = p.parse_args()
+    if args.group_commit and not args.io_probe:
+        p.error("--group-commit requires --io-probe to verify physical flushes")
     check(args.seed > 0 and args.count >= 2 and args.blocks > 0, "invalid dimensions")
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="nd-load-", dir="/private/tmp") as tmp:

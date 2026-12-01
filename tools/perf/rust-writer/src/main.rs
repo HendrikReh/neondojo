@@ -127,13 +127,11 @@ impl Db {
                         assert_eq!(revision, expected);
                     }
                     Mutation::Save(expected) => {
-                        let revision: i32 = sqlx::query_scalar(
-                            "UPDATE note SET revision=revision+1, body=$1 WHERE id=1 AND revision=$2 RETURNING revision",
-                        )
-                        .bind(format!("Study note {expected}"))
-                        .bind(expected - 1)
-                        .fetch_one(&mut *tx)
-                        .await?;
+                        let revision: i32 = sqlx::query_scalar(SAVE_SQL)
+                            .bind(format!("Study note {expected}"))
+                            .bind(expected - 1)
+                            .fetch_one(&mut *tx)
+                            .await?;
                         assert_eq!(revision, expected);
                     }
                     Mutation::Event(block, seq) => {
@@ -156,6 +154,9 @@ impl Db {
         })
     }
 }
+
+const SAVE_SQL: &str =
+    "UPDATE note SET revision=revision+1, body=$1 WHERE id=1 AND revision=$2 RETURNING revision";
 
 enum Mutation {
     Note(i32),

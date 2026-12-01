@@ -72,7 +72,7 @@ def breakdown(row, revision, matches, hooks, passes):
     result.update({"queue_match_"+k + "_ns": v for k, v in overlap_by_phase.items()})
     result["queue_other_ns"] = durations["queue"] - sum(overlap_by_phase.values())
     if hooks is not None:
-        hook = hooks[b]
+        hook = hooks[int(row.get("durable_ns") or b)]
         if hook.get("io"):
             result.update({f"note_{key}_ns": m["ns"] for key, m in hook["io"].items()})
             result.update(queue_io)
@@ -97,19 +97,27 @@ def percentile(values, fraction):
     return sorted(values)[math.ceil(len(values) * fraction) - 1]
 
 
-def commit_io_rows(info, writes, hooks, passes):
+def physical_writes(writes):
+    groups = defaultdict(list)
+    for r in writes:
+        groups[int(r.get("durable_ns") or r["end_ns"])].append(r)
+    return sorted(groups.items())
+
+
+def commit_io_rows(info, physical, hooks, passes):
     ordinals = defaultdict(int)
-    for txn in writes:
-        op = txn["op"]
-        ordinals[op] += 1
-        end = int(txn["end_ns"])
+    for end, members in physical:
+        ops = sorted(r["op"] for r in members)
+        for op in ops:
+            ordinals[op] += 1
+        txn = members[0]
         h = hooks[end]
         if not h.get("io"):
             continue
         start = end - int(txn["commit_ns"])
         background = sum(overlap(start, end, p["start_ns"], p["end_ns"]) for p in passes)
         native = h["wal_hook_ns"] - h["before_commit_ns"]
-        yield dict(**info, op=op, ordinal=ordinals[op], end_ns=end,
+        yield dict(**info, op="+".join(ops), ordinal="+".join(str(ordinals[op]) for op in ops), end_ns=end,
                    commit_ns=end-start, native_ns=native, background_overlap_ns=background,
                    inline=h["inline_checkpoint_rc"] is not None,
                    other_native_ns=native-sum(m["ns"] for m in h["io"].values()),
@@ -131,9 +139,10 @@ def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows)
         hooks = None
         passes = []
         if wal:
-            hooks = {int(r["end_ns"]): h for r, h in zip(writes, wal["commits"], strict=True)}
+            physical = physical_writes(writes)
+            hooks = {end: h for (end, _), h in zip(physical, wal["commits"], strict=True)}
             passes = wal["checkpoints"]
-            io_rows.extend(commit_io_rows(info, writes, hooks, passes))
+            io_rows.extend(commit_io_rows(info, physical, hooks, passes))
         windows = t["windows_ns"]
         values = []
         queue = []

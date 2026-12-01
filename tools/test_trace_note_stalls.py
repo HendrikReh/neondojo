@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from perf.trace_note_stalls import breakdown, run
+from perf.trace_note_stalls import breakdown, commit_io_rows, physical_writes, run
 
 
 class NoteStallTraceTests(unittest.TestCase):
@@ -54,3 +54,13 @@ class NoteStallTraceTests(unittest.TestCase):
         self.assertEqual(result["queue_fullfsync_lower_ns"], 20)
         self.assertEqual(result["queue_fullfsync_upper_ns"], 30)
         self.assertEqual(result["note_fullfsync_ns"], 12)
+
+    def test_grouped_note_ack_after_match_counts_one_physical_flush(self):
+        match = dict(op="match", end_ns=100, commit_ns=60)
+        note = dict(op="save", end_ns=109, durable_ns=100, commit_ns=60)
+        physical = physical_writes([note, match])
+        hooks = {100: dict(before_commit_ns=45, wal_hook_ns=95, inline_checkpoint_rc=None,
+                           io={"fullfsync": {"ns": 40, "calls": 1}})}
+        [row] = commit_io_rows({}, physical, hooks, [])
+        self.assertEqual((row["op"], row["ordinal"]), ("match+save", "1+1"))
+        self.assertEqual((row["end_ns"], row["fullfsync_calls"]), (100, 1))

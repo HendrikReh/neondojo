@@ -1,4 +1,5 @@
 //! Foreground storage latency while replaying parsed SGFs and snapshotting a live database.
+mod group;
 mod wal_trace;
 
 use super::{Db, Mutation, Result, Writer, timed_mutation};
@@ -50,6 +51,23 @@ fn prepare_decisions(id: i32, positions: Box<RawValue>, bind: bool) -> Result<De
     Ok(Decisions::Bound(query))
 }
 
+async fn insert_bound_match(
+    db: &mut sqlx::SqliteConnection,
+    id: i32,
+    sgf: String,
+    rows: &mut QueryBuilder<Sqlite>,
+) -> Result<()> {
+    sqlx::query("INSERT INTO match_record VALUES ($1,$2)")
+        .bind(id)
+        .bind(sgf)
+        .execute(&mut *db)
+        .await?;
+    if rows.build().execute(db).await?.rows_affected() != 460 {
+        return Err("incomplete imported match".into());
+    }
+    Ok(())
+}
+
 async fn insert_match(
     db: &mut Db,
     id: i32,
@@ -79,7 +97,14 @@ async fn insert_match(
             sqlx::query("INSERT INTO decision SELECT $1,(v->>0)::int,v->>3,v->>4,v::text FROM json_array_elements($2::text::json) v").bind(id).bind(rows.get())),
         (Db::Lite(db), Decisions::Json(rows)) => insert!(db, "BEGIN IMMEDIATE",
             sqlx::query("INSERT INTO decision SELECT $1,json_extract(value,'$[0]'),json_extract(value,'$[3]'),json_extract(value,'$[4]'),value FROM json_each($2)").bind(id).bind(rows.get())),
-        (Db::Lite(db), Decisions::Bound(mut rows)) => insert!(db, "BEGIN IMMEDIATE", rows.build()),
+        (Db::Lite(db), Decisions::Bound(mut rows)) => {
+            let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+            let began = Instant::now();
+            insert_bound_match(&mut tx, id, sgf, &mut rows).await?;
+            let executed = Instant::now();
+            tx.commit().await?;
+            (began, executed)
+        },
         _ => return Err("bound SQLite import requires SQLite".into()),
     })
 }
@@ -162,8 +187,56 @@ fn checkpoint_worker(
     (send, task)
 }
 
+#[derive(Clone)]
+enum LoadWriter {
+    Direct(Writer),
+    Group(group::Group),
+}
+
+impl LoadWriter {
+    async fn save(&self, seq: i32, traced: bool) -> Result<Row> {
+        match self {
+            Self::Group(group) => group.save(seq).await,
+            Self::Direct(writer) => {
+                let start = Instant::now();
+                let (sample, submitted, committed) =
+                    timed_mutation(writer, Mutation::Save(seq), seq).await?;
+                Ok(Row {
+                    op: "save",
+                    start: if traced { submitted } else { start },
+                    end: if traced { committed } else { Instant::now() },
+                    phases: sample.phases,
+                })
+            }
+        }
+    }
+
+    async fn import(&self, id: i32, sgf: String, positions: Decisions) -> Result<Row> {
+        let writer = match self {
+            Self::Group(group) => return group.import(id, sgf, positions).await,
+            Self::Direct(writer) => writer,
+        };
+        let submitted = Instant::now();
+        let mut connection = writer.lock().await;
+        let admitted = Instant::now();
+        let (began, executed) = insert_match(&mut connection, id, sgf, positions).await?;
+        let committed = Instant::now();
+        Ok(Row {
+            op: "match",
+            start: admitted,
+            end: committed,
+            phases: Some([
+                admitted - submitted,
+                began - admitted,
+                executed - began,
+                committed - executed,
+            ]),
+        })
+    }
+}
+
 async fn import(
-    writer: Writer,
+    writer: LoadWriter,
     fixture: PathBuf,
     first: i32,
     count: i32,
@@ -200,23 +273,9 @@ async fn import(
     let mut samples = Vec::with_capacity(count as usize);
     while let Some((id, sgf, positions)) = recv.recv().await {
         assert_eq!(id, next);
-        let submitted = Instant::now();
-        let mut connection = writer.lock().await;
-        let admitted = Instant::now();
-        let (began, executed) = insert_match(&mut connection, id, sgf, positions).await?;
-        let committed = Instant::now();
-        drop(connection);
-        samples.push(Row {
-            op: "match",
-            start: admitted,
-            end: committed,
-            phases: Some([
-                admitted - submitted,
-                began - admitted,
-                executed - began,
-                committed - executed,
-            ]),
-        });
+        let row = writer.import(id, sgf, positions).await?;
+        let submitted = row.start - row.phases.unwrap()[0];
+        samples.push(row);
         next += 1;
         if snapshot_after
             .as_ref()
@@ -372,7 +431,8 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
         "sqlite-managed" => ImportPolicy::Managed,
         _ => ImportPolicy::Coalesced,
     };
-    let bind = engine == "sqlite-prepared" || policy != ImportPolicy::Coalesced;
+    let bind = matches!(engine.as_str(), "sqlite-prepared" | "sqlite-group")
+        || policy != ImportPolicy::Coalesced;
     if bind && let Db::Lite(db) = &mut *writer.lock().await {
         sqlx::query("PRAGMA cache_size=-16384")
             .execute(&mut *db)
@@ -389,7 +449,7 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
     let checkpoint_path = bind.then(|| root.join(format!("{name}.sqlite")));
     if mode == "seed" {
         import(
-            writer,
+            LoadWriter::Direct(writer),
             fixture.into(),
             1,
             seed,
@@ -400,16 +460,23 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
         .await?;
         return Ok(());
     }
-    let importer = if pg {
-        Arc::new(Mutex::new(Db::open_named(root, engine, false, name).await?))
-    } else {
-        writer.clone()
-    };
     let mut reader = Db::open_named(root, engine, true, name).await?;
     let epoch = Instant::now();
     if traced && let Db::Lite(db) = &mut *writer.lock().await {
         wal_trace::install(db, epoch).await?;
     }
+    let writer = if engine == "sqlite-group" {
+        LoadWriter::Group(group::Group::start(writer))
+    } else {
+        LoadWriter::Direct(writer)
+    };
+    let importer = if pg {
+        LoadWriter::Direct(Arc::new(Mutex::new(
+            Db::open_named(root, engine, false, name).await?,
+        )))
+    } else {
+        writer.clone()
+    };
     let (stop, done) = watch::channel(false);
     let notes_done = done.clone();
     let browse = tokio::spawn(async move {
@@ -436,15 +503,7 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
         while !*notes_done.borrow() {
             timer.tick().await;
             let seq = rows.len() as i32 + 1;
-            let start = Instant::now();
-            let (sample, submitted, committed) =
-                timed_mutation(&writer, Mutation::Save(seq), seq).await?;
-            rows.push(Row {
-                op: "save",
-                start: if traced { submitted } else { start },
-                end: if traced { committed } else { Instant::now() },
-                phases: sample.phases,
-            });
+            rows.push(writer.save(seq, traced).await?);
         }
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(rows)
     });
