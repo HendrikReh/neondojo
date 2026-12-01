@@ -74,6 +74,8 @@ The checker reads `target/docs-site/` and verifies page links, anchors, images, 
 
 After GitHub Pages deploys, the workflow fetches the published user guide and its 35 screenshots. It checks that each screenshot appears once, returns HTTP 200 as WebP, and matches the file from the deployed revision byte for byte. It retries briefly to allow the new files to reach the Pages cache. To run the same check against a deployed revision from its checkout, use `python3 tools/check_docs_site.py --published-url https://hendrikreh.github.io/neondojo/`.
 
+The documentation build runs screenshot checker regression tests against a local HTTP server. Pull requests that change the checker, its tests, or the documentation workflow also run this build. Run the tests locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
+
 ### Which Rust tests run by default
 
 | Requirement | Default `cargo test --workspace` | Marked |
