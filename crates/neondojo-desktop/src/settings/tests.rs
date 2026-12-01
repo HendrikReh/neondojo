@@ -824,3 +824,71 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
             .is_none()
     );
 }
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn only_a_successful_check_of_the_saved_gnubg_installation_updates_health(
+    cx: &mut TestAppContext,
+) {
+    use std::{cell::Cell, os::unix::fs::PermissionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("gnubg");
+    std::fs::write(
+        &binary,
+        "#!/bin/sh
+echo 'GNU Backgammon fixture'
+if [ \"$1\" = --version ]; then exit 0; fi
+echo '    1. Cubeful 0-ply    8/5 6/5                      Eq.: +0.219'
+echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
+",
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let (window, settings) = open_settings(cx, SettingsCategory::Engines);
+    let verification_count = Rc::new(Cell::new(0));
+    let _subscription = cx.update(|cx| {
+        cx.background_executor().allow_parking();
+        TokioBridge::init(cx).unwrap();
+        let handle = TokioBridge::handle(cx);
+        let _guard = handle.enter();
+        let pool = sqlx::PgPool::connect_lazy_with(
+            sqlx::postgres::PgConnectOptions::new().socket(dir.path()),
+        );
+        let facade = BackendFacade::new(neondojo::api::AppState::new(
+            pool,
+            neondojo::engine::Engine::new("unused".into()),
+        ));
+        settings.update(cx, |view, _| {
+            view.facade = Some(facade);
+            view.draft.draft_host.gnubg_path = binary.to_str().unwrap().into();
+        });
+        let verification_count = verification_count.clone();
+        cx.subscribe(&settings, move |_, _: &GnubgInstallationVerified, _| {
+            verification_count.set(verification_count.get() + 1);
+        })
+    });
+
+    for saved in [false, true] {
+        let task = cx
+            .update_window(window, |_, window, cx| {
+                settings.update(cx, |view, cx| {
+                    if saved {
+                        view.draft.saved_host = view.draft.draft_host.clone();
+                    }
+                    view.check_gnubg(window, cx);
+                    view._gnubg_check_task.take().unwrap()
+                })
+            })
+            .unwrap();
+        task.await;
+        cx.update(|cx| {
+            assert_eq!(
+                settings.read(cx).draft.gnubg_checked_version.as_deref(),
+                Some("GNU Backgammon fixture")
+            );
+            assert_eq!(verification_count.get(), usize::from(saved));
+        });
+    }
+}
