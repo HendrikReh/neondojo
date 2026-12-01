@@ -507,6 +507,45 @@ fn default_play_mode_radios_show_selected_help_and_apply(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn keyboard_strength_edits_can_be_applied_and_discarded(cx: &mut TestAppContext) {
+    for locale in ["en", "de"] {
+        let (window, settings) = open_settings_with_state(
+            cx,
+            SettingsCategory::Play,
+            LocalUiState {
+                locale: locale.into(),
+                ..Default::default()
+            },
+        );
+        cx.update_window(window, |_, window, cx| {
+            window.resize(gpui_kit::size(px(1710.), px(1112.)));
+            window.render_frame(cx);
+            let group = "settings-play-strength-group";
+            for _ in 0..64 {
+                if window.within(group).find(0usize).focused() == Some(true) {
+                    break;
+                }
+                window.focus_next(cx);
+                window.render_frame(cx);
+            }
+            assert_eq!(window.within(group).find(0usize).focused(), Some(true));
+            window.press("left", cx);
+            assert_eq!(window.within(group).find(2usize).checked(), Some(true));
+            window.click("settings-modal-apply", cx);
+            assert_eq!(settings.read(cx).draft.saved_config.play.plies, 3);
+
+            window.within(group).click(1usize, cx);
+            settings.update(cx, |view, cx| view.request_close(window, cx));
+            window.render_frame(cx);
+            window.click("draft-guard-discard", cx);
+            assert_eq!(settings.read(cx).draft.draft_config.play.plies, 3);
+            assert!(!settings.read(cx).has_unsaved_changes());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestAppContext) {
     let (window, settings) = open_settings(cx, SettingsCategory::Play);
     cx.update_window(window, |_, window, cx| {

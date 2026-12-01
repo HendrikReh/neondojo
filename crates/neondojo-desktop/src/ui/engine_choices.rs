@@ -14,7 +14,7 @@ use neondojo_i18n::{I18n, Locale, format_ply};
 use neondojo_rules::options::engine_depths;
 use std::rc::Rc;
 
-fn analysis_choice_group(
+fn engine_choice_group(
     id: &'static str,
     choices: Vec<(String, bool)>,
     selected: Option<usize>,
@@ -137,7 +137,7 @@ pub(crate) fn engine_radios(
         };
         (label, available)
     });
-    analysis_choice_group(
+    engine_choice_group(
         id,
         choices.into(),
         options.iter().position(|(engine, _)| *engine == selected),
@@ -159,7 +159,7 @@ pub(crate) fn depth_radios(
     selected: i32,
     on_change: impl Fn(&i32, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
-    analysis_choice_group(
+    engine_choice_group(
         id,
         depths
             .iter()
@@ -214,9 +214,14 @@ pub(crate) fn strength_radios<T: Copy + 'static>(
     label: impl Fn(T) -> String,
     on_change: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
-    RadioGroup::horizontal(id)
-        .flex_none()
-        .selected_index(selected)
-        .children(strengths.iter().copied().map(label))
-        .on_change(move |&index, window, cx| on_change(strengths[index], window, cx))
+    engine_choice_group(
+        id,
+        strengths
+            .iter()
+            .copied()
+            .map(|strength| (label(strength), true))
+            .collect(),
+        selected,
+        move |index, window, cx| on_change(strengths[index], window, cx),
+    )
 }

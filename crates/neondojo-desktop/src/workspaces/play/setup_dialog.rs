@@ -41,7 +41,7 @@ use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::ProfileConfiguration;
 use neondojo::engines::SageDifficulty;
 use neondojo::play::{CreatePlaySession, PlayMode, PlaySession};
-use neondojo::settings::{EngineInfo, supports_top_two};
+use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Locale, format_decimal, format_list, format_ply};
 use std::collections::BTreeMap;
 
@@ -218,20 +218,16 @@ impl Default for PlaySetupChoices {
 }
 
 impl PlaySetupChoices {
+    pub(super) fn restore_bot_default(&mut self, saved: SavedPlayDefaults, engines: &[EngineInfo]) {
+        self.bot_edited = false;
+        self.bot_engine = saved.engine;
+        self.strength = MatchStrength::Depth(saved.strength);
+        self.reconcile_strength(engines);
+    }
+
     pub(super) fn refresh_profile(&mut self, cfg: &ProfileConfiguration) {
         if !self.name_edited {
             self.player_name.clone_from(&cfg.general.player_name);
-        }
-        if !self.bot_edited {
-            self.bot_engine = analysis_engine(&cfg.play.engine);
-            let strength = if cfg.play.top_two
-                && supports_top_two(engine_id(self.bot_engine), cfg.play.plies)
-            {
-                PlyStrength::TopTwo
-            } else {
-                PlyStrength::Ply(cfg.play.plies)
-            };
-            self.strength = MatchStrength::Depth(strength);
         }
         self.tutor_threshold = cfg.analysis.error_thresholds.error;
         self.analysis_engine = engine_id(analysis_engine(&cfg.analysis.engine)).to_owned();

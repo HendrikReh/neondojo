@@ -141,6 +141,34 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
             full,
         ];
         assert_strengths(window, &all_strengths, "2-ply");
+        window.resize(size(px(1710.), px(1112.)));
+        window.render_frame(cx);
+        for _ in 0..64 {
+            if window.within(strengths).find(1usize).focused() == Some(true) {
+                break;
+            }
+            window.focus_next(cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.within(strengths).find(1usize).focused(), Some(true));
+        for locale in [Locale::De, Locale::En] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            for (key, index) in [
+                ("home", 0usize),
+                ("right", 1),
+                ("right", 2),
+                ("down", 3),
+                ("end", 6),
+                ("right", 0),
+                ("up", 6),
+            ] {
+                window.press(key, cx);
+                let radio = window.within(strengths).find(index);
+                assert_eq!(radio.checked(), Some(true));
+                assert_eq!(radio.focused(), Some(true));
+            }
+        }
         for (index, preset) in [
             SageDifficulty::Beginner,
             SageDifficulty::Casual,
@@ -215,6 +243,60 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
         window.within(engines).click(0usize, cx);
         window.render_frame(cx);
         assert_strengths(window, &["1-ply", "2-ply", "3-ply"], "1-ply");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn reopening_new_match_restores_the_latest_applied_strength(cx: &mut TestAppContext) {
+    use crate::ui::engine_choices::PlyStrength;
+
+    let (window, play) = open_play(cx);
+    cx.update_window(window, |_, window, cx| {
+        let group = "play-setup-strength-group";
+        let saved = SavedPlayDefaults {
+            engine: MatchAnalysisEngine::Bgsage,
+            strength: PlyStrength::TopTwo,
+            revision: 2,
+            ..SavedPlayDefaults::default()
+        };
+        play.update(cx, |ws, cx| {
+            ws.engines = vec![neongammon_with_presets()];
+            ws.set_play_defaults(saved, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(window.within(group).find(2usize).checked(), Some(true));
+
+        window.within(group).click(3usize, cx);
+        play.update(cx, |ws, cx| {
+            // A settings change applies to the next match. Keep this draft's preset.
+            ws.set_play_defaults(
+                SavedPlayDefaults {
+                    revision: 3,
+                    ..saved
+                },
+                cx,
+            );
+            ws.set_play_defaults(SavedPlayDefaults::default(), cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(window.within(group).find(3usize).checked(), Some(true));
+        play.update(cx, |ws, cx| {
+            ws.setup_open = false;
+            ws.open_new_match_setup(window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(window.within(group).find(2usize).checked(), Some(true));
+        let ws = play.read(cx);
+        let request = ws.setup_choices.to_create_request(&ws.engines).unwrap();
+        assert_eq!(
+            (
+                request.play_plies,
+                request.play_top_two,
+                request.play_difficulty
+            ),
+            (Some(2), Some(true), None)
+        );
     })
     .unwrap();
 }
