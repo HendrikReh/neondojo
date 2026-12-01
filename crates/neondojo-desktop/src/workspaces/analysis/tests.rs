@@ -3059,6 +3059,48 @@ async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn right_arrow_keeps_advancing_after_clicking_a_history_row(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (win, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let positions = (1..=4)
+        .map(|ply| sample_position(match_id, 1, ply))
+        .collect::<Vec<_>>();
+    let first_id = positions[0].id;
+    cx.update_window(win, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(match_id);
+            ws.current_game_no = Some(1);
+            ws.positions = positions;
+            ws.select_checker_position(first_id, window, cx);
+        });
+        window.render_frame(cx);
+        window.click(format!("move-row-{first_id}"), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            workspace.read(cx).active_checker_position_id(),
+            Some(first_id)
+        );
+        for expected_ply in 2..=4 {
+            window.press("right", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                workspace.read(cx).active_position().unwrap().ply,
+                expected_ply
+            );
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn right_arrow_advances_move_without_preview_and_switches_board_mode_during_custom_preview(
     cx: &mut TestAppContext,
 ) {
