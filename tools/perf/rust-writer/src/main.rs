@@ -1,4 +1,6 @@
 //! One idle and one paced block of the storage screen. The Python runner owns the fixture.
+mod load;
+
 use sqlx::{
     Connection, PgConnection, SqliteConnection,
     postgres::PgConnectOptions,
@@ -23,12 +25,26 @@ enum Db {
 
 impl Db {
     async fn open(root: &Path, variant: &str, reader: bool) -> Result<Self> {
+        Self::open_named(
+            root,
+            variant,
+            reader,
+            if variant == "postgres" {
+                "postgres"
+            } else {
+                variant
+            },
+        )
+        .await
+    }
+
+    async fn open_named(root: &Path, variant: &str, reader: bool, name: &str) -> Result<Self> {
         if variant == "postgres" {
             let options = PgConnectOptions::new()
                 .socket(root)
                 .port(5432)
                 .username("probe")
-                .database("postgres");
+                .database(name);
             let mut db = PgConnection::connect_with(&options).await?;
             sqlx::query("SET jit=off").execute(&mut db).await?;
             let config: (String,String,String,String) = sqlx::query_as(
@@ -42,7 +58,7 @@ impl Db {
             return Ok(Self::Pg(db));
         }
         let options = SqliteConnectOptions::new()
-            .filename(root.join(format!("{variant}.sqlite")))
+            .filename(root.join(format!("{name}.sqlite")))
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Full)
             .busy_timeout(Duration::from_secs(5))
@@ -110,6 +126,16 @@ impl Db {
                         .await?;
                         assert_eq!(revision, expected);
                     }
+                    Mutation::Save(expected) => {
+                        let revision: i32 = sqlx::query_scalar(
+                            "UPDATE note SET revision=revision+1, body=$1 WHERE id=1 AND revision=$2 RETURNING revision",
+                        )
+                        .bind(format!("Study note {expected}"))
+                        .bind(expected - 1)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                        assert_eq!(revision, expected);
+                    }
                     Mutation::Event(block, seq) => {
                         let result = sqlx::query("INSERT INTO event VALUES ($1,$2)")
                             .bind(block)
@@ -133,6 +159,7 @@ impl Db {
 
 enum Mutation {
     Note(i32),
+    Save(i32),
     Event(i32, i32),
 }
 type Writer = Arc<Mutex<Db>>;
@@ -148,7 +175,7 @@ struct Sample {
 
 async fn mutation(writer: &Writer, op: Mutation, seq: i32) -> Result<Sample> {
     let name = match op {
-        Mutation::Note(_) => "note",
+        Mutation::Note(_) | Mutation::Save(_) => "note",
         Mutation::Event(..) => "event",
     };
     let submitted = Instant::now();
@@ -245,6 +272,9 @@ async fn block(root: &Path, variant: &str, b: i32, mixed: bool) -> Result<Vec<Sa
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "load") {
+        return load::run(&args[1..]).await;
+    }
     if args.len() != 3
         || !matches!(
             args[1].as_str(),
