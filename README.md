@@ -2,17 +2,19 @@
 
 # NeonDojo
 
-<!-- Keep the static version badge in sync with the package manifests. -->
-[![Version 1.6.0](https://img.shields.io/badge/version-1.6.0-2ea44f)](CHANGELOG.md)
-[![CI](https://github.com/HendrikReh/neondojo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/HendrikReh/neondojo/actions/workflows/ci.yml?query=branch%3Amain)
-[![NeonDojo manual](https://img.shields.io/badge/NeonDojo%20manual-0969DA)](https://hendrikreh.github.io/neondojo/)
-[![NeonGammon manual](https://img.shields.io/badge/NeonGammon%20manual-0969DA)](https://hendrikreh.github.io/neongammon/)
+<!-- The repository is private. Update the release badge and its tag link when publishing a release. -->
+[![NeonDojo 1.6.0 release notes](https://img.shields.io/badge/release-1.6.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v1.6.0)
+[![Requirements: macOS 14+ on Apple Silicon](https://img.shields.io/badge/macOS_14%2B-Apple_Silicon-24292F?logo=apple&logoColor=white)](#requirements)
+[![View CI runs on main](https://img.shields.io/badge/CI-workflow_runs-0969DA?logo=githubactions&logoColor=white)](https://github.com/HendrikReh/neondojo/actions/workflows/ci.yml?query=branch%3Amain)
+[![NeonDojo Noncommercial License 1.0](https://img.shields.io/badge/license-Noncommercial-6E5494)](LICENSE)
+[![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](https://hendrikreh.github.io/neondojo/)
+[![NeonGammon manual](https://img.shields.io/badge/manual-NeonGammon-0969DA)](https://hendrikreh.github.io/neongammon/)
 
 NeonDojo is a local backgammon study app for Apple Silicon Macs. Import a match, compare the checker plays and cube decisions you made with engine analysis, and turn missed decisions into practice cards. You can also play point matches and money games against GNU Backgammon (GNUbg) or the optional [NeonGammon](https://github.com/HendrikReh/neongammon) engine. The interface is available in English and German.
 
 “Neon” is a nod to Arm’s Neon SIMD instructions, which let Apple Silicon apply one operation to several values at once.
 
-The native macOS app uses GPUI and runs its Rust backend in-process. Matches, analyses, and study history live in PostgreSQL. If you already use the React browser client, you can open the same local library in the native app or restore a NeonDojo backup. The browser client is retained as a reference. [Client comparison and maintenance decision](docs/reviews/gpui-client-retirement.md)
+The native macOS app uses GPUI and runs its Rust backend in-process. Matches, analyses, and study history live in PostgreSQL. The browser client is retained as a reference. [Client comparison and maintenance decision](docs/reviews/gpui-client-retirement.md)
 
 [Quick start](#quick-start) · [Analyze your first match](#analyze-your-first-match) · [Features](#features) · [User guide](docs/user-guide/README.md) · [Developer documentation](#documentation) · [Changelog](CHANGELOG.md)
 
@@ -29,7 +31,7 @@ Run the following commands from the repository root on your Mac.
 
 ### Database and engine
 
-For the bundled database, start PostgreSQL and wait for its health check. Compose publishes it on `127.0.0.1:54329` by default and keeps the library in the `neondojo_postgres_data` volume. The app applies pending migrations at startup.
+For the bundled database, start PostgreSQL and wait for its health check. Compose publishes it on `127.0.0.1:54329` by default and keeps the library in the `neondojo_postgres_data` volume. On first launch, NeonDojo initializes the schema in an empty database. Future releases may require a fresh database.
 
 ```sh
 docker compose up -d --wait db
