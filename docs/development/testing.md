@@ -72,6 +72,8 @@ local-data/docs-venv/bin/python tools/check_docs_site.py
 
 The checker reads `target/docs-site/` and verifies page links, anchors, images, the logo and favicon, and links to files in the repository. To preview changes as you edit, run `local-data/docs-venv/bin/zensical serve`. Use relative links between handbook pages and GitHub URLs for source files outside the handbook. Changes to the documentation on `main` trigger publication. [Documentation workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/docs.yml) · [Published manual](https://hendrikreh.github.io/neondojo/)
 
+After GitHub Pages deploys, the workflow fetches the published user guide and its 35 screenshots. It checks that each screenshot appears once, returns HTTP 200 as WebP, and matches the file from the deployed revision byte for byte. It retries briefly to allow the new files to reach the Pages cache. To run the same check against a deployed revision from its checkout, use `python3 tools/check_docs_site.py --published-url https://hendrikreh.github.io/neondojo/`.
+
 ### Which Rust tests run by default
 
 | Requirement | Default `cargo test --workspace` | Marked |
