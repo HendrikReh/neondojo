@@ -1,23 +1,29 @@
-"""Check the generated manual's local links, GitHub source links, and logo."""
+"""Check the generated manual or verify the deployed user guide screenshots."""
 
+import argparse
 import sys
 import tomllib
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
+from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SCREENSHOT_COUNT = 35
 
 
 class Page(HTMLParser):
-    def __init__(self, file):
+    def __init__(self, html):
         super().__init__()
         self.ids = set()
         self.links = []
         self.images = []
         self.icons = []
-        self.feed(file.read_text(encoding="utf-8"))
+        self.feed(html)
         self.close()
 
     def handle_starttag(self, tag, attrs):
@@ -42,7 +48,10 @@ def check():
     if (site / logo).read_bytes() != (ROOT / "web/public/neondojo-logo.svg").read_bytes():
         raise ValueError("Published logo differs from the application's logo")
 
-    pages = {file.relative_to(site): Page(file) for file in site.rglob("*.html")}
+    pages = {
+        file.relative_to(site): Page(file.read_text(encoding="utf-8"))
+        for file in site.rglob("*.html")
+    }
     if Path("index.html") not in pages:
         raise ValueError("Missing handbook home page")
     errors = []
@@ -81,5 +90,72 @@ def check():
     print(f"Checked links, logo and favicon on {len(pages)} HTML pages.")
 
 
+def fetch(url, content_type):
+    request = Request(url, headers={"Cache-Control": "no-cache"})
+    try:
+        with urlopen(request, timeout=10) as response:
+            if response.status != 200:
+                raise ValueError(f"{url}: expected HTTP 200, got {response.status}")
+            actual_type = response.headers.get_content_type()
+            if actual_type != content_type:
+                raise ValueError(f"{url}: expected {content_type}, got {actual_type}")
+            return response.read()
+    except (OSError, HTTPException) as error:
+        raise ValueError(f"{url}: {error}") from error
+
+
+def check_published_guide(base_url):
+    base = urlsplit(base_url)
+    if base.scheme not in ("http", "https") or not base.netloc:
+        raise ValueError("--published-url requires an absolute HTTP or HTTPS URL")
+    guide_url = urljoin(base_url.rstrip("/") + "/", "user-guide/")
+    expected = {
+        urljoin(guide_url, f"images/{file.name}"): file
+        for file in (ROOT / "docs/user-guide/images").glob("*.webp")
+    }
+    if len(expected) != SCREENSHOT_COUNT:
+        raise ValueError(f"Expected {SCREENSHOT_COUNT} source screenshots, found {len(expected)}")
+
+    page = Page(fetch(guide_url, "text/html").decode("utf-8"))
+    references = Counter(
+        urljoin(guide_url, src)
+        for src in page.images
+        if urlsplit(src).path.endswith(".webp")
+    )
+    errors = []
+    for url in sorted(expected.keys() - references.keys()):
+        errors.append(f"{url}: missing screenshot reference")
+    for url in sorted(references.keys() - expected.keys()):
+        errors.append(f"{url}: unexpected screenshot reference")
+    for url, count in references.items():
+        if count > 1:
+            errors.append(f"{url}: duplicate screenshot reference ({count})")
+    if errors:
+        raise ValueError("\n".join(errors))
+
+    def check_image(item):
+        url, file = item
+        try:
+            if fetch(url, "image/webp") != file.read_bytes():
+                return f"{url}: image differs from {file.relative_to(ROOT)}"
+        except ValueError as error:
+            return str(error)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        errors = [error for error in pool.map(check_image, sorted(expected.items())) if error]
+    if errors:
+        raise ValueError("\n".join(errors))
+    print(f"Verified all {SCREENSHOT_COUNT} published user guide screenshots at {guide_url}")
+
+
 if __name__ == "__main__":
-    check()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--published-url", help="Base URL of the deployed documentation site")
+    args = parser.parse_args()
+    if args.published_url is not None:
+        try:
+            check_published_guide(args.published_url)
+        except ValueError as error:
+            sys.exit(str(error))
+    else:
+        check()
