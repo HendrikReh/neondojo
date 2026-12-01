@@ -112,6 +112,7 @@ def driver(args, root, engine, mode):
 
 
 def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
+    started = datetime.now(timezone.utc)
     pg = engine == "postgres"
     if pg:
         admin.execute("CREATE DATABASE trial TEMPLATE seed")
@@ -130,14 +131,16 @@ def trial(root, args, admin, fixture, block, engine, mode, raw, metrics):
     limit = args.seed + (args.count if "import" in windows else 0)
     with closing(connection(root, engine, "trial")) as db:
         state = verify(db, fixture, args.seed, limit)
-        if args.small_pages and not pg:
+        if (args.small_pages or args.group_soak) and not pg:
             page_size = db.execute("PRAGMA page_size").fetchone()[0]
             check(page_size == (1024 if engine == "sqlite-group-1k" else 4096), "wrong trial page size")
     check(state == (limit, sum(r["op"] == "save" for r in rows)), "lost source writes")
     report = dict(block=block, engine=engine, mode=mode, windows_ns=windows,
                   foreground_count=dict(active), final_matches_revision=state)
-    if args.small_pages and not pg:
+    if (args.small_pages or args.group_soak) and not pg:
         report["page_size"] = page_size
+    if args.group_soak:
+        report["started_utc"] = started.isoformat()
     if "import" in windows:
         check(sum(r["op"] == "match" for r in rows) == args.count, "missing match commits")
         lo, hi = windows["import"]
@@ -239,6 +242,8 @@ def run(root, args):
         variants = ("sqlite-group", "sqlite-group-1k", "postgres")
     if args.group_grace:
         variants = ("sqlite-group", "sqlite-group-grace", "postgres")
+    if args.group_soak:
+        variants = ("sqlite-group", "postgres")
     orders = [variants, variants[::-1]]
     if len(variants) == 3:
         # Rotate the first engine, then reverse direction for the next three blocks.
@@ -283,6 +288,7 @@ def run(root, args):
                         trials.append(trial(root, args, admin, fixture, block, engine, mode, raw, metrics))
                         f.flush()
                         (args.out / "trials.json").write_text(json.dumps(trials, indent=2) + "\n")
+    env["finished_utc"] = datetime.now(timezone.utc).isoformat()
     (args.out / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
     with (args.out / "summary.csv").open("x") as f:
         out = csv.writer(f)
@@ -312,11 +318,12 @@ if __name__ == "__main__":
     variants.add_argument("--compare-writers", action="store_true",
                    help="compare the original and revised SQLite writer against native PostgreSQL")
     grouping = p.add_mutually_exclusive_group()
+    grouping.add_argument("--group-soak", action="store_true", help="repeat only the immediate 4 KiB group writer and native PostgreSQL")
     grouping.add_argument("--group-grace", action="store_true", help="compare immediate dispatch and a 1 ms group-commit window")
     grouping.add_argument("--small-pages", action="store_true", help="compare 1 KiB and 4 KiB group writers with --io-probe")
     grouping.add_argument("--group-commit", action="store_true", help="compare shared note and match commits with --io-probe")
     args = p.parse_args()
-    if (args.group_commit or args.small_pages or args.group_grace) and not args.io_probe:
+    if (args.group_commit or args.small_pages or args.group_grace or args.group_soak) and not args.io_probe:
         p.error("group writer comparisons require --io-probe to verify physical flushes")
     check(args.seed > 0 and args.count >= 2 and args.blocks > 0, "invalid dimensions")
     args.out.mkdir(parents=True, exist_ok=False)

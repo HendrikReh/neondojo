@@ -124,7 +124,23 @@ def commit_io_rows(info, physical, hooks, passes):
                    **{f"{name}_{field}": value for name, m in h["io"].items() for field, value in m.items()})
 
 
-def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows):
+def submission_phase(windows, start):
+    """Exclusive phase at submission; a slow response may cross a later boundary."""
+    activity = next(name for name in ("import", "backup", "idle") if name in windows)
+    lo, hi = windows[activity]
+    if start < lo:
+        return "warmup"
+    if start >= hi:
+        return "after_" + activity
+    if activity == "import" and "backup" in windows:
+        lo, hi = windows["backup"]
+        if start < lo:
+            return "before_backup"
+        return "during_backup" if start < hi else "after_backup"
+    return activity
+
+
+def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows, exposure):
     groups = defaultdict(list)
     for r in samples:
         groups[int(r["block"]), r["engine"], r["mode"]].append(r)
@@ -148,6 +164,7 @@ def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows)
         values = []
         queue = []
         commit_times = []
+        by_phase = defaultdict(lambda: [0, 0])
         all_saves = 0
         all_stalls = 0
         for r in writes:
@@ -157,6 +174,10 @@ def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows)
             start = int(r["start_ns"])
             active = sorted(w for w, (lo, hi) in windows.items() if lo <= start < hi)
             duration = int(r["end_ns"]) - start
+            phase = submission_phase(windows, start)
+            for scope in ("all", phase):
+                by_phase[scope][0] += 1
+                by_phase[scope][1] += duration > THRESHOLD_NS
             if len(active) == len(windows):
                 values.append(duration)
                 queue.append(int(r["queue_ns"]))
@@ -183,9 +204,21 @@ def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows)
                     else:
                         relation, gap = "overlap", 0
                     event.update(backup_relation=relation, backup_gap_ns=gap)
+                event["submission_phase"] = phase
+                event["concurrent_match_ordinals"] = "|".join(
+                    str(i) for i, m in enumerate(matches, start=1)
+                    if overlap(start, int(r["end_ns"]), int(m["start_ns"]), int(m["end_ns"]))
+                )
                 outliers.append({**info, "active": "+".join(active) or "outside", **event})
         if len(values) != t["foreground_count"]["save"] or all_saves != t["final_matches_revision"][1]:
             raise ValueError("unreconciled note samples")
+        for scope, (saves, stalls) in by_phase.items():
+            for mode in (key[2], "all"):
+                counts = exposure[series, key[1], mode, scope]
+                counts["saves"] += saves
+                counts["stalls"] += stalls
+                counts["trials_with_saves"] += 1
+                counts["trials_with_stalls"] += int(stalls > 0)
         group = pooled[key[1], key[2]]
         group["duration"].extend(values)
         group["queue"].extend(queue)
@@ -215,11 +248,12 @@ def analyze(series, samples, trials, read_wal, outliers, rates, pooled, io_rows)
 def run(paths, destination):
     outliers, rates, io_rows = [], [], []
     pooled = defaultdict(lambda: defaultdict(list))
+    exposure = defaultdict(lambda: defaultdict(int))
     for path in paths:
         if path.is_dir():
             with (path / "samples.csv").open() as f:
                 analyze(path.name, csv.DictReader(f), json.loads((path / "trials.json").read_text()),
-                        lambda n: json.loads((path / n).read_text()), outliers, rates, pooled, io_rows)
+                        lambda n: json.loads((path / n).read_text()), outliers, rates, pooled, io_rows, exposure)
         else:
             with zipfile.ZipFile(path) as archive:
                 for name in sorted(n for n in archive.namelist() if n.endswith("/samples.csv")):
@@ -228,7 +262,7 @@ def run(paths, destination):
                         return json.loads(archive.read(prefix + "/" + n))
                     with archive.open(name) as f:
                         analyze(prefix, csv.DictReader(io.TextIOWrapper(f)), read_json("trials.json"),
-                                read_json, outliers, rates, pooled, io_rows)
+                                read_json, outliers, rates, pooled, io_rows, exposure)
     destination.mkdir(parents=True, exist_ok=False)
     summaries = []
     for (engine, mode), group in sorted(pooled.items()):
@@ -241,6 +275,11 @@ def run(paths, destination):
                               commit_p95_ms=percentile(group["commit"], .95) / 1e6,
                               median_matches_s=statistics.median(group["rate"]) if group["rate"] else ""))
     tables = [("rates.csv", rates), ("outliers.csv", outliers), ("pooled.csv", summaries)]
+    tables.append(("exposure.csv", [
+        dict(series=series, engine=engine, mode=mode, submission_phase=phase, **counts,
+             stalls_per_1000=1000 * counts["stalls"] / counts["saves"])
+        for (series, engine, mode, phase), counts in sorted(exposure.items())
+    ]))
     if io_rows:
         tables.append(("commits.csv", io_rows))
     for name, rows in tables:

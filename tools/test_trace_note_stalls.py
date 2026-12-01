@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from perf.trace_note_stalls import breakdown, commit_io_rows, physical_writes, run
+from perf.trace_note_stalls import breakdown, commit_io_rows, physical_writes, run, submission_phase
 
 
 class NoteStallTraceTests(unittest.TestCase):
@@ -72,6 +72,12 @@ class NoteStallTraceTests(unittest.TestCase):
             run([archive], output)
             with (output / "outliers.csv").open() as f:
                 grouped = [r for r in csv.DictReader(f) if r["engine"] == "sqlite-group"]
+            with (output / "exposure.csv").open() as f:
+                totals = {(r["mode"], r["submission_phase"]): r
+                          for r in csv.DictReader(f) if r["engine"] == "sqlite-group"}
+        self.assertEqual((totals["all", "all"]["saves"], totals["all", "all"]["stalls"]), ("6287", "15"))
+        self.assertEqual((totals["midpoint", "during_backup"]["saves"],
+                          totals["midpoint", "during_backup"]["stalls"]), ("118", "0"))
         self.assertEqual(len(grouped), 15)
         longest = max(grouped, key=lambda r: int(r["total_ns"]))
         self.assertEqual((longest["note_revision"], longest["joined_match_ordinal"]), ("293", "269"))
@@ -80,3 +86,10 @@ class NoteStallTraceTests(unittest.TestCase):
         self.assertCountEqual([r["backup_relation"] for r in midpoint], ["before"] * 8 + ["after"])
         self.assertTrue(all(int(r["backup_gap_ns"]) > 0 for r in midpoint))
         self.assertEqual(sum(r["joined_match_ordinal"] == "" for r in midpoint), 5)
+
+
+    def test_submission_phase_uses_half_open_windows(self):
+        windows = {"import": (20, 100), "backup": (40, 60)}
+        self.assertEqual([submission_phase(windows, t) for t in (19, 20, 39, 40, 59, 60, 99, 100)],
+                         ["warmup", "before_backup", "before_backup", "during_backup",
+                          "during_backup", "after_backup", "after_backup", "after_import"])
