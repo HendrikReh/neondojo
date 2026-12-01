@@ -204,9 +204,10 @@ pub(crate) async fn submit(
         crate::settings::snapshot_for_analysis(state, Some(result.checker_plies), Some("bgsage"))
             .await
             .map_err(invalid)?;
-    let sage = snapshot.open_sage.as_mut().ok_or_else(|| {
-        DomainError::invalid("Verify the NeonGammon installation in Settings")
-    })?;
+    let sage = snapshot
+        .open_sage
+        .as_mut()
+        .ok_or_else(|| DomainError::invalid("Verify the NeonGammon installation in Settings"))?;
     let min_threads =
         u32::try_from(crate::engines::EngineId::NeonGammon.min_threads()).unwrap_or(2);
     sage.threads = crate::engine::cpu::HostCpuBudget::host()
