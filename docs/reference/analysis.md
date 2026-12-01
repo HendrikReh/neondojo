@@ -4,11 +4,11 @@ How the **Analysis** workspace, saved and imported analyses, game plans, error s
 
 ## Analysis workspace
 
-The header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match database**, **Player database**, and **Extras** from left to right. **Help** sits immediately after **Extras** and opens the NeonDojo and NeonGammon manual links. **Settings** is on the right. With a header tab focused, Left and Right select the previous and next tabs. Home selects **Playing** and End selects **Extras**. The first visit opens **Home**. Opening the NeonDojo logo returns there and keeps the analysis selection. Reloading Home keeps the start page visible. Opening the app with a saved analysis selection restores it in **Analysis**. The **Study** workspace is named **Lernen** in German.
+The header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match database**, **Player database**, and **Extras** from left to right. **Help** sits immediately after **Extras** and opens the NeonDojo and NeonGammon manual links. **Settings** is on the right. With a header tab focused, Left and Right select the previous and next tabs. Home selects **Playing** and End selects **Extras**. The Mac app opens on **Home**. Click the NeonDojo logo or press **⌘0** to return there. With a saved analysis selection, **Quick start** offers to resume at the previous game and move. The **Study** workspace is named **Lernen** in German.
 
-Arrow keys and Home/End also navigate the detail tabs. The app restores the last match, game, and position locally. If that match or position no longer exists, the app forgets it and starts from the empty workspace without an error. Switching tabs preserves filters, note drafts, and SSE subscriptions. A submitted job continues to be tracked if you change the selected game or position while the request is pending.
+Arrow keys and Home/End also navigate the detail tabs. The app restores the last match, game, and position locally. If that match or position no longer exists, the app forgets it and starts from the empty workspace without an error. Switching tabs preserves filters and note drafts. A submitted job continues to be tracked if you change the selected game or position while the request is pending.
 
-The detail tabs are **Checker**, **Statistics**, **Cube**, **Notes**, and **Study cards**. For a saved position whose source match was deleted, **Statistics** and **Cube** are hidden. The desktop **Checker** places move history on the left and position evaluation beside the board. Long lists scroll independently and keep the current move visible. The evaluation pane offers **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls** or **Match rolls**. In the rolls tab, select **Game rolls** to count the current game or **Match rolls** to count the entire match. With no game selected, the tab shows match totals. **Game rolls** loads the frequencies of recorded rolls on demand (`GET /api/matches/{id}/dice?game_no=…`) when you open the tab — these are observed roll counts, not an equity analysis — refreshes if the match source revision changes, and offers a retry button if loading fails. The board and move history are ready as soon as the game's positions load. In the native app, you can navigate the new board while move assessments and candidate moves load. The error count shows a dash until assessments are available. During a game switch the native client hides the previous board and keeps the last confirmed position saved. If the new game fails to load, **Retry** opens the requested game once the database is available.
+The detail tabs are **Checker**, **Statistics**, **Cube**, **Notes**, and **Study cards**. For a saved position whose source match was deleted, **Statistics** and **Cube** are hidden. The desktop **Checker** places move history on the left and position evaluation beside the board. Long lists scroll independently and keep the current move visible. The evaluation pane offers **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls** or **Match rolls**. In the rolls tab, select **Game rolls** to count the current game or **Match rolls** to count the entire match. With no game selected, the tab shows match totals. **Game rolls** loads the frequencies of recorded rolls on demand (`GET /api/matches/{id}/dice?game_no=…`) when you open the tab — these are observed roll counts, not an equity analysis — refreshes if the match source revision changes, and offers a retry button if loading fails. The board and move history are ready as soon as the game's positions load. In the native app, you can navigate the new board while move assessments and candidate moves load. The error count shows a dash until assessments are available. During a game switch the native client hides the previous board and keeps the last confirmed position saved. If the new game fails to load, retry the requested game once the database is available.
 
 Use the game picker in the Analysis header to search by game number, score, or Crawford status. The arrows beside it step through games in match order, including cube-only games.
 
@@ -18,8 +18,7 @@ In **Checker → Dice equity**, NeonDojo checks the selected position for a save
 result or a queued or running job from the active analysis engine. Results from
 another engine are not reused. If none exists, it starts a calculation with
 the engine and search depth from the active analysis profile. Selecting another
-position does the same while **Dice equity** is visible. After a submission or
-engine failure, select **Dice equity** again to retry. GNUbg evaluates all 21
+position does the same while **Dice equity** is visible. After a failure, choose **Retry** in the native dice panel. GNUbg evaluates all 21
 distinct rolls in one run and reports progress roll by roll, confirming the
 final roll only after validating the full batch so unexpected output markers
 cannot mark the run finished early; NeonGammon evaluates rolls one at a time. A
@@ -42,24 +41,11 @@ instead of recalculating; select **Dice equity** again or use
 **Recalculate dice equity …** to calculate it. Checker analyses are deleted in
 **Displayed analysis** instead.
 
-The position pane shows each result with its source and recorded depth. To
-choose a depth and calculate again, use **Recalculate position …** or
-**Recalculate dice equity …** in the header's **Analysis options**. In either
-native dialog, click an engine to see its supported depths. A supported depth
-stays selected when you switch engines. Otherwise the highest supported depth
-is selected. Click **Calculate** to start the job for that position.
+To recalculate a single position on the Mac, open **Checker → Candidate moves → Recalculate position**. For a distribution over all possible rolls, choose **Recalculate dice equity** in **Checker → Dice equity**. Choose the engine and a supported depth, then click **Calculate**.
 
-**Analyze game** stays visible in the Analysis header and starts the selected
-game. Its options include the engine, depth and time estimate. Start a
-whole-match analysis of the open match with **Analysis options → Analyze entire
-match …**, or with **Analyze selected matches …** in the selection
-toolbar of the **Match database**. For one match, the dialog shows the engine, depth and estimate before you
-confirm. In the native app, open **Analysis options** beside **Analyze** to choose
-the engine and depth with one click each. The depth row shows the selected
-engine's supported depths. Switching engines keeps a supported depth or selects
-the new engine's highest supported depth. In Analysis, **Displayed analysis** determines which saved results
-the decision reviews and **Statistics** show. Running jobs stay
-visible as you switch tabs or positions.
+For a game or the whole match, open **Analysis options** (the gear beside **Analyze**). Choose the engine and depth, select the numbered game or **Entire match** under **Analysis scope**, and click **Start**. The header’s **Analyze** button runs the selected scope directly. For several matches, use **Analyze selected matches** in the Match database. Jobs remain visible when you change tabs or positions.
+
+To review a completed job, open **Displayed analysis** in the header and choose its saved result. That choice controls which values appear in Checker, Cube and Statistics. [Displayed analysis and new calculations](../user-guide/README.md#displayed-analysis-and-new-calculations)
 
 ### Moves, errors, and statistics
 
