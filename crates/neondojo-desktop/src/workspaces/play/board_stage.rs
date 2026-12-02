@@ -16,7 +16,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
 use crate::workspaces::play::animation::{AnimationStageKey, PlayAnimationEntity};
-use crate::workspaces::play::dialogs::PLAY_SIDE_PANEL_WIDTH;
+use crate::workspaces::play::dialogs::{PLAY_SIDE_PANEL_WIDTH, render_coach_panel};
 use crate::workspaces::play::history::PlayHistoryReviewState;
 use crate::workspaces::play::interruption::{
     PlayActionKind, board_array, double_unavailable_reason_key, is_money_game_finished,
@@ -24,18 +24,20 @@ use crate::workspaces::play::interruption::{
 };
 use crate::workspaces::play::turn::PlayTurnEntity;
 use gpui_kit::{
-    AppContext, ClickEvent, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Subscription, TestSupportExt, Window, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    AnyElement, AnyView, AppContext, ClickEvent, Context, Entity, EventEmitter, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
+    Subscription, TestSupportExt, Window, base::StyledExt, div, prelude::FluentBuilder, px, rgb,
 };
 use neondojo::play::{PlayPhase, PlaySession};
 use neondojo_board::{
     ActiveVisual, BearoffDirection, BoardEvent, BoardPosition, BoardThemeConfig, BoardView,
-    BoardViewMode, DieUsage, MovePreview, PlayFrame, PlayOrientation, ThemeAtlasCache,
-    apply_absolute_steps, project_move,
+    BoardViewMode, BuiltInThemeId, DieUsage, MovePreview, PlayFrame, PlayOrientation,
+    ThemeAtlasCache, apply_absolute_steps, borne_off_counts, decode_match_context, pip_counts,
+    project_move,
 };
-use neondojo_i18n::{I18n, Param, format_int};
+use neondojo_i18n::{I18n, Locale, Param, format_int, format_ply};
 use neondojo_rules::backgammon::initial_board;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 /// High-level user interactions emitted by [`PlayBoardStage`] up to `PlayWorkspace`.
@@ -46,6 +48,7 @@ pub enum PlayStageEvent {
     Confirm(usize),
     Pass,
     ContinueDecision,
+    OpenCoachDetails,
     RequestHint,
     Undo,
     RetrySession,
@@ -75,6 +78,9 @@ pub struct PlayStageSnapshot {
     /// Coach feedback on a double, take or drop is pending; clicking the cube
     /// (or visible dice) continues it like the **Continue** button.
     pub can_continue_coach_cube: bool,
+    /// Inline Coach feedback is pending; the side column shows the Coach panel
+    /// in place of the turn toolbar.
+    pub coach_feedback: bool,
     pub opening_phase: bool,
     pub white_name: String,
     pub black_name: String,
@@ -99,6 +105,7 @@ impl Default for PlayStageSnapshot {
             can_continue_coach_pass: false,
             can_continue_coach_roll: false,
             can_continue_coach_cube: false,
+            coach_feedback: false,
             opening_phase: false,
             white_name: "White".to_string(),
             black_name: "Black".to_string(),
@@ -134,6 +141,66 @@ pub fn last_bot_roll(session: &PlaySession) -> Option<(u8, [u8; 2])> {
     None
 }
 
+/// Pip and borne-off counts of the displayed live or reviewed position, shown in
+/// the player cards beside the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SideCounts {
+    pips: [i32; 2],
+    off: [i32; 2],
+    show_pips: bool,
+}
+
+/// Bot engine and playing strength, e.g. `NeonGammon · 3-ply`.
+pub fn bot_engine_label(locale: Locale, session: &PlaySession) -> String {
+    let strength = if let Some(diff) = session.engine.difficulty {
+        let key = match diff {
+            neondojo::engines::SageDifficulty::Beginner => "beginner",
+            neondojo::engines::SageDifficulty::Casual => "casual",
+            neondojo::engines::SageDifficulty::Intermediate => "intermediate",
+            neondojo::engines::SageDifficulty::FullStrength => "full_strength",
+        };
+        I18n::t(locale, "play", key).to_string()
+    } else if session.engine.top_two {
+        format!(
+            "{} + {}",
+            format_ply(locale, session.engine.plies.max(1) as u32),
+            I18n::t(locale, "profile", "top_two")
+        )
+    } else {
+        format_ply(locale, session.engine.plies.max(1) as u32)
+    };
+    let bot_name = if session.engine.id == "bgsage" {
+        "NeonGammon"
+    } else {
+        "GNUbg"
+    };
+    format!("{bot_name} · {strength}")
+}
+
+/// Match format and game number, e.g. `5 points · Game 3 · Crawford`.
+pub fn match_format_label(locale: Locale, session: &PlaySession) -> String {
+    let format = if session.match_length > 0 {
+        I18n::format(
+            locale,
+            "app",
+            "board.points",
+            &[("count", Param::from(session.match_length))],
+        )
+    } else {
+        I18n::t(locale, "app", "common.moneyGame").to_string()
+    };
+    let mut line = format!(
+        "{format} · {} {}",
+        I18n::t(locale, "play", "game"),
+        format_int(locale, i64::from(session.game_no))
+    );
+    if session.match_length > 0 && decode_match_context(&session.position.gnubg_match_id).crawford {
+        line.push_str(" · ");
+        line.push_str(I18n::t(locale, "app", "board.crawford"));
+    }
+    line
+}
+
 /// Isolated GPUI view rendering the Live Play turn toolbar + GPU `BoardView`.
 pub struct PlayBoardStage {
     board_view: Entity<BoardView>,
@@ -143,6 +210,8 @@ pub struct PlayBoardStage {
     hovered_source: Option<i32>,
     last_forwarded_batch_seq: u64,
     last_anim_stage_key: AnimationStageKey,
+    side_counts: Option<SideCounts>,
+    status_view: Option<AnyView>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -210,7 +279,7 @@ impl PlayBoardStage {
 
         let initial_seq = animation.read(cx).batch_seq();
         let initial_key = animation.read(cx).stage_key();
-        let stage = Self {
+        let mut stage = Self {
             board_view,
             animation,
             turn,
@@ -218,6 +287,8 @@ impl PlayBoardStage {
             hovered_source: None,
             last_forwarded_batch_seq: initial_seq,
             last_anim_stage_key: initial_key,
+            side_counts: None,
+            status_view: None,
             _subscriptions: vec![sub_anim, sub_turn, sub_theme, sub_board],
         };
         stage.sync_board_view(cx);
@@ -231,6 +302,12 @@ impl PlayBoardStage {
 
     pub fn board_view(&self) -> &Entity<BoardView> {
         &self.board_view
+    }
+
+    /// Shows the live turn status (owned by `PlayWorkspace`) in the side column.
+    pub fn set_status_view(&mut self, view: AnyView, cx: &mut Context<Self>) {
+        self.status_view = Some(view);
+        cx.notify();
     }
 
     /// Updates stage props from `PlayWorkspace` on session/mode/review changes.
@@ -329,7 +406,7 @@ impl PlayBoardStage {
         }
     }
 
-    fn sync_board_view(&self, cx: &mut Context<Self>) {
+    fn sync_board_view(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.snapshot.session.as_ref() else {
             // Idle board shown behind empty-state PlaySetupDialog.
             let idle_pos = BoardPosition {
@@ -358,6 +435,7 @@ impl PlayBoardStage {
                 bv.set_interaction(None, cx);
                 bv.set_review_outline(None, cx);
             });
+            self.side_counts = None;
             return;
         };
 
@@ -502,6 +580,11 @@ impl PlayBoardStage {
         let show_pips = !fb.competition
             || matches!(session.phase, PlayPhase::MatchOver)
             || is_money_game_finished(Some(session));
+        let counts = SideCounts {
+            pips: pip_counts(&position.board),
+            off: borne_off_counts(&position.board),
+            show_pips,
+        };
         let theme_cfg = self.snapshot.theme_config.clone();
         let white = self.snapshot.white_name.clone();
         let black = self.snapshot.black_name.clone();
@@ -516,17 +599,15 @@ impl PlayBoardStage {
             bv.set_preview(preview, view_mode, cx);
             bv.set_cube_offer_pending(cube_pending, cx);
             bv.set_show_pip_counts(show_pips, cx);
-            bv.set_show_player_bars(true, cx);
+            // Names, scores and pip counts are shown in the side column instead.
+            bv.set_show_player_bars(false, cx);
             bv.set_interaction(interaction, cx);
             bv.set_review_outline(review_outline, cx);
         });
+        self.side_counts = Some(counts);
     }
 
-    fn render_turn_toolbar(
-        &self,
-        p: NeonPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui_kit::AnyElement> {
+    fn render_turn_toolbar(&self, p: NeonPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session = self.snapshot.session.as_ref()?;
         if !self.snapshot.show_board_actions {
             return None;
@@ -625,9 +706,7 @@ impl PlayBoardStage {
                 .id("play-board-toolbar")
                 .test_support()
                 .v_flex()
-                .w(px(PLAY_SIDE_PANEL_WIDTH))
-                .flex_shrink_0()
-                .self_start()
+                .w_full()
                 .gap(px(6.0))
                 .px(px(12.0))
                 .py(px(8.0))
@@ -751,10 +830,214 @@ impl PlayBoardStage {
     }
 }
 
+impl PlayBoardStage {
+    /// Renders one player's card: checker color, name, score, pip and
+    /// borne-off counts, and for the bot its engine and strength.
+    fn render_player_card(
+        &self,
+        session: &PlaySession,
+        player: usize,
+        p: NeonPalette,
+        locale: Locale,
+    ) -> AnyElement {
+        let is_human = player == usize::try_from(session.human_player).unwrap_or(0).min(1);
+        let name = if player == 0 {
+            self.snapshot.white_name.clone()
+        } else {
+            self.snapshot.black_name.clone()
+        };
+        let checker_palette =
+            BuiltInThemeId::parse(self.snapshot.theme_config.resolved_checker_id())
+                .unwrap_or(BuiltInThemeId::Forest)
+                .palette();
+        let checker_color = if player == 0 {
+            checker_palette.white_checker
+        } else {
+            checker_palette.black_checker
+        };
+        let score = session.scores.get(player).copied().unwrap_or(0);
+        let counts_line = self.side_counts.filter(|c| c.show_pips).map(|c| {
+            format!(
+                "{} {} · {} {}",
+                format_int(locale, i64::from(c.pips[player])),
+                I18n::t(locale, "app", "board.pips"),
+                format_int(locale, i64::from(c.off[player])),
+                I18n::t(locale, "app", "board.off"),
+            )
+        });
+        let engine_line = (!is_human).then(|| bot_engine_label(locale, session));
+        let id = if is_human {
+            "play-player-card-human"
+        } else {
+            "play-player-card-opponent"
+        };
+        let summary = [
+            Some(name.clone()),
+            Some(format_int(locale, i64::from(score))),
+            counts_line.clone(),
+            engine_line.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+
+        div()
+            .id(id)
+            .test_support()
+            .aria_label(summary)
+            .v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(4.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(rgb(checker_color))
+                            .border_1()
+                            .border_color(p.border_strong),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_subject()
+                            .tabular_nums()
+                            .text_color(p.text)
+                            .child(format_int(locale, i64::from(score))),
+                    ),
+            )
+            .when_some(counts_line, |this, line| {
+                this.child(
+                    div()
+                        .text_meta()
+                        .tabular_nums()
+                        .text_color(p.muted)
+                        .child(line),
+                )
+            })
+            .when_some(engine_line, |this, line| {
+                this.child(div().text_meta().text_color(p.muted).child(line))
+            })
+            .into_any_element()
+    }
+
+    /// Renders the Coach feedback panel in the turn toolbar's place.
+    fn render_coach_feedback(
+        &self,
+        session: &PlaySession,
+        p: NeonPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.snapshot.coach_feedback {
+            return None;
+        }
+        let decision = play_feedback_state(Some(session)).pending?;
+        let weak_continue = cx.entity().downgrade();
+        let weak_details = cx.entity().downgrade();
+        Some(render_coach_panel(
+            session,
+            decision,
+            self.snapshot.busy,
+            None,
+            p,
+            Rc::new(move |_window, cx| {
+                let _ = weak_continue.update(cx, |_, cx| {
+                    cx.emit(PlayStageEvent::ContinueDecision);
+                });
+            }),
+            Rc::new(move |_window, cx| {
+                let _ = weak_details.update(cx, |_, cx| {
+                    cx.emit(PlayStageEvent::OpenCoachDetails);
+                });
+            }),
+            cx,
+        ))
+    }
+
+    /// Renders the fixed-width column beside the board: the opponent at the
+    /// top, match format and turn status, the turn toolbar or Coach panel, and
+    /// the human player at the bottom, matching their sides of the board.
+    fn render_side_column(&self, p: NeonPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let session = self.snapshot.session.as_ref()?;
+        let locale = current_locale(cx);
+        let human = usize::try_from(session.human_player).unwrap_or(0).min(1);
+        let opponent_card = self.render_player_card(session, 1 - human, p, locale);
+        let human_card = self.render_player_card(session, human, p, locale);
+        let actions = self
+            .render_coach_feedback(session, p, cx)
+            .or_else(|| self.render_turn_toolbar(p, cx));
+        let match_info = div()
+            .id("play-match-info")
+            .test_support()
+            .v_flex()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(2.0))
+            .px(px(12.0))
+            .child(
+                div()
+                    .text_meta()
+                    .tabular_nums()
+                    .text_color(p.muted)
+                    .child(match_format_label(locale, session)),
+            )
+            .when_some(self.status_view.clone(), |this, status| this.child(status));
+
+        Some(
+            div()
+                .id("play-side-column")
+                .test_support()
+                .v_flex()
+                .w(px(PLAY_SIDE_PANEL_WIDTH))
+                .flex_shrink_0()
+                .min_h(px(0.0))
+                .gap(px(8.0))
+                .child(opponent_card)
+                .child(
+                    div()
+                        .id("play-side-actions")
+                        .v_flex()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .gap(px(8.0))
+                        .overflow_y_scroll()
+                        .child(match_info)
+                        .when_some(actions, |this, actions| this.child(actions)),
+                )
+                .child(human_card)
+                .into_any_element(),
+        )
+    }
+}
+
 impl Render for PlayBoardStage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = NeonTheme::current_palette(cx);
-        let toolbar = self.render_turn_toolbar(p, cx);
+        let side_column = self.render_side_column(p, cx);
 
         let is_idle = self.snapshot.session.is_none();
 
@@ -778,6 +1061,6 @@ impl Render for PlayBoardStage {
                     .when(is_idle, |this| this.opacity(0.55))
                     .child(self.board_view.clone()),
             )
-            .when_some(toolbar, |this, tb| this.child(tb))
+            .when_some(side_column, |this, column| this.child(column))
     }
 }

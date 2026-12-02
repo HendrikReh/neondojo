@@ -1069,8 +1069,12 @@ async fn coach_dice_continue_the_pending_move_and_details_allow_a_retry(cx: &mut
         1,
         "Enter continues inline Coach feedback"
     );
+    // Details is a stage event; it reaches the workspace once the update ends.
     cx.update_window(window, |_, window, cx| {
-        window.click("play-coach-details", cx);
+        window.click("play-coach-details", cx)
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("play-coach-details-dialog").visible());
         assert!(window.try_find("play-feedback-continue").is_none());
@@ -1151,6 +1155,56 @@ async fn coach_feedback_replaces_the_turn_toolbar_without_resizing_the_board(
         assert_eq!(window.find("play-live-board").bounds(), before.0);
         assert_eq!(panel.origin.x, before.1.origin.x);
         assert_eq!(panel.size.width, before.1.size.width);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn side_column_shows_both_players_and_keeps_the_board_size_on_the_bot_turn(
+    cx: &mut TestAppContext,
+) {
+    let (window, play) = open_play(cx);
+    let mut session = super::tests::make_session(PlayPhase::Roll, PlayMode::Coach);
+    session.scores = [1, 2];
+    let sessions = cx.update(|cx| {
+        let sessions = play.read(cx).session_entity().clone();
+        sessions.update(cx, |se, cx| {
+            se.set_session_for_test(session.clone(), false, cx)
+        });
+        sessions
+    });
+    let board = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("play-player-card-human").label(),
+                Some("Alice, 1, 167 pips · 0 off")
+            );
+            let opponent = window.find("play-player-card-opponent");
+            let opponent = opponent.label().unwrap();
+            assert!(opponent.ends_with(", 2, 167 pips · 0 off, GNUbg · 1-ply"));
+            assert!(window.find("play-match-info").visible());
+            assert!(window.find("play-board-toolbar").visible());
+            let human = window.find("play-player-card-human").bounds();
+            let opponent = window.find("play-player-card-opponent").bounds();
+            assert!(
+                opponent.origin.y < human.origin.y,
+                "opponent card sits on top"
+            );
+            window.find("play-live-board").bounds()
+        })
+        .unwrap();
+
+    // The turn toolbar leaves on the bot's turn, but the column and board stay.
+    session.position.player = 1;
+    session.phase = PlayPhase::Move;
+    session.version += 1;
+    cx.update(|cx| sessions.update(cx, |se, cx| se.set_session_for_test(session, false, cx)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("play-board-toolbar").is_none());
+        assert!(window.find("play-side-column").visible());
+        assert_eq!(window.find("play-live-board").bounds(), board);
     })
     .unwrap();
 }
