@@ -128,7 +128,7 @@ fn report(name: &str, plan: &Value) -> String {
 
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires a large synthetic dataset"]
-async fn saved_position_browse_plans_on_a_large_library(pool: PgPool) {
+async fn saved_position_browse_plans_on_a_large_library(pool: sqlx::PgPool) {
     let dataset = DATASET.replace(
         "$projection_revision",
         &crate::imported_analysis::projections::REVISION.to_string(),

@@ -146,3 +146,36 @@ async fn imported_faces_share_media_and_preserve_http_documents(pool: PgPool) {
         image
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn oversized_manifests_and_too_many_decks_are_refused_before_writing(pool: PgPool) {
+    let count_decks = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT (SELECT count(*) FROM anki_source_decks) + (SELECT count(*) FROM decks)",
+        )
+        .fetch_one(&pool)
+    };
+    let before = count_decks().await.unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    std::fs::create_dir(path.join("media")).unwrap();
+    std::fs::write(path.join("cards.jsonl"), "").unwrap();
+    let decks = |count: usize| {
+        (0..count)
+            .map(|n| serde_json::json!({"name": format!("Deck {n}"), "cards": 1}))
+            .collect::<Vec<_>>()
+    };
+
+    let manifest = serde_json::json!({"package": "a".repeat(64), "decks": decks(201)});
+    std::fs::write(path.join("manifest.json"), manifest.to_string()).unwrap();
+    let error = import_rendered_package(&pool, path).await.unwrap_err();
+    assert_eq!(error.to_string(), "Anki package has more than 200 decks");
+
+    let mut manifest = serde_json::json!({"package": "a".repeat(64), "decks": decks(1)});
+    manifest["padding"] = " ".repeat(1024 * 1024).into();
+    std::fs::write(path.join("manifest.json"), manifest.to_string()).unwrap();
+    let error = import_rendered_package(&pool, path).await.unwrap_err();
+    assert_eq!(error.to_string(), "Anki package manifest is too large");
+
+    assert_eq!(count_decks().await.unwrap(), before);
+}

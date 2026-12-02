@@ -590,6 +590,10 @@ async fn source_deck(tx: &mut Transaction<'_, Postgres>, name: &str) -> Result<U
 const MAX_MEDIA_FILE_BYTES: u64 = 32 * 1024 * 1024;
 // JSON escaping can take six bytes per byte of the 5 MiB of permitted CSS and card faces.
 const MAX_CARD_RECORD_BYTES: u64 = 32 * 1024 * 1024;
+/// All card records of one package together, like its media.
+const MAX_CARD_RECORDS_BYTES: u64 = MAX_UNCOMPRESSED;
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MAX_PACKAGE_DECKS: usize = 200;
 
 async fn read_media_file(path: &FilePath, remaining: &mut u64) -> Result<Vec<u8>> {
     let limit = MAX_MEDIA_FILE_BYTES.min(*remaining);
@@ -611,9 +615,12 @@ async fn read_media_file(path: &FilePath, remaining: &mut u64) -> Result<Vec<u8>
     Ok(bytes)
 }
 
+/// Reads the next record of at most `limit` bytes and deducts its line from
+/// the package's `remaining` total.
 async fn read_card_record(
     reader: &mut (impl AsyncBufRead + Unpin),
     limit: u64,
+    remaining: &mut u64,
 ) -> Result<Option<ImportedCard>> {
     let mut line = Vec::new();
     // Allow for CRLF as well as LF and an unterminated final record.
@@ -628,6 +635,12 @@ async fn read_card_record(
         payload.len() as u64 <= limit,
         "Anki card record is too large"
     );
+    let read = line.len() as u64;
+    ensure!(
+        read <= *remaining,
+        "Anki package cards exceed the total size limit"
+    );
+    *remaining -= read;
     Ok(Some(serde_json::from_str(std::str::from_utf8(payload)?)?))
 }
 
@@ -636,13 +649,26 @@ pub async fn import_rendered_package(
     pool: &PgPool,
     directory: &FilePath,
 ) -> Result<Vec<(String, usize)>> {
-    let manifest: PackageImport =
-        serde_json::from_slice(&tokio::fs::read(directory.join("manifest.json")).await?)?;
+    let mut manifest = Vec::new();
+    tokio::fs::File::open(directory.join("manifest.json"))
+        .await?
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut manifest)
+        .await?;
+    ensure!(
+        manifest.len() as u64 <= MAX_MANIFEST_BYTES,
+        "Anki package manifest is too large"
+    );
+    let manifest: PackageImport = serde_json::from_slice(&manifest)?;
     ensure!(
         is_valid_package_hash(&manifest.package),
         "Invalid package fingerprint"
     );
     ensure!(!manifest.decks.is_empty(), "No Anki decks");
+    ensure!(
+        manifest.decks.len() <= MAX_PACKAGE_DECKS,
+        "Anki package has more than {MAX_PACKAGE_DECKS} decks"
+    );
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(crate::advisory_locks::ANKI_PACKAGE_IMPORT)
@@ -690,7 +716,10 @@ pub async fn import_rendered_package(
     let mut cards =
         tokio::io::BufReader::new(tokio::fs::File::open(directory.join("cards.jsonl")).await?);
     let mut imported = BTreeSet::new();
-    while let Some(input) = read_card_record(&mut cards, MAX_CARD_RECORD_BYTES).await? {
+    let mut remaining_cards = MAX_CARD_RECORDS_BYTES;
+    while let Some(input) =
+        read_card_record(&mut cards, MAX_CARD_RECORD_BYTES, &mut remaining_cards).await?
+    {
         let (deck_id, expected, seen, added) =
             decks.get_mut(&input.deck).context("Unknown source deck")?;
         *seen += 1;
@@ -789,9 +818,10 @@ mod tests {
         let limit = row.len() as u64;
         let records = format!("{row}\r\n{row}\n{row}");
         let mut reader = records.as_bytes();
+        let mut remaining = u64::MAX;
         for _ in 0..3 {
             assert_eq!(
-                read_card_record(&mut reader, limit)
+                read_card_record(&mut reader, limit, &mut remaining)
                     .await
                     .unwrap()
                     .unwrap()
@@ -800,19 +830,46 @@ mod tests {
             );
         }
         assert!(
-            read_card_record(&mut reader, limit)
+            read_card_record(&mut reader, limit, &mut remaining)
                 .await
                 .unwrap()
                 .is_none()
         );
+        // Line endings count towards the package total.
+        assert_eq!(u64::MAX - remaining, records.len() as u64);
         for ending in ["", "\r\n", "\n"] {
             let oversized = format!("{row} {ending}");
-            let error = read_card_record(&mut oversized.as_bytes(), limit)
+            let mut unlimited = u64::MAX;
+            let error = read_card_record(&mut oversized.as_bytes(), limit, &mut unlimited)
                 .await
                 .err()
                 .unwrap();
             assert_eq!(error.to_string(), "Anki card record is too large");
         }
+    }
+
+    #[tokio::test]
+    async fn card_records_share_one_package_total() {
+        let row = r#"{"guid":"x","template_number":1,"deck":"D","prompt":"","tags":[],"css":"","front":"Q","back":"A"}"#;
+        let records = format!("{row}\n{row}\n");
+        let mut reader = records.as_bytes();
+        // Room for the first line and less than the second.
+        let mut remaining = records.len() as u64 - 1;
+        assert!(
+            read_card_record(&mut reader, row.len() as u64, &mut remaining)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(remaining, row.len() as u64);
+        let error = read_card_record(&mut reader, row.len() as u64, &mut remaining)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "Anki package cards exceed the total size limit"
+        );
     }
 
     /// A package with a collection and one deflated entry of `size` zero bytes.

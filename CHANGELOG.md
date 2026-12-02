@@ -9,6 +9,9 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 - Remove the React browser client. `NeonDojo.app` is the only user interface. The command-line backend `neondojo` no longer serves a web build, ignores `NEONDOJO_WEB_DIR`, and no longer allows cross-origin requests from the Vite dev server. Its REST API, server-sent events, and OpenAPI document are unchanged. [Client maintenance decision](docs/reviews/gpui-client-retirement.md)
 - Choose the reasoning effort for OpenAI AI assessments in **Settings → AI provider** or with `NEONDOJO_ASSESSMENT_REASONING_EFFORT`. The default model is now `gpt-6.2-sol` with high effort; a saved model is kept. Each assessment job records its effort, and earlier OpenAI assessments are marked as low effort. Requests may run for up to 10 minutes. [AI assessments](docs/reference/study.md#ai-assessment)
 - Save AI assessment credentials in a private local file to avoid Keychain prompts. If you previously saved a key in Keychain, enter it again in **Settings → AI provider**. The `.env` fallback still works. [AI assessments](docs/reference/study.md#ai-assessment)
+- Show NeonGammon as unavailable in **Settings** while a benchmark runs if its saved installation can no longer be used. The engine list failed with an error before.
+- Refuse third-party Anki packages with more than 200 decks, more than 512 MiB of card records in total, or a manifest over 1 MiB. NeonDojo rolls back such a package and continues with the next one. [Study and Anki](docs/reference/study.md#flashcards-and-anki)
+- Show notes and deck memberships in the position browser from the same database snapshot as the page.
 
 ## [1.6.1] - 2026-12-01
 

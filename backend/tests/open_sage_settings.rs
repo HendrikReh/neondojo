@@ -661,3 +661,49 @@ for line in sys.stdin:
     .await;
     assert_eq!(status, 202, "{accepted_game}");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn engine_catalog_reports_an_unusable_saved_installation_during_a_benchmark(pool: PgPool) {
+    // A snapshot this release no longer runs, e.g. after support for its package ended.
+    let snapshot = neondojo::engines::SageSnapshot {
+        python: "/saved/python".into(),
+        package_version: "0.0.0".into(),
+        artifact_fingerprint: "a".repeat(64),
+        threads: 4,
+        plies: 2,
+        adapter_version: 1,
+        one_ply_verified: false,
+        rollouts: None,
+        cubeless: false,
+    };
+    sqlx::query(
+        "UPDATE engine_installations SET version=1,python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",
+    )
+    .bind(&snapshot.python)
+    .bind(sqlx::types::Json(&snapshot))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO benchmark_runs(id,status,lease_until,machine,engine_id,engine_name,
+            engine_version,engine_path,plies,reference,protocol,reference_sgf)
+         VALUES($1,'running',now()+interval '1 hour','{}','gnubg','GNUbg',
+            'GNU Backgammon test','/usr/bin/gnubg',1,'{}','{}','')",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = api::router(AppState::new(pool, Engine::new("gnubg".into())));
+    let (status, engines) = call(app, "GET", "/api/engines", Value::Null).await;
+    assert_eq!(status, 200, "{engines}");
+    let sage = engines
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|engine| engine["id"] == "bgsage")
+        .unwrap();
+    assert_eq!(sage["available"], false, "{sage}");
+    assert!(sage["version"].is_null(), "{sage}");
+    assert_eq!(sage["difficulty_presets"], false, "{sage}");
+}
