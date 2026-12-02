@@ -1,4 +1,5 @@
 //! Native first-workflow view shared by the standalone library and its PostgreSQL baseline.
+mod error_search;
 mod library;
 mod list;
 mod metadata;
@@ -21,6 +22,7 @@ use crate::{
     },
 };
 use anyhow::{Context as _, Result};
+use error_search::ErrorSearchView;
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     PathPromptOptions, Render, StatefulInteractiveElement, Styled, TestSupportExt, TitlebarOptions,
@@ -31,7 +33,8 @@ use gpui_kit::{
 use library::{FolderImport, LibraryMode, LibraryPage, LibraryView, import_folder};
 use list::DecisionList;
 use neondojo::decision_library::{
-    Decision, DecisionLibrary, ReviewCursor, ReviewFilter, ReviewPage, ReviewTarget,
+    Decision, DecisionLibrary, ErrorSearchCursor, ErrorSearchPage, ReviewCursor, ReviewFilter,
+    ReviewKind, ReviewPage, ReviewTarget,
 };
 use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
@@ -142,6 +145,8 @@ enum Operation {
     DeleteMatch(uuid::Uuid),
     Browse(LibraryMode, String, Vec<Option<i64>>),
     ReviewList(ReviewFilter, Vec<Option<ReviewCursor>>),
+    ErrorSearch(String, Option<ReviewKind>, Vec<Option<ErrorSearchCursor>>),
+    OpenError(ReviewTarget),
     Select(i32),
     Event(uuid::Uuid),
     ReviewTarget(ReviewTarget),
@@ -157,6 +162,12 @@ enum Outcome {
         cursors: Vec<Option<i64>>,
     },
     ReviewList(ReviewPage, ReviewFilter, Vec<Option<ReviewCursor>>),
+    ErrorSearch(
+        ErrorSearchPage,
+        String,
+        Option<ReviewKind>,
+        Vec<Option<ErrorSearchCursor>>,
+    ),
     Imported(FolderImport),
     Deleted(uuid::Uuid),
 }
@@ -169,6 +180,7 @@ struct Review {
     editor: Entity<TextareaState>,
     library: LibraryView,
     decisions: DecisionList,
+    errors: ErrorSearchView,
     busy: bool,
     recovery: Option<RecoveryStatus>,
     error: Option<String>,
@@ -239,6 +251,7 @@ impl Review {
             editor,
             library: LibraryView::new(window, cx),
             decisions: DecisionList::default(),
+            errors: ErrorSearchView::new(window, cx),
             busy: true,
             recovery: None,
             error: None,
@@ -272,6 +285,8 @@ impl Review {
             Operation::Browse(LibraryMode::Matches, ..) => "search",
             Operation::Browse(LibraryMode::Saved, ..) => "saved_search",
             Operation::ReviewList(..) => "decision_list",
+            Operation::ErrorSearch(..) => "error_search",
+            Operation::OpenError(_) => "error_open",
             Operation::Select(_) | Operation::Event(_) | Operation::ReviewTarget(_) => "select",
             Operation::Save(_) => "save",
             Operation::SavePosition(_) => "save_position",
@@ -316,7 +331,14 @@ impl Review {
                         .await?,
                 ),
                 Operation::Event(id) => Some(db.event(id).await?),
-                Operation::ReviewTarget(target) => Some(db.open_review_target(target).await?),
+                Operation::ReviewTarget(target) | Operation::OpenError(target) => {
+                    Some(db.open_review_target(target).await?)
+                }
+                Operation::ErrorSearch(player, kind, cursors) => {
+                    let after = cursors.last().copied().flatten();
+                    let page = db.search_errors(player.clone(), kind, after).await?;
+                    return Ok(Outcome::ErrorSearch(page, player, kind, cursors));
+                }
                 Operation::Save(text) => {
                     let mut d = current.context("Select a decision")?;
                     d.version = db.save(&d, text.clone()).await?;
@@ -354,11 +376,26 @@ impl Review {
                         view.library.cursors = cursors;
                         view.library.visible = true;
                         view.decisions.visible = false;
+                        view.errors.visible = false;
                         cx.notify();
                     }
                     Ok(Outcome::ReviewList(page, filter, cursors)) => {
                         view.library.visible = false;
+                        view.errors.visible = false;
                         view.decisions.show(page, filter, cursors);
+                        cx.notify();
+                    }
+                    Ok(Outcome::ErrorSearch(page, player, kind, cursors)) => {
+                        tracing::info!(
+                            storage = view.name,
+                            operation = name,
+                            results = page.items.len(),
+                            elapsed_us = start.elapsed().as_micros() as u64,
+                            "decision review"
+                        );
+                        view.library.visible = false;
+                        view.decisions.visible = false;
+                        view.errors.show(player, kind, cursors, page);
                         cx.notify();
                     }
                     Ok(Outcome::Imported(report)) => {
@@ -422,6 +459,9 @@ impl Review {
         cx: &mut Context<Self>,
     ) {
         if let Some(d) = &decision {
+            if operation == "error_open" {
+                self.errors.selected = Some(d.target);
+            }
             show_board(&self.board, d, cx);
             self.editor.update(cx, |field, cx| {
                 field.set_value(d.comment.clone(), window, cx)
@@ -451,6 +491,7 @@ impl Review {
         }
         self.library.visible = false;
         self.decisions.visible = false;
+        self.errors.visible = false;
         self.decision = decision;
         if self.decision.is_none() {
             self.show_library(LibraryMode::Matches, window, cx);
@@ -700,6 +741,14 @@ impl Render for Review {
                             }))
                     }))
                     .child(
+                        ActionButton::new("review-error-search")
+                            .label(label("errorSearch"))
+                            .disabled(locked || self.db.is_none() || self.errors.visible)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.open_error_search(window, cx)
+                            })),
+                    )
+                    .child(
                         ActionButton::new("library-back")
                             .label(label("backToMatch"))
                             .disabled(self.busy || !self.library.visible || self.decision.is_none())
@@ -712,7 +761,9 @@ impl Render for Review {
                     .child(self.name),
             );
         layout = layout.child(self.recovery_controls(cx));
-        if self.library.visible {
+        if self.errors.visible {
+            layout = layout.child(self.errors.render(self.busy, self.decision.is_some(), cx));
+        } else if self.library.visible {
             layout = layout.child(self.library.render(self.busy, standalone, cx));
         } else if self.decisions.visible
             && let Some(d) = &self.decision

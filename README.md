@@ -65,6 +65,8 @@ Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg)
 
 Choose **Decisions** in an open match to browse checker plays and cube decisions in game order. Filter by decision type or player, or choose **All errors** for graded mistakes. Select a row to open its board and imported analysis. A **No double** row opens the pre-roll board with the dice hidden. [WC2014 decision list comparison](docs/reviews/sqlite-gpui-decision-list.md)
 
+Choose **Error search** to review one player’s imported mistakes across the library. Enter the full player name and choose checker plays, cube decisions, or both. Results start with the largest equity loss. Select a row to open its board and imported analysis. Choose **Error search** again to return to the same page and selection. [Library-wide error search comparison](docs/reviews/sqlite-gpui-error-search.md)
+
 Choose **Import XG folder…** to import XG files from a folder and its subfolders. The importer skips hidden files and reports duplicates, failures, and unsupported files. Open **Match library** to browse the latest imports, or search for a filename or player using at least three characters. Clear the query and submit it to browse all matches again. Select a match to open its first checker decision. [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
 
 Open a match and choose **Edit match details** to change its display name, played date, and event. Enter dates as `YYYY-MM-DD`. Clear the match name to display the original filename in the library. Edits are included in standalone backups. [Match edit verification and timings](docs/reviews/sqlite-gpui-match-details.md)

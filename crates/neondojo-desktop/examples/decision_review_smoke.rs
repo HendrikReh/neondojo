@@ -27,6 +27,8 @@ mod restore_pause;
 mod decision_list;
 #[path = "decision_review_smoke/deletion.rs"]
 mod deletion;
+#[path = "decision_review_smoke/error_search.rs"]
+mod error_search;
 #[path = "decision_review_smoke/metadata.rs"]
 mod metadata;
 #[path = "decision_review_smoke/saved_positions.rs"]
@@ -67,6 +69,32 @@ fn main() -> Result<()> {
         Storage::Sqlite(PathBuf::from(&args[1]))
     };
     match args[0].to_str() {
+        Some("error-search-compare" | "error-search-native") => {
+            ensure!(
+                args.len() == 3,
+                "Usage: decision_review_smoke error-search-compare|error-search-native STORAGE PLAN"
+            );
+            let path = PathBuf::from(&args[2]);
+            if args[0] == "error-search-compare" {
+                let Storage::Sqlite(sqlite) = storage else {
+                    anyhow::bail!("Comparison needs a disposable SQLite library");
+                };
+                return error_search::compare(sqlite, path);
+            }
+            let cases: Vec<error_search::Case> = serde_json::from_slice(&std::fs::read(path)?)?;
+            ensure!(!cases.is_empty(), "No search cases");
+            let mut index = 0;
+            return run_smoke(
+                storage,
+                None,
+                0,
+                move |stage, window, cx| {
+                    error_search::advance(&cases, &mut index, stage, window, cx)
+                },
+                launch,
+                "library-wide error search and decision navigation",
+            );
+        }
         Some("decision-list-compare" | "decision-list-native") => {
             let Storage::Sqlite(path) = storage else {
                 anyhow::bail!("Decision-list checks need a disposable SQLite path");

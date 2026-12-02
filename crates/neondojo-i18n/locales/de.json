@@ -1,5 +1,9 @@
 {
   "decisionReview": {
+    "errorSearch": "Fehlersuche",
+    "errorSearchPlayer": "Spielername",
+    "errorSearchPrompt": "Gib den vollständigen Spielernamen ein, um importierte Fehler zu suchen.",
+    "noSearchErrors": "Keine Fehler für diesen Spieler und Entscheidungstyp gefunden.",
     "allDecisions": "Alle Entscheidungen",
     "deleteMatch": "Match löschen …",
     "deleteMatchWarning": "„{name}“ aus der Bibliothek löschen? Gespeicherte Entscheidungen behalten ihre Notizen und importierten Analysen. Alle anderen Entscheidungen und deren Notizen werden gelöscht.",

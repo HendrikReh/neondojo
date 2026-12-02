@@ -17,6 +17,7 @@ pub(super) fn delete_match(tx: &Transaction<'_>, id: Uuid) -> Result<bool> {
         return Ok(false);
     }
 
+    tx.execute("DELETE FROM review_errors WHERE move_id IN (SELECT id FROM match_moves WHERE match_uuid=?1)", target)?;
     for table in ["resume", "cube_notes"] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE move_id IN ({UNSAVED_EVENTS})"),
