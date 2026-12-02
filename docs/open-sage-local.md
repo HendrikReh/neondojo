@@ -162,10 +162,9 @@ NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python cargo test -p neondojo --test inte
 NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python cargo test -p neondojo sage_executes_reference_checker_turns_using_gnubg_rules --lib -- --ignored --test-threads=1
 OPEN_SAGE_TEST_PYTHON=/path/to/venv/bin/python cargo test -p neondojo --test integration open_sage_settings:: -- --ignored --test-threads=1
 OPEN_SAGE_TEST_PYTHON=/path/to/venv/bin/python cargo test -p neondojo --test integration open_sage_play:: -- --ignored --test-threads=1 --skip upgrading_neongammon_preserves_queued_jobs_and_paused_sessions
-NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python npm run test:e2e --prefix web -- e2e/analysis/open-sage-native.spec.ts e2e/play/play-sage-difficulty.spec.ts
 ```
 
-Run these groups one at a time and with `--test-threads=1`. A combined run of `cargo test --workspace -- --include-ignored` with the Sage variables set makes the process tests in `engines::process` fail, because they share the global worker with the real engine tests. The browser specs skip themselves without `NEONDOJO_SAGE_PYTHON` and use the Playwright harness's own database and backend ([Browser tests](development/testing.md#browser-tests)); `e2e/play/play-sage-difficulty.spec.ts` checks opponent presets on a verified release that supports them.
+Run these groups one at a time and with `--test-threads=1`. A combined run of `cargo test --workspace -- --include-ignored` with the Sage variables set makes the process tests in `engines::process` fail, because they share the global worker with the real engine tests.
 
 To test a switch from 3.2.2, provide both locked interpreters. The test completes
 a queued 3.2.2 job and resumes a paused 3.2.2 session after the verified

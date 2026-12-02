@@ -9,7 +9,7 @@ on:
       - 'zensical.toml'
       - 'tools/check_docs_site.py'
       - 'tools/test_check_docs_site.py'
-      - 'web/public/neondojo-logo.svg'
+      - 'crates/neondojo-desktop/assets/neondojo-logo.svg'
       - '.github/workflows/docs.yml'
   pull_request:
     branches: [main]

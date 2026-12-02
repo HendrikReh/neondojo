@@ -1,6 +1,6 @@
 # Navigation style
 
-The native macOS app uses `TextNavBar` for header and workspace tabs. Add native keyboard actions in `keybindings.rs` and connect them to the owning workspace. The CSS classes and ARIA examples below describe the archived browser implementation. [Native text navigation](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/ui/text_nav.rs) · [Native keyboard actions](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/keybindings.rs) · [Keyboard reference](user-guide/README.md#11-keyboard-reference)
+The native macOS app uses `TextNavBar` for header and workspace tabs. Add native keyboard actions in `keybindings.rs` and connect them to the owning workspace. [Native text navigation](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/ui/text_nav.rs) · [Native keyboard actions](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/keybindings.rs) · [Keyboard reference](user-guide/README.md#11-keyboard-reference)
 
 NeonDojo uses the same text-navigation language in its workspaces, analysis
 subviews, board views, sources, opening books, decision kinds, note scopes,
@@ -16,37 +16,20 @@ The settings appearance preview shows the same navigation.
 In the match database sidebar, system databases use a database-with-gear icon
 in the theme's accent color. The underline identifies the selected database.
 
-Use `text-navigation` on the container and keep buttons as direct children.
-An `aria-selected="true"`, `aria-pressed="true"` or `aria-current="page"`
-attribute, or the `active` class, drives the underline. Keep existing keyboard
-handlers and ARIA relationships. `text-navigation--compact` reduces vertical padding in dense
-analysis panels; `text-navigation--stacked` arranges sidebar choices vertically.
 The NeonDojo logo opens Home. Home offers the current analysis position, match import, computer play, position search and available study cards. Tab from the logo reaches Playing, the first workspace. Opening Home preserves the selected game and move.
 
 The main header retains its 20 px gap; other horizontal groups use 16 px.
 The header orders its workspaces as Playing, Analysis, Study, Positions,
 Match database, Player database, and Extras. Rendering and keyboard navigation
-share the `views` list in `web/src/app/App.tsx`: Left/Right move through it and
-wrap, and Home/End select the first and last workspace.
+share `WorkspaceId::ALL` in `crates/neondojo-desktop/src/shell.rs`: Left/Right move
+through it and wrap, and Home/End select the first and last workspace.
 The **Help** dropdown follows **Extras** and contains the two manual links.
 Tab reaches **Help** from the selected workspace tab. Enter opens the dropdown
 and Escape closes it and returns focus to **Help**.
 
-The shared rules live in `web/src/styles/text-navigation.css`, the last stylesheet in
-`web/src/styles/stylesheets.ts`. Local CSS manages surrounding layout and should not reintroduce filled
-navigation states or competing padding/gap rules.
-
 Action buttons, field controls, bookmarks, sortable table headers, selected rows,
 error badges, candidate previews and artwork/theme tiles retain their existing
 visual roles. This keeps navigation, actions and content selection recognizable.
-
-`web/e2e/layout/text-navigation.spec.ts` verifies the active and hover states and the
-spacing between labels in one light (`graphite` light) and one dark (`club`
-dark) palette, while `web/e2e/settings/ui-themes.spec.ts` verifies all six light/dark
-theme palettes. It also checks the header order with mouse and keyboard,
-keyboard focus in the analysis and notes tabs, and the absence of horizontal
-overflow at all [supported desktop resolutions](https://github.com/HendrikReh/neondojo/blob/main/README.md#supported-desktop-resolutions). Related
-workflow tests cover settings, notes, sources and board views.
 
 ## Search results
 
@@ -126,7 +109,7 @@ Analysis (checker decisions in **Checker**, cube decisions in **Cube**). The
 
 Buttons that have a shortcut show it as a keycap badge (↵ for Enter, Esc,
 ⇧E for Shift+E), name it in their tooltip, for example `Undo step (Z)`,
-and expose it through `aria-keyshortcuts`. In the narrow Playing panel the
+In the narrow Playing panel the
 badge sits on the button's top corner so labels keep one line; icon-only
 buttons keep the key in the tooltip only. **N**, **D**,
 **T** and **P** choose a cube action, **Enter** checks an answer and then
@@ -137,8 +120,8 @@ or passes, also after a Coach or Tutor warning, and continues Training and
 Tutor feedback, **D** doubles, **H** requests a hint, **Z** undoes a checker step,
 and **Escape** returns from a reviewed move to the game.
 
-The shortcuts are declared with the `shortcut` property of `ActionButton` and
-handled once in `web/src/app/useButtonShortcuts.ts`. Only visible, enabled buttons
+The shortcuts are declared on the button
+(`crates/neondojo-desktop/src/ui/action_button.rs`). Only visible, enabled buttons
 respond. Shortcuts are ignored in text fields, and **Enter** is left to a
 focused button, link, tab or row. An open dialog confines them to its own
 buttons.
@@ -147,7 +130,7 @@ Left and Right have separate handlers. In Analysis, outside controls and tab
 lists, they step to the previous or next position of the game. While a
 candidate or dice-grid preview is selected in Analysis, or a move from the
 history is reviewed in Playing, they show the **Initial** and **Final** board
-instead (`web/src/shared/review/useBoardReviewShortcuts.ts`).
+instead.
 
 ## Match analysis
 
@@ -253,7 +236,7 @@ selected scope.
 In every desktop analysis tab, a focusable separator resizes the board. Left/Right
 changes its width, Shift uses larger steps, and Home/End select the available
 limits. End maximizes the board. Double-click or press Enter to restore the
-default width. Escape cancels a drag. The browser stores a separate board width
+default width. Escape cancels a drag. NeonDojo stores a separate board width
 for each tab. On wide screens the
 board and move history grow. The move history filter stays visible while the
 rows scroll. **Statistics** places the player summaries side by side when
@@ -351,7 +334,6 @@ Open **Anki sync** above the card filters to see each linked deck's last
 successful sync, transfers in both directions, and pause or error reasons.
 **Sync now** runs once with the linked profile. In the native app, turn
 **Background sync** off to pause future runs or on to resume at the next check.
-The web client labels these actions **Pause** and **Resume**.
 Open **History** in a deck row to see the last 100 attempts with their time,
 sent and received reviews, and any error details.
 Use **Failed runs only** for all failures and **Open errors only** for unresolved
@@ -367,7 +349,7 @@ reviews for the attempt, and remaining open errors.
 On wide windows, drag the divider between the card list and the preview. The
 Left and Right arrow keys move the focused divider, Shift uses larger steps,
 and Home/End select the limits. Double-click it or press Enter to restore the
-default width; Escape cancels a drag. The browser remembers the chosen width.
+default width; Escape cancels a drag.
 The results have selection checkboxes and actions above the table. Cards can be added to a deck or deleted
 from the collection after confirmation. Select a deck to move cards or remove
 its memberships, or choose **Without a deck** to find unassigned cards. **Find duplicates**
@@ -465,8 +447,6 @@ the NeonGammon Python path on the NeonDojo computer.
 
 The global header contains the profile switcher with the active name, change marker, and save status. Warnings and a failed switch collapse into one warning badge beside it, which opens a popover with the details, so the header keeps a single row. Switching from a modified profile offers **Save and switch** as the primary choice. **Manage profiles** opens the **Profiles** category directly in the Settings dialog.
 
-Database selection, search filters, result sorting, the active Study deck, card creation, and analysis filters belong to the browser tab's session. The browser stores columns, column widths, and the analysis board layout locally. Profile switches and reloads preserve these views.
-
 The profile category shows the active profile and the number of changes from the saved profile at the top. The selected profile determines the comparison with the current configuration. The full saved configuration can be expanded below. Timestamps in the profile list follow the app language.
 
 **Save in profile** shows the selected target profile. **Save as new profile** sits next to it. **Profile actions** contains **Rename** and **Delete**. **Restore saved profile** applies the active profile's saved values after confirmation. In the comparison, columns keep their width and long values wrap within their cell.
@@ -479,7 +459,7 @@ On a profile conflict, the notice appears in the app language directly below **A
 
 **Extras** contains **Benchmark**, **Engine duels**, **Database backup**, and
 **Versions**. Use Left/Right or Home/End to switch tabs. NeonDojo remembers the
-last chosen tab on this browser. The link in Settings opens **Benchmark**.
+last chosen tab. The link in Settings opens **Benchmark**.
 The selected tab names the tool, so the tools show no separate page title; each
 keeps its heading for assistive technology.
 

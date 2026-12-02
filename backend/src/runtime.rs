@@ -26,8 +26,6 @@ pub struct CoreConfig {
     pub anki_connect_key: Option<String>,
     /// Optional Python interpreter path for rendering imported Anki packages.
     pub anki_python: Option<PathBuf>,
-    /// Optional safety pin for an isolated test database.
-    pub expected_test_database: Option<String>,
     max_connections: u32,
 }
 
@@ -40,7 +38,6 @@ impl CoreConfig {
             assessment_dotenv_paths: Vec::new(),
             anki_connect_key: None,
             anki_python: None,
-            expected_test_database: None,
             max_connections: database_pool::DEFAULT_MAX_CONNECTIONS,
         }
     }
@@ -101,9 +98,6 @@ pub struct RuntimeConfig {
     pub database: PgConnectOptions,
     pub bind: String,
     pub gnubg_binary: String,
-    pub web_dir: Option<PathBuf>,
-    /// Optional safety pin for an isolated browser-test database.
-    pub expected_test_database: Option<String>,
     max_connections: u32,
 }
 
@@ -113,8 +107,6 @@ impl RuntimeConfig {
             database,
             bind: "127.0.0.1:8787".into(),
             gnubg_binary: "gnubg".into(),
-            web_dir: None,
-            expected_test_database: None,
             max_connections: database_pool::DEFAULT_MAX_CONNECTIONS,
         }
     }
@@ -124,7 +116,7 @@ impl RuntimeConfig {
         Ok(self)
     }
 
-    fn into_core_and_http(self) -> (CoreConfig, String, Option<PathBuf>) {
+    fn into_core_and_http(self) -> (CoreConfig, String) {
         let core = CoreConfig {
             database: self.database,
             gnubg_binary: self.gnubg_binary,
@@ -132,10 +124,9 @@ impl RuntimeConfig {
             assessment_dotenv_paths: Vec::new(),
             anki_connect_key: None,
             anki_python: None,
-            expected_test_database: self.expected_test_database,
             max_connections: self.max_connections,
         };
-        (core, self.bind, self.web_dir)
+        (core, self.bind)
     }
 }
 
@@ -181,15 +172,6 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
         .acquire_timeout(database_pool::ACQUIRE_TIMEOUT)
         .connect_with(config.database)
         .await?;
-    if let Some(expected) = config.expected_test_database {
-        let actual: String = sqlx::query_scalar("SELECT current_database()")
-            .fetch_one(&pool)
-            .await?;
-        anyhow::ensure!(
-            expected.starts_with("neondojo_e2e_") && actual == expected,
-            "Browser test backend must use the provisioned test database"
-        );
-    }
     crate::schema_migrations::run(&pool).await?;
     crate::benchmarks::recover_interrupted(&pool).await?;
     while crate::databases::backfill_source_metadata(&pool).await? > 0 {}
@@ -266,14 +248,14 @@ async fn supervise_core(state: api::AppState, mut workers: JoinSet<()>) -> Resul
 }
 
 pub async fn start(config: RuntimeConfig) -> Result<RunningServer> {
-    let (core_config, bind, web_dir) = config.into_core_and_http();
+    let (core_config, bind) = config.into_core_and_http();
     let listener = TcpListener::bind(&bind)
         .await
         .with_context(|| format!("Bind NeonDojo to {bind}"))?;
     let address = listener.local_addr()?;
     let state = init_state(core_config).await?;
     let stop = state.shutdown.clone();
-    let task = tokio::spawn(serve(listener, state, web_dir));
+    let task = tokio::spawn(serve(listener, state));
     Ok(RunningServer {
         address,
         stop,
@@ -281,14 +263,10 @@ pub async fn start(config: RuntimeConfig) -> Result<RunningServer> {
     })
 }
 
-async fn serve(
-    listener: TcpListener,
-    state: api::AppState,
-    web_dir: Option<PathBuf>,
-) -> Result<()> {
+async fn serve(listener: TcpListener, state: api::AppState) -> Result<()> {
     let stop = state.shutdown.clone();
     let mut workers = spawn_workers(&state, &stop);
-    let app = api::router_with_web_dir(state.clone(), web_dir.as_deref());
+    let app = api::router(state.clone());
     let server = axum::serve(listener, app).with_graceful_shutdown(stop.clone().cancelled_owned());
     let mut server = std::pin::pin!(std::future::IntoFuture::into_future(server));
     let result = tokio::select! {
@@ -331,28 +309,29 @@ mod tests {
 
     #[sqlx::test(migrations = false)]
     async fn starts_and_stops_twice_against_the_same_store(pool: sqlx::PgPool) {
-        let web = tempfile::tempdir().unwrap();
-        std::fs::write(web.path().join("index.html"), "embedded NeonDojo").unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let mut bind = "127.0.0.1:0".to_owned();
         for _ in 0..2 {
             let mut config = RuntimeConfig::new((*pool.connect_options()).clone());
             config.bind = bind;
-            config.web_dir = Some(web.path().to_path_buf());
-            config.gnubg_binary = web.path().join("missing-gnubg").display().to_string();
+            config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
             let server = start(config).await.unwrap();
             let address = server.local_addr();
             let mut connection = tokio::net::TcpStream::connect(address).await.unwrap();
             connection
                 .write_all(
-                    format!("GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
-                        .as_bytes(),
+                    format!(
+                        "GET /api/health HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
                 )
                 .await
                 .unwrap();
             let mut response = String::new();
             connection.read_to_string(&mut response).await.unwrap();
-            assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-            assert!(response.ends_with("embedded NeonDojo"), "{response}");
+            // GNUbg is missing, so health reports a degraded but reachable server.
+            assert!(response.starts_with("HTTP/1.1 "), "{response}");
+            assert!(response.contains(r#""database":true"#), "{response}");
 
             tokio::time::timeout(std::time::Duration::from_secs(5), server.shutdown())
                 .await

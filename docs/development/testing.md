@@ -12,18 +12,7 @@ DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo t
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 
-For the archived browser reference, run the manual **React browser reference** workflow or use the following commands locally.
-
-```sh
-npm ci --prefix web
-npm test --prefix web
-npm run typecheck:e2e --prefix web
-npm run build --prefix web
-```
-
-After changing an API contract, [regenerate the OpenAPI document with Cargo](api.md#api-reference). When updating the archived browser types, run `npm run api:types --prefix web` before its checks. It regenerates [OpenAPI](../openapi.json) and [the TypeScript types](https://github.com/HendrikReh/neondojo/blob/main/web/src/generated-api.d.ts) from the Rust API. `typecheck:e2e` then checks the browser specs, their API mocks, and the components they mount against the regenerated types. Playwright itself only strips types, and its raw `route.fulfill({ json })` accepts any payload. Use [the E2E response helpers](https://github.com/HendrikReh/neondojo/blob/main/web/e2e/helpers/api-fixtures.ts) to check mocks against the generated schema, for example `fulfillJson<'LibraryPage'>(route, { items: [] })` or `fulfillJsonList<'EngineInfo'>(route, engines)`. For `/api/settings` mocks, use `mockSettings` with `settingsFixture()` and override the fields the scenario needs. Its `respond` callback requires every serialized settings field, and `fail` accepts the API error body and HTTP status. Use `mockEngineCatalog(page)` to set deterministic engine availability. The core mock guard checks that inline JSON replies for settings, engine, play-session collection, and library-match collection routes use typed response helpers.
-
-The `test:themes` script discovers the Python tests under `tools/`, including tests for tools beyond theme preparation. Frontend `dev`, `build`, and `test` run `themes:prepare` automatically and abort if the untracked BGBlitz ZIP archives listed in `shared/configuration-options.json` are missing from `themes/` (such as in a fresh worktree); link or copy `themes/*.zip`, or set `NEONDOJO_ALLOW_MISSING_THEMES=1` only when intentionally running without them. The variable leaves the tracked `shared/configuration-options.json` unchanged; only `--update-options` rewrites it.
+After changing an API contract, [regenerate the OpenAPI document with Cargo](api.md#api-reference).
 
 All integration tests in [`backend/tests/`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests) link into one test binary, `integration`. Each file is a module of [`backend/tests/integration.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/integration.rs), and Cargo's automatic test discovery is off, so add a `mod` line there for a new test file; the test `every_test_file_is_a_module` fails until you do. Select a file's tests by its module path:
 
@@ -36,28 +25,13 @@ The filter matches substrings, so `play::` also selects `open_sage_play::` and `
 
 [cargo-nextest](https://nexte.st/) runs each test in its own process and in parallel across test binaries. With nextest installed, `cargo nextest run --workspace` replaces `cargo test --workspace` and does not run doctests; `-E 'binary(integration) & test(/^play::/)'` selects exactly the `play` module of the integration tests. On November 21, 2026, on the Mac mini M4 Pro, the default suite of 604 tests took 56 s with `cargo test` and 54 s with nextest, after the build. With one binary per test file, `cargo test` had needed 100 s. After a change in the library, rebuilding the tests took 4.0 s instead of 6.3 s.
 
-### Production web startup
-
-On 2026-11-25, the production entry built with all 13 BGBlitz archives measured 432,028 bytes raw and 137,441 bytes gzip-9. The entry on `237d2ec` measured 1,091,818 and 350,574 bytes respectively.
-
-The table shows median results from three cold Chrome 158 runs per build on macOS. Each run used an empty disposable library, German, BG Quantum, a local HTTP server with precompressed gzip-9 assets and a fresh browser context with caching disabled. Boot covers JavaScript requested before clicking **Spielen**. The first switch ends when the idle board appears. Transfer counts compressed JavaScript response bodies. Parse CPU sums the thread durations of Chrome’s `v8.parseOnBackground` events for those JavaScript assets.
-
-| Phase | JS requests, before → after | Transferred bytes, before → after | Background parse CPU, before → after | Visible frame, before → after |
-| --- | --- | --- | --- | --- |
-| Cold welcome screen | 1 → 4 | 350,574 → 172,291 | 10.1 → 6.3 ms | navigation to German tabs, 70 → 84 ms |
-| First switch to Playing | 2 → 12 | 23,362 → 37,899 | 0.9 → 1.6 ms | click to BG Quantum board, 50 → 51 ms |
-
-The two phases together transferred 210,190 bytes after the change and 373,936 before. With Forest, the changed build transferred 169,368 bytes before the click and requested zero BGBlitz catalog bytes. The split reduces cold transfer and background parsing while moving some work to the first workspace visit. The local frame timings include network scheduling, application work and browser rendering.
-
-To repeat the observation, serve `web/dist` from the production build with a disposable backend, save German and BG Quantum, start a Chrome Performance recording with the network cache disabled, reload the welcome screen, then switch to **Spielen**. Inspect the JavaScript requests and V8 background parse events. The Playwright test in [themes-languages.spec.ts](https://github.com/HendrikReh/neondojo/blob/main/web/e2e/settings/themes-languages.spec.ts) also holds both initial downloads open and delays a runtime language switch.
-
 ### Continuous integration
 
-[GitHub Actions](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/ci.yml) runs the default tier every night at 02:17 UTC on `main` and on pushes to `release/**`. Pull requests and pushes to `main` do not trigger a run, so run the relevant checks locally before merging; `gh workflow run ci.yml --ref <branch>` starts a run for a pushed branch. The `Rust` job runs `cargo fmt`, Clippy, and `cargo test -p neondojo -p neondojo-rules -p neondojo-i18n` against a PostgreSQL 17 service on Ubuntu. The `Desktop (macOS GPUI)` job runs `cargo fmt`, Clippy, and headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` on `macos-15`. It also starts PostgreSQL for the native first-run test, which switches from English to German and back across a restart using a fresh SQLx database. The `Python tools` job runs `python3 -m unittest discover -s tools -p 'test_*.py'`. Rust CI also verifies the checked-in OpenAPI document. The separate [React browser reference workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/web-reference.yml) runs Vitest, `typecheck:e2e`, and the production web build on manual dispatch (`gh workflow run web-reference.yml`). The Rust toolchain is pinned in the workflow (`1.100.1`), so new Clippy lints only arrive when someone updates that pin.
+[GitHub Actions](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/ci.yml) runs the default tier every night at 02:17 UTC on `main` and on pushes to `release/**`. Pull requests and pushes to `main` do not trigger a run, so run the relevant checks locally before merging; `gh workflow run ci.yml --ref <branch>` starts a run for a pushed branch. The `Rust` job runs `cargo fmt`, Clippy, and `cargo test -p neondojo -p neondojo-rules -p neondojo-i18n` against a PostgreSQL 17 service on Ubuntu. The `Desktop (macOS GPUI)` job runs `cargo fmt`, Clippy, and headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` on `macos-15`. It also starts PostgreSQL for the native first-run test, which switches from English to German and back across a restart using a fresh SQLx database. The `Python tools` job runs `python3 -m unittest discover -s tools -p 'test_*.py'`. Rust CI also verifies the checked-in OpenAPI document. The Rust toolchain is pinned in the workflow (`1.100.1`), so new Clippy lints only arrive when someone updates that pin.
 
 The Rust CI job checks Library job tracking against PostgreSQL. Its reconnect test disconnects the listener in an isolated SQLx database and verifies the visible match and bulk-job status through completion. To run it separately with the maintenance `DATABASE_URL`, use `cargo test -p neondojo --test integration row_and_bulk_follow_commits_and_reconcile_after_listener_reconnect`.
 
-CI has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives. The `Web` job therefore prepares themes with `NEONDOJO_ALLOW_MISSING_THEMES=1`. That empties the archive catalog for the run, and the test that renders every archive theme is skipped. The Playwright suite, the ignored Rust tests, and the macOS-specific code paths still need a local run before a release.
+CI has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives. The board tests that load every local archive from `themes/` therefore skip that part. The ignored Rust tests and the macOS-specific code paths still need a local run before a release.
 
 ### Documentation site
 
@@ -186,83 +160,11 @@ cargo test -p neondojo --test integration mat_corpus:: -- --ignored --nocapture
 
 The November 8, 2026 rerun imported 33 of 42 files and rejected nine XG tournament transcripts. On November 20, 2026, after the importer started resolving their irregularities, 41 of 41 local XG files imported. The earlier 37-of-37 result used a different corpus with 17 distinct contents and 20 recognized duplicates. The corpus test requires every supplied file to pass. See the [import corpus report](../import-corpus-results.md).
 
-### Browser tests
-
-Playwright requires Google Chrome, `psql`, PostgreSQL, and the frontend dependencies. GNUbg workflows require a working local engine. Global setup builds the backend once. Each Playwright worker then starts its own Vite server on a local port and keeps it for all its spec files. For every spec file the worker creates a new database, starts a backend on it, verifies that the API is using it, and removes both before the next file. Global teardown drops any database that a crashed worker left behind. Vite serves HTTP and its development WebSocket on the same loopback port. The harness lives in [`web/e2e/helpers/stack.ts`](https://github.com/HendrikReh/neondojo/blob/main/web/e2e/helpers/stack.ts) and [`web/e2e/helpers/test.ts`](https://github.com/HendrikReh/neondojo/blob/main/web/e2e/helpers/test.ts).
-
-```sh
-npm run test:e2e --prefix web
-```
-
-The suite runs four workers by default. Set `NEONDOJO_E2E_WORKERS` or pass `--workers` to change that; every worker runs its own GNUbg processes, so more workers mainly help the mocked specs. On November 21, 2026, on the Mac mini M4 Pro, 614 tests ran in 6.3 minutes with four workers and 24 opt-in tests were skipped. The previous single-worker harness had needed 7.2 minutes for its first 200 tests.
-
-Every spec file starts with an empty library, so it cannot see the matches, analyses or settings of another file, whatever ran before it on the same worker. Replacing the database and backend takes about half a second per file. Tests of one spec file run in order and share that library. Keep them independent all the same, because after a failure Playwright continues the file on a new worker with an empty library, and `--grep` skips the earlier tests: give imported matches and created databases unique names, assert on their own rows rather than on global counts, and note that importing the same fixture twice opens the same match with the analyses it already has. Import specs from `./test`. Its `test` fixture also isolates the personal configuration of each test with a mocked profile backend, and `backendTest` uses the real configuration of the spec file's backend. `NEONDOJO_E2E_DATABASE_URL` and the `databaseUrl` fixture name the spec file's database for direct SQL checks.
-
-Write screenshots for visual review with `test.info().outputPath(...)`. Playwright stores them with the other artifacts of the test under `web/test-results/`, or under the directory passed with `--output`. To keep the backend output for diagnosis, set `NEONDOJO_E2E_BACKEND_LOG` to a file; the worker with index 1 and higher appends `-1`, `-2` and so on to its name.
-
-Pass a spec path to run only the affected workflow. These specs cover native
-match analysis, automatic dice equity, and the Study overview with its two
-direct practice actions.
-
-```sh
-npm run test:e2e --prefix web -- e2e/analysis/workflow.spec.ts
-npm run test:e2e --prefix web -- e2e/analysis/dice-equity.spec.ts
-npm run test:e2e --prefix web -- e2e/study/study-overview.spec.ts
-```
-
-The bulk analysis regression uses GNUbg to analyze a short match and the
-ten-game WC2014 fixture. It reloads while an analysis is running and checks the
-restored progress and persisted job IDs in the disposable database.
-
-```sh
-npm run test:e2e --prefix web -- e2e/analysis/analysis-calculation-controls.spec.ts --grep "reload resumes native bulk"
-```
-
-The default PostgreSQL connection targets the Compose instance. For another server or port, set `NEONDOJO_E2E_POSTGRES_URL` to a connection with `CREATEDB`. For tests that need prepared data, set `NEONDOJO_E2E_POSTGRES_TEMPLATE` to a dedicated fixture database named `neondojo_e2e_template_*`. The harness copies the template for each spec file. Unset the obsolete `NEONDOJO_TEST_URL` before running Playwright.
-
-Coverage includes import and analysis, game selection and move pagination, search and filters, saved notes and revision conflicts, deck creation, review and Anki exports, themes and both locales, and selection changes while responses are in flight.
-
-The opt-in analysis estimate test covers all five ply depths for both game and match scope. It can reuse compatible benchmark runs from the test database template. When measurements are missing, it runs native benchmarks, which can take substantially longer than the standard browser checks.
-
-```sh
-NEONDOJO_NATIVE_ESTIMATE=1 npm run test:e2e --prefix web -- e2e/analysis/analysis-time-estimate-native.spec.ts
-```
-
-#### Opt-in browser specs
-
-These specs skip unless their environment variable is set. Each still uses the disposable database and backend described above.
-
-| Spec | Enable with | Requires |
-| --- | --- | --- |
-| `e2e/analysis/analysis-time-estimate-native.spec.ts` | `NEONDOJO_NATIVE_ESTIMATE=1` | GNUbg; may run native benchmarks |
-| `e2e/extras/benchmark-native.spec.ts` | `NEONDOJO_NATIVE_BENCHMARK=1` | GNUbg with embedded Python for play-turn latency |
-| `e2e/play/play-native.spec.ts` | `NEONDOJO_NATIVE_PLAY_TEST=1` | GNUbg with embedded Python |
-| `e2e/play/play-full-match.spec.ts` | `NEONDOJO_FULL_MATCH_TEST=1` and `GNUBG_BIN=/absolute/path/to/gnubg` | GNUbg with embedded Python, see [Native play tests](#native-play-tests) |
-| `e2e/play/play-feedback-native.spec.ts` | `NEONDOJO_FEEDBACK_NATIVE_TEST=1` | GNUbg with embedded Python, see [Native feedback tests](#native-feedback-tests) |
-| `e2e/settings/profile-native.spec.ts` | `NEONDOJO_PROFILE_NATIVE=1` | GNUbg with embedded Python for play sessions |
-| `e2e/analysis/position-rollouts.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | Local simulations require the locked NeonGammon wheel. The English/German imported rollout and unrated-decision tests run without it. |
-| `e2e/analysis/open-sage-native.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | NeonGammon and GNUbg, see [Local NeonGammon setup](../open-sage-local.md) |
-| `e2e/play/play-sage-difficulty.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | A verified NeonGammon release with difficulty presets and GNUbg with embedded Python, see [Local NeonGammon setup](../open-sage-local.md) |
-| `e2e/study/anki-import.spec.ts` | `NEONDOJO_ANKI_PYTHON=/path/to/python` | Python with the Anki package |
-| `e2e/extras/user-guide-screenshots.spec.ts` | `NEONDOJO_GUIDE_SCREENSHOTS=1` and `NEONDOJO_SAGE_PYTHON` | GNUbg with embedded Python, NeonGammon and `cwebp`, see [User guide screenshots](#user-guide-screenshots) |
-
-Individual archive-dependent checks in `e2e/settings/themes-languages.spec.ts`, `e2e/settings/ui-themes.spec.ts`, and `e2e/play/play-checker-colour.spec.ts` also skip automatically when the corresponding local BGBlitz board archives are not installed.
-
 ### User guide screenshots
 
 The [user guide images](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) come from the packaged macOS app with **Graphite**, **Dark** and **BGBlitz X22**. Use a disposable PostgreSQL library and the public [match fixtures](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures). Import the BGBlitz archive through **Settings → Board** and keep the checker set, cube and dice on **Match board**.
 
 Capture the native window at a consistent size. Crop to the relevant controls, convert the captures to WebP and update the numbered legends and image descriptions when the controls move. Use the existing filenames so guide links stay valid. Run the [documentation site checks](#documentation-site) after replacing images.
-
-The opt-in Playwright spec captures the archived browser reference. Its default output is `local-data/browser-guide-screenshots/`.
-
-```sh
-NEONDOJO_GUIDE_SCREENSHOTS=1 \
-NEONDOJO_SAGE_PYTHON=/path/to/neongammon-venv/bin/python \
-  npm run test:e2e --prefix web -- e2e/extras/user-guide-screenshots.spec.ts
-```
-
-Set `NEONDOJO_GUIDE_SCREENSHOTS_DIR` to choose another output directory. Set `NEONDOJO_GUIDE_INTERFACE_THEME`, `NEONDOJO_GUIDE_DISPLAY_MODE` and `NEONDOJO_GUIDE_BOARD_THEME` to preview a different appearance. The browser build needs the local archives described under [Board artwork](../reference/settings.md#board-artwork).
 
 ### Native play tests
 
@@ -272,15 +174,6 @@ With PostgreSQL running and `DATABASE_URL` set as described under [Verification]
 DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
 GNUBG_BIN=/absolute/path/to/gnubg \
   cargo test -p neondojo --test integration play:: -- --ignored --skip open_sage_play::
-```
-
-The opt-in browser suite uses Playwright's test backend, native GNUbg with seeded randomness, and browser clicks for play actions. Its two full three-point matches use white/bear off right and black/bear off left. They check the hover destination and move for each die, swap dice, use the roll and cube controls, and reload the saved match. Three additional scenarios verify opening rolls and ties across reloads. Three cube scenarios verify real bot offers, taking or passing, and starting the next game. Native SGF evaluations verify 1-, 2-, and 3-ply play (GNUbg's native `0C`, `1C`, and `2C` markers in SGF) after resuming and changing games.
-
-```sh
-cd web
-NEONDOJO_FULL_MATCH_TEST=1 \
-GNUBG_BIN=/absolute/path/to/gnubg \
-npx playwright test e2e/play/play-full-match.spec.ts --output=/tmp/neondojo-full-match-results --reporter=line
 ```
 
 ### Engine Duel process reuse
@@ -301,13 +194,3 @@ On November 25, 2026, four local runs per version on an Apple M4 Pro used NeonGa
 | Median duel wall time (range) | 57.7 s (53.1–65.6 s) | 7.9 s (7.8–8.3 s) |
 
 Both versions produced the same 3–1 result. All 134 played events, 117 retained NeonGammon checker evaluations and three sets of GNUbg game statistics matched. Process counts exclude GNUbg version checks. The timings describe this seeded match under local host load.
-
-### Native feedback tests
-
-To verify mode switching and feedback with the configured GNUbg and an isolated test backend and database, run the native browser suite.
-
-```sh
-cd web
-NEONDOJO_FEEDBACK_NATIVE_TEST=1 \
-  npx playwright test e2e/play/play-feedback-native.spec.ts
-```

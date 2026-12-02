@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Prepare browser WAVs from the supplied sounds/ recordings; requires FFmpeg."""
+"""Prepare the board crate's WAVs from the supplied sounds/ recordings; requires FFmpeg."""
 from pathlib import Path
 import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "web/src/assets/play-sounds"
+OUTPUT = ROOT / "crates/neondojo-board/assets/play-sounds"
 RECORDINGS = {
     "move.au": "checker-move.wav",
     "rollingDice.au": "rolling-dice.wav",

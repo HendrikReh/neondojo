@@ -29,7 +29,7 @@
 
 ## 2. Let users inspect existing imported rollouts
 
-**Owners.** [Retained source records](../../../backend/src/imported_analysis.rs), [facade analysis](../../../backend/src/facade/analysis.rs), [web candidate review](../../../web/src/workspaces/analysis/candidates/ImportedMoveAnalysis.tsx), [native candidate review](../../../crates/neondojo-desktop/src/workspaces/analysis/candidates.rs), and the respective Cube views.
+**Owners.** [Retained source records](../../../backend/src/imported_analysis.rs), [facade analysis](../../../backend/src/facade/analysis.rs), [web candidate review](https://github.com/HendrikReh/neondojo/blob/861fe78f4d62c212c29fe562d4a252c84b8e8836/web/src/workspaces/analysis/candidates/ImportedMoveAnalysis.tsx), [native candidate review](../../../crates/neondojo-desktop/src/workspaces/analysis/candidates.rs), and the respective Cube views.
 
 - [x] Use source-specific typed read models for saved XG details and local results. Their line fields distinguish XG’s normalized equity and reported 95% half-width from NeonGammon’s equity and standard error. Keep original XG values alongside their display projection. Keep the opening-book `XgRollout` type scoped to its book format.
 - [x] Add an on-demand facade method and REST detail route keyed by retained analysis ID and original source candidate slot (cube uses its record). Resolve match ownership and review permissions server-side. Read the canonical original and saved reference even when `imported_analysis_loaded` is already true. Reuse the existing legacy catalog path for unindexed matches. Cache one byte-bounded validated stream under its original digest per running binary and coalesce concurrent loads. Do not inflate a large archive per candidate, embed the stream in SGF or send per-roll arrays in match-list responses.
@@ -57,7 +57,7 @@
 
 ## 5. Ship the local workflow and verify it on the M4 Pro
 
-**Owners.** [Web Compare moves](../../../web/src/workspaces/analysis/candidates/PositionComparison.tsx), [native analysis workspace](../../../crates/neondojo-desktop/src/workspaces/analysis/mod.rs), [facade](../../../backend/src/facade/analysis.rs), [analysis reference](../../reference/analysis.md). Use the existing settings, locale catalogs, worker progress subscriptions and navigation controls.
+**Owners.** [Web Compare moves](https://github.com/HendrikReh/neondojo/blob/861fe78f4d62c212c29fe562d4a252c84b8e8836/web/src/workspaces/analysis/candidates/PositionComparison.tsx), [native analysis workspace](../../../crates/neondojo-desktop/src/workspaces/analysis/mod.rs), [facade](../../../backend/src/facade/analysis.rs), [analysis reference](../../reference/analysis.md). Use the existing settings, locale catalogs, worker progress subscriptions and navigation controls.
 
 - [x] Deliver **Roll out selected moves** first. Show the two boards and trial budget before starting. On completion show equity, gap, trial counts, interval when supported, and **Too close to call** when a valid gap interval includes zero. Label the result **NeonGammon rollout**. Let the player reopen it alongside imported XG results and preview either play on the board.
 - [x] Deliver **Roll out cube decision** using the same job and inspector. Exercise start, cancel, navigation, reconnect, reopening and comparison through the browser and the shared job service. Cover the native selection, source actions and rendering with headless GPUI tests. Confirm that comparing two sources with different equity units or different cube/score context cannot produce a numeric delta.
