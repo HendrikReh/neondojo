@@ -25,15 +25,16 @@ use crate::workspaces::play::interruption::{
 use crate::workspaces::play::turn::PlayTurnEntity;
 use gpui_kit::{
     AnyElement, AnyView, AppContext, ClickEvent, Context, Entity, EventEmitter, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled,
-    Subscription, TestSupportExt, Window, base::StyledExt, div, prelude::FluentBuilder, px, rgb,
+    InteractiveElement, IntoElement, ParentElement, Render, RenderImage,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window, base::StyledExt, div,
+    img, prelude::FluentBuilder, px, rgb,
 };
 use neondojo::play::{PlayPhase, PlaySession};
 use neondojo_board::{
-    ActiveVisual, BearoffDirection, BoardEvent, BoardPosition, BoardThemeConfig, BoardView,
-    BoardViewMode, BuiltInThemeId, DieUsage, MovePreview, PlayFrame, PlayOrientation,
-    ThemeAtlasCache, apply_absolute_steps, borne_off_counts, decode_match_context, pip_counts,
-    project_move,
+    ActiveVisual, BearoffDirection, BoardEvent, BoardLayoutChanged, BoardPosition,
+    BoardThemeConfig, BoardView, BoardViewMode, BuiltInThemeId, DieUsage, MovePreview, PlayFrame,
+    PlayOrientation, ThemeAtlasCache, apply_absolute_steps, borne_off_counts, decode_match_context,
+    pip_counts, project_move,
 };
 use neondojo_i18n::{I18n, Locale, Param, format_int, format_ply};
 use neondojo_rules::backgammon::initial_board;
@@ -150,6 +151,9 @@ struct SideCounts {
     show_pips: bool,
 }
 
+/// Size of the checker shown beside each player's name.
+const PLAYER_CHECKER_SIZE: f32 = 28.0;
+
 /// Bot engine and playing strength, e.g. `NeonGammon · 3-ply`.
 pub fn bot_engine_label(locale: Locale, session: &PlaySession) -> String {
     let strength = if let Some(diff) = session.engine.difficulty {
@@ -230,6 +234,9 @@ impl PlayBoardStage {
             crate::app_context::bind_localized_board_labels(&mut bv, cx);
             // Audio is owned exclusively by PlayAnimationEntity (no duplicate cues).
             bv.set_audio(None);
+            // The column beside the board shows names, scores and the move chooser.
+            bv.set_show_player_bars(false, cx);
+            bv.set_show_move_chooser(false, cx);
             bv
         });
 
@@ -276,6 +283,9 @@ impl PlayBoardStage {
                 this.handle_board_event(*event, window, cx);
             },
         );
+        let sub_board_layout = cx.subscribe(&board_view, |_, _, _: &BoardLayoutChanged, cx| {
+            cx.notify();
+        });
 
         let initial_seq = animation.read(cx).batch_seq();
         let initial_key = animation.read(cx).stage_key();
@@ -289,7 +299,7 @@ impl PlayBoardStage {
             last_anim_stage_key: initial_key,
             side_counts: None,
             status_view: None,
-            _subscriptions: vec![sub_anim, sub_turn, sub_theme, sub_board],
+            _subscriptions: vec![sub_anim, sub_turn, sub_theme, sub_board, sub_board_layout],
         };
         stage.sync_board_view(cx);
         stage
@@ -701,6 +711,11 @@ impl PlayBoardStage {
             None
         };
 
+        // Keyboard and VoiceOver alternative to clicking the points.
+        let move_chooser = (!before_roll && !forced_pass)
+            .then(|| BoardView::move_chooser_for(&self.board_view, cx))
+            .flatten();
+
         Some(
             div()
                 .id("play-board-toolbar")
@@ -792,6 +807,7 @@ impl PlayBoardStage {
                             )
                         }),
                 )
+                .when_some(move_chooser, |this, chooser| this.child(chooser))
                 .when(before_roll && !session.can_double, |this| {
                     this.child(div().text_meta().text_color(p.muted).child(double_reason))
                 })
@@ -839,6 +855,7 @@ impl PlayBoardStage {
         player: usize,
         p: NeonPalette,
         locale: Locale,
+        sprite: Option<Arc<RenderImage>>,
     ) -> AnyElement {
         let is_human = player == usize::try_from(session.human_player).unwrap_or(0).min(1);
         let name = if player == 0 {
@@ -889,35 +906,47 @@ impl PlayBoardStage {
             .v_flex()
             .w_full()
             .flex_shrink_0()
-            .gap(px(4.0))
+            .gap(px(6.0))
             .px(px(12.0))
-            .py(px(8.0))
+            .py(px(10.0))
             .rounded(px(8.0))
             .border_1()
-            .border_color(p.border)
+            .border_color(p.border_strong)
             .bg(p.surface)
             .child(
                 div()
                     .h_flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .w(px(12.0))
-                            .h(px(12.0))
+                    .gap(px(10.0))
+                    .child(match sprite {
+                        Some(sprite) => div()
+                            .id(if is_human {
+                                "play-player-checker-human"
+                            } else {
+                                "play-player-checker-opponent"
+                            })
+                            .w(px(PLAYER_CHECKER_SIZE))
+                            .h(px(PLAYER_CHECKER_SIZE))
+                            .flex_shrink_0()
+                            .child(img(sprite).size_full())
+                            .into_any_element(),
+                        None => div()
+                            .w(px(PLAYER_CHECKER_SIZE))
+                            .h(px(PLAYER_CHECKER_SIZE))
                             .flex_shrink_0()
                             .rounded_full()
                             .bg(rgb(checker_color))
                             .border_1()
-                            .border_color(p.border_strong),
-                    )
+                            .border_color(p.border_strong)
+                            .into_any_element(),
+                    })
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
                             .truncate()
-                            .text_label()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_subject()
+                            .font_weight(FontWeight::BOLD)
                             .text_color(p.text)
                             .child(name),
                     )
@@ -985,8 +1014,13 @@ impl PlayBoardStage {
         let session = self.snapshot.session.as_ref()?;
         let locale = current_locale(cx);
         let human = usize::try_from(session.human_player).unwrap_or(0).min(1);
-        let opponent_card = self.render_player_card(session, 1 - human, p, locale);
-        let human_card = self.render_player_card(session, human, p, locale);
+        let (sprites, [top_inset, bottom_inset]) = {
+            let board = self.board_view.read(cx);
+            (board.checker_sprites(), board.fit_insets())
+        };
+        let opponent_card =
+            self.render_player_card(session, 1 - human, p, locale, sprites[1 - human].clone());
+        let human_card = self.render_player_card(session, human, p, locale, sprites[human].clone());
         let actions = self
             .render_coach_feedback(session, p, cx)
             .or_else(|| self.render_turn_toolbar(p, cx));
@@ -1015,6 +1049,10 @@ impl PlayBoardStage {
                 .w(px(PLAY_SIDE_PANEL_WIDTH))
                 .flex_shrink_0()
                 .min_h(px(0.0))
+                // Align the player cards with the drawn board's top and bottom
+                // edges when the board's width limits its size.
+                .pt(top_inset)
+                .pb(bottom_inset)
                 .gap(px(8.0))
                 .child(opponent_card)
                 .child(

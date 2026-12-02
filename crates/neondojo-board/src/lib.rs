@@ -29,5 +29,5 @@ pub use themes::{
 };
 pub use view::{
     BoardAtlasGeneration, BoardDiceInteraction, BoardEvent, BoardGalleryTile,
-    BoardInteractionState, BoardLabels, BoardPosition, BoardView,
+    BoardInteractionState, BoardLabels, BoardLayoutChanged, BoardPosition, BoardView,
 };

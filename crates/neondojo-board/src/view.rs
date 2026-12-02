@@ -126,6 +126,11 @@ pub enum BoardEvent {
     CubeClicked,
 }
 
+/// Emitted by [`BoardView`] when the drawn board's insets inside its canvas or
+/// the checker artwork change, so neighbouring panels can follow the board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoardLayoutChanged;
+
 /// Localized player-bar labels rendered by [`BoardView`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardLabels {
@@ -293,6 +298,7 @@ pub struct BoardView {
     cube_offer_pending: bool,
     show_pip_counts: bool,
     show_player_bars: bool,
+    show_move_chooser: bool,
     show_both_dice_colors: bool,
     review_outline: Option<Hsla>,
     interaction: Option<BoardInteractionState>,
@@ -309,6 +315,10 @@ pub struct BoardView {
     last_hitboxes: Arc<Mutex<BoardHitboxes>>,
     last_surface_bucket: Arc<AtomicU64>,
     paint_cache: Arc<Mutex<BoardPaintCache>>,
+    /// Space between the canvas and the drawn board, `[top, bottom]`.
+    fit_insets: Arc<Mutex<[f32; 2]>>,
+    /// Checker artwork of the active theme, `[white, black]`.
+    checker_sprites: [Option<Arc<RenderImage>>; 2],
     hover_dice: bool,
     hover_cube: bool,
     pressed_dice: bool,
@@ -316,6 +326,7 @@ pub struct BoardView {
 }
 
 impl EventEmitter<BoardEvent> for BoardView {}
+impl EventEmitter<BoardLayoutChanged> for BoardView {}
 
 impl BoardView {
     /// Minimum canvas height, excluding the optional player bars.
@@ -336,6 +347,7 @@ impl BoardView {
             cube_offer_pending: false,
             show_pip_counts: true,
             show_player_bars: true,
+            show_move_chooser: true,
             show_both_dice_colors: false,
             review_outline: None,
             interaction: None,
@@ -348,6 +360,8 @@ impl BoardView {
             last_hitboxes: Arc::new(Mutex::new(BoardHitboxes::default())),
             last_surface_bucket: Arc::new(AtomicU64::new(0)),
             paint_cache: Arc::new(Mutex::new(BoardPaintCache::default())),
+            fit_insets: Arc::new(Mutex::new([0.0, 0.0])),
+            checker_sprites: [None, None],
             hover_dice: false,
             hover_cube: false,
             pressed_dice: false,
@@ -452,6 +466,28 @@ impl BoardView {
 
     pub fn show_player_bars(&self) -> bool {
         self.show_player_bars
+    }
+
+    /// Hides the checker move chooser below the canvas, for hosts that render
+    /// it elsewhere with [`BoardView::move_chooser_for`].
+    pub fn set_show_move_chooser(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_move_chooser == show {
+            return;
+        }
+        self.show_move_chooser = show;
+        cx.notify();
+    }
+
+    /// Space between the canvas edges and the drawn board, `[top, bottom]`,
+    /// from the last paint. The board is centered when its width limits it.
+    pub fn fit_insets(&self) -> [Pixels; 2] {
+        let insets = self.fit_insets.lock().map(|g| *g).unwrap_or([0.0, 0.0]);
+        [px(insets[0]), px(insets[1])]
+    }
+
+    /// Checker artwork of the active theme, `[white, black]`, once loaded.
+    pub fn checker_sprites(&self) -> [Option<Arc<RenderImage>>; 2] {
+        self.checker_sprites.clone()
     }
 
     pub fn set_show_both_dice_colors(&mut self, show: bool, cx: &mut Context<Self>) {
@@ -1199,6 +1235,22 @@ impl Render for BoardView {
             paint_cache: Arc::clone(&self.paint_cache),
         };
 
+        let sprites = [white_bar_sprite.clone(), black_bar_sprite.clone()];
+        let sprites_changed = sprites
+            .iter()
+            .zip(self.checker_sprites.iter())
+            .any(|(new, old)| match (new, old) {
+                (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+                (None, None) => false,
+                _ => true,
+            });
+        if sprites_changed {
+            self.checker_sprites = sprites;
+            let weak = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |_, cx| cx.emit(BoardLayoutChanged));
+            });
+        }
         let pips = pip_counts(&displayed_board);
         let off = borne_off_counts(&displayed_board);
         let human_is_black = self.play_orientation.is_some_and(|o| o.human == 1);
@@ -1277,11 +1329,33 @@ impl Render for BoardView {
         };
 
         let weak_board = cx.entity().downgrade();
+        let fit_insets = Arc::clone(&self.fit_insets);
         let board_canvas = canvas(
             move |bounds, window, cx| {
                 let (lw, lh) = snapshot.geom.dimensions();
                 let transform =
                     BoardTransform::fit(bounds, lw, lh, snapshot.flip_x, snapshot.flip_y);
+                let drawn = transform.board_bounds();
+                let insets = [
+                    f32::from(drawn.top() - bounds.top()).max(0.0),
+                    f32::from(bounds.bottom() - drawn.bottom()).max(0.0),
+                ];
+                let insets_changed = fit_insets.lock().is_ok_and(|mut guard| {
+                    let changed = guard
+                        .iter()
+                        .zip(insets.iter())
+                        .any(|(old, new)| (old - new).abs() >= 0.5);
+                    if changed {
+                        *guard = insets;
+                    }
+                    changed
+                });
+                if insets_changed {
+                    let weak = weak_board.clone();
+                    cx.defer(move |cx| {
+                        let _ = weak.update(cx, |_, cx| cx.emit(BoardLayoutChanged));
+                    });
+                }
                 if matches!(snapshot.geom, BoardGeometry::BuiltIn)
                     && snapshot.board_theme_builtin.surface_svg().is_some()
                 {
@@ -1368,7 +1442,9 @@ impl Render for BoardView {
         if self.show_player_bars {
             root = root.child(render_player_bar(bottom_player_idx));
         }
-        if let Some(chooser) = self.move_chooser(number_player, cx) {
+        if self.show_move_chooser
+            && let Some(chooser) = self.move_chooser(cx.entity().downgrade())
+        {
             root = root.child(chooser);
         }
         root

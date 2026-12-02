@@ -1210,6 +1210,42 @@ async fn side_column_shows_both_players_and_keeps_the_board_size_on_the_bot_turn
 }
 
 #[gpui_kit::test]
+async fn player_cards_line_up_with_the_drawn_board_and_the_chooser_sits_in_the_toolbar(
+    cx: &mut TestAppContext,
+) {
+    let (window, play) = open_play(cx);
+    let session = super::tests::make_session(PlayPhase::Move, PlayMode::Coach);
+    let board = cx.update(|cx| {
+        play.read(cx)
+            .session_entity()
+            .clone()
+            .update(cx, |se, cx| se.set_session_for_test(session, false, cx));
+        play.read(cx).board_stage.read(cx).board_view().clone()
+    });
+    // The first frame measures the drawn board; the column follows on the next.
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .within("play-board-toolbar")
+                .find("board-move-chooser")
+                .visible()
+        );
+        let canvas = window.find("play-live-board").bounds();
+        let [top, bottom] = board.read(cx).fit_insets();
+        let opponent = window.find("play-player-card-opponent").bounds();
+        let human = window.find("play-player-card-human").bounds();
+        let drawn_top = f32::from(canvas.top() + top);
+        let drawn_bottom = f32::from(canvas.bottom() - bottom);
+        assert!((f32::from(opponent.top()) - drawn_top).abs() < 1.0);
+        assert!((f32::from(human.bottom()) - drawn_bottom).abs() < 1.0);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 async fn coach_cube_feedback_continues_from_the_dice_or_the_cube(cx: &mut TestAppContext) {
     let (window, play) = open_play(cx);
     let mut session = super::tests::make_session(PlayPhase::Roll, PlayMode::Coach);
