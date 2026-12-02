@@ -61,3 +61,19 @@ jobs:
             --target-dir target/local-desktop -p neondojo --lib \
             decision_library::sqlite::tests::deleted_match_reopens_its_bookmarked_checker_and_cube_after_restart \
             -- --exact
+      - name: Archive the tested standalone preview
+        if: github.event_name == 'workflow_dispatch'
+        id: preview
+        run: |
+          app="target/local-desktop/NeonDojo Standalone.app"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          zip="$RUNNER_TEMP/NeonDojo-Standalone-${version}-${GITHUB_SHA:0:12}-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          printf 'path=%s\n' "$zip" >> "$GITHUB_OUTPUT"
+      - name: Upload standalone preview ZIP
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.preview.outputs.path }}
+          archive: false
+          if-no-files-found: error

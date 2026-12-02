@@ -33,6 +33,8 @@ The Rust CI job checks Library job tracking against PostgreSQL. Its reconnect te
 
 The standalone workflow runs on Apple Silicon macOS for relevant pull requests and on manual dispatch. It packages the standalone app with pinned SQLite 3.51.3, compares all 738 WC2014 decision rows and their open targets against a disposable native PostgreSQL 16 library, and verifies that saved checker and cube decisions reopen with their original notes and analysis after match deletion and again after restoring a backup. The checks run without opening a GPUI window. [Standalone SQLite workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/standalone-sqlite.yml)
 
+Run the standalone workflow manually to get the preview ZIP from the run's **Artifacts** section. After the checks pass, the run uploads the same app bundle it built, named `NeonDojo-Standalone-<app-version>-<commit>-arm64.zip`. For a disposable launch test on this Mac, extract the ZIP outside the checkout and start the app's executable with `--sqlite-library /path/to/test.sqlite3`. Pass the path to `WC2014.xg` as the next argument to import it on launch. For an upgrade test, use a copy of the older library and omit the XG argument so the app opens its saved decision.
+
 CI has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives. The board tests that load every local archive from `themes/` therefore skip that part. The ignored Rust tests and the macOS-specific code paths still need a local run before a release.
 
 ### Documentation site
