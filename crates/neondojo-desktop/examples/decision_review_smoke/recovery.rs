@@ -170,7 +170,7 @@ fn review_ready(window: &Window) -> bool {
         .is_some_and(|e| e.disabled() != Some(true))
 }
 
-fn note_field(window: &Window) -> (gpui_kit::ElementId, String) {
+pub(super) fn note_field(window: &Window) -> (gpui_kit::ElementId, String) {
     let field = window
         .elements()
         .into_iter()
@@ -182,12 +182,12 @@ fn note_field(window: &Window) -> (gpui_kit::ElementId, String) {
     )
 }
 
-fn enter_note(window: &mut Window, cx: &mut App, note: &str) {
+pub(super) fn enter_note(window: &mut Window, cx: &mut App, note: &str) {
     window.click(note_field(window).0, cx);
     window.input(note, cx);
 }
 
-fn save_note(window: &mut Window, cx: &mut App, note: &str) -> bool {
+pub(super) fn save_note(window: &mut Window, cx: &mut App, note: &str) -> bool {
     if note_field(window).1 != note || window.find("review-save").disabled() == Some(true) {
         return false;
     }
