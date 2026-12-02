@@ -6,6 +6,8 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+- Refuse state-changing API requests from Tauri origins (`tauri://localhost`, `http(s)://tauri.localhost`). NeonDojo never shipped a Tauri shell, so the command-line backend now allows writes only from loopback `http://` origins and no longer sends CORS headers. [Local access](docs/development/api.md#local-access)
+
 ## [2.0.0] - 2026-12-02
 
 - Remove the React browser client. `NeonDojo.app` is the only user interface. The command-line backend `neondojo` no longer serves a web build, ignores `NEONDOJO_WEB_DIR`, and no longer allows cross-origin requests from the Vite dev server. Its REST API, server-sent events, and OpenAPI document are unchanged. [Client maintenance decision](docs/reviews/gpui-client-retirement.md)

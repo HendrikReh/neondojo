@@ -28,7 +28,7 @@ use crate::{
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
-    http::{StatusCode, header},
+    http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, get, post},
@@ -38,7 +38,7 @@ use sqlx::PgPool;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::{Notify, Semaphore, broadcast};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::trace::TraceLayer;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -389,21 +389,6 @@ pub fn router(state: AppState) -> Router {
         ))
         .merge(crate::database_backup::routes().method_not_allowed_fallback(method_not_allowed))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
-        .layer(
-            CorsLayer::new()
-                .allow_origin(["tauri://localhost".parse().unwrap()])
-                .allow_methods([
-                    axum::http::Method::GET,
-                    axum::http::Method::POST,
-                    axum::http::Method::PUT,
-                    axum::http::Method::PATCH,
-                    axum::http::Method::DELETE,
-                ])
-                .allow_headers([
-                    header::CONTENT_TYPE,
-                    header::HeaderName::from_static("last-event-id"),
-                ]),
-        )
         // Trace and guard every route, including database backups.
         .layer(middleware::from_fn(crate::local_origin::guard))
         .layer(TraceLayer::new_for_http())
