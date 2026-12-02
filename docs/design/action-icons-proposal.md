@@ -1,8 +1,6 @@
 # Consistent action icons
 
-In the macOS app, select an `ActionIconName` for the action button. The desktop crate maps each name to a bundled SVG. The archived browser client uses the corresponding Lucide component. [Desktop icon catalog](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/ui/icons.rs) · [Browser icon catalog](https://github.com/HendrikReh/neondojo/blob/main/web/src/shared/ui/action-icons.tsx)
-
-In the browser reference, `ActionButton` exposes its declared shortcut through `aria-keyshortcuts` and the tooltip. The SVG is hidden from assistive technology and the button supplies the accessible name. The browser layout test checks pointer and keyboard access to tooltips, Escape handling, and controls in dialogs. [Browser action buttons](https://github.com/HendrikReh/neondojo/blob/main/web/src/shared/ui/ActionButton.tsx) · [Layout test](https://github.com/HendrikReh/neondojo/blob/main/web/e2e/layout/action-icons.spec.ts)
+In the macOS app, select an `ActionIconName` for the action button. The desktop crate maps each name to a bundled SVG. [Desktop icon catalog](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/ui/icons.rs)
 
 NeonDojo uses [Lucide Outline](https://lucide.dev/icons/) with a stroke width of 1.5 on a 24 × 24 SVG grid. The stroke width scales with the displayed icon size. Compact routine actions use an icon with a tooltip, while important game actions and primary form actions use an icon with text. Tooltips appear on hover and keyboard focus.
 

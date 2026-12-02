@@ -73,8 +73,7 @@ fi
 logo_svg=""
 for candidate in \
     "$root/crates/neondojo-desktop/assets/neondojo-logo.svg" \
-    "$root/assets/neondojo-logo.svg" \
-    "$root/web/public/neondojo-logo.svg"; do
+    "$root/assets/neondojo-logo.svg"; do
     if [ -f "$candidate" ]; then
         logo_svg="$candidate"
         break
@@ -82,7 +81,7 @@ for candidate in \
 done
 
 if [ -z "$logo_svg" ]; then
-    printf 'Error: neondojo-logo.svg not found in desktop, shared, or web assets\n' >&2
+    printf 'Error: neondojo-logo.svg not found in desktop or shared assets\n' >&2
     exit 1
 fi
 

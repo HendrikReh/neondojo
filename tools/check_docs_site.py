@@ -45,7 +45,7 @@ def check():
     base = project["site_url"]
     repo = project["repo_url"] + "/"
     logo = project["theme"]["logo"]
-    if (site / logo).read_bytes() != (ROOT / "web/public/neondojo-logo.svg").read_bytes():
+    if (site / logo).read_bytes() != (ROOT / "crates/neondojo-desktop/assets/neondojo-logo.svg").read_bytes():
         raise ValueError("Published logo differs from the application's logo")
 
     pages = {

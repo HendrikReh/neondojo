@@ -24,8 +24,6 @@ async fn main() -> anyhow::Result<()> {
     if let Ok(binary) = std::env::var("GNUBG_BIN") {
         config.gnubg_binary = binary;
     }
-    config.web_dir = std::env::var_os("NEONDOJO_WEB_DIR").map(std::path::PathBuf::from);
-    config.expected_test_database = std::env::var("NEONDOJO_E2E_DATABASE_NAME").ok();
 
     #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;

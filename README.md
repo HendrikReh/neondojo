@@ -14,7 +14,7 @@ NeonDojo is a local backgammon study app for Apple Silicon Macs. Import a match,
 
 “Neon” is a nod to Arm’s Neon SIMD instructions, which let Apple Silicon apply one operation to several values at once.
 
-The native macOS app uses GPUI and runs its Rust backend in-process. Matches, analyses, and study history live in PostgreSQL. The browser client is retained as a reference. [Client comparison and maintenance decision](docs/reviews/gpui-client-retirement.md)
+The native macOS app uses GPUI and runs its Rust backend in-process. It is NeonDojo’s only user interface; the former React browser client has been removed. Matches, analyses, and study history live in PostgreSQL. [Client comparison and maintenance decision](docs/reviews/gpui-client-retirement.md)
 
 [Quick start](#quick-start) · [Analyze your first match](#analyze-your-first-match) · [Features](#features) · [User guide](docs/user-guide/README.md) · [Developer documentation](#documentation) · [Changelog](CHANGELOG.md)
 
@@ -116,36 +116,27 @@ The command-line backend reads its process environment and the `.env` in its wor
 | `NEONDOJO_ANKI_PYTHON` | Anki Desktop’s Python on macOS when available, otherwise `python3` | Interpreter for third-party Anki deck imports |
 | `NEONDOJO_ANKI_CONNECT_KEY` | unset | Key for a local AnkiConnect add-on that requires one |
 | `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL` | unset, `gpt-6.1-terra` | Environment configuration for optional AI assessment |
-| `NEONDOJO_BIND` | `127.0.0.1:8787` | HTTP listen address for the API and built frontend. Requests must address `localhost`, `127.0.0.1`, or `[::1]`. [Local access](docs/development/api.md#local-access) |
-| `NEONDOJO_WEB_DIR` | unset | Directory of the built frontend to serve, usually `web/dist` |
+| `NEONDOJO_BIND` | `127.0.0.1:8787` | HTTP listen address of the command-line backend’s REST API. Requests must address `localhost`, `127.0.0.1`, or `[::1]`. [Local access](docs/development/api.md#local-access) |
 | `RUST_LOG` | `neondojo=info,tower_http=info` | Command-line backend log filter |
 
 Set `NEONDOJO_DB_PORT` to change the Compose host port (default `54329`), then update the app’s library connection to match. [Compose configuration](compose.yaml)
 
-## Archived React browser reference
+## Command-line backend and REST API
 
-The browser reference requires Node.js 22.12+ in the 22.x series or 24+, npm, and Python 3.10+. Install dependencies with `npm ci --prefix web`. The development, build, and test commands prepare the BGBlitz artwork. Supply the local ZIP archives in `themes/`, or set `NEONDOJO_ALLOW_MISSING_THEMES=1` in the build environment to use the available themes. Only an explicit `--update-options` rewrites the tracked theme list. [Theme preparation](themes/README.md)
-
-### Local use with the built frontend
-
-Follow the [port-8787 procedure](#restart-neondojo-locally-on-port-8787) for a first launch or restart. The built app, REST API, and OpenAPI document share the same loopback address. [Browser app](http://127.0.0.1:8787/) · [Health](http://127.0.0.1:8787/api/health) · [OpenAPI](http://127.0.0.1:8787/api/openapi.json) · [Local access](docs/development/api.md#local-access)
-
-### Frontend development with Vite
-
-Start PostgreSQL and run `cargo run --locked -p neondojo` from the repository root. In a second terminal, run `npm run dev --prefix web` and open [the Vite app](http://127.0.0.1:5173/). Vite forwards `/api` to `http://127.0.0.1:8787` by default. Set `NEONDOJO_API_URL` in Vite’s environment to use a different backend.
+The native app is NeonDojo’s only user interface. The command-line backend `neondojo` serves the REST API, server-sent events, and the OpenAPI document on a loopback address for local tools and scripts. It does not serve a web interface. [Health](http://127.0.0.1:8787/api/health) · [OpenAPI](http://127.0.0.1:8787/api/openapi.json) · [API reference](docs/development/api.md) · [Local access](docs/development/api.md#local-access)
 
 ### Restart NeonDojo locally on port 8787
 
-1. Keep the existing library and `.env`, including any `DATABASE_URL` or `GNUBG_BIN` overrides from the previous launch. Start PostgreSQL if needed. Run `npm ci --prefix web` if dependencies are missing or the lockfile changed.
-2. Run `./tools/build_local_restart.sh` from the repository root. It builds the Rust server and frontend from the current checkout and embeds the current migrations. Wait for it to print the new binary path before stopping the running server.
+1. Keep the existing library and `.env`, including any `DATABASE_URL` or `GNUBG_BIN` overrides from the previous launch. Start PostgreSQL if needed.
+2. Run `./tools/build_local_restart.sh` from the repository root. It builds the Rust server from the current checkout and embeds the current migrations. Wait for it to print the new binary path before stopping the running server.
 3. If a server is running, stop it with **Ctrl+C** in its terminal. For a background process, use `lsof -nP -iTCP:8787 -sTCP:LISTEN`, confirm the listener is `neondojo`, and send that PID `SIGTERM`. Wait for the port to be free.
 4. Start the new binary from the repository root.
 
    ```sh
-   NEONDOJO_BIND=127.0.0.1:8787 NEONDOJO_WEB_DIR="$PWD/web/dist" ./target/local-restart/neondojo
+   NEONDOJO_BIND=127.0.0.1:8787 ./target/local-restart/neondojo
    ```
 
-5. From another terminal, run `curl --fail --silent --show-error http://127.0.0.1:8787/api/health`. A status of `ok` confirms PostgreSQL responds and the GNUbg version is available. If either check fails, the endpoint returns HTTP 503 with `degraded`. Open the [browser app](http://127.0.0.1:8787/) and verify the workflow you changed.
+5. From another terminal, run `curl --fail --silent --show-error http://127.0.0.1:8787/api/health`. A status of `ok` confirms PostgreSQL responds and the GNUbg version is available. If either check fails, the endpoint returns HTTP 503 with `degraded`.
 
 ## Documentation
 
@@ -162,7 +153,7 @@ Read the [NeonDojo documentation on GitHub Pages](https://hendrikreh.github.io/n
 | | [Extras](docs/reference/extras.md) | Version information, engine benchmark, engine duels and database backup |
 | | [HedgeHog comparison](docs/reference/hedgehog-comparison.md) | Feature comparison with HedgeHog |
 | Developers | [API reference](docs/development/api.md) | Common REST endpoints, other endpoint groups and OpenAPI generation |
-| | [Verification and tests](docs/development/testing.md) | Quality checks, PostgreSQL and GNUbg integration tests, import corpus, browser tests and native play tests |
+| | [Verification and tests](docs/development/testing.md) | Quality checks, PostgreSQL and GNUbg integration tests, import corpus and native play tests |
 | | [Architecture and data](docs/development/architecture.md) | Repository layout, schema baseline, storage of matches and positions, private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md) and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens and Lucide action icons for interface changes |
 | | [Local NeonGammon setup](docs/open-sage-local.md) | Installing and verifying the pinned NeonGammon release, measurements and limits |
