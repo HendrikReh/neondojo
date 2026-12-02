@@ -35,6 +35,22 @@ fn main() -> Result<()> {
     } else {
         Storage::Sqlite(PathBuf::from(&args[1]))
     };
+    if args[0] == "library-bench" {
+        ensure!(
+            args.len() == 3,
+            "Usage: decision_review_smoke library-bench STORAGE WORKLOAD"
+        );
+        let plan: LibraryBenchmark = serde_json::from_slice(&std::fs::read(&args[2])?)?;
+        let mut round = 0;
+        return run_smoke(
+            storage,
+            None,
+            0,
+            move |stage, window, cx| plan.advance(&mut round, stage, window, cx),
+            launch,
+            "large match library",
+        );
+    }
     if args[0] == "library" {
         ensure!(
             args.len() == 3,
@@ -76,7 +92,7 @@ fn run_smoke(
     storage: Storage,
     source: Option<PathBuf>,
     mut stage: u8,
-    advance: impl Fn(&mut u8, &mut Window, &mut App) -> bool + 'static,
+    mut advance: impl FnMut(&mut u8, &mut Window, &mut App) -> bool + 'static,
     launch: Instant,
     description: &'static str,
 ) -> Result<()> {
@@ -218,19 +234,6 @@ fn advance_library(stage: &mut u8, window: &mut Window, cx: &mut App) -> bool {
     if search.disabled() == Some(true) {
         return false;
     }
-    let Some(input) = window
-        .elements()
-        .into_iter()
-        .find(|e| e.label() == Some("Filename or player (3+ characters)") && e.value().is_some())
-    else {
-        return false;
-    };
-    let enter = |window: &mut Window, cx: &mut App, query: &str| {
-        window.click(input.path().last().expect("search field").clone(), cx);
-        window.press("cmd-a", cx);
-        window.input(query, cx);
-        window.press("enter", cx);
-    };
     match *stage {
         0 => {
             assert_eq!(
@@ -238,13 +241,13 @@ fn advance_library(stage: &mut u8, window: &mut Window, cx: &mut App) -> bool {
                 Some("2 imported · 1 duplicates · 1 failed · 1 skipped")
             );
             assert!(window.try_find("library-match-1").is_some());
-            enter(window, cx, "wc2014.xg");
+            submit_library_search(window, cx, "wc2014.xg");
             *stage = 1;
         }
         1 | 2 if window.try_find("library-match-1").is_none() => {
             assert_eq!(window.find("library-match-0").label(), Some("WC2014.xg"));
             if *stage == 1 {
-                enter(window, cx, "mAYFIELD");
+                submit_library_search(window, cx, "mAYFIELD");
                 *stage = 2;
             } else {
                 window.click("library-match-0", cx);
@@ -254,4 +257,121 @@ fn advance_library(stage: &mut u8, window: &mut Window, cx: &mut App) -> bool {
         _ => {}
     }
     false
+}
+
+fn submit_library_search(window: &mut Window, cx: &mut App, query: &str) {
+    let input = window
+        .elements()
+        .into_iter()
+        .find(|e| e.label() == Some("Filename or player (3+ characters)") && e.value().is_some())
+        .expect("search field");
+    window.click(input.path().last().expect("search field ID").clone(), cx);
+    window.press("cmd-a", cx);
+    window.press("backspace", cx);
+    if !query.is_empty() {
+        window.input(query, cx);
+    }
+    window.press("enter", cx);
+}
+
+#[derive(serde::Deserialize)]
+struct LibraryBenchmark {
+    browse: Vec<String>,
+    rounds: Vec<LibraryRound>,
+}
+
+#[derive(serde::Deserialize)]
+struct LibraryRound {
+    filename_query: String,
+    filename_hits: Vec<String>,
+    player_query: String,
+    player_hits: Vec<String>,
+    player_total: usize,
+    open_ids: String,
+}
+
+impl LibraryBenchmark {
+    fn advance(
+        &self,
+        round: &mut usize,
+        stage: &mut u8,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(case) = self.rounds.get(*round) else {
+            return true;
+        };
+        let enabled = |id| {
+            window
+                .try_find(id)
+                .is_some_and(|e| e.disabled() != Some(true))
+        };
+        if *stage == 0 || *stage == 6 {
+            if !enabled("review-reload") {
+                return false;
+            }
+            if *stage == 6 {
+                assert_eq!(
+                    window.find("review-gnubg").label(),
+                    Some(case.open_ids.as_str())
+                );
+                assert!(
+                    window
+                        .find("review-decision")
+                        .label()
+                        .unwrap()
+                        .starts_with("Game 1   ·   Ply 1")
+                );
+                *round += 1;
+                *stage = 0;
+                return *round == self.rounds.len();
+            }
+            assert!(enabled("review-library"));
+            window.click("review-library", cx);
+            *stage = 1;
+            return false;
+        }
+        if !enabled("library-search") {
+            return false;
+        }
+        match *stage {
+            1 => submit_library_search(window, cx, ""),
+            2 => {
+                check_rows(window, &self.browse[..25]);
+                assert!(enabled("library-next-page"));
+                window.click("library-next-page", cx);
+            }
+            3 => {
+                check_rows(window, &self.browse[25..50]);
+                submit_library_search(window, cx, &case.filename_query);
+            }
+            4 => {
+                check_rows(window, &case.filename_hits);
+                assert!(!enabled("library-next-page"));
+                submit_library_search(window, cx, &case.player_query);
+            }
+            5 => {
+                check_rows(window, &case.player_hits);
+                assert_eq!(enabled("library-next-page"), case.player_total > 25);
+                window.click("library-match-0", cx);
+            }
+            _ => unreachable!("invalid benchmark stage"),
+        }
+        *stage += 1;
+        false
+    }
+}
+
+fn check_rows(window: &Window, expected: &[String]) {
+    for (index, filename) in expected.iter().enumerate() {
+        assert_eq!(
+            window.find(format!("library-match-{index}")).label(),
+            Some(filename.as_str())
+        );
+    }
+    assert!(
+        window
+            .try_find(format!("library-match-{}", expected.len()))
+            .is_none()
+    );
 }
