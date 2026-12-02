@@ -40,21 +40,21 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
             I18n::t(locale, "ui-appearance", "best"),
             preview.success_text,
             preview.success_bg,
-            format_equity(locale, 0.214),
+            0.214,
         ),
         (
             "24/18",
             I18n::t(locale, "ui-appearance", "warning"),
             preview.warning_text,
             preview.warning_bg,
-            format_equity(locale, 0.172),
+            0.172,
         ),
         (
             "13/7",
             I18n::t(locale, "ui-appearance", "error"),
             preview.danger_text,
             preview.danger_bg,
-            format_equity(locale, -0.021),
+            -0.021,
         ),
     ];
 
@@ -74,6 +74,7 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
                 .child(caption),
         )
         .child(table::summary(
+            table::Layout::new("settings-appearance-preview", cx),
             caption,
             *preview,
             [
@@ -81,20 +82,23 @@ pub fn render_ui_appearance_preview(preview: &NeonPalette, cx: &App) -> impl Int
                 (Fixed(76.), I18n::t(locale, "ui-appearance", "equity")),
             ],
             rows.into_iter().map(|(mv, badge, fg, bg, eq)| {
-                [
-                    div().h_flex().items_center().gap(px(6.)).child(mv).child(
-                        div()
-                            .text_micro()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .px(px(5.))
-                            .py(px(1.))
-                            .rounded(px(4.))
-                            .bg(bg)
-                            .text_color(fg)
-                            .child(badge),
-                    ),
-                    div().tabular_nums().child(eq),
-                ]
+                (
+                    [table::SortKey::text(mv), table::SortKey::number(eq)],
+                    [
+                        div().h_flex().items_center().gap(px(6.)).child(mv).child(
+                            div()
+                                .text_micro()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .px(px(5.))
+                                .py(px(1.))
+                                .rounded(px(4.))
+                                .bg(bg)
+                                .text_color(fg)
+                                .child(badge),
+                        ),
+                        div().tabular_nums().child(format_equity(locale, eq)),
+                    ],
+                )
             }),
         ));
 

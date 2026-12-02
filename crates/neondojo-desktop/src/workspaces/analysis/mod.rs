@@ -359,6 +359,16 @@ impl AnalysisWorkspace {
             }
         });
 
+        let compare_sort_delta = cx
+            .try_global::<LocalUiState>()
+            .and_then(|state| state.tables.get("analysis-compare-matrix"))
+            .and_then(|prefs| prefs.sort.as_ref())
+            .and_then(|sort| match sort.column.as_str() {
+                "delta:gnubg" => Some(CompareEngineSlot::Gnubg),
+                "delta:neongammon" => Some(CompareEngineSlot::NeonGammon),
+                _ => None,
+            });
+
         let mut ws = Self {
             visible: true,
             welcome_mode: saved_selection.is_none(),
@@ -418,7 +428,7 @@ impl AnalysisWorkspace {
             opening_book_loading: false,
             compare_slots: [Vec::new(), Vec::new(), Vec::new()],
             compare_slot_ids: [None, None, None],
-            compare_sort_delta: None,
+            compare_sort_delta,
             dice_state: DiceTabState::Idle,
             selected_dice_cell: None,
             observed_rolls: None,
@@ -3730,8 +3740,26 @@ impl Render for AnalysisWorkspace {
                         let e = ent.clone();
                         Rc::new(move |slot, _, cx| {
                             e.update(cx, |ws, cx| {
-                                ws.compare_sort_delta =
-                                    (ws.compare_sort_delta != Some(slot)).then_some(slot);
+                                let table_sort =
+                                    crate::ui::table::Layout::new("analysis-compare-matrix", cx)
+                                        .sort();
+                                let already_active =
+                                    ws.compare_sort_delta == Some(slot) && table_sort.is_none();
+                                ws.compare_sort_delta = (!already_active).then_some(slot);
+                                let key = match ws.compare_sort_delta {
+                                    Some(CompareEngineSlot::Gnubg) => Some("delta:gnubg"),
+                                    Some(CompareEngineSlot::NeonGammon) => Some("delta:neongammon"),
+                                    _ => None,
+                                };
+                                crate::ui::table::update_preferences(
+                                    "analysis-compare-matrix",
+                                    cx,
+                                    |prefs| {
+                                        prefs.sort = key.map(|key| {
+                                            crate::local_state::TableSort::new(key, true)
+                                        });
+                                    },
+                                );
                                 cx.notify();
                             })
                         })

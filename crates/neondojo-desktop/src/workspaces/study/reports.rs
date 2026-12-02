@@ -696,6 +696,7 @@ fn render_reports_archive(
 
                 root = root.child(card.child(report_table(
                     SharedString::from(format!("money-reports-{session_id}")),
+                    "money-reports",
                     reports,
                     palette,
                     cb.on_open_report.clone(),
@@ -706,6 +707,7 @@ fn render_reports_archive(
             StudyReportGroup::PointMatches { id, reports } => {
                 root = root.child(report_table(
                     SharedString::from(format!("point-reports-{id}")),
+                    "point-reports",
                     reports,
                     palette,
                     cb.on_open_report.clone(),
@@ -734,6 +736,7 @@ fn render_reports_archive(
 
 fn report_table(
     id: SharedString,
+    table_id: &'static str,
     reports: Vec<&StudyReportSummary>,
     palette: NeonPalette,
     on_open: UiCallback<Uuid>,
@@ -741,18 +744,24 @@ fn report_table(
     cx: &App,
 ) -> impl IntoElement {
     let locale = current_locale(cx);
-    let columns = [
+    let layout = table::Layout::new(table_id, cx);
+    let columns = layout.columns([
         (Fill(0.), I18n::t(locale, "study", "match")),
         (Fixed(100.), I18n::t(locale, "study", "pr")),
         (Fixed(110.), I18n::t(locale, "library", "actions")),
-    ];
+    ]);
     struct PreparedReportRow {
         id: Uuid,
         title: PreparedReportTextRun,
         meta: PreparedReportTextRun,
         pr: PreparedReportTextRun,
     }
-    let prepared: Vec<PreparedReportRow> = reports
+    let prepared: Vec<PreparedReportRow> = layout
+        .sorted(reports, |report, col| match col {
+            0 => table::SortKey::text(&report.name),
+            1 => table::SortKey::optional(report.first_attempt_rating),
+            _ => table::SortKey::Missing,
+        })
         .into_iter()
         .map(|rep| {
             let rid = rep.id;
@@ -882,12 +891,23 @@ fn report_table(
     .w_full()
     .h(list_height);
 
-    table::root(id, palette)
+    let grid = table::sized(id, palette, columns.map(|(width, _)| width), 6.)
         .accessibility_label(I18n::t(locale, "study", "archive"))
         .row_count(row_count + 1)
         .column_count(columns.len())
-        .child(table::text_header("heading", palette, &columns))
-        .child(rows_list)
+        .child(
+            table::header("heading", palette).children(columns.iter().enumerate().map(
+                |(index, (width, label))| {
+                    width.apply(if index < 2 {
+                        layout.heading(index, label, palette)
+                    } else {
+                        layout.head(index, palette).child(*label)
+                    })
+                },
+            )),
+        )
+        .child(rows_list);
+    table::scroll("reports-scroll", grid)
 }
 
 fn render_open_report(
@@ -1507,7 +1527,8 @@ fn render_play_learning_review(
             ));
     }
 
-    let columns = [
+    let layout = table::Layout::new("play-learning-review-decisions", cx);
+    let columns = layout.columns([
         (
             Fixed(46.),
             I18n::t(locale, "position-browser", "moveNumber"),
@@ -1515,16 +1536,38 @@ fn render_play_learning_review(
         (Fill(0.), I18n::t(locale, "play-mode", "selected")),
         (Fixed(96.), I18n::t(locale, "play-mode", "loss")),
         (Fixed(94.), I18n::t(locale, "play-mode", "attempts")),
-    ];
+    ]);
     let cell = table::cells(&columns);
-    let mut decision_list = table::root("play-learning-review-decisions", palette)
-        .flex_1()
-        .min_w(px(360.))
-        .accessibility_label(I18n::t(locale, "study", "decisions"))
-        .row_count(entries.len() + 1)
-        .column_count(columns.len())
-        .child(table::text_header("heading", palette, &columns));
-    for (idx, entry) in entries.iter().enumerate() {
+    let mut decision_list = table::sized(
+        "play-learning-review-decisions",
+        palette,
+        columns.map(|(width, _)| width),
+        6.,
+    )
+    .accessibility_label(I18n::t(locale, "study", "decisions"))
+    .row_count(entries.len() + 1)
+    .column_count(columns.len())
+    .child(layout.text_header("heading", palette, &columns));
+    let matching_attempts = |entry: &ReviewDecisionEntry| {
+        session.decisions.iter().find(|decision| {
+            decision.game_no == entry.game_no
+                && decision
+                    .notation
+                    .as_deref()
+                    .is_some_and(|notation| notation.eq_ignore_ascii_case(&entry.decision.played))
+                && !decision.attempts.is_empty()
+        })
+    };
+    let ordered = layout.sorted(entries.iter().enumerate(), |(_, entry), col| match col {
+        0 => table::SortKey::Pair(entry.game_no, entry.decision.decision_no),
+        1 => table::SortKey::text(&entry.decision.played),
+        2 => table::SortKey::number(entry.decision.equity_loss),
+        3 => table::SortKey::optional(
+            matching_attempts(entry).map(|decision| decision.attempts.len() as f64),
+        ),
+        _ => table::SortKey::Missing,
+    });
+    for (row_index, (idx, entry)) in ordered.into_iter().enumerate() {
         let d = &entry.decision;
         let is_selected = state.selected_ref_key.as_deref() == Some(entry.key.as_str());
         let sev = session.error_thresholds.classify(d.equity_loss);
@@ -1533,15 +1576,7 @@ fn render_play_learning_review(
         let on_sel = cb.on_select_ref.clone();
         let hover_bg = palette.surface_alt;
 
-        // Match corresponding recorded PlayDecision attempts if present
-        let matching_attempts = session.decisions.iter().find(|pd| {
-            pd.game_no == entry.game_no
-                && pd
-                    .notation
-                    .as_deref()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(&d.played))
-                && !pd.attempts.is_empty()
-        });
+        let matching_attempts = matching_attempts(entry);
         let expanded = state.expanded_attempt_key.as_deref() == Some(entry.key.as_str());
         let rk_att = entry.key.clone();
         let on_toggle_att = cb.on_toggle_attempts.clone();
@@ -1579,7 +1614,7 @@ fn render_play_learning_review(
         }
         let row = table::row(
             SharedString::from(format!("learning-review-row-{idx}")),
-            idx + 2,
+            row_index + 2,
             palette,
         )
         .aria_selected(is_selected)
@@ -1669,7 +1704,12 @@ fn render_play_learning_review(
                 .items_start()
                 .gap(px(16.0))
                 .w_full()
-                .child(decision_list)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(360.))
+                        .child(table::scroll("learning-review-scroll", decision_list)),
+                )
                 .when_some(selected_entry, |this, entry| {
                     this.child(render_archived_decision_preview(
                         state, session, entry, palette, &cb, cx,

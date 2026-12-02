@@ -139,7 +139,8 @@ impl Render for ImportedDialog {
                 .max_by(|(_, a), (_, b)| a.total_cmp(b))
                 .map(|(i, _)| i);
 
-            let widths = [
+            let layout = table::Layout::new("imported-rollout-comparison-grid", cx);
+            let widths = layout.widths([
                 Fill(110.),
                 Fixed(74.),
                 Fixed(68.),
@@ -150,7 +151,7 @@ impl Render for ImportedDialog {
                 Fixed(44.),
                 Fixed(44.),
                 Fixed(44.),
-            ];
+            ]);
             let headings: [(&str, Option<&str>); 10] = [
                 (I18n::t(locale, "board-review", "cubeOption"), None),
                 (label(locale, "trialCount"), Some(label(locale, "trials"))),
@@ -169,20 +170,35 @@ impl Render for ImportedDialog {
             let mut grid = table::sized("imported-rollout-comparison-grid", p, widths, 4.).child(
                 table::header("headings", p).gap(px(4.)).children(
                     headings.into_iter().enumerate().map(|(i, (heading, tip))| {
-                        let content = div()
-                            .id(SharedString::from(format!("imported-rollout-head-{i}")))
-                            .when_some(tip, |el, tip_text| {
-                                el.tooltip(move |w, cx| Tooltip::new(tip_text).build(w, cx))
-                            })
-                            .child(heading);
                         widths[i]
-                            .apply(table::head(i + 1))
-                            .when(i > 0, |cell| cell.text_right())
-                            .child(content)
+                            .apply(layout.heading(i, heading, p))
+                            .when_some(tip, |head, text| {
+                                head.tooltip(move |w, cx| Tooltip::new(text).build(w, cx))
+                            })
                     }),
                 ),
             );
-            for (i, line) in detail.lines.iter().enumerate() {
+            let lines = layout.sorted(detail.lines.iter().enumerate(), |(_, line), col| {
+                use table::SortKey as Key;
+                match col {
+                    0 => Key::text(source_line(locale, &line.label)),
+                    1 => Key::number(line.trials),
+                    2 => Key::optional(line.equity),
+                    3 => Key::optional(line.confidence_95),
+                    4..=9 => Key::optional(line.outcomes.as_ref().map(|o| {
+                        [
+                            o.win,
+                            o.win_gammon,
+                            o.win_backgammon,
+                            o.lose,
+                            o.lose_gammon,
+                            o.lose_backgammon,
+                        ][col - 4]
+                    })),
+                    _ => Key::Missing,
+                }
+            });
+            for (row, (i, line)) in lines.into_iter().enumerate() {
                 let is_leading = best_idx == Some(i);
                 let eq = line
                     .equity
@@ -205,7 +221,7 @@ impl Render for ImportedDialog {
                 grid = grid.child(
                     table::row(
                         SharedString::from(format!("imported-rollout-line-{}", line.label)),
-                        i + 2,
+                        row + 2,
                         p,
                     )
                     .gap(px(4.))

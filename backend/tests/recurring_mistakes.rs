@@ -1,5 +1,5 @@
 use crate::support;
-use neondojo::{import, store};
+use neondojo::{api, engine::Engine, import, store};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use support::send as call;
@@ -1378,6 +1378,44 @@ async fn decision_search_filters_by_type_score_cube_and_loss_with_stable_pages(p
     assert_eq!(bob["total"], 2);
     assert_eq!(bob["items"][1]["mistake_kind"], Value::Null);
     assert_eq!(bob["items"][1]["practicable"], false);
+
+    use neondojo::recurring_mistakes::{DecisionSearchQuery, DecisionSearchSort, LossDirection};
+    let facade = neondojo::facade::BackendFacade::new(api::AppState::new(
+        pool.clone(),
+        Engine::new("unused".into()),
+    ));
+    for sort in [
+        DecisionSearchSort::Match,
+        DecisionSearchSort::Move,
+        DecisionSearchSort::Kind,
+        DecisionSearchSort::Score,
+        DecisionSearchSort::Cube,
+        DecisionSearchSort::Played,
+        DecisionSearchSort::Best,
+        DecisionSearchSort::Source,
+    ] {
+        let mut decisions = Vec::new();
+        for page in [1, 2] {
+            let query: DecisionSearchQuery = serde_json::from_value(json!({
+                "player": "Alice", "page": page, "limit": 1, "direction": LossDirection::Asc
+            }))
+            .unwrap();
+            let result = facade.search_decisions_sorted(query, sort).await.unwrap();
+            assert_eq!(result.total, 2);
+            decisions.push(
+                result.items[0]["reference"]["decision_no"]
+                    .as_i64()
+                    .unwrap(),
+            );
+        }
+        assert_ne!(
+            decisions[0], decisions[1],
+            "duplicate row across {sort:?} pages"
+        );
+        if sort == DecisionSearchSort::Move {
+            assert_eq!(decisions, [1, 3]);
+        }
+    }
 
     let (_, first) = search("player=Alice&limit=1").await;
     let (_, second) = search("player=Alice&limit=1&page=2").await;

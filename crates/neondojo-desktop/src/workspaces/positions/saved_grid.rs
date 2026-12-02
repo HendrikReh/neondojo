@@ -139,11 +139,7 @@ impl SavedPositionsView {
             let mut changed = false;
             for (spec, width) in table.read(cx).delegate().columns.iter().zip(widths) {
                 let width = f32::from(*width).round() as u32;
-                if !matches!(
-                    spec.kind,
-                    SavedPositionColumn::Select | SavedPositionColumn::Actions
-                ) && width != spec.width
-                {
+                if width != spec.width {
                     self.table_layout.set_width(spec.kind, width);
                     changed = true;
                 }
@@ -169,16 +165,12 @@ impl TableDelegate for SavedPositionsGrid {
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
         let spec = self.columns[col_ix];
-        let resizable = !matches!(
-            spec.kind,
-            SavedPositionColumn::Select | SavedPositionColumn::Actions
-        );
         let mut col = Column::new(spec.kind.id(), spec.kind.id())
             .p_0()
             .width(px(spec.width as f32))
             .min_width(px(34.0))
             .max_width(px(520.0))
-            .resizable(resizable);
+            .resizable(true);
         if spec.kind.sort_keys().contains(&self.sort) {
             col.sort = Some(match self.direction {
                 PositionBrowserDirection::Asc => ColumnSort::Ascending,

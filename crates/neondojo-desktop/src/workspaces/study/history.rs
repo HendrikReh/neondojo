@@ -91,6 +91,7 @@ pub struct HistoryCallbacks {
 
 fn history_table(
     id: &'static str,
+    layout: &table::Layout,
     title: &'static str,
     columns: &[(table::ColumnWidth, &'static str)],
     rows: usize,
@@ -108,7 +109,7 @@ fn history_table(
                 .text_color(palette.text)
                 .child(title),
         )
-        .child(table::text_header("heading", palette, columns))
+        .child(layout.text_header("heading", palette, columns))
 }
 
 /// Renders Study → Practice History (trend chart + session/day tables + drill-down detail view).
@@ -209,7 +210,8 @@ pub fn render_practice_history(
 
     // 1. Recurring Mistake Practice History Table
     if !state.mistake_days.is_empty() {
-        let columns = [
+        let layout = table::Layout::new("history-mistakes-table", cx);
+        let columns = layout.columns([
             (Fixed(96.), I18n::t(locale, "study", "date")),
             (Fill(70.), I18n::t(locale, "recurring-mistakes", "kind")),
             (Fixed(85.), I18n::t(locale, "card-practice", "correct")),
@@ -217,12 +219,32 @@ pub fn render_practice_history(
                 Fixed(80.),
                 I18n::t(locale, "position-browser", "practiceAverageLoss"),
             ),
-        ];
-        let day_rows: Vec<(String, String, String, String)> = state
-            .mistake_days
-            .iter()
-            .take(50)
-            .map(|day| {
+        ]);
+        let day_rows: Vec<_> = layout
+            .sorted(
+                state.mistake_days.iter().take(50).enumerate(),
+                |(_, day), col| {
+                    use table::SortKey as Key;
+                    match col {
+                        0 => Key::number(
+                            day.day
+                                .and_hms_opt(0, 0, 0)
+                                .map_or(0, |date| date.and_utc().timestamp())
+                                as f64,
+                        ),
+                        1 => Key::text(
+                            mistake_kind_from_str(&day.mistake_kind)
+                                .map(|kind| mistake_kind_label(locale, kind))
+                                .unwrap_or(&day.mistake_kind),
+                        ),
+                        2 if day.attempts > 0 => Key::number(day.best as f64 / day.attempts as f64),
+                        3 => Key::number(day.average_equity_loss),
+                        _ => Key::Missing,
+                    }
+                },
+            )
+            .into_iter()
+            .map(|(source_index, day)| {
                 let plan_txt = game_plan_from_str(&day.game_plan)
                     .map(|p| game_plan_label(locale, p))
                     .unwrap_or(&day.game_plan);
@@ -235,6 +257,7 @@ pub fn render_practice_history(
                     0.0
                 };
                 (
+                    source_index,
                     format_naive_date_medium(locale, day.day),
                     format!("{} · {plan_txt} · {kind_txt}", day.player),
                     format!(
@@ -253,6 +276,7 @@ pub fn render_practice_history(
         let day_count = day_rows.len();
         let table = history_table(
             "history-mistakes-table",
+            &layout,
             I18n::t(locale, "study", "mistakes"),
             &columns,
             day_count,
@@ -269,10 +293,17 @@ pub fn render_practice_history(
                 let cell = table::cells(&columns);
                 let mut out = Vec::with_capacity(range.len());
                 for idx in range {
-                    let Some((date_txt, label_txt, acc_txt, loss_txt)) = days.get(idx) else {
+                    let Some(&(
+                        source_index,
+                        ref date_txt,
+                        ref label_txt,
+                        ref acc_txt,
+                        ref loss_txt,
+                    )) = days.get(idx)
+                    else {
                         continue;
                     };
-                    let active = selected == Some(SelectedHistoryEntry::MistakeDay(idx));
+                    let active = selected == Some(SelectedHistoryEntry::MistakeDay(source_index));
                     let on_sel = on_sel_cb.clone();
                     let hover_bg = palette.surface_alt;
 
@@ -291,7 +322,11 @@ pub fn render_practice_history(
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
                         .on_click(move |_, window, cx| {
-                            on_sel(Some(SelectedHistoryEntry::MistakeDay(idx)), window, cx)
+                            on_sel(
+                                Some(SelectedHistoryEntry::MistakeDay(source_index)),
+                                window,
+                                cx,
+                            )
                         })
                         .tabular_nums()
                         .child(cell(1).text_color(palette.muted).child(date_txt.clone()))
@@ -322,7 +357,8 @@ pub fn render_practice_history(
 
     // 2. Similar Positions Practice History Table
     if !similar_rounds.is_empty() {
-        let columns = [
+        let layout = table::Layout::new("history-similar-table", cx);
+        let columns = layout.columns([
             (
                 Fill(70.),
                 I18n::t(locale, "position-browser", "practiceCompletedAt"),
@@ -335,9 +371,15 @@ pub fn render_practice_history(
                 Fixed(90.),
                 I18n::t(locale, "position-browser", "practiceAverageLoss"),
             ),
-        ];
-        let round_rows: Vec<(Uuid, String, String, String)> = similar_rounds
-            .iter()
+        ]);
+        let round_rows: Vec<_> = layout
+            .sorted(similar_rounds, |round, col| match col {
+                0 => table::SortKey::number(round.completed_at.timestamp_millis() as f64),
+                1 => table::SortKey::number(round.scored_moves),
+                2 => table::SortKey::number(round.average_equity_loss),
+                _ => table::SortKey::Missing,
+            })
+            .into_iter()
             .map(|round| {
                 (
                     round.id,
@@ -356,6 +398,7 @@ pub fn render_practice_history(
         let round_count = round_rows.len();
         let table = history_table(
             "history-similar-table",
+            &layout,
             I18n::t(locale, "position-browser", "practiceSimilar"),
             &columns,
             round_count,
@@ -431,13 +474,18 @@ pub fn render_practice_history(
 
     // 3. Transfer Practice History Table
     if !state.transfer_rounds.is_empty() {
-        let columns = [
+        let layout = table::Layout::new("history-transfer-table", cx);
+        let columns = layout.columns([
             (Fill(70.), I18n::t(locale, "learning", "player")),
             (Fixed(68.), I18n::t(locale, "card-practice", "correct")),
-        ];
-        let transfer_rows: Vec<(Uuid, String, String)> = state
-            .transfer_rounds
-            .iter()
+        ]);
+        let transfer_rows: Vec<_> = layout
+            .sorted(&state.transfer_rounds, |round, col| match col {
+                0 => table::SortKey::text(&round.scope.player),
+                1 => table::SortKey::number(round.correct as f64),
+                _ => table::SortKey::Missing,
+            })
+            .into_iter()
             .map(|tr| {
                 (
                     tr.id,
@@ -453,6 +501,7 @@ pub fn render_practice_history(
         let transfer_count = transfer_rows.len();
         let table = history_table(
             "history-transfer-table",
+            &layout,
             I18n::t(locale, "card-practice", "transfer"),
             &columns,
             transfer_count,
