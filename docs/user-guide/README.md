@@ -189,7 +189,7 @@ Details: [Playing feedback modes](../reference/playing.md#playing-feedback-modes
 3. **Undo step** (**Z**) takes back one unconfirmed step at a time.
 4. **Confirm turn** (**Enter**) completes the move.
 
-To play a checker turn with the keyboard, Tab to **Choose a checker move** below the board and press **Return**. Use the arrow keys and **Return** to choose each step, then confirm the turn.
+To play a checker turn with the keyboard, Tab to **Choose a checker move** and press **Return**. In Playing it sits in the turn controls beside the board; in Study and Positions it is below the board. Use the arrow keys and **Return** to choose each step, then confirm the turn.
 
 **The doubling cube**
 

@@ -1,7 +1,7 @@
 use super::{BoardEvent, BoardView, borne_off_counts, relative_point};
 use crate::geometry::DecodedMatchContext;
 use gpui_kit::{
-    AnyElement, Context, IntoElement,
+    AnyElement, App, Entity, IntoElement, WeakEntity,
     component::{
         Disableable, Sizable,
         button::Button,
@@ -128,8 +128,17 @@ impl BoardView {
 
     /// Keep the trigger the same size during checker flights. Read choices when
     /// opening the menu and recheck the selected step against the live position.
-    pub(super) fn move_chooser(&self, number_player: u8, cx: &Context<Self>) -> Option<AnyElement> {
+    /// Renders the checker move chooser of `board` for a host that hides it
+    /// below the canvas with [`BoardView::set_show_move_chooser`].
+    pub fn move_chooser_for(board: &Entity<BoardView>, cx: &App) -> Option<AnyElement> {
+        board.read(cx).move_chooser(board.downgrade())
+    }
+
+    pub(super) fn move_chooser(&self, board: WeakEntity<BoardView>) -> Option<AnyElement> {
         let interaction = self.interaction.as_ref()?;
+        let number_player = self
+            .play_orientation
+            .map_or(self.position.player, |o| o.human);
         let locale = self.labels.locale;
         let button = Button::new("board-move-chooser")
             .small()
@@ -138,7 +147,6 @@ impl BoardView {
         if interaction.checker_moves.is_empty() {
             return Some(button.disabled(true).into_any_element());
         }
-        let board = cx.entity().downgrade();
         Some(
             button
                 .dropdown_menu(move |mut menu, _, cx| {
