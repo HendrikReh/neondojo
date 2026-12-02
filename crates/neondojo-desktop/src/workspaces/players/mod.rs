@@ -1714,7 +1714,7 @@ impl PlayersWorkspace {
                         ));
                         layout.resize_head(head, index, p)
                     } else {
-                        layout.head(index, p).child(*label)
+                        layout.head_end(index, label, p)
                     })
                 }),
             ));

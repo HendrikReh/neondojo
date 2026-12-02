@@ -698,14 +698,12 @@ impl SimilarPositionsView {
             .accessibility_label(pb("practiceHistory"))
             .row_count(self.history.len() + 1)
             .column_count(columns.len())
-            .child(
-                table::header("similar-history-head", p).children(
-                    columns
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (width, label))| width.apply(layout.heading(i, label, p))),
-                ),
-            );
+            .child(layout.aligned_text_header(
+                "similar-history-head",
+                p,
+                &columns,
+                |i| i == 4,
+            ));
             let rounds = layout.sorted(&self.history, |round, col| match col {
                 0 => table::SortKey::number(round.completed_at.timestamp_millis() as f64),
                 1 => table::SortKey::number(i32::from(round.is_retry)),
@@ -1017,12 +1015,11 @@ impl Render for SimilarPositionsView {
                 }
             });
             let page_rows = &sorted[start..(start + SIMILAR_PAGE_SIZE).min(sorted.len())];
-            let header = table::header("similar-results-head", p).gap_0().children(
-                columns
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (width, label))| width.apply(layout.heading(i, label, p))),
-            );
+            let header = layout
+                .aligned_text_header("similar-results-head", p, &columns, |i| {
+                    i + 1 == columns.len()
+                })
+                .gap_0();
             let results =
                 table::sized(
                     "similar-results-table",

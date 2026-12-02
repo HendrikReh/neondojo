@@ -820,7 +820,7 @@ fn render_player_stats_card(
                         })
                     });
                 let grid = table::sized(("stats-grades", player_idx as usize), p, widths, 6.)
-                    .child(layout.text_header("headings", p, &columns))
+                    .child(layout.aligned_text_header("headings", p, &columns, |i| i > 0))
                     .children(sev_rows.into_iter().map(|(_, row)| row).enumerate().map(
                         |(i, (sev, glyph, tot, chk, cub))| {
                             let st = SeverityStyle::resolve(sev, &p);
@@ -917,7 +917,7 @@ fn render_per_game_table(
     ]);
     let widths = columns.map(|(width, _)| width);
     let mut table = table::sized("analysis-stats-games-table", p, widths, 6.)
-        .child(layout.text_header("headings", p, &columns));
+        .child(layout.aligned_text_header("headings", p, &columns, |i| i >= 2));
     let games = layout.sorted(games, |game, col| match col {
         0 => table::SortKey::number(game.game_no),
         1 => table::SortKey::Pair(game.white_score, game.black_score),

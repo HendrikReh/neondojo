@@ -364,10 +364,13 @@ fn render_candidates_subtab(
         ];
         let mut container = table::sized("analysis-candidate-table", p, widths, 4.).child(
             table::header("headings", p).gap(px(4.)).children(
-                headings
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, label)| widths[i].apply(layout.heading(i, label, p))),
+                headings.into_iter().enumerate().map(|(i, label)| {
+                    widths[i].apply(if i >= 3 {
+                        layout.heading_end(i, label, p)
+                    } else {
+                        layout.heading(i, label, p)
+                    })
+                }),
             ),
         );
 
@@ -762,7 +765,7 @@ fn render_opening_book_section(
                         columns.map(|(width, _)| width),
                         6.,
                     )
-                    .child(layout.text_header("headings", p, &columns))
+                    .child(layout.aligned_text_header("headings", p, &columns, |i| i == 1))
                     .accessibility_label(I18n::t(locale, "analysis-source", "book"))
                     .children(rows.into_iter().enumerate().map(|(row, (i, c))| {
                         let loss = (best_eq - c.equity).max(0.0);
@@ -828,7 +831,7 @@ fn render_opening_book_section(
                     columns.map(|(width, _)| width),
                     6.,
                 )
-                .child(layout.text_header("headings", p, &columns));
+                .child(layout.aligned_text_header("headings", p, &columns, |i| i == 1));
                 body = body
                     .child(
                         div().v_flex().gap(px(4.0)).child(
