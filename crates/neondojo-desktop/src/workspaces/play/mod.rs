@@ -57,9 +57,9 @@ use crate::workspaces::play::board_dialog::{
 use crate::workspaces::play::board_stage::{PlayBoardStage, PlayStageEvent, PlayStageSnapshot};
 use crate::workspaces::play::dialogs::{
     PlayFeedbackCallbacks, PlayResultCallbacks, ResignLevel, has_play_move_preview,
-    render_coach_toolbar, render_cube_dialog_body, render_feedback_body,
-    render_forfeit_dialog_body, render_learning_review_body, render_pause_warning_body,
-    render_resign_dialog_body, render_result_dialog_body,
+    render_coach_panel, render_cube_dialog_body, render_feedback_body, render_forfeit_dialog_body,
+    render_learning_review_body, render_pause_warning_body, render_resign_dialog_body,
+    render_result_dialog_body,
 };
 use crate::workspaces::play::history::{
     PlayHistoryCallbacks, PlayHistoryReviewState, render_play_history_panel,
@@ -2108,7 +2108,7 @@ impl Render for PlayWorkspace {
             )
         });
 
-        let coach_toolbar = session.as_ref().and_then(|s| {
+        let coach_panel = session.as_ref().and_then(|s| {
             let dec = self.coach_decision(Some(s), cx)?;
             let err = if self.coach_details_open {
                 None
@@ -2117,7 +2117,7 @@ impl Render for PlayWorkspace {
             };
             let w_cont = cx.weak_entity();
             let w_det = cx.weak_entity();
-            Some(render_coach_toolbar(
+            Some(render_coach_panel(
                 s,
                 dec,
                 ui_busy,
@@ -2287,8 +2287,20 @@ impl Render for PlayWorkspace {
                             .min_h(px(0.0))
                             .gap(px(8.0))
                             .when_some(review_toolbar, |this, tb| this.child(tb))
-                            .when_some(coach_toolbar, |this, tb| this.child(tb))
-                            .child(self.board_stage.clone())
+                            .child(
+                                // The Coach panel takes the turn toolbar's place
+                                // beside the board, so the board keeps its size.
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_stretch()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .min_h(px(0.0))
+                                    .gap(px(8.0))
+                                    .child(self.board_stage.clone())
+                                    .when_some(coach_panel, |this, panel| this.child(panel)),
+                            )
                             .when_some(board_dialog, |this, dlg| this.child(dlg)),
                     ),
             )
@@ -3252,7 +3264,7 @@ pub(crate) mod tests {
     }
 
     #[gpui_kit::test]
-    async fn setup_settings_button_emits_open_settings_and_coach_toolbar_renders_inline(
+    async fn setup_settings_button_emits_open_settings_and_coach_panel_renders_inline(
         cx: &mut TestAppContext,
     ) {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -3311,7 +3323,7 @@ pub(crate) mod tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(play.read(cx).active_interruption(cx), None);
-            assert!(window.find("play-coach-toolbar").visible());
+            assert!(window.find("play-coach-panel").visible());
             assert!(window.try_find("play-feedback-dialog").is_none());
         })
         .expect("verify inline coach toolbar renders without modal interruption");

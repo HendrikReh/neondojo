@@ -16,6 +16,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::icons::ActionIconName;
 use crate::workspaces::play::animation::{AnimationStageKey, PlayAnimationEntity};
+use crate::workspaces::play::dialogs::PLAY_SIDE_PANEL_WIDTH;
 use crate::workspaces::play::history::PlayHistoryReviewState;
 use crate::workspaces::play::interruption::{
     PlayActionKind, board_array, double_unavailable_reason_key, is_money_game_finished,
@@ -624,7 +625,7 @@ impl PlayBoardStage {
                 .id("play-board-toolbar")
                 .test_support()
                 .v_flex()
-                .w(px(220.0))
+                .w(px(PLAY_SIDE_PANEL_WIDTH))
                 .flex_shrink_0()
                 .self_start()
                 .gap(px(6.0))

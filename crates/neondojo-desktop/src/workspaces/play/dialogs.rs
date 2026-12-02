@@ -802,9 +802,15 @@ pub fn render_feedback_body(
     Some(panel.into_any_element())
 }
 
-/// Renders the inline Coach feedback toolbar above the board (`PlayCoachFeedback.tsx`).
+/// Width of the Coach panel beside the board. It matches the turn toolbar
+/// (`play-board-toolbar`) it replaces, so the board keeps its size when
+/// feedback appears or is continued.
+pub const PLAY_SIDE_PANEL_WIDTH: f32 = 220.0;
+
+/// Renders the Coach feedback panel beside the board (`PlayCoachFeedback.tsx`).
+/// It takes the place of the turn toolbar while feedback is pending.
 #[allow(clippy::too_many_arguments)]
-pub fn render_coach_toolbar(
+pub fn render_coach_panel(
     session: &PlaySession,
     decision: &PlayDecision,
     busy: bool,
@@ -843,10 +849,22 @@ pub fn render_coach_toolbar(
         I18n::t(locale, "play-mode", "continue")
     };
 
+    let loss_line = (decision.revealed && decision.loss.is_some()).then(|| {
+        format!(
+            "{} · {}: {}",
+            style.label(locale),
+            I18n::t(locale, "play-mode", "loss"),
+            format_decimal(locale, decision.loss.unwrap_or(0.0), 3, 3)
+        )
+    });
+
     div()
-        .id("play-coach-toolbar")
+        .id("play-coach-panel")
         .test_support()
         .v_flex()
+        .w(px(PLAY_SIDE_PANEL_WIDTH))
+        .flex_shrink_0()
+        .self_start()
         .gap(px(8.0))
         .px(px(12.0))
         .py(px(8.0))
@@ -856,65 +874,53 @@ pub fn render_coach_toolbar(
         .bg(p.surface)
         .child(
             div()
-                .h_flex()
-                .items_center()
-                .flex_wrap()
-                .gap(px(10.0))
-                .child(div().text_panel().text_color(p.text).child(I18n::t(
-                    locale,
-                    "play-mode",
-                    "coach",
-                )))
+                .text_panel()
+                .text_color(p.text)
+                .child(I18n::t(locale, "play-mode", "coach")),
+        )
+        .child(
+            div()
+                .id("play-coach-choice")
+                .test_support()
+                .v_flex()
+                .gap(px(2.0))
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .bg(style.bg)
+                .text_color(style.fg)
                 .child(
                     div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .px(px(8.0))
-                        .py(px(4.0))
-                        .rounded(px(6.0))
-                        .bg(style.bg)
-                        .text_color(style.fg)
-                        .child(
-                            div()
-                                .text_label()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(choice),
-                        )
-                        .when(decision.revealed && decision.loss.is_some(), |this| {
-                            let loss = decision.loss.unwrap_or(0.0);
-                            this.child("·")
-                                .child(div().text_meta().tabular_nums().child(format!(
-                                    "{} ({}: {})",
-                                    style.label(locale),
-                                    I18n::t(locale, "play-mode", "loss"),
-                                    format_decimal(locale, loss, 3, 3)
-                                )))
-                        }),
+                        .text_label()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(choice),
                 )
-                .child(
-                    ActionButton::new("play-coach-continue")
-                        .icon(main_icon)
-                        .label(main_label)
-                        .shortcut("Enter")
-                        .primary()
-                        .disabled(busy)
-                        .palette(p)
-                        .on_click(move |_: &ClickEvent, window, cx| on_continue(window, cx)),
-                )
-                .child(
-                    ActionButton::new("play-coach-details")
-                        .icon(ActionIconName::Analysis)
-                        .label(I18n::t(locale, "play-mode", "details"))
-                        .disabled(busy)
-                        .palette(p)
-                        .on_click(move |_: &ClickEvent, window, cx| on_open_details(window, cx)),
-                )
-                .when_some(help_key, |this, (namespace, key)| {
-                    let help = I18n::t(locale, namespace, key);
-                    this.child(div().text_meta().text_color(p.muted).child(help))
+                .when_some(loss_line, |this, line| {
+                    this.child(div().text_meta().tabular_nums().child(line))
                 }),
         )
+        .child(
+            ActionButton::new("play-coach-continue")
+                .icon(main_icon)
+                .label(main_label)
+                .shortcut("Enter")
+                .primary()
+                .disabled(busy)
+                .palette(p)
+                .on_click(move |_: &ClickEvent, window, cx| on_continue(window, cx)),
+        )
+        .child(
+            ActionButton::new("play-coach-details")
+                .icon(ActionIconName::Analysis)
+                .label(I18n::t(locale, "play-mode", "details"))
+                .disabled(busy)
+                .palette(p)
+                .on_click(move |_: &ClickEvent, window, cx| on_open_details(window, cx)),
+        )
+        .when_some(help_key, |this, (namespace, key)| {
+            let help = I18n::t(locale, namespace, key);
+            this.child(div().text_meta().text_color(p.muted).child(help))
+        })
         .when_some(error_banner, |this, err| this.child(err))
         .into_any_element()
 }

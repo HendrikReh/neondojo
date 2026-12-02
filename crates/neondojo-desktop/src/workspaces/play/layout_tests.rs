@@ -1098,7 +1098,7 @@ async fn coach_dice_continue_the_pending_move_and_details_allow_a_retry(cx: &mut
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("play-coach-details-dialog").is_none());
-        assert!(window.try_find("play-coach-toolbar").is_none());
+        assert!(window.try_find("play-coach-panel").is_none());
         assert_eq!(
             window.find("play-action-confirm").label(),
             Some("Confirm turn")
@@ -1110,6 +1110,47 @@ async fn coach_dice_continue_the_pending_move_and_details_allow_a_retry(cx: &mut
                 .source_hover_targets
                 .is_empty()
         );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn coach_feedback_replaces_the_turn_toolbar_without_resizing_the_board(
+    cx: &mut TestAppContext,
+) {
+    let (window, play) = open_play(cx);
+    let mut session = super::tests::make_session(PlayPhase::Move, PlayMode::Coach);
+    let sessions = cx.update(|cx| {
+        let sessions = play.read(cx).session_entity().clone();
+        sessions.update(cx, |se, cx| {
+            se.set_session_for_test(session.clone(), false, cx)
+        });
+        sessions
+    });
+    let before = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-board-toolbar").visible());
+            assert!(window.try_find("play-coach-panel").is_none());
+            (
+                window.find("play-live-board").bounds(),
+                window.find("play-board-toolbar").bounds(),
+            )
+        })
+        .unwrap();
+
+    let mut decision = super::tests::make_pending_decision("move", false, "very_bad");
+    decision.loss = Some(0.3);
+    session.pending_decision = Some(decision);
+    session.version += 1;
+    cx.update(|cx| sessions.update(cx, |se, cx| se.set_session_for_test(session, false, cx)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("play-board-toolbar").is_none());
+        let panel = window.find("play-coach-panel").bounds();
+        assert_eq!(window.find("play-live-board").bounds(), before.0);
+        assert_eq!(panel.origin.x, before.1.origin.x);
+        assert_eq!(panel.size.width, before.1.size.width);
     })
     .unwrap();
 }
