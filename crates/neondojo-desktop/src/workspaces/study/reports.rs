@@ -30,7 +30,9 @@ use gpui_kit::{
     prelude::FluentBuilder, px, uniform_list,
 };
 use neondojo::match_analysis::Decision;
-use neondojo::match_assessment::{AssessmentState, AssessmentStatus, Availability, Failure};
+use neondojo::match_assessment::{
+    AssessmentState, AssessmentStatus, Availability, Failure, ReasoningEffort,
+};
 use neondojo::model::Position;
 use neondojo::play::{PlayHistorySnapshots, PlayReview, PlaySession};
 use neondojo::study::StudyReportSummary;
@@ -1089,29 +1091,23 @@ fn render_match_assessment_panel(
             );
         } else if let Some(output) = asmt_state.job.as_ref().and_then(|j| j.result.as_ref()) {
             // ── Structured JSON Sections (NOT Markdown) ─────────────────────
-            let model_name = asmt_state
-                .job
-                .as_ref()
-                .map(|j| j.model.as_str())
-                .unwrap_or("");
-            let ply_suffix = session
-                .review
-                .as_ref()
-                .map(|r| {
-                    format!(
-                        " · {}",
-                        format_ply(locale, u32::try_from(r.analysis_plies).unwrap_or(0))
-                    )
-                })
-                .unwrap_or_default();
+            let job = asmt_state.job.as_ref();
+            let basis = assessment_basis_line(
+                locale,
+                job.map(|j| j.model.as_str()).unwrap_or(""),
+                job.and_then(|j| j.reasoning_effort),
+                session
+                    .review
+                    .as_ref()
+                    .map(|r| u32::try_from(r.analysis_plies).unwrap_or(0)),
+            );
             left = left
-                .child(div().text_meta().text_color(palette.muted).child(text.run(
-                    "assessment-basis",
-                    format!(
-                        "{} · {model_name}{ply_suffix}",
-                        I18n::t(locale, "match-assessment", "basis")
-                    ),
-                )))
+                .child(
+                    div()
+                        .text_meta()
+                        .text_color(palette.muted)
+                        .child(text.run("assessment-basis", basis)),
+                )
                 .child(
                     div()
                         .id("assessment-summary")
@@ -1894,4 +1890,50 @@ fn metric_pill(
                 .text_color(palette.text)
                 .child(text.run(format!("value-{label}"), value)),
         )
+}
+
+/// Assessment source line: basis, model, the recorded reasoning effort when
+/// the provider used one, and the analysis depth.
+fn assessment_basis_line(
+    locale: neondojo_i18n::Locale,
+    model: &str,
+    effort: Option<ReasoningEffort>,
+    analysis_plies: Option<u32>,
+) -> String {
+    let mut line = format!("{} · {model}", I18n::t(locale, "match-assessment", "basis"));
+    if let Some(effort) = effort {
+        line.push_str(" · ");
+        line.push_str(effort.as_str());
+    }
+    if let Some(plies) = analysis_plies {
+        line.push_str(" · ");
+        line.push_str(&format_ply(locale, plies));
+    }
+    line
+}
+
+#[cfg(test)]
+mod assessment_basis_tests {
+    use super::*;
+
+    #[test]
+    fn basis_line_shows_model_effort_and_depth() {
+        assert_eq!(
+            assessment_basis_line(
+                neondojo_i18n::Locale::En,
+                "gpt-6.2-sol",
+                Some(ReasoningEffort::High),
+                Some(3)
+            ),
+            "Played decisions · Recorded first attempts shown separately · gpt-6.2-sol · high · 3-ply"
+        );
+    }
+
+    #[test]
+    fn basis_line_omits_missing_effort_and_depth() {
+        assert_eq!(
+            assessment_basis_line(neondojo_i18n::Locale::En, "local-model", None, None),
+            "Played decisions · Recorded first attempts shown separately · local-model"
+        );
+    }
 }
