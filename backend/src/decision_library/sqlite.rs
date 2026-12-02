@@ -1,11 +1,14 @@
 mod backup;
+mod deletion;
 
 use super::{
-    Decision, LibraryMatch, NEIGHBORS, Neighbors, PAGE_SIZE, SavedPosition,
+    Decision, LibraryMatch, MatchDetails, NEIGHBORS, Neighbors, PAGE_SIZE, SavedPosition,
     catalog::{self, Catalog},
 };
 use crate::{
     annotations::AnnotationUpdate,
+    databases::source_metadata,
+    domain_error::DomainError,
     import::{convert_xg, parse_sgf},
     model::Position,
 };
@@ -126,6 +129,8 @@ type Import = (Match, oneshot::Sender<Result<(Uuid, bool)>>);
 enum Edit {
     Note(Uuid, AnnotationUpdate, oneshot::Sender<Result<i64>>),
     SavedPosition(Uuid, bool, oneshot::Sender<Result<()>>),
+    MatchDetails(Uuid, MatchDetails, oneshot::Sender<Result<MatchDetails>>),
+    DeleteMatch(Uuid, oneshot::Sender<Result<()>>),
 }
 
 pub struct Library {
@@ -137,7 +142,7 @@ pub struct Library {
 }
 
 const APP_ID: i32 = 0x4e444a31;
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 7;
 
 fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i32)> {
     db.query_row(
@@ -190,6 +195,12 @@ fn configure_writer(mut db: Connection, initialize: bool) -> Result<Connection> 
         }
         if current.1 < 5 {
             tx.execute_batch(include_str!("saved_positions.sql"))?;
+        }
+        if current.1 < 6 {
+            tx.execute_batch(include_str!("match_details.sql"))?;
+        }
+        if current.1 < 7 {
+            tx.execute_batch(include_str!("match_retention.sql"))?;
         }
         tx.commit()?;
     }
@@ -333,6 +344,58 @@ impl Library {
         result.await?
     }
 
+    pub(super) async fn delete_match(&self, id: Uuid) -> Result<()> {
+        let (reply, result) = oneshot::channel();
+        self.edits
+            .send(Edit::DeleteMatch(id, reply))
+            .await
+            .map_err(|_| anyhow!("SQLite writer stopped"))?;
+        result.await?
+    }
+
+    pub(super) async fn match_details(&self, id: Uuid) -> Result<MatchDetails> {
+        self.read(move |db| {
+            let (display_name, played_on, tournament, version, original) = db
+                .query_row(
+                    "SELECT coalesce(nullif(d.display_name,''),m.filename),d.played_on,d.tournament,
+                            coalesce(d.version,0),CASE WHEN d.version IS NULL THEN m.sgf END
+                     FROM matches m LEFT JOIN match_details d ON d.match_id=m.id
+                     WHERE m.id=? AND m.collection_only=0",
+                    [id.as_bytes()],
+                    |row| Ok((row.get(0)?, row.get::<_, Option<String>>(1)?, row.get(2)?,
+                              row.get(3)?, row.get::<_, Option<String>>(4)?)),
+                )
+                .optional()?
+                .ok_or_else(DomainError::missing)?;
+            let (played_on, tournament) = if let Some(sgf) = original {
+                let source = source_metadata(&sgf);
+                (source.played_on, source.tournament)
+            } else {
+                (played_on.map(|day| day.parse()).transpose()?, tournament)
+            };
+            Ok(MatchDetails {
+                display_name,
+                played_on,
+                tournament,
+                version,
+            })
+        })
+        .await
+    }
+
+    pub(super) async fn update_match_details(
+        &self,
+        id: Uuid,
+        edit: MatchDetails,
+    ) -> Result<MatchDetails> {
+        let (reply, result) = oneshot::channel();
+        self.edits
+            .send(Edit::MatchDetails(id, edit, reply))
+            .await
+            .map_err(|_| anyhow!("SQLite writer stopped"))?;
+        result.await?
+    }
+
     async fn read<T: Send + 'static>(
         &self,
         f: impl FnOnce(Connection) -> Result<T> + Send + 'static,
@@ -354,14 +417,16 @@ impl Library {
     ) -> Result<Vec<LibraryMatch>> {
         self.read(move |db| {
             let from = if query.is_empty() {
-                "FROM matches m WHERE m.rowid<?1"
+                "FROM matches m LEFT JOIN match_details d ON d.match_id=m.id WHERE m.rowid<?1"
             } else {
                 "FROM match_search JOIN matches m ON m.id=match_search.match_id
+                 LEFT JOIN match_details d ON d.match_id=m.id
                  WHERE m.rowid<?1 AND match_search MATCH ?3"
             };
             let mut statement = db.prepare(&format!(
-                "SELECT m.id,m.filename,m.white,m.black,m.decision_count,m.rowid
-                 {from} ORDER BY m.rowid DESC LIMIT ?2"
+                "SELECT m.id,m.filename,m.white,m.black,m.decision_count,m.rowid,
+                        coalesce(nullif(d.display_name,''),m.filename)
+                 {from} AND m.collection_only=0 ORDER BY m.rowid DESC LIMIT ?2"
             ))?;
             statement.raw_bind_parameter(1, before.unwrap_or(i64::MAX))?;
             statement.raw_bind_parameter(2, PAGE_SIZE + 1)?;
@@ -375,6 +440,7 @@ impl Library {
                 items.push(LibraryMatch {
                     id: Uuid::from_bytes(row.get(0)?),
                     filename: row.get(1)?,
+                    display_name: row.get(6)?,
                     white: row.get(2)?,
                     black: row.get(3)?,
                     position_count: row.get(4)?,
@@ -432,7 +498,8 @@ impl Library {
             let id: Option<[u8; 16]> = db.query_row(
                 "SELECT coalesce((SELECT move_id FROM resume WHERE slot=1),
                     (SELECT e.id FROM matches m JOIN decisions d ON d.match_id=m.id AND d.ordinal=0
-                     JOIN match_moves e ON e.position_uuid=d.id ORDER BY m.rowid DESC LIMIT 1))",
+                     JOIN match_moves e ON e.position_uuid=d.id WHERE m.collection_only=0
+                     ORDER BY m.rowid DESC LIMIT 1))",
                 [],
                 |r| r.get(0),
             )?;
@@ -444,7 +511,8 @@ impl Library {
     pub(super) async fn checker_event(&self, id: Uuid, ordinal: i32) -> Result<Uuid> {
         self.read(move |db| {
             let event_id = db.query_row(
-                "SELECT e.id FROM decisions d JOIN match_moves e ON e.position_uuid=d.id WHERE d.match_id=? AND d.ordinal=?",
+                "SELECT e.id FROM decisions d JOIN match_moves e ON e.position_uuid=d.id
+                 JOIN matches m ON m.id=d.match_id WHERE d.match_id=? AND d.ordinal=? AND m.collection_only=0",
                 params![id.as_bytes(), ordinal],
                 |r| r.get(0),
             )?;
@@ -454,8 +522,9 @@ impl Library {
 
     pub(super) async fn event(&self, id: Uuid) -> Result<Decision> {
         self.read(move |db| {
-            let (filename, white, black, count, data, position, comment, version, saved) = db.query_row(
-                "SELECT m.filename,m.white,m.black,m.decision_count,e.data,d.position,
+            let snapshot = db.unchecked_transaction()?;
+            let (filename, source_available, white, black, count, data, position, comment, version, saved) = snapshot.query_row(
+                "SELECT m.filename,m.collection_only=0,m.white,m.black,m.decision_count,e.data,d.position,
                         coalesce(d.comment,n.comment,''),coalesce(d.version,n.version,0),
                         EXISTS(SELECT 1 FROM saved_positions WHERE move_id=e.id)
                  FROM match_moves e JOIN matches m ON m.id=e.match_uuid
@@ -463,13 +532,13 @@ impl Library {
                  WHERE e.id=? AND e.kind IN ('checker','cube')",
                 [id.as_bytes()],
                 |r| Ok((
-                    r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,
-                    r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?, r.get(6)?, r.get(7)?, r.get(8)?,
+                    r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?,
+                    r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?, r.get(7)?, r.get(8)?, r.get(9)?,
                 )),
             )?;
             let played: crate::move_catalog::StoredMove = serde_json::from_str(&data)?;
             let coords = params![played.match_uuid.as_bytes(), played.game_no, played.move_no];
-            let neighbors = db.query_row(NEIGHBORS, coords, |row| {
+            let neighbors = snapshot.query_row(NEIGHBORS, coords, |row| {
                 let key = |i| Ok::<_, rusqlite::Error>(row.get::<_, Option<[u8; 16]>>(i)?.map(Uuid::from_bytes));
                 Ok(Neighbors {
                     previous_checker: key(0)?, next_checker: key(1)?,
@@ -477,8 +546,8 @@ impl Library {
                 })
             })?;
             Ok(Decision {
-                filename, players: [white, black], count, neighbors,
-                analysis: catalog::event_analysis(&db, &played)?,
+                filename, source_available, players: [white, black], count, neighbors,
+                analysis: catalog::event_analysis(&snapshot, &played)?,
                 played, checker: position.as_deref().map(serde_json::from_str).transpose()?,
                 comment, version, saved, tags: vec![],
             })
@@ -498,6 +567,43 @@ fn passive_checkpoint(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn write_match_details(
+    tx: &Transaction<'_>,
+    id: Uuid,
+    edit: &MatchDetails,
+) -> Result<Result<MatchDetails, DomainError>> {
+    let target = id.as_bytes();
+    let row: Option<(String, i64)> = tx
+        .query_row(
+            "SELECT m.filename,coalesce(d.version,0) FROM matches m
+             LEFT JOIN match_details d ON d.match_id=m.id WHERE m.id=? AND m.collection_only=0",
+            [target],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((filename, version)) = row else {
+        return Ok(Err(DomainError::missing()));
+    };
+    if version != edit.version {
+        return Ok(Err(DomainError::conflict(
+            "Metadata changed; reload before saving",
+        )));
+    }
+    let version = version + 1;
+    tx.execute(
+        "INSERT INTO match_details(match_id,display_name,played_on,tournament,version) VALUES(?,?,?,?,?)
+         ON CONFLICT(match_id) DO UPDATE SET display_name=excluded.display_name,
+             played_on=excluded.played_on,tournament=excluded.tournament,version=excluded.version",
+        params![target,edit.display_name,edit.played_on.map(|day| day.to_string()),edit.tournament,version],
+    )?;
+    let mut saved = edit.clone();
+    saved.version = version;
+    if saved.display_name.is_empty() {
+        saved.display_name = filename;
+    }
+    Ok(Ok(saved))
+}
+
 fn write_group(
     db: &mut Connection,
     job: Option<Import>,
@@ -506,6 +612,8 @@ fn write_group(
 ) -> bool {
     let mut imported = None;
     let mut saved = None;
+    let mut details = None;
+    let mut deleted = false;
     let result: Result<()> = (|| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some((data, _)) = &job {
@@ -555,6 +663,12 @@ fn write_group(
                 )?;
             }
         }
+        if let Some(Edit::MatchDetails(id, edit, _)) = &edit {
+            details = Some(write_match_details(&tx, *id, edit)?);
+        }
+        if let Some(Edit::DeleteMatch(id, _)) = &edit {
+            deleted = deletion::delete_match(&tx, *id)?;
+        }
         tx.commit()?;
         Ok(())
     })();
@@ -578,6 +692,20 @@ fn write_group(
         Some(Edit::SavedPosition(_, _, reply)) => {
             let _ = reply.send(committed().map(|_| ()));
         }
+        Some(Edit::MatchDetails(_, _, reply)) => {
+            let _ = reply.send(
+                committed().and_then(|_| Ok(details.context("Match details were not saved")??)),
+            );
+        }
+        Some(Edit::DeleteMatch(_, reply)) => {
+            let _ = reply.send(committed().and_then(|_| {
+                if deleted {
+                    Ok(())
+                } else {
+                    Err(DomainError::missing().into())
+                }
+            }));
+        }
         None => {}
     }
     result.is_ok() && new_match
@@ -590,6 +718,153 @@ mod tests {
 
     fn wc2014() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg")
+    }
+
+    #[tokio::test]
+    async fn deleted_match_reopens_its_bookmarked_checker_and_cube_after_restart() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("library.sqlite");
+        let archive = directory.path().join("retained.neondojo-sqlite");
+        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let checker = library.import(wc2014()).await?;
+        let id = checker.played.match_uuid;
+        let cube = library.event(checker.neighbors.next_cube.unwrap()).await?;
+        let unsaved = library.decision(id, 1).await?;
+        for (decision, note) in [(&checker, "Retain checker"), (&cube, "Retain cube")] {
+            assert!(!decision.analysis.is_empty());
+            library.save(decision, note.into()).await?;
+            library.set_saved(decision, true).await?;
+        }
+        library
+            .save(&unsaved, "Delete with the match".into())
+            .await?;
+        library.delete_match(id).await?;
+        assert!(library.event(unsaved.played.id).await.is_err());
+        assert!(library.decision(id, 0).await.is_err());
+        assert!(library.match_details(id).await.is_err());
+        library.backup(archive.clone()).await?;
+        drop(library);
+
+        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path.clone()).await?));
+        assert!(
+            library
+                .matches("WC2014".into(), None)
+                .await?
+                .items
+                .is_empty()
+        );
+        assert!(library.reopen().await?.is_none());
+        let saved = library.saved_positions("Mayfield".into(), None).await?;
+        assert_eq!(
+            saved
+                .items
+                .iter()
+                .map(|item| item.event_id)
+                .collect::<Vec<_>>(),
+            [cube.played.id, checker.played.id]
+        );
+        for (decision, note) in [(&checker, "Retain checker"), (&cube, "Retain cube")] {
+            let reopened = library.event(decision.played.id).await?;
+            assert!(reopened.saved && !reopened.source_available);
+            assert_eq!(reopened.played.position_id, decision.played.position_id);
+            assert_eq!(
+                reopened.played.gnubg_match_id,
+                decision.played.gnubg_match_id
+            );
+            assert_eq!(reopened.comment, note);
+            assert_eq!(
+                serde_json::to_value(reopened.analysis)?,
+                serde_json::to_value(&decision.analysis)?
+            );
+        }
+        let (original, sgf, decisions, events): (usize, usize, i64, i64) =
+            library_storage_counts(&path, id)?;
+        assert_eq!((original, sgf, decisions, events), (0, 0, 1, 2));
+        let replacement = library.import(wc2014()).await?;
+        assert_ne!(replacement.played.match_uuid, id);
+        assert!(!replacement.saved);
+        library.delete_match(replacement.played.match_uuid).await?;
+        assert!(library.event(replacement.played.id).await.is_err());
+        let (restored, _) = library.restore(archive).await?;
+        assert_eq!(restored.event(cube.played.id).await?.comment, "Retain cube");
+        assert_eq!(
+            restored.event(checker.played.id).await?.comment,
+            "Retain checker"
+        );
+        Ok(())
+    }
+
+    fn library_storage_counts(path: &Path, match_id: Uuid) -> Result<(usize, usize, i64, i64)> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Ok(db.query_row(
+            "SELECT length(original),length(sgf),
+                 (SELECT count(*) FROM decisions WHERE match_id=?1),
+                 (SELECT count(*) FROM match_moves WHERE match_uuid=?1)
+             FROM matches WHERE id=?1",
+            [match_id.as_bytes()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?)
+    }
+
+    #[tokio::test]
+    async fn match_details_are_versioned_and_survive_restore_with_saved_decisions() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("library.sqlite");
+        let archive = directory.path().join("edited.neondojo-sqlite");
+        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let checker = library.import(wc2014()).await?;
+        let id = checker.played.match_uuid;
+        let cube = library.event(checker.neighbors.next_cube.unwrap()).await?;
+        for (decision, note) in [(&checker, "Checker note"), (&cube, "Cube note")] {
+            library.save(decision, note.into()).await?;
+            library.set_saved(decision, true).await?;
+        }
+
+        let mut edit = library.match_details(id).await?;
+        assert_eq!((edit.display_name.as_str(), edit.version), ("WC2014.xg", 0));
+        edit.display_name = "  WC2014 final  ".into();
+        edit.played_on = chrono::NaiveDate::from_ymd_opt(2014, 8, 3);
+        edit.tournament = Some("World Championship".into());
+        let stale = edit.clone();
+        let saved = library.update_match_details(id, edit).await?;
+        assert_eq!(
+            (saved.display_name.as_str(), saved.version),
+            ("WC2014 final", 1)
+        );
+        let error = library.update_match_details(id, stale).await.unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<crate::domain_error::DomainError>()
+                .unwrap()
+                .kind,
+            crate::domain_error::ErrorKind::Conflict
+        );
+        assert_eq!(library.import(wc2014()).await?.played.id, checker.played.id);
+        let matches = library.matches("WC2014.xg".into(), None).await?;
+        assert_eq!(matches.items[0].display_name, "WC2014 final");
+        library.backup(archive.clone()).await?;
+        drop(library);
+
+        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path).await?));
+        assert_eq!(library.match_details(id).await?, saved);
+        let mut cleared = saved.clone();
+        cleared.display_name.clear();
+        cleared.played_on = None;
+        cleared.tournament = None;
+        let cleared = library.update_match_details(id, cleared).await?;
+        assert_eq!(cleared.display_name, "WC2014.xg");
+        assert!(cleared.played_on.is_none() && cleared.tournament.is_none());
+        let (restored, _) = library.restore(archive).await?;
+        assert_eq!(restored.match_details(id).await?, saved);
+        let checker = restored.event(checker.played.id).await?;
+        let cube = restored.event(cube.played.id).await?;
+        assert!(checker.saved && cube.saved);
+        assert_eq!(
+            (checker.comment.as_str(), cube.comment.as_str()),
+            ("Checker note", "Cube note")
+        );
+        assert_eq!(cube.analysis[0].source_move_no, 9);
+        Ok(())
     }
 
     #[tokio::test]
@@ -608,7 +883,9 @@ mod tests {
         }
         // Exercise the real version-three backfill and search an existing library.
         tx.execute_batch(
-            "DROP TABLE saved_positions; DROP TABLE match_search; PRAGMA user_version=3;",
+            "ALTER TABLE matches DROP COLUMN collection_only;
+             DROP TABLE match_details; DROP TABLE saved_positions;
+             DROP TABLE match_search; PRAGMA user_version=3;",
         )?;
         tx.commit()?;
         drop(db);
@@ -761,7 +1038,14 @@ mod tests {
 
     #[test]
     fn existing_libraries_preserve_saved_occurrences_and_roll_back_on_error() -> Result<()> {
-        for (prior, damaged) in [(1, false), (1, true), (2, false), (4, false)] {
+        for (prior, damaged) in [
+            (1, false),
+            (1, true),
+            (2, false),
+            (4, false),
+            (5, false),
+            (6, false),
+        ] {
             let dir = tempfile::tempdir()?;
             let path = dir.path().join("library.sqlite");
             let mut db = Connection::open(&path)?;
@@ -784,9 +1068,16 @@ mod tests {
                     "DROP TABLE imported_analyses; DROP TABLE match_moves; PRAGMA user_version=1",
                 )?;
             }
-            if prior == 4 {
+            if prior >= 4 {
                 tx.execute_batch(include_str!("cube_review.sql"))?;
                 tx.execute_batch(include_str!("library_search.sql"))?;
+            }
+            if prior >= 5 {
+                tx.execute_batch(include_str!("saved_positions.sql"))?;
+            }
+            if prior >= 6 {
+                tx.execute_batch(include_str!("match_details.sql"))?;
+                tx.execute("INSERT INTO match_details(match_id,display_name,version) VALUES(?,'WC2014 final',1)", [data.id.as_bytes()])?;
             }
             if damaged {
                 tx.execute("UPDATE matches SET sgf='invalid'", [])?;
@@ -798,6 +1089,14 @@ mod tests {
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
             assert_eq!(version, if damaged { 1 } else { SCHEMA_VERSION });
+            if prior >= 6 {
+                let (name, retained): (String, bool) = db.query_row(
+                    "SELECT d.display_name,m.collection_only FROM match_details d JOIN matches m ON m.id=d.match_id WHERE m.id=?",
+                    [data.id.as_bytes()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!((name.as_str(), retained), ("WC2014 final", false));
+            }
             let (id, note, revision): ([u8;16],String,i32) = db.query_row(
                 if damaged { "SELECT d.id,d.comment,d.version FROM resume r JOIN decisions d ON d.id=r.decision_id" } else { "SELECT d.id,d.comment,d.version FROM resume r JOIN match_moves e ON e.id=r.move_id JOIN decisions d ON d.id=e.position_uuid" },
                 [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
