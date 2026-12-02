@@ -149,6 +149,10 @@ impl AppState {
         self.assessment_provider().model().to_owned()
     }
 
+    pub fn assessment_reasoning_effort(&self) -> crate::match_assessment::ReasoningEffort {
+        self.assessment_provider().configured_reasoning_effort()
+    }
+
     pub(crate) fn assessment_provider(&self) -> Arc<AssessmentProvider> {
         self.desktop_assessment_provider()
             .unwrap_or_else(|| self.environment_provider.clone())

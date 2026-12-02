@@ -5483,6 +5483,7 @@ mod tests {
                     job: Some(AssessmentJob {
                         status: AssessmentStatus::Completed,
                         model: "gpt-5".into(),
+                        reasoning_effort: None,
                         error: None,
                         result: Some(Assessment {
                             summary: "Solid race, missed key opening point.".into(),

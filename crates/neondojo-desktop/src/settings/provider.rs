@@ -8,12 +8,18 @@ use crate::{
 use gpui_kit::{
     AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window,
     base::StyledExt,
-    component::input::{Input, InputState},
+    component::{
+        input::{Input, InputState},
+        radio::RadioGroup,
+    },
     div, px,
 };
 use neondojo::{
     facade::BackendFacade,
-    match_assessment::{AssessmentProvider, DEFAULT_MODEL, OPENAI_BASE_URL},
+    match_assessment::{
+        AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT, OPENAI_BASE_URL,
+        ReasoningEffort,
+    },
 };
 use neondojo_i18n::I18n;
 
@@ -27,6 +33,9 @@ use std::{
 struct ProviderCredentials {
     base_url: String,
     model: String,
+    /// Files saved before the effort was configurable use the default.
+    #[serde(default)]
+    reasoning_effort: ReasoningEffort,
     key: String,
 }
 
@@ -57,8 +66,13 @@ fn read_saved_credentials(path: &Path) -> anyhow::Result<Option<ProviderCredenti
 pub(crate) fn load_credentials(path: &Path) -> anyhow::Result<Option<AssessmentProvider>> {
     read_saved_credentials(path)?
         .map(|saved| {
-            AssessmentProvider::from_settings(&saved.base_url, &saved.model, saved.key)
-                .ok_or_else(|| anyhow::anyhow!("Invalid saved assessment provider"))
+            AssessmentProvider::from_settings(
+                &saved.base_url,
+                &saved.model,
+                saved.reasoning_effort,
+                saved.key,
+            )
+            .ok_or_else(|| anyhow::anyhow!("Invalid saved assessment provider"))
         })
         .transpose()
 }
@@ -78,6 +92,7 @@ fn save_provider(
     path: &Path,
     base_url: &str,
     model: &str,
+    reasoning_effort: ReasoningEffort,
     entered_key: String,
 ) -> Result<Option<AssessmentProvider>, &'static str> {
     let key = if entered_key.is_empty() {
@@ -93,10 +108,12 @@ fn save_provider(
         entered_key
     };
     let provider =
-        AssessmentProvider::from_settings(base_url, model, key.clone()).ok_or("providerInvalid")?;
+        AssessmentProvider::from_settings(base_url, model, reasoning_effort, key.clone())
+            .ok_or("providerInvalid")?;
     let credentials = ProviderCredentials {
         base_url: provider.base_url().into(),
         model: provider.model().into(),
+        reasoning_effort: provider.configured_reasoning_effort(),
         key,
     };
     write_credentials_file(path, &credentials).map_err(|_| "providerStorageError")?;
@@ -114,6 +131,8 @@ fn remove_provider(path: &Path) -> Result<Option<AssessmentProvider>, &'static s
 pub(super) struct ProviderInputs {
     endpoint: Entity<InputState>,
     model: Entity<InputState>,
+    /// Saved with the provider; it applies to newly queued OpenAI assessments.
+    pub(super) effort: ReasoningEffort,
     secret: Entity<InputState>,
     pub(super) credentials_path: Option<PathBuf>,
     pub(super) busy: bool,
@@ -141,6 +160,9 @@ impl ProviderInputs {
                     || DEFAULT_MODEL.to_owned(),
                     |f| f.state().assessment_model(),
                 ))
+            }),
+            effort: facade.map_or(DEFAULT_REASONING_EFFORT, |f| {
+                f.state().assessment_reasoning_effort()
             }),
             secret: cx.new(|cx| InputState::new(window, cx).masked(true)),
             credentials_path: credentials_path(),
@@ -199,6 +221,28 @@ impl SettingsDialogView {
                 &self.provider.model,
                 "assessment-provider-model",
             ))
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(3.0))
+                    .child(div().text_meta().child(t("providerEffort")))
+                    .child(
+                        RadioGroup::horizontal("assessment-provider-effort-group")
+                            .flex_none()
+                            .selected_index(
+                                ReasoningEffort::ALL
+                                    .iter()
+                                    .position(|&effort| effort == self.provider.effort),
+                            )
+                            .children(ReasoningEffort::ALL.map(|effort| t(effort_label(effort))))
+                            .disabled(disabled)
+                            .on_change(cx.listener(|view, &index: &usize, _, cx| {
+                                view.provider.effort = ReasoningEffort::ALL[index];
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().text_meta().child(t("providerEffortHint"))),
+            )
             .child(field(
                 if saved.as_ref().is_some_and(|p| p.configured()) {
                     "providerKeepKey"
@@ -252,8 +296,9 @@ impl SettingsDialogView {
         } else {
             let base_url = self.provider.endpoint.read(cx).value().to_string();
             let model = self.provider.model.read(cx).value().to_string();
+            let effort = self.provider.effort;
             let key = self.provider.secret.read(cx).value().to_string();
-            executor.spawn(async move { save_provider(&path, &base_url, &model, key) })
+            executor.spawn(async move { save_provider(&path, &base_url, &model, effort, key) })
         };
         self.provider
             .secret
@@ -291,11 +336,22 @@ impl SettingsDialogView {
                     view.provider.model.update(cx, |input, cx| {
                         input.set_value(facade.state().assessment_model(), window, cx)
                     });
+                    view.provider.effort = facade.state().assessment_reasoning_effort();
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+}
+
+fn effort_label(effort: ReasoningEffort) -> &'static str {
+    match effort {
+        ReasoningEffort::Low => "effortLow",
+        ReasoningEffort::Medium => "effortMedium",
+        ReasoningEffort::High => "effortHigh",
+        ReasoningEffort::Xhigh => "effortXhigh",
+        ReasoningEffort::Max => "effortMax",
     }
 }
 
@@ -308,14 +364,36 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("assessment-provider.json");
         let base = "https://example.org/team/v1/";
-        save_provider(&path, base, "old-model", "test.value".into()).unwrap();
-        save_provider(&path, base, "new-model", String::new()).unwrap();
+        save_provider(
+            &path,
+            base,
+            "old-model",
+            ReasoningEffort::Max,
+            "test.value".into(),
+        )
+        .unwrap();
+        save_provider(
+            &path,
+            base,
+            "new-model",
+            ReasoningEffort::Low,
+            String::new(),
+        )
+        .unwrap();
         let saved = read_saved_credentials(&path).unwrap().unwrap();
         assert_eq!(saved.key, "test.value");
         assert_eq!(saved.model, "new-model");
+        assert_eq!(saved.reasoning_effort, ReasoningEffort::Low);
         for other in ["https://other.example/v1", "https://example.org/other/v1"] {
             assert_eq!(
-                save_provider(&path, other, "new-model", String::new()).err(),
+                save_provider(
+                    &path,
+                    other,
+                    "new-model",
+                    ReasoningEffort::Low,
+                    String::new()
+                )
+                .err(),
                 Some("providerNeedsKey"),
             );
         }
@@ -335,9 +413,15 @@ mod tests {
         ] {
             fs::write(&path, invalid).unwrap();
             assert!(load_credentials(&path).is_err());
-            let restored = save_provider(&path, OPENAI_BASE_URL, "new-model", "new.key".into())
-                .unwrap()
-                .unwrap();
+            let restored = save_provider(
+                &path,
+                OPENAI_BASE_URL,
+                "new-model",
+                DEFAULT_REASONING_EFFORT,
+                "new.key".into(),
+            )
+            .unwrap()
+            .unwrap();
             assert!(restored.configured());
             assert!(load_credentials(&path).unwrap().unwrap().configured());
         }
@@ -347,12 +431,39 @@ mod tests {
         assert!(load_credentials(&path).unwrap().is_none());
     }
 
+    #[test]
+    fn files_saved_before_the_effort_setting_load_with_the_default_effort() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("assessment-provider.json");
+        fs::write(
+            &path,
+            br#"{"base_url":"https://api.openai.com/v1","model":"old-model","key":"test.value"}"#,
+        )
+        .unwrap();
+        let provider = load_credentials(&path).unwrap().unwrap();
+        assert_eq!(provider.model(), "old-model");
+        assert_eq!(provider.reasoning_effort(), Some(DEFAULT_REASONING_EFFORT));
+        fs::write(
+            &path,
+            br#"{"base_url":"https://api.openai.com/v1","model":"m","reasoning_effort":"minimal","key":"k"}"#,
+        )
+        .unwrap();
+        assert!(load_credentials(&path).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn credential_loading_rejects_symbolic_links() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("assessment-provider.json");
-        save_provider(&path, OPENAI_BASE_URL, "new-model", "new.key".into()).unwrap();
+        save_provider(
+            &path,
+            OPENAI_BASE_URL,
+            "new-model",
+            DEFAULT_REASONING_EFFORT,
+            "new.key".into(),
+        )
+        .unwrap();
         let link = tmp.path().join("link.json");
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(load_credentials(&link).is_err());

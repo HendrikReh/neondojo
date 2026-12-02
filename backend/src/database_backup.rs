@@ -373,6 +373,7 @@ struct Sequence {
 enum ArchiveLayout {
     Current,
     AssessmentPreview,
+    BeforeAssessmentEffort,
     BeforeAssessmentProviders,
     BeforeRolloutRules,
     BeforeGamesCataloged,
@@ -385,6 +386,7 @@ impl ArchiveLayout {
         match self {
             Self::Current
             | Self::AssessmentPreview
+            | Self::BeforeAssessmentEffort
             | Self::BeforeAssessmentProviders
             | Self::BeforeRolloutRules
             | Self::BeforeGamesCataloged => TABLES,
@@ -400,6 +402,7 @@ struct ArchiveSchema {
     current: String,
     current_layout: ArchiveLayout,
     assessment_preview: Option<String>,
+    before_assessment_effort: Option<String>,
     before_assessment_providers: Option<String>,
     before_rollout_rules: Option<String>,
     before_games_cataloged: Option<String>,
@@ -414,6 +417,8 @@ impl ArchiveSchema {
             Some(self.current_layout)
         } else if self.assessment_preview.as_deref() == Some(fingerprint) {
             Some(ArchiveLayout::AssessmentPreview)
+        } else if self.before_assessment_effort.as_deref() == Some(fingerprint) {
+            Some(ArchiveLayout::BeforeAssessmentEffort)
         } else if self.before_assessment_providers.as_deref() == Some(fingerprint) {
             Some(ArchiveLayout::BeforeAssessmentProviders)
         } else if self.before_rollout_rules.as_deref() == Some(fingerprint) {
@@ -446,6 +451,7 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
         .iter()
         .find(|m| m.version == 106);
     let mut assessment_preview = None;
+    let mut before_assessment_effort = None;
     let mut before_assessment_providers = None;
     let mut before_rollout_rules = None;
     let mut before_games_cataloged = None;
@@ -495,10 +501,15 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
             }
             (106, true) => {
                 before_assessment_providers = Some(format!("{:x}", digest.clone().finalize()));
+                current_layout = ArchiveLayout::BeforeAssessmentEffort;
+            }
+            (108, true) => {
+                before_assessment_effort = Some(format!("{:x}", digest.clone().finalize()));
                 current_layout = ArchiveLayout::Current;
             }
             _ => {
                 assessment_preview = None;
+                before_assessment_effort = None;
                 before_assessment_providers = None;
                 before_rollout_rules = None;
                 before_games_cataloged = None;
@@ -514,6 +525,7 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
         current: format!("{:x}", digest.finalize()),
         current_layout,
         assessment_preview: assessment_preview.filter(|_| before_assessment_providers.is_some()),
+        before_assessment_effort,
         before_assessment_providers,
         before_rollout_rules,
         before_games_cataloged,
@@ -557,7 +569,9 @@ async fn columns(
     let omit_rollout_rules = table == "matches"
         && !matches!(
             layout,
-            ArchiveLayout::Current | ArchiveLayout::BeforeAssessmentProviders
+            ArchiveLayout::Current
+                | ArchiveLayout::BeforeAssessmentEffort
+                | ArchiveLayout::BeforeAssessmentProviders
         );
     Ok(columns
         .iter()
@@ -569,9 +583,14 @@ async fn columns(
                 && !(table == "match_assessments"
                     && !matches!(
                         layout,
-                        ArchiveLayout::Current | ArchiveLayout::AssessmentPreview
+                        ArchiveLayout::Current
+                            | ArchiveLayout::AssessmentPreview
+                            | ArchiveLayout::BeforeAssessmentEffort
                     )
                     && name == "provider_base_url")
+                && !(table == "match_assessments"
+                    && layout != ArchiveLayout::Current
+                    && name == "reasoning_effort")
         })
         .map(|name| identifier(name))
         .collect::<Vec<_>>()
@@ -1190,6 +1209,8 @@ mod tests {
 
         for current_tables_layout in [
             ArchiveLayout::Current,
+            ArchiveLayout::AssessmentPreview,
+            ArchiveLayout::BeforeAssessmentEffort,
             ArchiveLayout::BeforeAssessmentProviders,
             ArchiveLayout::BeforeRolloutRules,
             ArchiveLayout::BeforeGamesCataloged,

@@ -822,6 +822,19 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
         window.click("assessment-provider-model", cx);
         window.press("cmd-a", cx);
         window.input("my-assessment-model", cx);
+        let efforts = "assessment-provider-effort-group";
+        let radios = window.within(efforts).find_all_by_role(Role::RadioButton);
+        assert_eq!(radios.len(), 5);
+        assert_eq!(
+            window.within(efforts).find_by_label("High").checked(),
+            Some(true)
+        );
+        window.within(efforts).click(3usize, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.within(efforts).find_by_label("Very high").checked(),
+            Some(true)
+        );
         window.click("assessment-provider-key", cx);
         window.input("test.value", cx);
         assert_eq!(
@@ -836,6 +849,10 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     let saved = facade.state().desktop_assessment_provider().unwrap();
     assert!(saved.configured());
     assert_eq!(saved.model(), "my-assessment-model");
+    assert_eq!(
+        saved.reasoning_effort(),
+        Some(neondojo::match_assessment::ReasoningEffort::Xhigh)
+    );
     assert_eq!(facade.state().assessment_model(), saved.model());
     let restored = super::provider::load_credentials(&credential_path)
         .unwrap()
@@ -843,6 +860,7 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     assert!(restored.configured());
     assert_eq!(restored.model(), saved.model());
     assert_eq!(restored.base_url(), saved.base_url());
+    assert_eq!(restored.reasoning_effort(), saved.reasoning_effort());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -857,6 +875,10 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     cx.run_until_parked();
     assert!(facade.state().desktop_assessment_provider().is_none());
     assert_eq!(facade.state().assessment_model(), fallback_model);
+    assert_eq!(
+        settings.read_with(cx, |view, _| view.provider.effort),
+        facade.state().assessment_reasoning_effort()
+    );
     assert!(!credential_path.exists());
     assert!(
         super::provider::load_credentials(&credential_path)

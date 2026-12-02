@@ -354,6 +354,17 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
     .execute(&mut *tx)
     .await
     .context("Cleaning restored Engine Duels match_players")?;
+    if layout != ArchiveLayout::Current {
+        // Archives before migration 0108 lack the column; OpenAI jobs used low effort.
+        sqlx::query(
+            "UPDATE public.match_assessments SET reasoning_effort='low'
+             WHERE reasoning_effort IS NULL AND provider_base_url=$1",
+        )
+        .bind(crate::match_assessment::OPENAI_BASE_URL)
+        .execute(&mut *tx)
+        .await
+        .context("Backfilling reasoning effort for restored AI assessments")?;
+    }
     if layout == ArchiveLayout::BeforeGameCubeRules {
         sqlx::query("SELECT mark_legacy_game_cube_rules()")
             .execute(&mut *tx)

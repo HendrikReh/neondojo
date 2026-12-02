@@ -121,6 +121,53 @@ async fn adopts_provider_preview_and_restores_its_archive(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn restores_assessments_from_archives_before_reasoning_effort(pool: PgPool) {
+    migrate_through(&pool, 107).await;
+    for (language, base_url) in [
+        ("de", "https://api.openai.com/v1"),
+        ("en", "https://example.org/v1"),
+    ] {
+        sqlx::query(
+            "INSERT INTO match_assessments
+                (id,report_id,report_version,language,prompt_version,model,provider_base_url,status,error_code)
+             VALUES (gen_random_uuid(),gen_random_uuid(),1,$1,1,'model',$2,'failed','provider')",
+        )
+        .bind(language)
+        .bind(base_url)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
+    let archive = export_archive(&app).await;
+    neondojo::schema_migrations::MIGRATOR
+        .run(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM match_assessments")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        check_result(&app, archive.clone()).await.1["status"],
+        "compatible"
+    );
+    assert_eq!(
+        app.oneshot(restore(archive, true)).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    let restored: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT language,reasoning_effort FROM match_assessments ORDER BY language")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        restored,
+        [("de".into(), Some("low".into())), ("en".into(), None)]
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn restores_archive_layouts_before_and_after_duel_game_checkpoints(pool: PgPool) {
     migrate_through(&pool, 98).await;
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
