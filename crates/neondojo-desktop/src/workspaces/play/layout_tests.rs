@@ -1241,6 +1241,19 @@ async fn player_cards_line_up_with_the_drawn_board_and_the_chooser_sits_in_the_t
         let drawn_bottom = f32::from(canvas.bottom() - bottom);
         assert!((f32::from(opponent.top()) - drawn_top).abs() < 1.0);
         assert!((f32::from(human.bottom()) - drawn_bottom).abs() < 1.0);
+
+        // The turn status and toolbar sit midway between the player cards.
+        let panel = window.find("play-side-turn-panel").bounds();
+        let gap_above = f32::from(panel.top() - opponent.bottom());
+        let gap_below = f32::from(human.top() - panel.bottom());
+        assert!(
+            gap_above > 16.0,
+            "panel leaves the opponent card: {gap_above}"
+        );
+        assert!(
+            (gap_above - gap_below).abs() < 1.0,
+            "panel is centered: {gap_above} above, {gap_below} below"
+        );
     })
     .unwrap();
 }
