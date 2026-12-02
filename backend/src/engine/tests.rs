@@ -527,6 +527,23 @@ mod benchmark_gate_tests {
         assert!(parse_cube_equities(bare).unwrap().probabilities.is_none());
     }
 
+    #[test]
+    fn cube_analysis_reads_a_negative_zero_win_chance_in_a_lost_race() {
+        // GNUbg 1.08.003, money game, X to roll with 26 pips against 6 pips.
+        let block = "Cube analysis\n2-ply cubeless equity -1.000000\n  -0.000000 0.000000 0.000000 - 1.000000 0.000000 0.000000\nCubeful equities:\n1. No double           -1.000000\n2. Double, pass        +1.000000  (+2.000000)\n3. Double, take        -2.000000  (-1.000000)\nProper cube action: No redouble, beaver (33.3%)\n";
+        let chances = parse_cube_equities(block).unwrap().probabilities.unwrap();
+        assert_eq!(chances, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert!(chances[0].is_sign_positive());
+        // Genuinely negative chances stay rejected.
+        let invalid = block.replace("-0.000000 0.000000", "-0.100000 0.000000");
+        assert!(
+            parse_cube_equities(&invalid)
+                .unwrap()
+                .probabilities
+                .is_none()
+        );
+    }
+
     #[tokio::test]
     async fn exclusive_benchmark_blocks_normal_invocations_but_allows_its_own_checks() {
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();

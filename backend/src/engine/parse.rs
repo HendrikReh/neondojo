@@ -33,19 +33,21 @@ pub(crate) fn flip_probabilities(p: [f64; 6]) -> [f64; 6] {
 }
 
 /// GNUbg prints the cubeless outcome chances on the line after the
-/// "cubeless equity" heading of a cube analysis.
+/// "cubeless equity" heading of a cube analysis. A certain loss can print the
+/// win chance as `-0.000000`, which is read as zero.
 fn parse_cube_probabilities(output: &str) -> Option<[f64; 6]> {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     let pattern = PATTERN.get_or_init(|| {
         Regex::new(
-            r"(?m)cubeless equity[^\n]*\n\s*([0-9.]+) ([0-9.]+) ([0-9.]+) - ([0-9.]+) ([0-9.]+) ([0-9.]+)\s*$",
+            r"(?m)cubeless equity[^\n]*\n\s*(-?[0-9.]+) (-?[0-9.]+) (-?[0-9.]+) - (-?[0-9.]+) (-?[0-9.]+) (-?[0-9.]+)\s*$",
         )
         .unwrap()
     });
     let row = pattern.captures(output)?;
     let mut values = [0.0_f64; 6];
     for (index, value) in values.iter_mut().enumerate() {
-        *value = row[index + 1].parse().ok()?;
+        // Adding zero turns negative zero into positive zero.
+        *value = row[index + 1].parse::<f64>().ok()? + 0.0;
     }
     (values.iter().all(|p| (0.0..=1.0).contains(p)) && (values[0] + values[3] - 1.0).abs() < 0.001)
         .then_some(values)
