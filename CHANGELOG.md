@@ -1,10 +1,12 @@
 # Changelog
 
-All notable changes to NeonDojo are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged as `v<version>`, and the version matches the Rust workspace packages and `web/package.json`. The backend applies pending database migrations at startup.
+All notable changes to NeonDojo are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/). Each release is tagged as `v<version>`, and the version matches the Rust workspace packages. The backend applies pending database migrations at startup.
 
 NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are its predecessors. From 1.0.0 on, a new major version marks every change that requires action from users: an incompatible change to the REST API, data or backup formats that are not migrated automatically, renamed or removed configuration such as environment variables, and dropped support for an engine version. New features that keep these intact raise the minor version, and fixes raise the patch version.
 
 ## [Unreleased]
+
+## [2.0.0] - 2026-12-02
 
 - Remove the React browser client. `NeonDojo.app` is the only user interface. The command-line backend `neondojo` no longer serves a web build, ignores `NEONDOJO_WEB_DIR`, and no longer allows cross-origin requests from the Vite dev server. Its REST API, server-sent events, and OpenAPI document are unchanged. [Client maintenance decision](docs/reviews/gpui-client-retirement.md)
 - Choose the reasoning effort for OpenAI AI assessments in **Settings → AI provider** or with `NEONDOJO_ASSESSMENT_REASONING_EFFORT`. The default model is now `gpt-6.2-sol` with high effort; a saved model is kept. Each assessment job records its effort, and earlier OpenAI assessments are marked as low effort. Requests may run for up to 10 minutes. [AI assessments](docs/reference/study.md#ai-assessment)
@@ -12,6 +14,16 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 - Show NeonGammon as unavailable in **Settings** while a benchmark runs if its saved installation can no longer be used. The engine list failed with an error before.
 - Refuse third-party Anki packages with more than 200 decks, more than 512 MiB of card records in total, or a manifest over 1 MiB. NeonDojo rolls back such a package and continues with the next one. [Study and Anki](docs/reference/study.md#flashcards-and-anki)
 - Show notes and deck memberships in the position browser from the same database snapshot as the page.
+- Review checker and cube decisions without PostgreSQL in `NeonDojo Standalone.app`, built with `./tools/build_local_desktop.sh --standalone-sqlite`. It imports XG files and folders into a SQLite library, lists a match's decisions with type, player and **All errors** filters, and keeps notes and **Saved Positions**. **Error search** lists one player's imported mistakes across the library, largest equity loss first. Edit or delete matches, back up and restore the library, and switch back to the previous library. [Standalone SQLite decision review](README.md#standalone-sqlite-decision-review)
+- Show Live Play match information in a column beside the board, so the board keeps its size. The opponent's card sits at the top and yours at the bottom, in line with the board's edges. The match format, turn status, and turn controls or Coach feedback are centered between them. [Playing feedback modes](docs/reference/playing.md#playing-feedback-modes)
+- Grey out dice that no legal turn can use during your move. Click the dice or the cube to continue Coach cube feedback.
+- Choose playing strengths with the arrow keys, Home and End. **New match** restores the latest saved engine and strength.
+- Sort desktop tables by clicking a heading and resize their columns. NeonDojo restores both for each table. Numeric headings are right-aligned with their values.
+- Keep Analysis candidate moves and their depth on one line, compact the move history filters and checker rows, and clarify the opening book status. Repeated Right Arrow presses step through the moves again.
+- Open the published user guide and NeonGammon manual from **Help**. The user guide shows the native macOS app.
+- Accept negative-zero cube probabilities from GNUbg, which stopped some Coach money games before a roll. The footer shows GNUbg as connected after you check or apply its installation.
+- Show a single completion label in the Match database, and center checkers on the drawn points in BGBlitz board themes.
+- Fix **Remove from collection** for several saved positions at once, which PostgreSQL rejected before removing any.
 
 ## [1.6.1] - 2026-12-01
 
@@ -379,7 +391,8 @@ First tagged release. It covers everything since the first commit on 2026-11-08.
 - An illustrated English user guide, reference pages for each workspace, and development guides for the API, architecture and verification. [#4](https://github.com/HendrikReh/neondojo/pull/4) · [#5](https://github.com/HendrikReh/neondojo/pull/5) · [#6](https://github.com/HendrikReh/neondojo/pull/6) · [#7](https://github.com/HendrikReh/neondojo/pull/7)
 - The local restart procedure on port 8787 and the local Open Sage setup.
 
-[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v1.6.1...HEAD
+[Unreleased]: https://github.com/HendrikReh/neondojo/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/HendrikReh/neondojo/compare/v1.6.1...v2.0.0
 [1.6.1]: https://github.com/HendrikReh/neondojo/compare/v1.6.0...v1.6.1
 [1.6.0]: https://github.com/HendrikReh/neondojo/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/HendrikReh/neondojo/compare/v1.5.0...v1.5.1
