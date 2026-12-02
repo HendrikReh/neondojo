@@ -145,7 +145,9 @@ pub(crate) async fn batch_delete_bookmarks(
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Lock owning matches in deterministic UUID order to avoid deadlocks with match deletion.
     let _owners: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT match_uuid FROM positions WHERE id=ANY($1) ORDER BY match_uuid FOR KEY SHARE",
+        "SELECT id FROM matches
+         WHERE id IN (SELECT match_uuid FROM positions WHERE id=ANY($1))
+         ORDER BY id FOR KEY SHARE",
     )
     .bind(&unique)
     .fetch_all(&mut *tx)

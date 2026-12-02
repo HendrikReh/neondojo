@@ -3,6 +3,7 @@ use http_body_util::BodyExt;
 use neondojo::{
     api::{self, AppState},
     engine::Engine,
+    facade::BackendFacade,
     import,
     model::Position,
     store,
@@ -42,13 +43,17 @@ fn bookmark(id: Uuid) -> String {
 }
 
 async fn imported(pool: &PgPool) -> (Uuid, Vec<Position>) {
+    imported_source(pool, SOURCE).await
+}
+
+async fn imported_source(pool: &PgPool, source: &str) -> (Uuid, Vec<Position>) {
     let imported = store::import_match(
         pool,
         "saved.sgf",
         "sgf",
-        SOURCE.as_bytes(),
-        SOURCE,
-        &import::parse_sgf(SOURCE).unwrap(),
+        source.as_bytes(),
+        source,
+        &import::parse_sgf(source).unwrap(),
     )
     .await
     .unwrap();
@@ -59,6 +64,44 @@ async fn imported(pool: &PgPool) -> (Uuid, Vec<Position>) {
         .await
         .unwrap();
     (id, positions)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn bulk_removal_clears_only_selected_bookmarks_and_keeps_source_positions(pool: PgPool) {
+    let (first_match, first) = imported(&pool).await;
+    let source = SOURCE.replace("Mochy", "Another player");
+    let (second_match, second) = imported_source(&pool, &source).await;
+    assert_ne!(first_match, second_match);
+    let facade = BackendFacade::new(AppState::new(pool.clone(), Engine::new("unused".into())));
+    for position in first.iter().chain(&second) {
+        assert!(facade.bookmark_position(position.id).await.unwrap().saved);
+    }
+
+    let selected = vec![second[0].id, first[1].id, first[0].id, first[0].id];
+    assert_eq!(
+        facade
+            .batch_remove_bookmarks(selected.clone())
+            .await
+            .unwrap(),
+        3
+    );
+    assert_eq!(facade.batch_remove_bookmarks(selected).await.unwrap(), 0);
+
+    for position in first.iter().chain(&second) {
+        let current = store::get_position(&pool, position.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.match_uuid, position.match_uuid);
+        assert_eq!(
+            facade
+                .get_position_bookmark(position.id)
+                .await
+                .unwrap()
+                .saved,
+            position.id == second[1].id
+        );
+    }
 }
 
 #[sqlx::test(migrations = "./migrations")]
