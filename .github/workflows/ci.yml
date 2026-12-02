@@ -70,10 +70,13 @@ jobs:
 
   desktop:
     name: Desktop (macOS GPUI)
-    runs-on: macos-15
+    # Self-hosted Apple Silicon runner (the Mac mini). It is a shared machine:
+    # port 54329 belongs to the local Compose server, so the job uses 54339
+    # and stops its own PostgreSQL. Setup: docs/development/testing.md#self-hosted-macos-runner
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 45
     env:
-      DATABASE_URL: postgres://postgres@127.0.0.1:54329/postgres
+      DATABASE_URL: postgres://postgres@127.0.0.1:54339/postgres
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
     steps:
@@ -90,8 +93,15 @@ jobs:
           brew list --versions postgresql@16 || brew install postgresql@16
           pg_bin="$(brew --prefix postgresql@16)/bin"
           "$pg_bin/initdb" -D "$RUNNER_TEMP/pgdata" -U postgres --auth=trust --locale=C --encoding=UTF8
-          "$pg_bin/pg_ctl" -D "$RUNNER_TEMP/pgdata" -l "$RUNNER_TEMP/postgres.log" -o "-h 127.0.0.1 -p 54329" -w start
+          "$pg_bin/pg_ctl" -D "$RUNNER_TEMP/pgdata" -l "$RUNNER_TEMP/postgres.log" -o "-h 127.0.0.1 -p 54339" -w start
       - run: cargo test -p neondojo-board -p neondojo-desktop
+      - name: Stop PostgreSQL
+        if: always()
+        run: |
+          pg_bin="$(brew --prefix postgresql@16)/bin"
+          if [ -f "$RUNNER_TEMP/pgdata/postmaster.pid" ]; then
+            "$pg_bin/pg_ctl" -D "$RUNNER_TEMP/pgdata" -m fast -w stop
+          fi
 
   python-tools:
     name: Python tools

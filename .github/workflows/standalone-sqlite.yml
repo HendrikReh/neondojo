@@ -26,7 +26,9 @@ concurrency:
 jobs:
   standalone-sqlite:
     name: Standalone SQLite (macOS)
-    runs-on: macos-15
+    # Self-hosted Apple Silicon runner (the Mac mini).
+    # Setup: docs/development/testing.md#self-hosted-macos-runner
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: always
@@ -50,6 +52,8 @@ jobs:
             -p neondojo-desktop --example decision_review_smoke
           # Keep the PostgreSQL Unix socket address short.
           run_dir="$(mktemp -d /tmp/neondojo-sqlite-ci.XXXXXX)"
+          # The self-hosted runner keeps /tmp between jobs.
+          trap 'rm -rf "$run_dir"' EXIT
           if ! python3 -B tools/perf/compare_decision_list.py --storage-only \
             --pg-bin "$pg_bin" --work-dir "$run_dir/parity"; then
             cat "$run_dir/parity/comparison.log" "$run_dir/parity/postgres.log" 2>/dev/null || true
