@@ -390,7 +390,14 @@ async fn native_neongammon_resumes_only_the_unfinished_game(pool: PgPool) -> Res
         .await?
         .context("missing resumed job")?;
     assert_eq!(done.status, "completed", "{:?}", done.error);
-    assert_eq!((done.attempts, done.completed_games, done.plies), (2, 2, 1));
+    assert_eq!((done.attempts, done.completed_games, done.plies), (1, 2, 1));
+    let running_attempts: Vec<i64> = sqlx::query_scalar(
+        "SELECT (data->>'attempt')::bigint FROM job_events WHERE job_id=$1 AND event='running' ORDER BY id",
+    )
+    .bind(job.id)
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(running_attempts.last().copied(), Some(2));
     assert_eq!(
         serde_json::to_value(done.engine_snapshot)?,
         serde_json::to_value(saved)?
@@ -418,5 +425,153 @@ async fn native_neongammon_resumes_only_the_unfinished_game(pool: PgPool) -> Res
     .fetch_one(&pool)
     .await?;
     assert_eq!(timing, (3, 2), "only game 2 is evaluated on recovery");
+    Ok(())
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn four_successive_game_checkpoints_and_lease_expirations_complete(
+    pool: PgPool,
+) -> Result<()> {
+    let sgf = "\
+(;GM[6]FF[4]MI[length:7][ws:0][bs:0];W[31hefe])
+(;GM[6]FF[4]MI[length:7][ws:1][bs:0];W[31hefe])
+(;GM[6]FF[4]MI[length:7][ws:2][bs:0];W[31hefe])
+(;GM[6]FF[4]MI[length:7][ws:3][bs:0];W[31hefe])";
+    let match_id = import_source(&pool, sgf).await?;
+    let job = store::create_match_job(&pool, match_id, 1, 4).await?;
+    let state = AppState::new(pool.clone(), Engine::new("/unused".into()));
+    let analysis_engine: crate::engines::AnalysisEngine = Engine::new("/unused".into()).into();
+
+    let mut running_summary = MatchAnalysisSummary {
+        engine: "GNU Backgammon checkpoint fixture".into(),
+        plies: 1,
+        total_games: 4,
+        completed_games: 0,
+        total_moves: 4,
+        analyzed_moves: 0,
+        performance_rating: None,
+        players: [
+            PlayerAnalysisSummary::default(),
+            PlayerAnalysisSummary {
+                player: 1,
+                ..Default::default()
+            },
+        ],
+    };
+
+    for game_no in 1..=4 {
+        let (claimed, token) = crate::jobs::claim_for_test(&state)
+            .await?
+            .expect("job must be claimable after checkpoint reset");
+        assert_eq!(claimed.id, job.id);
+        assert_eq!(claimed.completed_games, game_no - 1);
+        assert_eq!(
+            claimed.attempts,
+            if game_no == 1 { 1 } else { 2 },
+            "claim attempt count before game {game_no} checkpoint"
+        );
+        crate::analysis_timing::initialize(
+            &pool,
+            &claimed,
+            token,
+            &analysis_engine,
+            &running_summary.engine,
+            4,
+            running_summary.analyzed_moves,
+        )
+        .await?;
+        crate::analysis_timing::start_game(&pool, &claimed, token).await?;
+
+        let game = AnalyzedGame {
+            game_no,
+            cube_enabled: true,
+            engine: running_summary.engine.clone(),
+            statistics: None,
+            decisions: vec![Decision {
+                decision_no: 1,
+                checker_no: Some(1),
+                player: 0,
+                kind: "checker".into(),
+                played: "8/5 6/5".into(),
+                best: "8/5 6/5".into(),
+                played_equity: Some(0.1),
+                best_equity: Some(0.1),
+                equity_loss: 0.0,
+                severity: "none".into(),
+                dice: Some([3, 1]),
+                evaluation_status: "evaluated".into(),
+                checker_candidates: Vec::new(),
+                cube_evaluation: None,
+            }],
+        };
+        checkpoint(
+            &pool,
+            &claimed,
+            token,
+            &game,
+            &mut running_summary,
+            Some(Instant::now()),
+        )
+        .await?;
+
+        let (attempts, completed_games): (i32, i32) =
+            sqlx::query_as("SELECT attempts, completed_games FROM jobs WHERE id=$1")
+                .bind(job.id)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(
+            (attempts, completed_games),
+            (1, game_no),
+            "game {game_no} checkpoint must reset attempts to 1"
+        );
+        let timing_attempt: i32 =
+            sqlx::query_scalar("SELECT attempt FROM match_analysis_timing WHERE job_id=$1")
+                .bind(job.id)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(
+            timing_attempt, 1,
+            "match_analysis_timing attempt must stay in sync with reset job attempts"
+        );
+
+        // Simulate worker crash / lease expiry after each committed game checkpoint.
+        sqlx::query("UPDATE jobs SET lease_until=now()-interval '1 second' WHERE id=$1")
+            .bind(job.id)
+            .execute(&pool)
+            .await?;
+    }
+
+    // With all 4 games checkpointed, the 5th recovery claims and completes the job.
+    assert!(crate::jobs::run_one(&state).await?);
+    let done = store::get_job(&pool, job.id)
+        .await?
+        .context("missing completed job")?;
+    assert_eq!(done.status, "completed", "{:?}", done.error);
+    assert_eq!(done.completed_games, 4);
+    assert_eq!(done.progress, 100);
+    assert_eq!(done.result.context("missing summary")?["analyzed_moves"], 4);
+
+    // Confirm a stuck job with zero checkpoint progress still fails after 3 lease expirations.
+    let stuck = store::create_match_job(&pool, match_id, 2, 4).await?;
+    for expected_attempt in 1..=3 {
+        let (claimed, _) = crate::jobs::claim_for_test(&state)
+            .await?
+            .expect("stuck job claimable before 3rd expiry");
+        assert_eq!(claimed.id, stuck.id);
+        assert_eq!(claimed.attempts, expected_attempt);
+        sqlx::query("UPDATE jobs SET lease_until=now()-interval '1 second' WHERE id=$1")
+            .bind(stuck.id)
+            .execute(&pool)
+            .await?;
+    }
+    assert!(crate::jobs::claim_for_test(&state).await?.is_none());
+    let failed = store::get_job(&pool, stuck.id)
+        .await?
+        .context("missing failed job")?;
+    assert_eq!(failed.status, "failed");
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Worker lease expired after 3 attempts")
+    );
     Ok(())
 }

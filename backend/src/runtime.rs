@@ -174,6 +174,7 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
         .await?;
     crate::schema_migrations::run(&pool).await?;
     crate::benchmarks::recover_interrupted(&pool).await?;
+    crate::jobs::recover_expired(&pool).await?;
     while crate::databases::backfill_source_metadata(&pool).await? > 0 {}
     while crate::play::backfill_library_matches(&pool).await? > 0 {}
     let engine = Engine::new(config.gnubg_binary);

@@ -19,6 +19,7 @@ pub(crate) async fn execute(
     token: Uuid,
     engine: &crate::engines::AnalysisEngine,
 ) -> Result<Value> {
+    let mut job = job.clone();
     let match_id = job.match_uuid.context("Match job has no match target")?;
     let source: String = sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
         .bind(match_id)
@@ -73,7 +74,7 @@ pub(crate) async fn execute(
     );
     crate::analysis_timing::initialize(
         &state.pool,
-        job,
+        &job,
         token,
         engine,
         engine.saved_version().unwrap_or(&summary.engine),
@@ -86,7 +87,7 @@ pub(crate) async fn execute(
         for &game_no in remaining {
             // Keep the per-game analysis and checkpoint state out of the gate future.
             let game = Box::pin(async {
-                crate::analysis_timing::start_game(&state.pool, job, token).await?;
+                crate::analysis_timing::start_game(&state.pool, &job, token).await?;
                 let started = Instant::now();
                 let work = async {
                     let analyzed = prepared
@@ -101,7 +102,7 @@ pub(crate) async fn execute(
                         })?;
                     checkpoint(
                         &state.pool,
-                        job,
+                        &job,
                         token,
                         &analyzed,
                         &mut summary,
@@ -111,7 +112,7 @@ pub(crate) async fn execute(
                 };
                 let samples = crate::analysis_timing::sample_until_lease_lost(
                     &state.pool,
-                    job,
+                    &job,
                     token,
                     started,
                     std::time::Duration::from_secs(2),
@@ -122,6 +123,8 @@ pub(crate) async fn execute(
                 }
             });
             crate::engine::with_shared_access(game).await?;
+            // Each committed game checkpoint resets attempts to 1 in the database.
+            job.attempts = 1;
         }
     }
     ensure!(
@@ -297,8 +300,16 @@ async fn checkpoint(
             started.elapsed().as_secs_f64() * 1000.0,
         )
         .await?;
+    } else {
+        sqlx::query(
+            "UPDATE match_analysis_timing SET attempt=1 WHERE job_id=$1 AND lease_token=$2",
+        )
+        .bind(job.id)
+        .bind(token)
+        .execute(&mut *tx)
+        .await?;
     }
-    sqlx::query("UPDATE jobs SET completed_games=$3,progress=$4,result=$5,updated_at=now(),lease_until=now()+make_interval(secs=>$6) WHERE id=$1 AND lease_token=$2")
+    sqlx::query("UPDATE jobs SET completed_games=$3,progress=$4,result=$5,attempts=1,updated_at=now(),lease_until=now()+make_interval(secs=>$6) WHERE id=$1 AND lease_token=$2")
         .bind(job.id)
         .bind(token)
         .bind(next.completed_games)

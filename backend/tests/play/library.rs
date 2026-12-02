@@ -691,3 +691,165 @@ async fn bot_library_archive_inserts_positions_in_batched_statements(pool: PgPoo
     let batches: Vec<i64> = expected.chunks(500).map(|c| c.len() as i64).collect();
     assert_eq!(statements, batches);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn advancing_live_play_match_cancels_running_analysis_job_immediately(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    // Stand-in GNUbg script: answers `--version` and sleeps on game analysis while writing its PID.
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("gnubg");
+    let pid_file = dir.path().join("engine.pid");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"GNU Backgammon 1.08.003\"\n  exit 0\nfi\necho $$ > '{}'\nexec sleep 60\n",
+            pid_file.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let state = AppState::new(pool.clone(), Engine::new(script.display().to_string()));
+    let app = api::router(state.clone());
+
+    let session_id = uuid::Uuid::new_v4();
+    let sgf = "(;GM[6]FF[4]PW[Human]PB[GNUbg]MI[length:5][game:0][ws:0][bs:0];W[31hefe])";
+    let session_json = json!({
+        "id": session_id,
+        "version": 1,
+        "human_player": 0,
+        "human_name": "Human",
+        "match_length": 5,
+        "bearoff_direction": "right",
+        "play_mode": "tutor",
+        "engine": {"id": "gnubg", "version": "GNU Backgammon 1.08.003", "plies": 1},
+        "position": {
+            "id": session_id, "match_uuid": session_id, "ordinal": 0, "game_no": 1, "ply": 1,
+            "player": 0, "dice": [3, 1], "board": vec![0; 26],
+            "position_id": "4HPwATDgc/ABMA", "gnubg_match_id": "cIgAAAAAAAAA", "notation": ""
+        },
+        "phase": "move",
+        "can_double": false,
+        "legal_moves": [{"notation": "8/5 6/5", "steps": []}],
+        "history": [],
+        "scores": [0, 0],
+        "game_no": 1,
+        "winner": null
+    });
+    sqlx::query(
+        "INSERT INTO play_sessions(id,version,state,gnubg_path,sgf,native_id,library_archived)
+         VALUES($1,1,$2,$3,$4,'',false)",
+    )
+    .bind(session_id)
+    .bind(&session_json)
+    .bind(script.display().to_string())
+    .bind(sgf)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        neondojo::play::backfill_library_matches(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+    let match_id: uuid::Uuid =
+        sqlx::query_scalar("SELECT library_match_id FROM play_sessions WHERE id=$1")
+            .bind(session_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let job = neondojo::store::create_match_job(&pool, match_id, 1, 1)
+        .await
+        .unwrap();
+    let worker = tokio::spawn({
+        let state = state.clone();
+        async move { neondojo::jobs::run_one(&state).await }
+    });
+
+    // Wait until the worker has claimed the job and launched the sleeping engine process.
+    let pid: i32 = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(raw) = std::fs::read_to_string(&pid_file)
+                && let Ok(pid) = raw.trim().parse::<i32>()
+            {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("stand-in engine must start for running match job");
+
+    let running = neondojo::store::get_job(&pool, job.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(running.status, "running");
+
+    // Register a wake listener before advancing the live match.
+    let wake_notified = state.wake.notified();
+    tokio::pin!(wake_notified);
+    wake_notified.as_mut().enable();
+
+    // Advance the live match (forfeit annotates the archived SGF and syncs the library match).
+    let (status, body) = call(
+        app,
+        "POST",
+        &format!("/api/play/sessions/{session_id}/actions"),
+        json!({"version": 1, "action": "forfeit_match"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    // Worker must stop immediately via running_jobs cancellation instead of waiting 120s.
+    let worker_result = tokio::time::timeout(Duration::from_secs(5), worker)
+        .await
+        .expect("advancing a live play match must immediately cancel its running analysis job")
+        .unwrap()
+        .unwrap();
+    assert!(worker_result);
+
+    tokio::time::timeout(Duration::from_secs(2), wake_notified)
+        .await
+        .expect("persist_session_with_report must wake the job worker after invalidation");
+
+    // Confirm the stand-in engine process was terminated on drop.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .status()
+                .unwrap()
+                .success();
+            if !alive {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("cancelled match job engine process must be terminated");
+
+    let failed = neondojo::store::get_job(&pool, job.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(failed.status, "failed");
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Match advanced during analysis; analyze the current match again")
+    );
+    let lease_token: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT lease_token FROM jobs WHERE id=$1")
+            .bind(job.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(lease_token, None);
+    let events = neondojo::store::events(&pool, job.id, 0).await.unwrap();
+    assert_eq!(events.last().unwrap().event, "failed");
+}

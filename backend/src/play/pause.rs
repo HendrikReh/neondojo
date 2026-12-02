@@ -40,6 +40,13 @@ pub(super) async fn transition(
     };
     let mut databases = destinations.clone();
     databases.push(paused_db);
+    // Prepare the archive before opening the write transaction in case the
+    // match was detached from the library and needs re-archiving on pause.
+    let prepared = if pausing {
+        Some(library::PreparedSync::prepare(&session, &saved.sgf).await?)
+    } else {
+        None
+    };
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let linked = library::lock_match(&mut tx, session.id, &databases).await?;
     let (destination, origin) = if pausing {
@@ -85,6 +92,7 @@ pub(super) async fn transition(
         ));
     }
 
+    let mut invalidated_jobs = Vec::new();
     session.library_match_id = Some(if let Some((id, _)) = linked {
         sqlx::query("UPDATE matches SET database_id=$2 WHERE id=$1")
             .bind(id)
@@ -104,18 +112,28 @@ pub(super) async fn transition(
                 }
             })?;
         id
-    } else if pausing {
-        library::sync(
+    } else if let Some(prepared) = prepared {
+        let outcome = library::sync(
             &mut tx,
             &session,
-            &saved.sgf,
+            prepared,
             library::ArchiveTarget::NewIn(paused_db),
         )
-        .await?
+        .await?;
+        invalidated_jobs = outcome.invalidated_jobs;
+        outcome.match_id
     } else {
         return Err(DomainError::conflict("The paused library match is missing"));
     });
     tx.commit().await.map_err(anyhow::Error::from)?;
+    if !invalidated_jobs.is_empty() {
+        for job_id in invalidated_jobs {
+            state
+                .running_jobs
+                .cancel_with_reason(job_id, library::MATCH_ADVANCED_JOB_ERROR);
+        }
+        state.wake.notify_one();
+    }
     if let Some(match_id) = session.library_match_id {
         state.wake_browse_match(match_id);
     } else {
