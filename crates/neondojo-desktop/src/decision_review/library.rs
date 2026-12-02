@@ -2,18 +2,26 @@ use super::{Operation, Review};
 use crate::{
     i18n::{current_locale, localized_input},
     theme::NeonTheme,
-    ui::{action_button::ActionButton, drop_zone::collect_dropped_match_files},
+    ui::{
+        action_button::{ActionButton, ActionButtonVariant},
+        drop_zone::collect_dropped_match_files,
+        modal::{ModalConfig, open_modal_dialog},
+    },
 };
 use anyhow::{Result, ensure};
 use gpui_kit::{
-    App, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, TestSupportExt, Window,
-    component::input::{Input, InputEvent, InputState},
+    component::{
+        WindowExt,
+        input::{Input, InputEvent, InputState},
+    },
     div,
 };
 use neondojo::decision_library::{DecisionLibrary, MatchPage, SavedPositionPage};
 use neondojo_i18n::{I18n, Param};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
+use uuid::Uuid;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LibraryMode {
@@ -81,7 +89,12 @@ impl LibraryView {
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
-    pub(super) fn render(&self, busy: bool, cx: &mut Context<Review>) -> impl IntoElement {
+    pub(super) fn render(
+        &self,
+        busy: bool,
+        can_delete: bool,
+        cx: &mut Context<Review>,
+    ) -> impl IntoElement {
         let locale = current_locale(cx);
         let label = |key| I18n::t(locale, "decisionReview", key);
         let palette = NeonTheme::current_palette(cx);
@@ -155,7 +168,18 @@ impl LibraryView {
                    title: String,
                    detail: String,
                    action: Operation,
+                   delete: Option<Uuid>,
                    cx: &mut Context<Review>| {
+            let delete_button = delete.map(|id| {
+                let name = title.clone();
+                ActionButton::new(format!("{button_id}-delete"))
+                    .label(label("deleteMatch"))
+                    .variant(ActionButtonVariant::Danger)
+                    .disabled(busy)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.confirm_match_deletion(id, &name, window, cx);
+                    }))
+            });
             div()
                 .flex()
                 .flex_col()
@@ -165,12 +189,20 @@ impl LibraryView {
                 .border_b_1()
                 .border_color(palette.border)
                 .child(
-                    ActionButton::new(button_id)
-                        .label(title)
-                        .disabled(busy)
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.perform(action.clone(), window, cx)
-                        })),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            ActionButton::new(button_id)
+                                .label(title)
+                                .disabled(busy)
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.perform(action.clone(), window, cx)
+                                })),
+                        )
+                        .children(delete_button),
                 )
                 .child(detail)
         };
@@ -185,7 +217,7 @@ impl LibraryView {
             }
             Some(LibraryPage::Matches(page)) => {
                 for (index, item) in page.items.iter().enumerate() {
-                    let detail = I18n::format(
+                    let mut detail = I18n::format(
                         locale,
                         "decisionReview",
                         "matchDetails",
@@ -195,11 +227,15 @@ impl LibraryView {
                             ("count", Param::from(i64::from(item.position_count))),
                         ],
                     );
+                    if item.display_name != item.filename {
+                        detail = format!("{} · {detail}", item.filename);
+                    }
                     rows = rows.child(row(
                         format!("library-match-{index}"),
-                        item.filename.clone(),
+                        item.display_name.clone(),
                         detail,
                         Operation::OpenMatch(item.id),
+                        can_delete.then_some(item.id),
                         cx,
                     ));
                 }
@@ -222,6 +258,7 @@ impl LibraryView {
                         title,
                         format!("{} / {}", item.players[0], item.players[1]),
                         Operation::Event(item.event_id),
+                        None,
                         cx,
                     ));
                 }
@@ -262,6 +299,79 @@ impl LibraryView {
                         })),
                 ),
         )
+    }
+}
+
+impl Review {
+    fn confirm_match_deletion(
+        &mut self,
+        id: Uuid,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(db) = self.db.clone() else { return };
+        if self.busy || self.dirty(cx) {
+            return;
+        }
+        let view = cx.entity().downgrade();
+        let locale = current_locale(cx);
+        let warning = I18n::format(
+            locale,
+            "decisionReview",
+            "deleteMatchWarning",
+            &[("name", Param::from(name))],
+        );
+        open_modal_dialog(
+            window,
+            cx,
+            ModalConfig::new(I18n::t(locale, "decisionReview", "deleteMatch")),
+            move |_, _| {
+                let view = view.clone();
+                let db = db.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(warning.clone())
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .justify_end()
+                            .child(
+                                ActionButton::new("review-cancel-delete")
+                                    .label(I18n::t(locale, "library", "cancel"))
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            )
+                            .child(
+                                ActionButton::new("review-confirm-delete")
+                                    .label(I18n::t(locale, "library", "delete"))
+                                    .variant(ActionButtonVariant::DangerSolid)
+                                    .on_click(move |_, window, cx| {
+                                        window.close_dialog(cx);
+                                        let _ = view.update(cx, |review, cx| {
+                                            if !review.dirty(cx)
+                                                && review
+                                                    .db
+                                                    .as_ref()
+                                                    .is_some_and(|active| Arc::ptr_eq(active, &db))
+                                            {
+                                                review.perform(
+                                                    Operation::DeleteMatch(id),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }
+                                        });
+                                    }),
+                            ),
+                    )
+                    .into_any_element()
+            },
+            None::<fn(&mut Window, &mut App) -> AnyElement>,
+            None,
+        );
     }
 }
 

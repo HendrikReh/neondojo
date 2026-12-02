@@ -23,6 +23,10 @@ mod recovery;
 #[path = "decision_review_smoke/restore_pause.rs"]
 mod restore_pause;
 
+#[path = "decision_review_smoke/deletion.rs"]
+mod deletion;
+#[path = "decision_review_smoke/metadata.rs"]
+mod metadata;
 #[path = "decision_review_smoke/saved_positions.rs"]
 mod saved_positions;
 
@@ -60,6 +64,55 @@ fn main() -> Result<()> {
     } else {
         Storage::Sqlite(PathBuf::from(&args[1]))
     };
+    match args[0].to_str() {
+        Some("delete-match" | "delete-reopen") => {
+            ensure!(
+                args.len() == 2 && matches!(storage, Storage::Sqlite(_)),
+                "Usage: decision_review_smoke delete-match|delete-reopen SQLITE_PATH"
+            );
+            let deleting = args[0] == "delete-match";
+            let check = if deleting {
+                deletion::delete
+            } else {
+                deletion::reopen
+            };
+            return run_smoke(
+                storage,
+                deleting.then(metadata::fixture),
+                0,
+                check,
+                launch,
+                "WC2014 match deletion and retained decisions",
+            );
+        }
+        Some("delete-postgres" | "delete-postgres-reopen") => {
+            ensure!(
+                args.len() == 3 && matches!(storage, Storage::Postgres),
+                "Usage: decision_review_smoke delete-postgres|delete-postgres-reopen --postgres-review PLAN"
+            );
+            return deletion::postgres(args[0] == "delete-postgres", PathBuf::from(&args[2]));
+        }
+        Some("metadata-edit" | "metadata-reopen" | "metadata-restore") => {
+            let plan = metadata::Plan::new(&args, matches!(storage, Storage::Sqlite(_)))?;
+            let source = plan.importing().then(metadata::fixture);
+            return run_smoke(
+                storage,
+                source,
+                0,
+                move |stage, w, cx| plan.advance(stage, w, cx),
+                launch,
+                "WC2014 match details and decisions",
+            );
+        }
+        Some("metadata-bench") => {
+            ensure!(
+                args.len() == 3,
+                "Usage: decision_review_smoke metadata-bench STORAGE FOLDER"
+            );
+            return metadata::bench(storage, PathBuf::from(&args[2]));
+        }
+        _ => {}
+    }
     if args[0] == "saved-import" || args[0] == "saved-reopen" {
         ensure!(
             args.len() == 2,

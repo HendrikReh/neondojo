@@ -63,11 +63,15 @@ Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg)
 
 **Next cube** and **Previous cube** step through played cube actions across games. From the first WC2014 position, **Next cube** opens Douglas Mayfield’s game 1 double. The next cube action is Akiko Yazawa’s drop. Each has its own note and imported analysis. Saving a cube note makes that action the one the reviewer reopens on launch. [Cube decision and restart comparison](docs/reviews/sqlite-gpui-cube-review.md)
 
-Choose **Import XG folder…** to import XG files from a folder and its subfolders. The importer skips hidden files and reports duplicates, failures, and unsupported files. Open **Match library** to browse the latest imports, or search for a filename or player using at least three characters. Clear the query and submit it to browse all matches again. Select a filename to open its first checker decision. [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
+Choose **Import XG folder…** to import XG files from a folder and its subfolders. The importer skips hidden files and reports duplicates, failures, and unsupported files. Open **Match library** to browse the latest imports, or search for a filename or player using at least three characters. Clear the query and submit it to browse all matches again. Select a match to open its first checker decision. [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
+
+Open a match and choose **Edit match details** to change its display name, played date, and event. Enter dates as `YYYY-MM-DD`. Clear the match name to display the original filename in the library. Edits are included in standalone backups. [Match edit verification and timings](docs/reviews/sqlite-gpui-match-details.md)
 
 Choose **Back up…** to save a portable `.neondojo-sqlite` snapshot, including during an XG folder import. The snapshot contains matches and notes committed when the backup starts. Choose **Restore…** to validate a backup and open it as the active library. The app retains the previous library on disk and reopens the restored library on launch. Choose **Switch to previous library** to reopen the library that was active before the restore. You can use the same control to return to the restored library. [Live backup and restore comparison](docs/reviews/sqlite-gpui-backup-restore.md)
 
 Choose **Save position** on a checker play or cube action, then open **Saved Positions** to find it by filename or player. Select the saved row to reopen that exact decision with its original board, note, and imported analysis. **Remove saved position** removes it from the collection.
+
+In **Match library**, choose **Delete match…** and confirm the named match. Saved decisions remain available in **Saved Positions** with their notes and imported analysis. The source match and its unsaved decisions are removed. [WC2014 restart and PostgreSQL comparison](docs/reviews/sqlite-gpui-match-deletion.md)
 
 ## Analyze your first match
 

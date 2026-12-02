@@ -208,7 +208,7 @@ mod tests {
 
         let en_total: usize = en.values().map(BTreeMap::len).sum();
         let de_total: usize = de.values().map(BTreeMap::len).sum();
-        assert_eq!(en_total, 2407);
+        assert_eq!(en_total, 2413);
         assert_eq!(de_total, en_total);
 
         for (group, en_entries) in en {

@@ -1,5 +1,11 @@
 {
   "decisionReview": {
+    "deleteMatch": "Delete match…",
+    "deleteMatchWarning": "Delete “{name}” from the library? Saved decisions keep their notes and imported analysis. Other decisions and their notes will be deleted.",
+    "sourceDeleted": "Source match deleted",
+    "invalidMetadataDate": "Enter the date as YYYY-MM-DD or leave it blank.",
+    "invalidMetadata": "Match name and event can each contain up to 240 characters.",
+    "metadataConflict": "The match details changed. Close and reopen the editor to see the latest values.",
     "savedPositions": "Saved Positions",
     "savePosition": "Save position",
     "removeSavedPosition": "Remove saved position",
