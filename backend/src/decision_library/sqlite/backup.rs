@@ -34,14 +34,15 @@ impl Session {
         lock.try_lock()
             .context("This standalone library is already open")?;
         let selected = selected_path(&root)?;
-        Ok((
-            Self {
-                root,
-                _lock: lock,
-                publication: Mutex::new(()),
-            },
-            selected,
-        ))
+        let session = Self {
+            root,
+            _lock: lock,
+            publication: Mutex::new(()),
+        };
+        if let Err(error) = session.clean_staging(&selected) {
+            tracing::warn!(%error, "Could not finish standalone restore staging cleanup");
+        }
+        Ok((session, selected))
     }
 
     pub(super) fn stage(&self, source: &Path) -> Result<Staged> {
@@ -53,17 +54,21 @@ impl Session {
         );
         validate_schema(&from)?;
         let generations = sibling(&self.root, ".generations");
-        if !generations.is_dir() {
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                builder.mode(0o700);
-            }
-            builder.create(&generations)?;
-            sync_directory(parent(&self.root))?;
-        }
+        create_private_directory(&generations)?;
+        let markers = generations.join(".staging");
+        create_private_directory(&markers)?;
         let id = Uuid::new_v4().to_string();
+
+        ensure!(
+            matches!(
+                fs::symlink_metadata(generations.join(&id)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            ),
+            "Restore generation path is already in use"
+        );
+        // Persist ownership before creating the directory the restore will write to.
+        File::create_new(markers.join(&id))?.sync_all()?;
+        sync_directory(&markers)?;
         let directory = tempfile::Builder::new()
             .prefix(&id)
             .rand_bytes(0)
@@ -92,7 +97,14 @@ impl Session {
             "The active library changed during restore"
         );
         let root_dir = parent(&self.root);
-        let mut selector = NamedTempFile::new_in(root_dir)?;
+        let generations = sibling(&self.root, ".generations");
+        let markers = generations.join(".staging");
+        if let Some(id) = generation_id(previous, &generations) {
+            // The currently selected generation is about to become a retained library.
+            // Retire its marker first so a later startup can never reap it.
+            self.retire_selected_marker(&markers, id)?;
+        }
+        let mut selector = NamedTempFile::new_in(staged.directory.path())?;
         selector.write_all(staged.id.as_bytes())?;
 
         selector.as_file().sync_all()?;
@@ -102,15 +114,62 @@ impl Session {
         // After publication the selector owns this generation. Keep it even if a directory
         // sync reports an error, since the current process and selector must agree.
         let _ = staged.directory.keep();
-        match sync_directory(root_dir) {
-            Ok(()) => {
-                tracing::debug!(target: "neondojo::decision_library::restore", phase = "synced")
+        let finish = || -> Result<()> {
+            sync_directory(root_dir)?;
+            tracing::debug!(target: "neondojo::decision_library::restore", phase = "synced");
+            remove_marker(&markers, &staged.id)
+        };
+        if let Err(error) = finish() {
+            tracing::warn!(%error, "Could not finish publishing the standalone library selector");
+        }
+        Ok(())
+    }
+
+    fn clean_staging(&self, selected: &Path) -> Result<()> {
+        let generations = sibling(&self.root, ".generations");
+        let markers = generations.join(".staging");
+        if !is_directory(&generations)? || !is_directory(&markers)? {
+            return Ok(());
+        }
+        let active = match fs::canonicalize(selected) {
+            Ok(path) => Some(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && selected == self.root => {
+                None
             }
-            Err(error) => {
-                tracing::warn!(%error, "Could not sync the standalone library selector directory")
+            Err(error) => return Err(error.into()),
+        };
+        for entry in fs::read_dir(&markers)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(id) = name.to_str().filter(|name| canonical_uuid(name)) else {
+                continue;
+            };
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let candidate = generations.join(id);
+            if selected.starts_with(&candidate)
+                || active
+                    .as_ref()
+                    .is_some_and(|path| path.starts_with(&candidate))
+            {
+                self.retire_selected_marker(&markers, id)?;
+            } else {
+                // Keep the marker until removal finishes, so an interrupted cleanup is
+                // retried. is_directory uses symlink_metadata to leave links untouched.
+                if is_directory(&candidate)? {
+                    fs::remove_dir_all(&candidate)?;
+                }
+                sync_directory(&generations)?;
+                remove_marker(&markers, id)?;
             }
         }
         Ok(())
+    }
+
+    fn retire_selected_marker(&self, markers: &Path, id: &str) -> Result<()> {
+        sync_directory(parent(&self.root))?;
+        remove_marker(markers, id)
     }
 }
 
@@ -219,6 +278,50 @@ fn validate_schema(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn canonical_uuid(value: &str) -> bool {
+    Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
+}
+
+fn generation_id<'a>(library: &'a Path, generations: &Path) -> Option<&'a str> {
+    let directory = library
+        .parent()
+        .filter(|dir| dir.parent() == Some(generations))?;
+    directory
+        .file_name()?
+        .to_str()
+        .filter(|value| canonical_uuid(value))
+}
+
+fn is_directory(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn create_private_directory(path: &Path) -> Result<()> {
+    if is_directory(path)? {
+        return Ok(());
+    }
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)?;
+    sync_directory(parent(path))
+}
+
+fn remove_marker(markers: &Path, id: &str) -> Result<()> {
+    match fs::remove_file(markers.join(id)) {
+        Ok(()) => sync_directory(markers),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => sync_directory(markers),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn selected_path(root: &Path) -> Result<PathBuf> {
     match File::open(sibling(root, ".current")) {
         Ok(file) => {
@@ -258,6 +361,71 @@ mod tests {
     use super::*;
     use crate::decision_library::{DecisionLibrary, sqlite::Library};
     use std::sync::Arc;
+
+    #[test]
+    fn startup_reaps_only_marked_inactive_generations_under_the_lock() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("library.sqlite3");
+        let (session, _) = Session::open(root.clone())?;
+        let generations = sibling(&root, ".generations");
+        let markers = generations.join(".staging");
+        fs::create_dir_all(&markers)?;
+        let make_generation = |data: &str| -> Result<_> {
+            let id = Uuid::new_v4().to_string();
+            let path = generations.join(&id);
+            fs::create_dir(&path)?;
+            fs::write(path.join("library.sqlite3"), data)?;
+            Ok((id, path))
+        };
+        let (active, active_dir) = make_generation("active")?;
+        let (_, previous_dir) = make_generation("older library")?;
+        let (abandoned, abandoned_dir) = make_generation("partial copy")?;
+        fs::write(sibling(&root, ".current"), &active)?;
+        let dangling = Uuid::new_v4().to_string();
+        for id in [&active, &abandoned, &dangling] {
+            File::create_new(markers.join(id))?;
+        }
+        #[cfg(unix)]
+        {
+            let link = Uuid::new_v4().to_string();
+            std::os::unix::fs::symlink(&previous_dir, generations.join(&link))?;
+            File::create_new(markers.join(link))?;
+        }
+
+        assert!(Session::open(root.clone()).is_err());
+        assert!(abandoned_dir.is_dir());
+        drop(session);
+
+        let (_session, selected) = Session::open(root)?;
+        assert_eq!(fs::read_to_string(selected)?, "active");
+        assert_eq!(
+            fs::read_to_string(previous_dir.join("library.sqlite3"))?,
+            "older library"
+        );
+        assert!(active_dir.is_dir());
+        assert!(!abandoned_dir.exists());
+        assert!(fs::read_dir(markers)?.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_selector_leaves_staging_intact() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("library.sqlite3");
+        let generations = sibling(&root, ".generations");
+        let markers = generations.join(".staging");
+        let id = Uuid::new_v4().to_string();
+        let candidate = generations.join(&id);
+        fs::create_dir_all(&markers)?;
+        fs::create_dir(&candidate)?;
+        File::create_new(markers.join(&id))?;
+        fs::write(sibling(&root, ".current"), "invalid")?;
+
+        assert!(Session::open(root).is_err());
+        assert!(candidate.is_dir());
+        assert!(markers.join(id).is_file());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn restore_keeps_previous_generation_and_both_notes() -> Result<()> {

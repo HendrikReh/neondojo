@@ -141,6 +141,11 @@ def scenario(args, work, template, plans, expected, manifests, layout, phase, at
         state = "snapshot" if phase in PUBLISHED else "previous"
         require(active.is_file() and (active != previous) == (state == "snapshot"),
                 f"Wrong selector state after {label}")
+        generations = root.with_suffix(".sqlite3.generations")
+        marker, = list((generations/".staging").iterdir())
+        candidate = generations/str(UUID(marker.name))/"library.sqlite3"
+        require(candidate.parent.is_dir(), "Restore did not create its staging directory")
+        require((candidate == active) == (state == "snapshot"), "Unexpected staging ownership")
         verify_reopen(args.driver, root, plans[state], expected[state], work/f"{label}-reopen.log")
         require(selected(root) == active, "Restart changed the selection")
         with closing(read_only(active)) as db:
@@ -149,11 +154,9 @@ def scenario(args, work, template, plans, expected, manifests, layout, phase, at
         require(digest(previous) == before == digest(template), "Previous library bytes changed")
         if active != previous:
             require(sqlite_manifest(previous) == manifests["previous"], "Previous library data changed")
-        generations = root.with_suffix(".sqlite3.generations")
-        unselected_stage = any(
-            (directory/"library.sqlite3") not in (previous, active)
-            for directory in generations.iterdir()
-        )
+        require(not marker.exists(), "Restart left the restore staging marker")
+        require(candidate.parent.exists() == (state == "snapshot"),
+                "Restart failed to reap the abandoned copy or removed the active snapshot")
         print(f"{label} opens {state}, verifies both notes and preserves the previous library", flush=True)
         return {
             "previous_layout": layout,
@@ -164,7 +167,8 @@ def scenario(args, work, template, plans, expected, manifests, layout, phase, at
             "checker_revision": int(expected[state]["checker"][0]),
             "cube_revision": int(expected[state]["cube"][0]),
             "previous_sha256_matches": True,
-            "unselected_stage_remained": unselected_stage,
+            "abandoned_stage_removed": state == "previous",
+            "staging_marker_removed": True,
             "remaining_copy_pages": remaining,
         }
 
