@@ -1,5 +1,11 @@
 {
   "decisionReview": {
+    "deleteMatch": "Match löschen …",
+    "deleteMatchWarning": "„{name}“ aus der Bibliothek löschen? Gespeicherte Entscheidungen behalten ihre Notizen und importierten Analysen. Alle anderen Entscheidungen und deren Notizen werden gelöscht.",
+    "sourceDeleted": "Quellmatch gelöscht",
+    "invalidMetadataDate": "Gib das Datum als JJJJ-MM-TT ein oder lass das Feld leer.",
+    "invalidMetadata": "Matchname und Veranstaltung dürfen jeweils bis zu 240 Zeichen enthalten.",
+    "metadataConflict": "Die Matchdetails wurden geändert. Schließe den Dialog und öffne ihn erneut, um die aktuellen Werte zu sehen.",
     "savedPositions": "Gespeicherte Positionen",
     "savePosition": "Position speichern",
     "removeSavedPosition": "Gespeicherte Position entfernen",

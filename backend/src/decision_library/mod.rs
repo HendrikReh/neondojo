@@ -1,17 +1,21 @@
 //! Storage boundary for the standalone XG decision reviewer.
 mod catalog;
+mod metadata;
 mod sqlite;
 
 use crate::{
     annotations::{AnnotationKind, AnnotationUpdate},
+    domain_error::DomainError,
     imported_analysis::ImportedAnalysisData,
     model::Position,
     move_catalog::StoredMove,
     runtime::{CoreConfig, CoreRuntime},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
+
+pub use metadata::MatchDetails;
 
 pub fn sqlite_version() -> &'static str {
     rusqlite::version()
@@ -25,6 +29,7 @@ pub enum DecisionLibrary {
 #[derive(Clone, Debug)]
 pub struct Decision {
     pub filename: String,
+    pub source_available: bool,
     pub players: [String; 2],
     pub count: i32,
     pub played: StoredMove,
@@ -41,6 +46,7 @@ pub struct Decision {
 pub struct LibraryMatch {
     pub id: Uuid,
     pub filename: String,
+    pub display_name: String,
     pub white: String,
     pub black: String,
     pub position_count: i32,
@@ -129,28 +135,47 @@ impl DecisionLibrary {
         }
     }
 
+    pub async fn delete_match(&self, id: Uuid) -> Result<()> {
+        match self {
+            Self::Sqlite(db) => db.delete_match(id).await,
+            Self::Postgres(core) => {
+                let result = core.facade().delete_matches(vec![id], None).await?;
+                let item = result
+                    .results
+                    .into_iter()
+                    .next()
+                    .context("No match deletion result")?;
+                match item.status.as_str() {
+                    "deleted" => Ok(()),
+                    "not_found" => Err(DomainError::missing().into()),
+                    "busy" => Err(DomainError::conflict("Match has active work").into()),
+                    _ => anyhow::bail!("{}", item.error.as_deref().unwrap_or(&item.status)),
+                }
+            }
+        }
+    }
+
     /// Browse newest imports first. A nonempty query matches a literal substring
     /// in the combined filename and player names. Reuse the cursor with the same query.
     pub async fn matches(&self, query: String, before: Option<i64>) -> Result<MatchPage> {
         let query = checked_query(query)?;
         let mut items = match self {
             Self::Sqlite(db) => db.matches(query, before).await?,
-            Self::Postgres(core) => {
-                sqlx::query_as::<_, LibraryMatch>(
-                    "SELECT id, filename, white, black, position_count, match_no AS sequence
+            Self::Postgres(core) => sqlx::query_as::<_, LibraryMatch>(
+                "SELECT id, filename, coalesce(nullif(display_name,''),filename) AS display_name,
+                            white, black, position_count, match_no AS sequence
                  FROM matches
                  WHERE database_id=(SELECT id FROM databases WHERE is_default)
                    AND format='xg' AND NOT collection_only AND position_count>0
                    AND ($1::bigint IS NULL OR match_no<$1)
                    AND ($2::text IS NULL OR search_text LIKE $2)
                  ORDER BY match_no DESC LIMIT $3",
-                )
-                .bind(before)
-                .bind((!query.is_empty()).then(|| crate::search::literal_pattern(&query)))
-                .bind((PAGE_SIZE + 1) as i64)
-                .fetch_all(&core.state().pool)
-                .await?
-            }
+            )
+            .bind(before)
+            .bind((!query.is_empty()).then(|| crate::search::literal_pattern(&query)))
+            .bind((PAGE_SIZE + 1) as i64)
+            .fetch_all(&core.state().pool)
+            .await?,
         };
         let next = if items.len() > PAGE_SIZE {
             items.pop();
@@ -223,6 +248,7 @@ impl DecisionLibrary {
                     .await?;
                 Ok(Decision {
                     filename: summary.filename,
+                    source_available: summary.source_available,
                     players: [summary.white, summary.black],
                     count: summary.position_count,
                     played,
