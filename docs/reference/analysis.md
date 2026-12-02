@@ -215,7 +215,7 @@ Drag the divider beside the board to resize it in **Checker**, **Statistics**,
 **Cube**, **Notes**, or **Study cards**. The divider also accepts Left/Right
 arrows, with Shift for larger steps. End maximizes the board for the current
 window, and Home sets its minimum width. Double-click the divider or press Enter
-to restore the default width. The browser stores separate widths
+to restore the default width. NeonDojo stores separate widths
 for **Checker**, **Cube**, **Statistics**, **Notes**, and **Study cards**.
 On wide screens, the move history has room for more rows. **Statistics** uses
 larger table text and side-by-side player summaries when there is room.

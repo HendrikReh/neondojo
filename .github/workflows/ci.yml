@@ -1,8 +1,8 @@
 name: CI
 
 # Covers the default test tier: everything that needs at most PostgreSQL.
-# GNUbg, NeonGammon, import corpora, the BGBlitz theme archives, and the
-# Playwright suite are not available here; run them locally
+# GNUbg, NeonGammon, import corpora, and the BGBlitz theme archives are not
+# available here; run the tests that need them locally
 # (docs/development/testing.md#verification).
 #
 # Pull requests and pushes to main do not trigger a run; main is checked once a

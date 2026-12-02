@@ -3,7 +3,7 @@ import wave
 import struct
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "web/src/assets/play-sounds"
+ROOT = Path(__file__).resolve().parents[1] / "crates/neondojo-board/assets/play-sounds"
 
 
 class RecordedSoundsTest(unittest.TestCase):
