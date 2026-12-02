@@ -77,7 +77,8 @@ use neondojo::profiles::{
 };
 use neondojo::settings::{EngineInfo, OpenSageInstallation, supports_top_two};
 use neondojo_board::{
-    BgBlitzThemeEntry, BoardThemeConfig, BoardView, ThemeAtlasCache, discover_bgblitz_themes,
+    BgBlitzThemeEntry, BgBlitzThemeScanWarning, BoardThemeConfig, BoardView, ThemeAtlasCache,
+    discover_bgblitz_themes,
 };
 use neondojo_i18n::{I18n, Locale};
 use std::path::PathBuf;
@@ -160,6 +161,7 @@ pub struct SettingsDialogView {
     active_profile_revision: i64,
     profile_differences: Vec<ConfigurationDifference>,
     bgblitz_themes: Vec<BgBlitzThemeEntry>,
+    bgblitz_scan_warnings: Vec<BgBlitzThemeScanWarning>,
 
     gallery_scroll: gpui_kit::ScrollHandle,
     theme_file_status: Option<String>,
@@ -346,22 +348,33 @@ impl SettingsDialogView {
         let themes_dir = app_ctx
             .as_ref()
             .and_then(|c| c.bootstrap.custom_themes_dir.clone());
-        let mut bgblitz_themes: Vec<BgBlitzThemeEntry> = atlas
+        let (mut bgblitz_themes, mut bgblitz_scan_warnings): (
+            Vec<BgBlitzThemeEntry>,
+            Vec<BgBlitzThemeScanWarning>,
+        ) = atlas
             .lock()
             .ok()
-            .map(|guard| guard.bgblitz_entries().into_iter().cloned().collect())
+            .map(|guard| {
+                (
+                    guard.bgblitz_entries().into_iter().cloned().collect(),
+                    guard.bgblitz_scan_warnings().to_vec(),
+                )
+            })
             .unwrap_or_default();
-        let needs_async_theme_scan = bgblitz_themes.is_empty() && themes_dir.is_some();
+        let needs_async_theme_scan =
+            bgblitz_themes.is_empty() && bgblitz_scan_warnings.is_empty() && themes_dir.is_some();
         if needs_async_theme_scan
             && cx.try_global::<TokioBridge>().is_none()
             && let Some(dir) = themes_dir.as_deref()
-            && let Ok(entries) = discover_bgblitz_themes(dir)
+            && let Ok(discovery) = discover_bgblitz_themes(dir)
         {
             if let Ok(mut guard) = atlas.lock() {
-                guard.merge_bgblitz_entries(entries.clone());
+                guard.merge_bgblitz_entries(discovery.entries.clone());
+                guard.set_bgblitz_scan_warnings(discovery.warnings.clone());
             }
             neondojo_board::BoardAtlasGeneration::bump(cx);
-            bgblitz_themes = entries;
+            bgblitz_themes = discovery.entries;
+            bgblitz_scan_warnings = discovery.warnings;
         }
 
         let preview_board = cx.new(|cx| {
@@ -393,18 +406,20 @@ impl SettingsDialogView {
                     .flatten()
             });
             cx.spawn_in(window, async move |this, cx| {
-                let Ok(Some(entries)) = task.await else {
+                let Ok(Some(discovery)) = task.await else {
                     return;
                 };
                 if let Ok(mut guard) = atlas_for_scan.lock() {
-                    guard.merge_bgblitz_entries(entries.clone());
+                    guard.merge_bgblitz_entries(discovery.entries.clone());
+                    guard.set_bgblitz_scan_warnings(discovery.warnings.clone());
                 }
                 let _ = this.update_in(cx, |view, _, cx| {
                     neondojo_board::BoardAtlasGeneration::bump(cx);
                     view.bgblitz_themes = atlas_for_scan
                         .lock()
                         .map(|atlas| atlas.bgblitz_entries().into_iter().cloned().collect())
-                        .unwrap_or(entries);
+                        .unwrap_or(discovery.entries);
+                    view.bgblitz_scan_warnings = discovery.warnings;
                     let cfg = appearance_to_board_config(&view.draft.draft_config.appearance);
                     view.preview_board
                         .update(cx, |b, cx| b.set_theme_config(cfg, cx));
@@ -474,6 +489,7 @@ impl SettingsDialogView {
             active_profile_revision: 1,
             profile_differences: Vec::new(),
             bgblitz_themes,
+            bgblitz_scan_warnings,
             gallery_scroll: gpui_kit::ScrollHandle::new(),
             theme_file_status: None,
             changing_theme_files: false,
@@ -1608,6 +1624,7 @@ impl Render for SettingsDialogView {
                 &self.draft.draft_config.appearance,
                 &self.preview_board,
                 &self.bgblitz_themes,
+                &self.bgblitz_scan_warnings,
                 disabled,
                 p,
                 BoardSectionCallbacks {

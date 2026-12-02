@@ -1016,7 +1016,7 @@
     "cancel": "Cancel",
     "replace": "Replace database",
     "restoring": "Restoring backup …",
-    "done": "Backup restored. Reload NeonDojo to open the restored database.",
+    "done": "Backup restored. Workspaces and settings were reloaded from the restored database.",
     "reload": "Reload NeonDojo"
   },
   "decision-search": {
@@ -2349,6 +2349,7 @@
     "importThemes": "Import BGBlitz ZIPs…",
     "themesImported": "Themes imported:",
     "themePickerFailed": "Could not open the file picker.",
+    "themeScanWarnings": "{count, plural, one {# custom theme archive was skipped: {files}} other {# custom theme archives were skipped: {files}}}",
     "aiProvider": "AI provider",
     "providerHeading": "AI match assessments",
     "providerUrl": "Provider base URL (HTTPS, including the API version)",
@@ -2479,7 +2480,16 @@
     "appCommit": "NeonDojo commit",
     "copy": "Copy version information",
     "copied": "Version information copied.",
-    "copyError": "Version information could not be copied."
+    "copyError": "Version information could not be copied.",
+    "diagnosticsSummary": "Privacy-safe diagnostics exclude match data, player names, and personal notes. Database credentials are redacted.",
+    "storageMode": "Storage",
+    "storageHealth": "Storage status",
+    "activeJobs": "Active jobs",
+    "activeSession": "Active play session",
+    "lastError": "Last backend error",
+    "logFile": "Log file",
+    "none": "None",
+    "openVersions": "Open Version Info"
   },
   "virtual-player": {
     "title": "Virtual profiles",

@@ -244,6 +244,9 @@ impl RestoreReviewDialog {
         }
         let path = self.path.clone();
         let locale = current_locale(cx);
+        let restore_guard = cx
+            .try_global::<crate::app_context::DesktopAppContext>()
+            .map(|ctx| ctx.restore_sync.begin_in_app_restore());
         let Some(write_task) = spawn_facade_write(cx, move |facade| async move {
             facade.restore_backup_path(&path, true).await
         }) else {
@@ -261,20 +264,35 @@ impl RestoreReviewDialog {
                 dlg.restoring = false;
                 match res {
                     Ok(Ok(())) => {
+                        if let Some(guard) = restore_guard {
+                            let _ = guard.finish(true);
+                        }
                         dlg.restored = true;
                         dlg.busy.set_busy_cx(false, cx);
                         parent.update(cx, |ws, cx| ws.notify_restored(cx));
                         window.close_dialog(cx);
                     }
                     Ok(Err(err)) => {
+                        let committed_externally = restore_guard.is_some_and(|g| g.finish(false));
                         dlg.busy.set_busy_cx(false, cx);
-                        dlg.restore_error = Some(classify_restore_error(locale, &err));
-                        cx.notify();
+                        if committed_externally {
+                            parent.update(cx, |ws, cx| ws.notify_restored(cx));
+                            window.close_dialog(cx);
+                        } else {
+                            dlg.restore_error = Some(classify_restore_error(locale, &err));
+                            cx.notify();
+                        }
                     }
                     Err(err) => {
+                        let committed_externally = restore_guard.is_some_and(|g| g.finish(false));
                         dlg.busy.set_busy_cx(false, cx);
-                        dlg.restore_error = Some(RestoreFailureKind::Other(err.to_string()));
-                        cx.notify();
+                        if committed_externally {
+                            parent.update(cx, |ws, cx| ws.notify_restored(cx));
+                            window.close_dialog(cx);
+                        } else {
+                            dlg.restore_error = Some(RestoreFailureKind::Other(err.to_string()));
+                            cx.notify();
+                        }
                     }
                 }
             });

@@ -10,6 +10,7 @@
 
 use crate::i18n::current_locale;
 use crate::theme::{NeonPalette, NeonTypographyExt};
+use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::searchable_select::searchable_select;
 use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::{
@@ -19,8 +20,8 @@ use gpui_kit::{
 };
 use neondojo::configuration::ConfigurationAppearance;
 use neondojo_board::{
-    BgBlitzThemeEntry, BoardGalleryTile, BoardPosition, BoardThemeConfig, BoardView,
-    BuiltInThemeId, MATCH_BOARD_DICE,
+    BgBlitzThemeEntry, BgBlitzThemeScanWarning, BoardGalleryTile, BoardPosition, BoardThemeConfig,
+    BoardView, BuiltInThemeId, MATCH_BOARD_DICE,
 };
 use neondojo_i18n::{I18n, Param};
 use std::rc::Rc;
@@ -84,6 +85,7 @@ pub fn render_board_section(
     appearance: &ConfigurationAppearance,
     preview_board: &Entity<BoardView>,
     bgblitz_themes: &[BgBlitzThemeEntry],
+    scan_warnings: &[BgBlitzThemeScanWarning],
     disabled: bool,
     palette: NeonPalette,
     cb: BoardSectionCallbacks,
@@ -361,6 +363,24 @@ pub fn render_board_section(
                 .child(preview_board.clone()),
         );
 
+    let scan_warning_banner = (!scan_warnings.is_empty()).then(|| {
+        let files = scan_warnings
+            .iter()
+            .map(BgBlitzThemeScanWarning::summary)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let msg = I18n::format(
+            locale,
+            "settings",
+            "themeScanWarnings",
+            &[
+                ("count", Param::from(scan_warnings.len() as i64)),
+                ("files", Param::from(files.as_str())),
+            ],
+        );
+        StatusBanner::new("settings-board-scan-warnings", BannerKind::Warning, msg).palette(palette)
+    });
+
     div()
         .id("settings-section-board")
         .test_support()
@@ -373,6 +393,7 @@ pub fn render_board_section(
             "settings",
             "boardHelp",
         )))
+        .when_some(scan_warning_banner, |this, banner| this.child(banner))
         .child(
             div()
                 .h_flex()

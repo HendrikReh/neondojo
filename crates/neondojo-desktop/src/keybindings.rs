@@ -116,6 +116,7 @@ actions!(
         // Help
         OpenUserGuide,
         OpenNeonGammonManual,
+        OpenDiagnostics,
     ]
 );
 
@@ -444,7 +445,7 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                     OpenNeonGammonManual,
                 ),
                 MenuItem::separator(),
-                MenuItem::action(menu("menu.diagnostics"), OpenAbout),
+                MenuItem::action(menu("menu.diagnostics"), OpenDiagnostics),
             ],
             disabled: false,
         },
@@ -588,5 +589,55 @@ mod tests {
                 "NeonDojo", "File", "Edit", "View", "Profile", "Analysis", "Window", "Help"
             ]
         );
+    }
+
+    #[test]
+    fn about_and_help_diagnostics_route_to_distinct_actions() {
+        for locale in [Locale::En, Locale::De] {
+            let menus = build_app_menus(&MenuState {
+                locale,
+                ..Default::default()
+            });
+            let app_menu = menus
+                .iter()
+                .find(|m| m.name.as_ref() == "NeonDojo")
+                .expect("NeonDojo app menu");
+            let about_label = I18n::t(locale, "app", "menu.about");
+            let about_item = app_menu
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    MenuItem::Action { name, action, .. } if name.as_ref() == about_label => {
+                        Some(action.as_ref())
+                    }
+                    _ => None,
+                })
+                .expect("About menu item");
+            assert!(
+                about_item.as_any().is::<OpenAbout>(),
+                "About menu must dispatch OpenAbout"
+            );
+
+            let help_menu = menus
+                .iter()
+                .find(|m| m.name.as_ref() == I18n::t(locale, "app", "app.help"))
+                .expect("Help menu");
+            let diag_label = I18n::t(locale, "app", "menu.diagnostics");
+            let diag_item = help_menu
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    MenuItem::Action { name, action, .. } if name.as_ref() == diag_label => {
+                        Some(action.as_ref())
+                    }
+                    _ => None,
+                })
+                .expect("Help -> Diagnostics menu item");
+            assert!(
+                diag_item.as_any().is::<OpenDiagnostics>(),
+                "Help -> Diagnostics must dispatch OpenDiagnostics, not OpenAbout"
+            );
+            assert!(!diag_item.as_any().is::<OpenAbout>());
+        }
     }
 }

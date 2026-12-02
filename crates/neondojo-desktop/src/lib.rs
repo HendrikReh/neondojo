@@ -5,6 +5,7 @@ pub mod app_context;
 pub mod assets;
 pub mod command_palette;
 pub mod decision_review;
+pub mod diagnostics;
 pub mod events;
 pub mod i18n;
 pub mod keybindings;
@@ -475,7 +476,7 @@ mod tests {
 
         cx.update_window(window, |_, window, cx| {
             shell.update(cx, |s, cx| {
-                s.trigger_app_reset("backup_restore", cx);
+                s.trigger_app_reset("backup_restore", window, cx);
             });
             window.render_frame(cx);
             assert_eq!(shell.read(cx).reset_generation(), 1);

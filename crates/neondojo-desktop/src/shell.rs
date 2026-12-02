@@ -16,17 +16,22 @@
 
 use crate::app_context::{BackendConnectionState, DesktopAppContext, shutdown_core_runtime};
 use crate::command_palette::{CommandPaletteView, PaletteCommand, open_command_palette_dialog};
+use crate::diagnostics::{
+    DiagnosticsSnapshot, EngineDiagnostics, StorageDiagnostics, default_log_file_path,
+    last_domain_error, record_domain_error, redact_postgres_uri,
+};
 use crate::events::WorkspaceEvent;
 use crate::i18n::{LocaleGlobal, current_locale};
 use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, ExportCurrentMatch,
     FocusSearch, GoHome, ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState,
     NewPlayMatch, NextError, NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup,
-    OpenNeonGammonManual, OpenSettings, OpenUserGuide, PrevError, PrevPosition, Quit,
-    ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
-    SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions,
-    SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub,
-    SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
+    OpenDiagnostics, OpenNeonGammonManual, OpenSettings, OpenUserGuide, PrevError, PrevPosition,
+    Quit, ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis,
+    SelectWorkspaceExtras, SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers,
+    SelectWorkspacePositions, SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem,
+    SetPaletteClub, SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity,
+    install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -52,10 +57,10 @@ use crate::workspaces::players::PlayersWorkspace;
 use crate::workspaces::positions::PositionsWorkspace;
 use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext, BorrowAppContext, Context, Entity, EntityId, EventEmitter,
-    FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, PathPromptOptions, Render, SharedString, StyleRefinement, Styled,
-    TestSupportExt, WeakEntity, Window,
+    Anchor, AnyElement, App, AppContext, BorrowAppContext, ClipboardItem, Context, Entity,
+    EntityId, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString, StyleRefinement, Styled,
+    Task, TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -432,11 +437,14 @@ pub struct AppShell {
     workspaces: WorkspaceEntities,
     reset_generation: u64,
     boot_generation: u64,
+    config_load_generation: u64,
+    last_window_title: SharedString,
     notices: Vec<AppNotice>,
     benchmark_busy: bool,
     profile: ProfileHeaderSummary,
     play_defaults: Option<SavedPlayDefaults>,
     engine_status: FooterEngineStatus,
+    engine_versions: (Option<String>, Option<String>),
     active_jobs: usize,
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
@@ -446,6 +454,8 @@ pub struct AppShell {
     has_open_match: bool,
     last_dropped_files: Vec<PathBuf>,
     state_persist_path: Option<PathBuf>,
+    _config_load_task: Option<Task<()>>,
+    _restore_watch_task: Option<Task<()>>,
 }
 
 impl EventEmitter<AppResetEvent> for AppShell {}
@@ -499,7 +509,7 @@ impl AppShell {
                 .unwrap_or(true)
         });
 
-        let shell = Self {
+        let mut shell = Self {
             #[cfg(test)]
             render_count: 0,
             focus_handle,
@@ -510,11 +520,14 @@ impl AppShell {
             workspaces: WorkspaceEntities::default(),
             reset_generation: 0,
             boot_generation: 0,
+            config_load_generation: 0,
+            last_window_title: SharedString::from("NeonDojo"),
             notices: Vec::new(),
             benchmark_busy: false,
             profile: ProfileHeaderSummary::default(),
             play_defaults: None,
             engine_status: FooterEngineStatus::default(),
+            engine_versions: (None, None),
             active_jobs: 0,
             open_popover: None,
             settings_modal_busy: ModalBusyLock::new_entity(false, cx),
@@ -524,19 +537,22 @@ impl AppShell {
             has_open_match: false,
             last_dropped_files: Vec::new(),
             state_persist_path,
+            _config_load_task: None,
+            _restore_watch_task: None,
         };
         shell.sync_window_title(window, cx);
         shell.sync_menus(cx);
         shell
     }
 
-    fn sync_window_title(&self, window: &mut Window, cx: &App) {
+    fn sync_window_title(&mut self, window: &mut Window, cx: &App) {
         let title = match self.view {
             AppView::Home => "NeonDojo".to_owned(),
             AppView::Workspace(id) => {
                 format!("NeonDojo — {}", id.localized_label(current_locale(cx)))
             }
         };
+        self.last_window_title = title.clone().into();
         window.set_window_title(&title);
     }
 
@@ -615,11 +631,12 @@ impl AppShell {
                 .flatten()
             });
             cx.spawn_in(window, async move |this, cx| {
-                let Ok(Some(entries)) = theme_task.await else {
+                let Ok(Some(discovery)) = theme_task.await else {
                     return;
                 };
                 if let Ok(mut guard) = atlas_for_scan.lock() {
-                    guard.merge_bgblitz_entries(entries);
+                    guard.merge_bgblitz_entries(discovery.entries);
+                    guard.set_bgblitz_scan_warnings(discovery.warnings);
                 }
                 let _ = this.update_in(cx, |_, _, cx| {
                     neondojo_board::BoardAtlasGeneration::bump(cx);
@@ -676,69 +693,12 @@ impl AppShell {
                 if let Some(mut app_ctx) = cx.try_global::<DesktopAppContext>().cloned() {
                     match result {
                         Ok((runtime, facade, cfg)) => {
+                            let restore_rx = facade.state().subscribe_database_restores();
                             shell.check_engine_health(Arc::clone(&runtime), cx);
                             app_ctx.set_connected(runtime, facade);
                             cx.set_global(app_ctx);
-                            shell.set_play_defaults(
-                                SavedPlayDefaults::from_profile(
-                                    &cfg.current_configuration.play,
-                                    cfg.revision,
-                                ),
-                                cx,
-                            );
-                            let warnings: Vec<SharedString> = cfg
-                                .initialization_warnings
-                                .iter()
-                                .map(|issue| SharedString::from(issue.message.clone()))
-                                .collect();
-                            shell.profile = ProfileHeaderSummary {
-                                name: SharedString::from(cfg.active_profile.name),
-                                modified: cfg.dirty,
-                                warning_count: warnings.len(),
-                                initialization_warnings: warnings,
-                                profiles: vec![SharedString::from(
-                                    cfg.profile
-                                        .as_ref()
-                                        .map(|p| p.name.clone())
-                                        .unwrap_or_default(),
-                                )]
-                                .into_iter()
-                                .filter(|name| !name.is_empty())
-                                .collect(),
-                            };
-                            let palette_id = crate::settings::draft_guard::ui_theme_to_palette_id(
-                                &cfg.current_configuration.appearance.ui_theme,
-                            );
-                            let mode = crate::settings::draft_guard::config_mode_to_theme_mode(
-                                &cfg.current_configuration.appearance.mode,
-                            );
-                            let locale = crate::settings::draft_guard::config_locale_to_locale(
-                                &cfg.current_configuration.general.locale,
-                            );
-                            let board_cfg = crate::settings::board::appearance_to_board_config(
-                                &cfg.current_configuration.appearance,
-                            );
-                            if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
-                                ctx.board_config = board_cfg.clone();
-                                cx.set_global(ctx);
-                            }
-                            if let Some(mut state) = cx.try_global::<LocalUiState>().cloned() {
-                                state.board_theme = board_cfg.board_theme.clone();
-                                cx.set_global(state);
-                            }
-                            if let Some(play) = shell.workspaces.play.clone() {
-                                play.update(cx, |ws, cx| {
-                                    ws.set_theme_config(board_cfg.clone(), cx);
-                                });
-                            }
-                            if let Some(analysis) = shell.workspaces.analysis.clone() {
-                                analysis.update(cx, |ws, cx| {
-                                    ws.set_theme_config(board_cfg.clone(), cx);
-                                });
-                            }
-                            if let Some(study) = shell.workspaces.study.clone() {
-                                study.update(cx, |ws, cx| ws.set_theme_config(board_cfg, cx));
-                            }
+                            shell.watch_database_restores(restore_rx, true, window, cx);
+                            shell.apply_loaded_configuration(cfg, window, cx);
                             if let Some(analysis) = shell.workspaces.analysis.as_ref()
                                 && analysis.read(cx).match_id.is_none()
                                 && let Some(sel) = cx
@@ -757,8 +717,6 @@ impl AppShell {
                                     )
                                 });
                             }
-                            crate::i18n::set_locale(locale, cx);
-                            shell.apply_appearance(palette_id, mode, window, cx);
                             if let Some(lib) = shell.workspaces.library.clone() {
                                 lib.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
                             }
@@ -811,6 +769,18 @@ impl AppShell {
                     Ok(Ok(_)) => EngineHealth::Unavailable,
                     _ => EngineHealth::Warning,
                 };
+                if let Ok(Ok(list)) = &result {
+                    shell.engine_versions = (
+                        list.iter()
+                            .find(|e| e.id == "gnubg")
+                            .and_then(|e| e.version.clone()),
+                        list.iter()
+                            .find(|e| e.id == "bgsage")
+                            .and_then(|e| e.version.clone()),
+                    );
+                } else if let Ok(Err(err)) = &result {
+                    record_domain_error(err);
+                }
                 shell.set_engine_status(
                     FooterEngineStatus {
                         // Settings can verify GNUbg while the startup probe is running.
@@ -826,6 +796,172 @@ impl AppShell {
             });
         })
         .detach();
+    }
+
+    /// Applies a loaded [`neondojo::configuration::ConfigurationState`] snapshot
+    /// to shell chrome, active locale, theme palette/mode, board artwork config,
+    /// play defaults, and window title.
+    pub(crate) fn apply_loaded_configuration(
+        &mut self,
+        cfg: neondojo::configuration::ConfigurationState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_play_defaults(
+            SavedPlayDefaults::from_profile(&cfg.current_configuration.play, cfg.revision),
+            cx,
+        );
+        let warnings: Vec<SharedString> = cfg
+            .initialization_warnings
+            .iter()
+            .map(|issue| SharedString::from(issue.message.clone()))
+            .collect();
+        self.profile = ProfileHeaderSummary {
+            name: SharedString::from(cfg.active_profile.name),
+            modified: cfg.dirty,
+            warning_count: warnings.len(),
+            initialization_warnings: warnings,
+            profiles: vec![SharedString::from(
+                cfg.profile
+                    .as_ref()
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default(),
+            )]
+            .into_iter()
+            .filter(|name| !name.is_empty())
+            .collect(),
+        };
+        let palette_id = crate::settings::draft_guard::ui_theme_to_palette_id(
+            &cfg.current_configuration.appearance.ui_theme,
+        );
+        let mode = crate::settings::draft_guard::config_mode_to_theme_mode(
+            &cfg.current_configuration.appearance.mode,
+        );
+        let locale = crate::settings::draft_guard::config_locale_to_locale(
+            &cfg.current_configuration.general.locale,
+        );
+        let board_cfg = crate::settings::board::appearance_to_board_config(
+            &cfg.current_configuration.appearance,
+        );
+        if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
+            ctx.board_config = board_cfg.clone();
+            cx.set_global(ctx);
+        }
+        if let Some(mut state) = cx.try_global::<LocalUiState>().cloned() {
+            state.board_theme = board_cfg.board_theme.clone();
+            state.locale = locale.code().to_string();
+            cx.set_global(state);
+        }
+        if let Some(play) = self.workspaces.play.clone() {
+            play.update(cx, |ws, cx| {
+                ws.set_theme_config(board_cfg.clone(), cx);
+            });
+        }
+        if let Some(analysis) = self.workspaces.analysis.clone() {
+            analysis.update(cx, |ws, cx| {
+                ws.set_theme_config(board_cfg.clone(), cx);
+            });
+        }
+        if let Some(study) = self.workspaces.study.clone() {
+            study.update(cx, |ws, cx| ws.set_theme_config(board_cfg, cx));
+        }
+        crate::i18n::set_locale(locale, cx);
+        self.apply_appearance(palette_id, mode, window, cx);
+        self.sync_header_chrome(cx);
+        self.sync_footer_chrome(cx);
+        self.sync_window_title(window, cx);
+        self.sync_menus(cx);
+    }
+
+    /// Reloads active profile, locale, theme, board config, and play defaults
+    /// from the live database (e.g. after a database backup restore).
+    pub fn load_initial_configuration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.config_load_generation = self.config_load_generation.wrapping_add(1);
+        let generation = self.config_load_generation;
+
+        let Some(facade) = cx
+            .try_global::<DesktopAppContext>()
+            .and_then(|ctx| ctx.facade())
+        else {
+            return;
+        };
+        if cx.try_global::<TokioBridge>().is_none() {
+            return;
+        }
+
+        let local = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
+        let defaults = crate::settings::draft_guard::default_profile_configuration(
+            Locale::parse(&local.locale),
+            local.appearance.theme,
+            local.appearance.mode,
+            &local,
+        );
+        let read = TokioBridge::spawn_read(cx, async move {
+            facade.configuration_for_startup(defaults).await
+        });
+        self._config_load_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = read.await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                if shell.config_load_generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(Ok(cfg)) => {
+                        shell.apply_loaded_configuration(cfg, window, cx);
+                        cx.notify();
+                    }
+                    Ok(Err(err)) => {
+                        record_domain_error(&err);
+                        tracing::warn!(
+                            kind = ?err.kind,
+                            code = ?err.body.code,
+                            "failed to reload configuration from database"
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!("configuration reload task failed: {err}");
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Subscribes `AppShell` to PostgreSQL database-restore notifications so
+    /// out-of-band restores trigger a full shell reset while self-triggered
+    /// in-app restores are deduplicated via [`DesktopAppContext::restore_sync`].
+    pub fn watch_database_restores(
+        &mut self,
+        mut rx: tokio::sync::watch::Receiver<()>,
+        skip_initial_connect: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self._restore_watch_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let mut skip_first = skip_initial_connect;
+            while rx.changed().await.is_ok() {
+                if skip_first {
+                    skip_first = false;
+                    continue;
+                }
+                let Ok(should_reset) = cx.update(|_, cx| {
+                    cx.try_global::<DesktopAppContext>()
+                        .is_none_or(|ctx| ctx.restore_sync.should_trigger_out_of_band_reset())
+                }) else {
+                    break;
+                };
+                if !should_reset {
+                    continue;
+                }
+                if this
+                    .update_in(cx, |shell, window, cx| {
+                        shell.trigger_app_reset("backup_restore", window, cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
     }
 
     /// Opens the native PostgreSQL connection settings dialog when DB bootstrap fails.
@@ -962,6 +1098,14 @@ impl AppShell {
 
     pub fn reset_generation(&self) -> u64 {
         self.reset_generation
+    }
+
+    pub fn config_load_generation(&self) -> u64 {
+        self.config_load_generation
+    }
+
+    pub fn last_window_title(&self) -> &str {
+        self.last_window_title.as_ref()
     }
 
     pub fn notices(&self) -> &[AppNotice] {
@@ -1203,7 +1347,7 @@ impl AppShell {
                 }
             }
             WorkspaceEvent::TriggerAppReset { reason } => {
-                self.trigger_app_reset(reason, cx);
+                self.trigger_app_reset(reason, window, cx);
             }
             WorkspaceEvent::ShowNotice(notice) => {
                 self.push_notice(notice, cx);
@@ -1344,9 +1488,16 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Resets all mounted workspace entities (e.g. after database backup restore)
-    /// and emits [`AppResetEvent`].
-    pub fn trigger_app_reset(&mut self, reason: impl Into<SharedString>, cx: &mut Context<Self>) {
+    /// Resets all mounted workspace entities (e.g. after database backup restore),
+    /// clears stale local selection state, surfaces localized confirmation for
+    /// backup restores, reloads configuration from the live database, syncs the
+    /// window title, and emits [`AppResetEvent`].
+    pub fn trigger_app_reset(
+        &mut self,
+        reason: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let reason = reason.into();
         self.reset_generation += 1;
         self.workspaces.clear_all();
@@ -1354,15 +1505,36 @@ impl AppShell {
         self.has_open_match = false;
         self.active_jobs = 0;
         self.notices.clear();
+        if reason.as_ref() == "backup_restore" {
+            self.notices.push(AppNotice {
+                id: "backup-restored".into(),
+                kind: BannerKind::Success,
+                title: Some(AppNoticeText::localized("database-backup", "title")),
+                message: AppNoticeText::localized("database-backup", "done"),
+                dismissible: true,
+            });
+        }
         self.open_popover = None;
         self.view = AppView::Home;
-        self.sync_header_chrome(cx);
-        self.sync_footer_chrome(cx);
+        if let Some(mut state) = cx.try_global::<LocalUiState>().cloned() {
+            let cleared =
+                state.workspace_selection.take().is_some() | state.play_session_id.take().is_some();
+            if cleared {
+                if let Some(path) = &self.state_persist_path {
+                    state.save_debounced(path);
+                }
+                cx.set_global(state);
+            }
+        }
         if let Some(mut ctx) = cx.try_global::<DesktopAppContext>().cloned() {
             ctx.reset_generation = self.reset_generation;
             cx.set_global(ctx);
         }
+        self.sync_header_chrome(cx);
+        self.sync_footer_chrome(cx);
+        self.sync_window_title(window, cx);
         self.sync_menus(cx);
+        self.load_initial_configuration(window, cx);
         cx.emit(AppResetEvent {
             generation: self.reset_generation,
             reason,
@@ -1629,6 +1801,8 @@ impl AppShell {
             move |_, cx| {
                 let p = NeonTheme::current_palette(cx);
                 div()
+                    .id("about-modal-body")
+                    .test_support()
                     .v_flex()
                     .gap(px(10.0))
                     .child(
@@ -1652,6 +1826,181 @@ impl AppShell {
                     .into_any_element()
             },
             None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+            None,
+        );
+    }
+
+    /// Builds a privacy-safe diagnostics snapshot summarizing storage mode/health,
+    /// engine build/versions, active job/session IDs, and the last `DomainError`
+    /// kind/code while excluding match/player/note payloads and redacting URIs.
+    pub fn build_diagnostics_snapshot(&self, cx: &App) -> DiagnosticsSnapshot {
+        let storage = match cx.try_global::<DesktopAppContext>() {
+            Some(ctx) => match &ctx.connection {
+                BackendConnectionState::Idle => StorageDiagnostics {
+                    mode: "PostgreSQL".into(),
+                    health: "Idle".into(),
+                    target_redacted: Some(ctx.bootstrap.redacted_database_url()),
+                    error_redacted: None,
+                },
+                BackendConnectionState::Connecting => StorageDiagnostics {
+                    mode: "PostgreSQL".into(),
+                    health: "Connecting".into(),
+                    target_redacted: Some(ctx.bootstrap.redacted_database_url()),
+                    error_redacted: None,
+                },
+                BackendConnectionState::Connected { .. } => StorageDiagnostics {
+                    mode: "PostgreSQL".into(),
+                    health: "Connected".into(),
+                    target_redacted: Some(ctx.bootstrap.redacted_database_url()),
+                    error_redacted: None,
+                },
+                BackendConnectionState::Failed {
+                    database_url_redacted,
+                    message,
+                } => StorageDiagnostics {
+                    mode: "PostgreSQL".into(),
+                    health: "Failed".into(),
+                    target_redacted: Some(redact_postgres_uri(database_url_redacted)),
+                    error_redacted: Some(redact_postgres_uri(message)),
+                },
+            },
+            None => StorageDiagnostics {
+                mode: "PostgreSQL".into(),
+                health: "Unavailable".into(),
+                target_redacted: None,
+                error_redacted: None,
+            },
+        };
+
+        let health_label = |h: EngineHealth| match h {
+            EngineHealth::Ready => "Ready",
+            EngineHealth::Busy => "Checking",
+            EngineHealth::Warning => "Warning",
+            EngineHealth::Unavailable => "Unavailable",
+        };
+        let local = cx.try_global::<LocalUiState>();
+        let tracked_bulk_job_ids = local
+            .map(|s| s.library.bulk_analysis_jobs.keys().copied().collect())
+            .unwrap_or_default();
+        let active_play_session_id = local.and_then(|s| s.play_session_id);
+
+        DiagnosticsSnapshot {
+            app_release: self.version.release.to_string(),
+            app_commit: (!self.version.commit.is_empty()).then(|| self.version.commit.to_string()),
+            storage,
+            gnubg: EngineDiagnostics {
+                available: self.engine_status.gnubg_health == EngineHealth::Ready,
+                status: health_label(self.engine_status.gnubg_health).into(),
+                version: self.engine_versions.0.clone(),
+                fork_url: None,
+            },
+            neongammon: EngineDiagnostics {
+                available: self.engine_status.neongammon_health == EngineHealth::Ready,
+                status: health_label(self.engine_status.neongammon_health).into(),
+                version: self.engine_versions.1.clone(),
+                fork_url: None,
+            },
+            active_analysis_jobs: self.active_jobs,
+            tracked_bulk_job_ids,
+            active_play_session_id,
+            last_domain_error: last_domain_error(),
+            log_file_path: default_log_file_path(),
+        }
+    }
+
+    /// Opens the dedicated privacy-safe Diagnostics modal sheet (`Help -> Diagnostics`),
+    /// distinct from `About NeonDojo`.
+    pub fn open_diagnostics_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_open_popover(None, cx);
+        let snapshot = self.build_diagnostics_snapshot(cx);
+        let snapshot_for_body = snapshot.clone();
+        let snapshot_for_copy = snapshot;
+        let shell_for_versions = cx.entity();
+        let config = ModalConfig::new(AppNoticeText::localized("app", "menu.diagnostics"))
+            .size(ModalSize::Standard);
+
+        open_modal_dialog(
+            window,
+            cx,
+            config,
+            move |_, cx| {
+                let p = NeonTheme::current_palette(cx);
+                let locale = current_locale(cx);
+                let report = snapshot_for_body.format_report(locale);
+                div()
+                    .id("diagnostics-modal-body")
+                    .test_support()
+                    .v_flex()
+                    .gap(px(12.0))
+                    .child(div().text_body().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "version-info",
+                        "diagnosticsSummary",
+                    )))
+                    .child(
+                        div()
+                            .id("diagnostics-report-text")
+                            .test_support()
+                            .v_flex()
+                            .gap(px(4.0))
+                            .p(px(12.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(p.border)
+                            .bg(p.surface_alt)
+                            .mono_font()
+                            .text_meta()
+                            .text_color(p.text)
+                            .children(report.lines().map(|line| div().child(line.to_string()))),
+                    )
+                    .into_any_element()
+            },
+            Some(move |_: &mut Window, cx: &mut App| {
+                let p = NeonTheme::current_palette(cx);
+                let locale = current_locale(cx);
+                let copy_snap = snapshot_for_copy.clone();
+                let shell_versions = shell_for_versions.clone();
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        ActionButton::new("diagnostics-copy-btn")
+                            .icon(ActionIconName::Copy)
+                            .label(I18n::t(locale, "version-info", "copy"))
+                            .palette(p)
+                            .on_click(move |_, _, cx| {
+                                let text = copy_snap.format_report(current_locale(cx));
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            }),
+                    )
+                    .child(
+                        ActionButton::new("diagnostics-open-versions-btn")
+                            .icon(ActionIconName::Open)
+                            .label(I18n::t(locale, "version-info", "openVersions"))
+                            .palette(p)
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                shell_versions.update(cx, |shell, cx| {
+                                    shell.handle_workspace_event(
+                                        WorkspaceEvent::OpenExtrasTool {
+                                            tool: "versions".into(),
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            }),
+                    )
+                    .child(
+                        ActionButton::new("diagnostics-close-btn")
+                            .label(I18n::t(locale, "settings", "done"))
+                            .primary()
+                            .palette(p)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .into_any_element()
+            }),
             None,
         );
     }
@@ -2242,7 +2591,8 @@ impl Render for ShellHeaderView {
                     .child({
                         let shell_help_open = shell_for_help.clone();
                         let shell_help_guide = shell_for_help.clone();
-                        let shell_help_ng = shell_for_help;
+                        let shell_help_ng = shell_for_help.clone();
+                        let shell_help_diag = shell_for_help;
                         Popover::new("header-help-popover-anchor")
                             .anchor(Anchor::TopRight)
                             .open(help_open)
@@ -2264,6 +2614,7 @@ impl Render for ShellHeaderView {
                             .content(move |_, _, _| {
                                 let shell_guide = shell_help_guide.clone();
                                 let shell_ng = shell_help_ng.clone();
+                                let shell_diag = shell_help_diag.clone();
                                 div()
                                     .id("header-help-popover")
                                     .test_support()
@@ -2304,6 +2655,18 @@ impl Render for ShellHeaderView {
                                                 cx.open_url(NEONGAMMON_MANUAL_URL);
                                                 let _ = shell_ng.update(cx, |s, cx| {
                                                     s.set_open_popover(None, cx);
+                                                });
+                                            }),
+                                    )
+                                    .child(
+                                        ActionButton::new("help-diagnostics")
+                                            .icon(ActionIconName::Help)
+                                            .label(I18n::t(locale, "app", "menu.diagnostics"))
+                                            .variant(ActionButtonVariant::Ghost)
+                                            .palette(p)
+                                            .on_click(move |_, window, cx| {
+                                                let _ = shell_diag.update(cx, |s, cx| {
+                                                    s.open_diagnostics_modal(window, cx);
                                                 });
                                             }),
                                     )
@@ -2848,6 +3211,11 @@ impl Render for AppShell {
                     this.open_about_modal(window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &OpenDiagnostics, window, cx| {
+                if !window.has_active_dialog(cx) {
+                    this.open_diagnostics_modal(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenDatabaseBackup, window, cx| {
                 if !window.has_active_dialog(cx) {
                     this.handle_workspace_event(
@@ -3247,5 +3615,279 @@ mod tests {
             );
         })
         .expect("header popover alignment test");
+    }
+
+    #[gpui_kit::test]
+    async fn backup_restore_reset_clears_selection_shows_notice_syncs_title_and_reloads_config(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::local_state::WorkspaceSelection;
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        use uuid::Uuid;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let persist_path = dir.path().join("ui-state.json");
+        let stale_match = Uuid::new_v4();
+        let stale_pos = Uuid::new_v4();
+        let stale_session = Uuid::new_v4();
+
+        let initial_state = LocalUiState {
+            workspace_selection: Some(WorkspaceSelection {
+                match_id: stale_match,
+                game_no: 2,
+                position_id: Some(stale_pos),
+                ply: Some(9),
+                decision_no: Some(3),
+            }),
+            play_session_id: Some(stale_session),
+            ..LocalUiState::default()
+        };
+        initial_state
+            .save_atomic(&persist_path)
+            .expect("save initial ui state");
+
+        let path_for_shell = persist_path.clone();
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(initial_state, false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(Some(path_for_shell), window, cx))
+            })
+            .expect("open shell window")
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.find("home-resume-analysis").visible(),
+                "pre-restore Home screen should show Resume analysis button"
+            );
+
+            // Navigate to Extras so window title is non-Home and mount a workspace.
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Extras, window, cx);
+                s.push_notice(
+                    AppNotice {
+                        id: "stale-notice".into(),
+                        kind: BannerKind::Info,
+                        title: None,
+                        message: "stale".into(),
+                        dismissible: true,
+                    },
+                    cx,
+                );
+            });
+            assert_eq!(shell.read(cx).last_window_title(), "NeonDojo — Extras");
+            let before_reload_gen = shell.read(cx).config_load_generation();
+
+            // Trigger backup_restore reset.
+            shell.update(cx, |s, cx| {
+                s.trigger_app_reset("backup_restore", window, cx);
+            });
+            window.render_frame(cx);
+
+            // 1. Confirmation notice is pushed and visible while stale notices are cleared.
+            let notices = shell.read(cx).notices();
+            assert_eq!(notices.len(), 1);
+            assert_eq!(notices[0].id.as_ref(), "backup-restored");
+            assert_eq!(notices[0].kind, BannerKind::Success);
+            assert!(
+                window.find("app-notice-backup-restored").visible(),
+                "restore confirmation banner must be visible on Home"
+            );
+
+            // 2. Stale workspace_selection and play_session_id cleared so Home has no stale Resume button.
+            let local = cx.global::<LocalUiState>();
+            assert_eq!(local.workspace_selection, None);
+            assert_eq!(local.play_session_id, None);
+            assert!(
+                window.try_find("home-resume-analysis").is_none(),
+                "Home Resume analysis button must disappear after backup restore"
+            );
+
+            // 3. Window title synced back to Home ("NeonDojo") and configuration reload triggered.
+            assert_eq!(shell.read(cx).active_view(), AppView::Home);
+            assert_eq!(shell.read(cx).last_window_title(), "NeonDojo");
+            assert_eq!(
+                shell.read(cx).config_load_generation(),
+                before_reload_gen + 1,
+                "backup restore reset must re-trigger load_initial_configuration"
+            );
+        })
+        .expect("backup restore reset test");
+
+        // Persisted LocalUiState must also reflect the cleared selection/session.
+        LocalUiState::flush_pending_saves();
+        let persisted = LocalUiState::load_or_default(&persist_path);
+        assert_eq!(persisted.workspace_selection, None);
+        assert_eq!(persisted.play_session_id, None);
+    }
+
+    #[gpui_kit::test]
+    async fn restore_watch_triggers_out_of_band_reset_and_deduplicates_self_restore(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::WindowOptions;
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .expect("open shell window")
+        });
+
+        let (tx, rx) = tokio::sync::watch::channel(());
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.watch_database_restores(rx, false, window, cx);
+            });
+        })
+        .expect("attach restore watch");
+
+        // 1. Self-triggered in-app restore: finish(true) + trigger_app_reset, then PG NOTIFY arrives.
+        cx.update_window(window, |_, window, cx| {
+            let guard = cx
+                .global::<DesktopAppContext>()
+                .restore_sync
+                .begin_in_app_restore();
+            assert!(guard.finish(true));
+            shell.update(cx, |s, cx| {
+                s.trigger_app_reset("backup_restore", window, cx);
+            });
+        })
+        .expect("self restore");
+
+        tx.send_replace(());
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).reset_generation(),
+                1,
+                "self-triggered PG NOTIFY must be deduplicated and not double-reset"
+            );
+        });
+
+        // 2. Out-of-band restore (no in-app guard): PG NOTIFY triggers reset automatically.
+        tx.send_replace(());
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert_eq!(
+                shell.read(cx).reset_generation(),
+                2,
+                "out-of-band PG NOTIFY must trigger a shell reset"
+            );
+            assert!(
+                shell
+                    .read(cx)
+                    .notices()
+                    .iter()
+                    .any(|n| n.id.as_ref() == "backup-restored")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn open_about_and_open_diagnostics_route_to_distinct_modals_with_privacy_safe_report(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+        use neondojo::domain_error::DomainError;
+        use uuid::Uuid;
+
+        crate::diagnostics::clear_last_domain_error();
+        let session_id = Uuid::new_v4();
+        let bulk_job_id = Uuid::new_v4();
+        let mut state = LocalUiState {
+            play_session_id: Some(session_id),
+            ..LocalUiState::default()
+        };
+        state.library.bulk_analysis_jobs.insert(bulk_job_id, None);
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(state, false, cx);
+            cx.update_global::<DesktopAppContext, _>(|ctx, _| {
+                ctx.bootstrap.database_url =
+                    "postgres://neondojo:secret_diag_pw@127.0.0.1:54329/neondojo".into();
+                ctx.set_failed(
+                    "connect failed at postgres://neondojo:secret_diag_pw@127.0.0.1:54329/neondojo",
+                );
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .expect("open shell window")
+        });
+
+        // Record a DomainError whose raw message contains sensitive player/match text.
+        let sensitive_err = DomainError::new(
+            neondojo::domain_error::ErrorKind::Conflict,
+            neondojo::api::ErrorBody {
+                error: "Match PrivateMatchTitle between AliceSensitive and BobSensitive".into(),
+                code: Some("restore_in_progress".into()),
+                issues: None,
+            },
+        );
+        crate::diagnostics::record_domain_error(&sensitive_err);
+
+        // Dispatch OpenAbout -> opens About modal, NOT Diagnostics.
+        cx.update_window(window, |_, window, cx| {
+            let focus = shell.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+            window.render_frame(cx);
+            window.dispatch_action(Box::new(OpenAbout), cx);
+        })
+        .expect("dispatch OpenAbout");
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            assert!(window.find("about-modal-body").visible());
+            assert!(window.try_find("diagnostics-modal-body").is_none());
+
+            window.close_dialog(cx);
+            let focus = shell.read(cx).focus_handle(cx);
+            focus.focus(window, cx);
+            window.render_frame(cx);
+
+            // Dispatch OpenDiagnostics -> opens Diagnostics modal, NOT About.
+            window.dispatch_action(Box::new(OpenDiagnostics), cx);
+        })
+        .expect("dispatch OpenDiagnostics");
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            assert!(window.find("diagnostics-modal-body").visible());
+            assert!(window.try_find("about-modal-body").is_none());
+
+            // Verify privacy-safe diagnostics snapshot formatting.
+            let report = shell
+                .read(cx)
+                .build_diagnostics_snapshot(cx)
+                .format_report(Locale::En);
+            assert!(report.contains("postgres://neondojo:***@127.0.0.1:54329/neondojo"));
+            assert!(report.contains(&session_id.to_string()));
+            assert!(report.contains(&bulk_job_id.to_string()));
+            assert!(report.contains("Conflict (restore_in_progress)"));
+            for forbidden in [
+                "secret_diag_pw",
+                "PrivateMatchTitle",
+                "AliceSensitive",
+                "BobSensitive",
+            ] {
+                assert!(
+                    !report.contains(forbidden),
+                    "diagnostics report must not leak `{forbidden}`:\n{report}"
+                );
+            }
+        })
+        .expect("about vs diagnostics modal routing test");
     }
 }
