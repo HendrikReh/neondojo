@@ -25,3 +25,5 @@ The runner creates disposable SQLite and native PostgreSQL libraries in a new wo
 python3 tools/perf/compare_decision_list.py --pg-bin "$(pg_config --bindir)" \
   --work-dir /private/tmp/neondojo-decision-list
 ```
+
+Add `--storage-only` to run the same row and open-target comparison as macOS CI without opening a GPUI window.

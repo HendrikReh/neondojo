@@ -31,6 +31,8 @@ The filter matches substrings, so `play::` also selects `open_sage_play::` and `
 
 The Rust CI job checks Library job tracking against PostgreSQL. Its reconnect test disconnects the listener in an isolated SQLx database and verifies the visible match and bulk-job status through completion. To run it separately with the maintenance `DATABASE_URL`, use `cargo test -p neondojo --test integration row_and_bulk_follow_commits_and_reconcile_after_listener_reconnect`.
 
+The standalone workflow runs on Apple Silicon macOS for relevant pull requests and on manual dispatch. It packages the standalone app with pinned SQLite 3.51.3, compares all 738 WC2014 decision rows and their open targets against a disposable native PostgreSQL 16 library, and verifies that saved checker and cube decisions reopen with their original notes and analysis after match deletion and again after restoring a backup. The checks run without opening a GPUI window. [Standalone SQLite workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/standalone-sqlite.yml)
+
 CI has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives. The board tests that load every local archive from `themes/` therefore skip that part. The ignored Rust tests and the macOS-specific code paths still need a local run before a release.
 
 ### Documentation site

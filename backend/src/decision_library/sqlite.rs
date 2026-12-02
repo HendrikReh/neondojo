@@ -840,6 +840,32 @@ mod tests {
         drop(library);
 
         let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path.clone()).await?));
+        assert_retained_decisions(&library, &checker, &cube).await?;
+        let (original, sgf, decisions, events): (usize, usize, i64, i64) =
+            library_storage_counts(&path, id)?;
+        assert_eq!((original, sgf, decisions, events), (0, 0, 1, 2));
+        let replacement = library.import(wc2014()).await?;
+        assert_ne!(replacement.played.match_uuid, id);
+        assert!(!replacement.saved);
+        library.delete_match(replacement.played.match_uuid).await?;
+        assert!(library.event(replacement.played.id).await.is_err());
+
+        // Distinguish the restored snapshot from the previous library on reopen.
+        let current_cube = library.event(cube.played.id).await?;
+        let edited = "Edited after backup";
+        library.save(&current_cube, edited.into()).await?;
+        assert_eq!(library.event(cube.played.id).await?.comment, edited);
+        let (restored, _) = library.restore(archive).await?;
+        drop((restored, library));
+        let reopened = DecisionLibrary::Sqlite(Library::open(path).await?);
+        assert_retained_decisions(&reopened, &checker, &cube).await
+    }
+
+    async fn assert_retained_decisions(
+        library: &DecisionLibrary,
+        checker: &Decision,
+        cube: &Decision,
+    ) -> Result<()> {
         assert!(
             library
                 .matches("WC2014".into(), None)
@@ -857,7 +883,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [cube.played.id, checker.played.id]
         );
-        for (decision, note) in [(&checker, "Retain checker"), (&cube, "Retain cube")] {
+        for (decision, note) in [(checker, "Retain checker"), (cube, "Retain cube")] {
             let reopened = library.event(decision.played.id).await?;
             assert!(reopened.saved && !reopened.source_available);
             assert_eq!(reopened.played.position_id, decision.played.position_id);
@@ -866,25 +892,12 @@ mod tests {
                 decision.played.gnubg_match_id
             );
             assert_eq!(reopened.comment, note);
+            assert_eq!(reopened.version, 1);
             assert_eq!(
                 serde_json::to_value(reopened.analysis)?,
                 serde_json::to_value(&decision.analysis)?
             );
         }
-        let (original, sgf, decisions, events): (usize, usize, i64, i64) =
-            library_storage_counts(&path, id)?;
-        assert_eq!((original, sgf, decisions, events), (0, 0, 1, 2));
-        let replacement = library.import(wc2014()).await?;
-        assert_ne!(replacement.played.match_uuid, id);
-        assert!(!replacement.saved);
-        library.delete_match(replacement.played.match_uuid).await?;
-        assert!(library.event(replacement.played.id).await.is_err());
-        let (restored, _) = library.restore(archive).await?;
-        assert_eq!(restored.event(cube.played.id).await?.comment, "Retain cube");
-        assert_eq!(
-            restored.event(checker.played.id).await?.comment,
-            "Retain checker"
-        );
         Ok(())
     }
 
