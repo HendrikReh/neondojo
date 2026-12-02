@@ -70,7 +70,7 @@ impl Session {
             .tempdir_in(&generations)?;
         let staged = Staged { directory, id };
         let path = staged.path();
-        copy_snapshot(from, &path)?;
+        copy_snapshot(from, &path, true)?;
         let db = super::writer(&path)?;
         let busy: i32 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
         ensure!(busy == 0, "Could not checkpoint the staged library");
@@ -78,6 +78,7 @@ impl Session {
         File::open(&path)?.sync_all()?;
         sync_directory(staged.directory.path())?;
         sync_directory(&generations)?;
+        tracing::debug!(target: "neondojo::decision_library::restore", phase = "staged");
         Ok(staged)
     }
 
@@ -93,13 +94,21 @@ impl Session {
         let root_dir = parent(&self.root);
         let mut selector = NamedTempFile::new_in(root_dir)?;
         selector.write_all(staged.id.as_bytes())?;
+
         selector.as_file().sync_all()?;
+        tracing::debug!(target: "neondojo::decision_library::restore", phase = "before-publish");
         selector.persist(sibling(&self.root, ".current"))?;
+        tracing::debug!(target: "neondojo::decision_library::restore", phase = "after-publish");
         // After publication the selector owns this generation. Keep it even if a directory
         // sync reports an error, since the current process and selector must agree.
         let _ = staged.directory.keep();
-        if let Err(error) = sync_directory(root_dir) {
-            tracing::warn!(%error, "Could not sync the standalone library selector directory");
+        match sync_directory(root_dir) {
+            Ok(()) => {
+                tracing::debug!(target: "neondojo::decision_library::restore", phase = "synced")
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Could not sync the standalone library selector directory")
+            }
         }
         Ok(())
     }
@@ -125,7 +134,7 @@ pub(super) fn export(source: &Path, destination: &Path) -> Result<()> {
     let from = snapshot(source)?;
     let matches: i64 = from.query_row("SELECT count(*) FROM matches", [], |row| row.get(0))?;
     tracing::info!(matches, "SQLite backup snapshot pinned");
-    copy_snapshot(from, staged.path())?;
+    copy_snapshot(from, staged.path(), false)?;
     staged.as_file().sync_all()?;
     staged.persist_noclobber(destination)?;
     sync_directory(parent(destination))?;
@@ -138,13 +147,24 @@ fn snapshot(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-fn copy_snapshot(from: Connection, path: &Path) -> Result<()> {
+fn copy_snapshot(from: Connection, path: &Path, restoring: bool) -> Result<()> {
     let mut to = Connection::open(path)?;
     to.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;")?;
     {
         let backup = Backup::new(&from, &mut to)?;
+        let mut complete = false;
+        if restoring {
+            match backup.step(128)? {
+                StepResult::More => tracing::debug!(
+                    target: "neondojo::decision_library::restore", phase = "copying",
+                    remaining_pages = backup.progress().remaining,
+                ),
+                StepResult::Done => complete = true,
+                _ => anyhow::bail!("Could not start copying the pinned SQLite snapshot"),
+            }
+        }
         ensure!(
-            backup.step(-1)? == StepResult::Done,
+            complete || backup.step(-1)? == StepResult::Done,
             "Could not copy the pinned SQLite snapshot"
         );
     }

@@ -22,6 +22,8 @@ Each trial starts with the reviewer running and a fresh restore target. The time
 
 The online backup uses a separate reader with a pinned snapshot while XG imports continue on the writer. It validates the copy before publishing a self-contained file. Restore validates the application ID, supported schema, integrity, and references in a separate generation. It then opens the restored decision and publishes the generation selector. The previous database remains on disk. The signed standalone bundle selected the restored generation and reopened its cube note on launch. A regression test rejects a file with the wrong schema and confirms the active library and its newer note remain available.
 
+The follow-up crash test interrupts the page copy, staging and selector publication, then checks the exact notes and the previous database file after restart. [Interrupted restore results](sqlite-gpui-interrupted-restore.md)
+
 ## Reproduce
 
 Use the stopped libraries from the [112-match benchmark](sqlite-gpui-large-match-library.md) as the seed. Pass additional XG files in a separate import folder. The measured folder contained the two bundled XG files and 12 distinct files from a local tournament archive. The harness clones both source databases into a new private work directory and exercises the same restore code as the file chooser.

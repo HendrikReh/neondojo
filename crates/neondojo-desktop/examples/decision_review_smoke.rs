@@ -20,19 +20,38 @@ const NOTE: &str = "Recheck the final bearoff in game 10.";
 
 #[path = "decision_review_smoke/recovery.rs"]
 mod recovery;
+#[path = "decision_review_smoke/restore_pause.rs"]
+mod restore_pause;
 
 fn main() -> Result<()> {
+    use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
     let launch = Instant::now();
-    tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_env_filter("neondojo_desktop=info,neondojo::decision_library=info")
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    ensure!(args.len() >= 2, "Expected a workflow and storage argument");
+    let pause = if args[0] == "recovery-restore" && args.len() == 4 {
+        let phase = args
+            .pop()
+            .unwrap()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("Invalid restore phase"))?;
+        Some(restore_pause::RestorePause(phase))
+    } else {
+        None
+    };
+    let filter = if pause.is_some() {
+        "neondojo_desktop=info,neondojo::decision_library::restore=debug"
+    } else {
+        "neondojo_desktop=info,neondojo::decision_library=info"
+    };
+    tracing_subscriber::registry()
+        .with(EnvFilter::new(filter))
+        .with(tracing_subscriber::fmt::layer().with_ansi(false))
+        .with(pause)
         .init();
     println!(
         "Review SQLite runtime {}",
         neondojo::decision_library::sqlite_version()
     );
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    ensure!(args.len() >= 2, "Expected a workflow and storage argument");
     let storage = if args[1] == "--postgres-review" {
         Storage::Postgres
     } else {
@@ -44,7 +63,7 @@ fn main() -> Result<()> {
     {
         ensure!(
             args.len() == 3,
-            "Usage: decision_review_smoke recovery-backup|recovery-restore|recovery-reopen STORAGE PLAN"
+            "Usage: decision_review_smoke recovery-backup|recovery-restore|recovery-reopen STORAGE PLAN [RESTORE_PHASE]"
         );
         let plan: recovery::RecoveryPlan = serde_json::from_slice(&std::fs::read(&args[2])?)?;
         let advance = match args[0].to_str() {

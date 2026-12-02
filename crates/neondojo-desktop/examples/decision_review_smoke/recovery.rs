@@ -14,6 +14,8 @@ pub(super) struct RecoveryPlan {
     folder: Option<PathBuf>,
     checker_ids: String,
     cube_ids: String,
+    checker_note: Option<String>,
+    cube_note: Option<String>,
 }
 
 impl RecoveryPlan {
@@ -122,7 +124,11 @@ impl RecoveryPlan {
 
     fn check(&self, window: &Window, cube: bool) {
         self.check_ids(window, cube);
-        let note = if cube { CUBE_NOTE } else { CHECKER_NOTE };
+        let note = if cube {
+            self.cube_note.as_deref().unwrap_or(CUBE_NOTE)
+        } else {
+            self.checker_note.as_deref().unwrap_or(CHECKER_NOTE)
+        };
         assert_eq!(note_field(window).1, note);
         assert_eq!(window.find("review-save").disabled(), Some(true));
     }
