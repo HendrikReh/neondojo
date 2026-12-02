@@ -1,5 +1,6 @@
 //! Prepare the same played events and immutable source analyses as the PostgreSQL importer.
-use crate::{imported_analysis::extract_with_moves, move_catalog::StoredMove};
+use super::error_search::{self, ErrorProjection};
+use crate::{imported_analysis::extract_with_moves, model::MatchGame, move_catalog::StoredMove};
 use anyhow::{Context, Result};
 use rusqlite::{Transaction, params};
 use std::collections::HashMap;
@@ -78,6 +79,28 @@ impl Catalog {
     #[cfg(test)]
     pub(super) fn first_checker_event_id(&self) -> Uuid {
         self.moves.iter().find(|m| m.position.is_some()).unwrap().id
+    }
+
+    pub(super) fn error_projections(&self, games: &[MatchGame]) -> Result<Vec<ErrorProjection>> {
+        let moves: HashMap<_, StoredMove> = self
+            .moves
+            .iter()
+            .map(|row| Ok(((row.game, row.event), serde_json::from_str(&row.data)?)))
+            .collect::<Result<_>>()?;
+        let mut errors = Vec::new();
+        for row in &self.analyses {
+            let record: crate::imported_analysis::ImportedAnalysisData =
+                serde_json::from_str(&row.data)?;
+            if let Some(event) = moves.get(&(row.game, row.event)) {
+                errors.extend(error_search::project(
+                    event,
+                    &record,
+                    record.checker_ply,
+                    games,
+                ));
+            }
+        }
+        Ok(errors)
     }
 
     pub(super) fn insert(&self, tx: &Transaction<'_>, id: Uuid) -> Result<()> {

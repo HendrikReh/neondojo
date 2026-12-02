@@ -4,8 +4,8 @@ use gpui_kit::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     Window, div,
 };
-use neondojo::decision_library::{ReviewCursor, ReviewFilter, ReviewKind, ReviewPage};
-use neondojo_i18n::{I18n, Param, format_decimal};
+use neondojo::decision_library::{ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewRow};
+use neondojo_i18n::{I18n, Locale, Param, format_decimal};
 use uuid::Uuid;
 
 pub(super) struct DecisionList {
@@ -43,6 +43,7 @@ impl Review {
         let id = decision.played.match_uuid;
         if self.decisions.match_id == Some(id) && self.decisions.page.is_some() {
             self.library.visible = false;
+            self.errors.visible = false;
             self.decisions.visible = true;
             cx.notify();
         } else {
@@ -178,36 +179,7 @@ impl DecisionList {
             .children(items.is_empty().then(|| app("matchAnalysis.noDecisions")))
             .children(items.iter().enumerate().map(|(index, row)| {
                 let player = players.get(row.player as usize).map_or("", String::as_str);
-                let (kind, number) = match row.kind {
-                    ReviewKind::Checker => (label("ply"), row.checker_ply.unwrap_or(row.move_no)),
-                    ReviewKind::Cube => (label("cubeAction"), row.move_no),
-                };
-                let notation = if row.target.is_before_roll() {
-                    source("noDouble")
-                } else {
-                    row.notation.as_str()
-                };
-                let grade = row.severity.map_or_else(
-                    || app("matchAnalysis.unavailable").to_owned(),
-                    |grade| {
-                        I18n::t(locale, "app", &format!("severity.{}", grade.as_str())).to_owned()
-                    },
-                );
-                let evaluation = match row.equity_loss {
-                    Some(value) => {
-                        format!(
-                            "{} {} · {grade}",
-                            app("matchAnalysis.equityLoss"),
-                            format_decimal(locale, value, 3, 3)
-                        )
-                    }
-                    None => grade,
-                };
-                let title = format!(
-                    "{} {} · {kind} {number} · {player} · {notation} · {evaluation}",
-                    label("game"),
-                    row.game_no
-                );
+                let title = review_row_label(locale, player, row);
                 let target = row.target;
                 div()
                     .flex()
@@ -276,4 +248,38 @@ impl DecisionList {
             .child(rows)
             .child(paging)
     }
+}
+
+pub(super) fn review_row_label(locale: Locale, player: &str, row: &ReviewRow) -> String {
+    let app = |key| I18n::t(locale, "app", key);
+    let label = |key| I18n::t(locale, "decisionReview", key);
+    let source = |key| I18n::t(locale, "analysis-source", key);
+    let (kind, number) = match row.kind {
+        ReviewKind::Checker => (label("ply"), row.checker_ply.unwrap_or(row.move_no)),
+        ReviewKind::Cube => (label("cubeAction"), row.move_no),
+    };
+    let notation = if row.target.is_before_roll() {
+        source("noDouble")
+    } else {
+        row.notation.as_str()
+    };
+    let grade = row.severity.map_or_else(
+        || app("matchAnalysis.unavailable").to_owned(),
+        |grade| I18n::t(locale, "app", &format!("severity.{}", grade.as_str())).to_owned(),
+    );
+    let evaluation = match row.equity_loss {
+        Some(value) => {
+            format!(
+                "{} {} · {grade}",
+                app("matchAnalysis.equityLoss"),
+                format_decimal(locale, value, 3, 3)
+            )
+        }
+        None => grade,
+    };
+    format!(
+        "{} {} · {kind} {number} · {player} · {notation} · {evaluation}",
+        label("game"),
+        row.game_no
+    )
 }

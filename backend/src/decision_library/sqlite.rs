@@ -5,6 +5,7 @@ use super::{
     Decision, LibraryMatch, MatchDetails, NEIGHBORS, Neighbors, PAGE_SIZE, ReviewTarget,
     SavedPosition,
     catalog::{self, Catalog},
+    error_search::{self, ErrorProjection},
 };
 use crate::{
     annotations::AnnotationUpdate,
@@ -35,6 +36,7 @@ struct Match {
     players: [String; 2],
     games: String,
     catalog: Catalog,
+    errors: Vec<ErrorProjection>,
     rows: Vec<([u8; 16], String)>,
 }
 
@@ -73,6 +75,8 @@ impl Match {
             occurrences.insert((p.game_no, p.ply), position.id);
             rows.push((*position.id.as_bytes(), serde_json::to_string(&position)?));
         }
+        let catalog = Catalog::prepare(&converted.sgf, id, &occurrences)?;
+        let errors = catalog.error_projections(&parsed.games)?;
         Ok(Self {
             id,
             filename: path
@@ -82,7 +86,8 @@ impl Match {
                 .into(),
             hash: Sha256::digest(&original).to_vec(),
             original,
-            catalog: Catalog::prepare(&converted.sgf, id, &occurrences)?,
+            catalog,
+            errors,
             sgf: converted.sgf,
             players: parsed.players,
             games: serde_json::to_string(&parsed.games)?,
@@ -143,7 +148,7 @@ pub struct Library {
 }
 
 const APP_ID: i32 = 0x4e444a31;
-const SCHEMA_VERSION: i32 = 7;
+const SCHEMA_VERSION: i32 = 8;
 
 fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i32)> {
     db.query_row(
@@ -202,6 +207,9 @@ fn configure_writer(mut db: Connection, initialize: bool) -> Result<Connection> 
         }
         if current.1 < 7 {
             tx.execute_batch(include_str!("match_retention.sql"))?;
+        }
+        if current.1 < 8 {
+            error_search::migrate(&tx)?;
         }
         tx.commit()?;
     }
@@ -620,6 +628,7 @@ fn write_group(
         if let Some((data, _)) = &job {
             let id = data.insert(&tx)?;
             if id == data.id {
+                error_search::insert(&tx, &data.errors, &data.players, &data.hash)?;
                 tx.execute(
                     "INSERT INTO match_search(match_id,search_text)
                      SELECT id,white || ' ' || black || ' ' || filename FROM matches WHERE id=?",
@@ -815,6 +824,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn library_error_search_pages_by_loss_and_excludes_deleted_sources() -> Result<()> {
+        use crate::decision_library::{ReviewKind, ReviewTarget};
+
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("library.sqlite3");
+        let library = DecisionLibrary::Sqlite(Library::open(path).await?);
+        let checker = library.import(wc2014()).await?;
+        let mut cursor = None;
+        let mut losses = Vec::new();
+        loop {
+            let page = library
+                .search_errors(
+                    "  DOUGLAS MAYFIELD  ".into(),
+                    Some(ReviewKind::Cube),
+                    cursor,
+                )
+                .await?;
+            for hit in page.items {
+                assert_eq!(hit.player, "Douglas Mayfield");
+                assert_eq!(hit.row.kind, ReviewKind::Cube);
+                assert_eq!(
+                    hit.row.severity,
+                    Some(
+                        crate::configuration::ErrorThresholds::default()
+                            .classify(hit.row.equity_loss.unwrap())
+                    )
+                );
+                let decision = library.open_review_target(hit.row.target).await?;
+                assert_eq!(decision.played.move_no, hit.row.move_no);
+                assert_eq!(decision.played.kind, "cube");
+                assert!(!decision.analysis.is_empty());
+                if matches!(hit.row.target, ReviewTarget::BeforeRoll(_)) {
+                    assert_eq!(decision.played.dice, [0, 0]);
+                }
+                losses.push(hit.row.equity_loss.unwrap());
+            }
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert!(!losses.is_empty());
+        assert!(losses.windows(2).all(|pair| pair[0] >= pair[1]));
+        let checkers = library
+            .search_errors("Douglas Mayfield".into(), Some(ReviewKind::Checker), None)
+            .await?;
+        assert_eq!(checkers.items.len(), 15);
+        assert!(checkers.next.is_some());
+        assert!(
+            checkers
+                .items
+                .iter()
+                .all(|hit| hit.row.kind == ReviewKind::Checker)
+        );
+        library.set_saved(&checker, true).await?;
+        library.delete_match(checker.played.match_uuid).await?;
+        assert!(
+            library
+                .search_errors("Douglas Mayfield".into(), None, None)
+                .await?
+                .items
+                .is_empty()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn deleted_match_reopens_its_bookmarked_checker_and_cube_after_restart() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite");
@@ -979,7 +1055,11 @@ mod tests {
     {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite");
-        let mut db = writer(&path)?;
+        let mut db = Connection::open(&path)?;
+        db.pragma_update(None, "application_id", APP_ID)?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        db.execute_batch(include_str!("catalogs.sql"))?;
+        db.execute_batch(include_str!("cube_review.sql"))?;
         let tx = db.transaction()?;
         for index in 0..27 {
             tx.execute(
@@ -988,12 +1068,6 @@ mod tests {
                 [format!("Round {index:02} \"100%\".xg")],
             )?;
         }
-        // Exercise the real version-three backfill and search an existing library.
-        tx.execute_batch(
-            "ALTER TABLE matches DROP COLUMN collection_only;
-             DROP TABLE match_details; DROP TABLE saved_positions;
-             DROP TABLE match_search; PRAGMA user_version=3;",
-        )?;
         tx.commit()?;
         drop(db);
         let library = DecisionLibrary::Sqlite(Library::open(path).await?);

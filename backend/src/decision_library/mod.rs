@@ -1,5 +1,6 @@
 //! Storage boundary for the standalone XG decision reviewer.
 mod catalog;
+mod error_search;
 mod metadata;
 mod review;
 mod sqlite;
@@ -16,6 +17,7 @@ use anyhow::{Context, Result, ensure};
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
+pub use error_search::{ErrorSearchCursor, ErrorSearchHit, ErrorSearchPage};
 pub use metadata::MatchDetails;
 pub use review::{ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewRow, ReviewTarget};
 

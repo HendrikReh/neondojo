@@ -155,6 +155,7 @@ impl Review {
                         view.db = Some(db);
                         view.library = super::LibraryView::new(window, cx);
                         view.decisions = super::DecisionList::default();
+                        view.errors = super::ErrorSearchView::new(window, cx);
                         view.apply_decision(decision, operation, start, window, cx);
                         done
                     }
