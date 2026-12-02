@@ -1,5 +1,6 @@
 //! Native first-workflow view shared by the standalone library and its PostgreSQL baseline.
 mod library;
+mod metadata;
 mod recovery;
 
 pub use recovery::{BackupReviewTo, ImportReviewPath, RestoreReviewFrom};
@@ -134,6 +135,7 @@ enum Operation {
     Reopen,
     Import(PathBuf),
     OpenMatch(uuid::Uuid),
+    DeleteMatch(uuid::Uuid),
     Browse(LibraryMode, String, Vec<Option<i64>>),
     Select(i32),
     Event(uuid::Uuid),
@@ -149,6 +151,7 @@ enum Outcome {
         cursors: Vec<Option<i64>>,
     },
     Imported(FolderImport),
+    Deleted(uuid::Uuid),
 }
 
 struct Review {
@@ -256,6 +259,7 @@ impl Review {
             Operation::Reopen => "reopen",
             Operation::Import(_) => "import",
             Operation::OpenMatch(_) => "match_open",
+            Operation::DeleteMatch(_) => "match_delete",
             Operation::Browse(LibraryMode::Matches, ..) => "search",
             Operation::Browse(LibraryMode::Saved, ..) => "saved_search",
             Operation::Select(_) | Operation::Event(_) => "select",
@@ -271,6 +275,10 @@ impl Review {
                 }
                 Operation::Import(path) => Some(db.import(path).await?),
                 Operation::OpenMatch(id) => Some(db.decision(id, 0).await?),
+                Operation::DeleteMatch(id) => {
+                    db.delete_match(id).await?;
+                    return Ok(Outcome::Deleted(id));
+                }
                 Operation::Browse(mode, query, cursors) => {
                     let cursor = cursors.last().copied().flatten();
                     let page = match mode {
@@ -346,6 +354,23 @@ impl Review {
                         view.library.page = None;
                         view.library.visible = true;
                         view.library_search(window, cx);
+                    }
+                    Ok(Outcome::Deleted(id)) => {
+                        tracing::info!(
+                            storage = view.name,
+                            operation = name,
+                            elapsed_us = start.elapsed().as_micros() as u64,
+                            "decision review"
+                        );
+                        if view
+                            .decision
+                            .as_ref()
+                            .is_some_and(|d| d.played.match_uuid == id)
+                        {
+                            view.decision = None;
+                        }
+                        view.library.page = None;
+                        view.library_page(vec![None], window, cx);
                     }
                     Ok(Outcome::Decision(decision)) => {
                         view.apply_decision(
@@ -663,7 +688,7 @@ impl Render for Review {
             );
         layout = layout.child(self.recovery_controls(cx));
         if self.library.visible {
-            layout = layout.child(self.library.render(self.busy, cx));
+            layout = layout.child(self.library.render(self.busy, standalone, cx));
         } else if let Some(d) = &self.decision {
             let p = &d.played;
             let ordinal = d.checker.as_ref().map(|position| position.ordinal);
@@ -723,11 +748,30 @@ impl Render for Review {
             };
             let ids = format!("GNUbg   {}:{}", p.position_id, p.gnubg_match_id);
             layout = layout
-                .child(format!(
-                    "{}   ·   {} / {}",
-                    d.filename, d.players[0], d.players[1]
-                ))
-                .child(nav)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(format!(
+                            "{}   ·   {} / {}",
+                            d.filename, d.players[0], d.players[1]
+                        ))
+                        .children(d.source_available.then(|| {
+                            ActionButton::new("review-edit-match")
+                                .label(I18n::t(locale, "library", "editMatch"))
+                                .disabled(self.busy)
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.edit_match_details(window, cx);
+                                }))
+                        }))
+                        .children((!d.source_available).then(|| {
+                            div()
+                                .text_color(palette.muted)
+                                .child(label("sourceDeleted"))
+                        })),
+                )
+                .children(d.source_available.then_some(nav))
                 .child(
                     div()
                         .id("review-decision")
