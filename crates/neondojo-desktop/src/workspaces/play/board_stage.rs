@@ -1061,10 +1061,22 @@ impl PlayBoardStage {
                         .v_flex()
                         .flex_1()
                         .min_h(px(0.0))
-                        .gap(px(8.0))
                         .overflow_y_scroll()
-                        .child(match_info)
-                        .when_some(actions, |this, actions| this.child(actions)),
+                        .child(
+                            // Auto margins center the turn status between the
+                            // player cards and collapse when it overflows, so
+                            // the scroll still starts at its top.
+                            div()
+                                .id("play-side-turn-panel")
+                                .test_support()
+                                .v_flex()
+                                .w_full()
+                                .flex_shrink_0()
+                                .my_auto()
+                                .gap(px(8.0))
+                                .child(match_info)
+                                .when_some(actions, |this, actions| this.child(actions)),
+                        ),
                 )
                 .child(human_card)
                 .into_any_element(),
