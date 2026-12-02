@@ -76,6 +76,7 @@ impl ErrorSearchView {
             .page
             .as_ref()
             .map_or(&[][..], |page| page.items.as_slice());
+        let practice = items.iter().map(|hit| hit.row.target).collect::<Vec<_>>();
         let toolbar = div()
             .flex()
             .flex_wrap()
@@ -126,6 +127,14 @@ impl ErrorSearchView {
                             view.submit_error_search(kind, window, cx)
                         }))
                 }),
+            )
+            .child(
+                ActionButton::new("errors-practice-results")
+                    .label(I18n::t(locale, "decision-search", "practice"))
+                    .disabled(busy || practice.is_empty())
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.perform(Operation::PracticeResults(practice.clone()), window, cx);
+                    })),
             );
         let rows = div()
             .id(("errors-rows", page_index))

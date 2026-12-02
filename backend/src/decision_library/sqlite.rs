@@ -891,6 +891,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn xg_practice_scores_covered_checker_answer_and_reports_uncovered_move() -> Result<()> {
+        use crate::{
+            backgammon::{checker_paths, checker_turn_from_path},
+            decision_library::ReviewKind,
+            play::PlayStep,
+            practice::evaluation::{PracticeAnswer, PracticeVerdict},
+        };
+
+        let directory = tempfile::tempdir()?;
+        let db =
+            DecisionLibrary::Sqlite(Library::open(directory.path().join("library.sqlite3")).await?);
+        db.import(wc2014()).await?;
+        let errors = db
+            .search_errors("Douglas Mayfield".into(), Some(ReviewKind::Checker), None)
+            .await?;
+        let mut saw_uncovered = false;
+        let mut saw_comparable_error = false;
+        for hit in errors.items {
+            let question = db
+                .practice_question(hit.row.target)
+                .await?
+                .context("Eligible checker question")?;
+            assert_eq!(question.kind, "checker");
+            assert!(question.position.notation.is_empty());
+            let p = &question.position;
+            let best_board = crate::move_assessments::after_play(p, &question.original.best)
+                .context("Legal best play")?;
+            let paths = checker_paths(
+                p.board.as_slice().try_into()?,
+                p.player,
+                p.dice.as_slice().try_into()?,
+            )?;
+            let mut saw_best = false;
+            for path in paths {
+                let steps = checker_turn_from_path(&path, p.player)
+                    .steps
+                    .into_iter()
+                    .map(|(from, to)| PlayStep { from, to })
+                    .collect();
+                let result = question.check(&PracticeAnswer::Checker { steps })?;
+                if path.board == best_board {
+                    let result = result.context("Best play is covered")?;
+                    assert_eq!(result.verdict, PracticeVerdict::Best);
+                    assert_eq!(result.equity_loss, 0.0);
+                    saw_best = true;
+                } else if let Some(result) = result {
+                    saw_comparable_error |= result.equity_loss > 0.0;
+                } else {
+                    saw_uncovered = true;
+                }
+            }
+            assert!(saw_best);
+        }
+        assert!(saw_uncovered && saw_comparable_error);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn deleted_match_reopens_its_bookmarked_checker_and_cube_after_restart() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("library.sqlite");

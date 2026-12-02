@@ -18,6 +18,8 @@ use std::{
 const CUBE_NOTE: &str = "Revisit the opening-game double before the drop.";
 const NOTE: &str = "Recheck the final bearoff in game 10.";
 
+#[path = "decision_review_smoke/practice.rs"]
+mod practice;
 #[path = "decision_review_smoke/recovery.rs"]
 mod recovery;
 #[path = "decision_review_smoke/restore_pause.rs"]
@@ -69,6 +71,30 @@ fn main() -> Result<()> {
         Storage::Sqlite(PathBuf::from(&args[1]))
     };
     match args[0].to_str() {
+        Some("practice-compare" | "practice-native") => {
+            ensure!(
+                args.len() == 3,
+                "Usage: decision_review_smoke practice-compare|practice-native STORAGE PLAN"
+            );
+            let path = PathBuf::from(&args[2]);
+            if args[0] == "practice-compare" {
+                let Storage::Sqlite(sqlite) = storage else {
+                    anyhow::bail!("Comparison needs a disposable SQLite library");
+                };
+                return practice::compare(sqlite, path);
+            }
+            let cases: Vec<practice::Case> = serde_json::from_slice(&std::fs::read(path)?)?;
+            ensure!(!cases.is_empty(), "No practice cases");
+            let mut round = practice::NativeRound::default();
+            return run_smoke(
+                storage,
+                None,
+                0,
+                move |stage, window, cx| round.advance(&cases, stage, window, cx),
+                launch,
+                "WC2014 imported practice results",
+            );
+        }
         Some("error-search-compare" | "error-search-native") => {
             ensure!(
                 args.len() == 3,

@@ -13,10 +13,10 @@ use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::deck_picker::deck_picker;
 use crate::ui::icons::ActionIconName;
-use crate::ui::modal::ModalBusyLock;
+use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use gpui_kit::{
-    AppContext, Context, Entity, FontWeight, IntoElement, ParentElement, Render, SharedString,
-    Styled, Subscription, Window,
+    App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -24,9 +24,11 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
+use neondojo::decision_library::ImportedPracticeQuestion;
 use neondojo::facade::BackendFacade;
 use neondojo::learning::{AddDecisionsResult, DecisionAddStatus, Deck};
 use neondojo::match_analysis::CubeEquityUnit as BackendCubeEquityUnit;
+use neondojo::model::Position;
 use neondojo::practice::evaluation::{
     CubeOfferAction, CubeResponseAction, PracticeAnswer, PracticeEvaluation, PracticeVerdict,
 };
@@ -35,6 +37,7 @@ use neondojo::recurring_mistakes::{
 };
 use neondojo_board::{BoardEvent, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_equity, localize_decision};
+use std::sync::Arc;
 use uuid::Uuid;
 
 // ── Add Decisions to Deck Dialog ─────────────────────────────────────────────
@@ -309,11 +312,66 @@ fn format_decision_deck_outcome(locale: Locale, outcome: &AddDecisionsResult) ->
 enum DecisionPracticeOutcome {
     Attempt(Box<MistakeAttempt>),
     Revealed(MistakeAnswer),
+    NotEvaluated(MistakeAnswer),
+}
+
+#[derive(Clone)]
+enum PracticeSource {
+    Native(MistakeReference),
+    Imported(Arc<ImportedPracticeQuestion>),
+}
+
+#[derive(Clone)]
+struct RoundQuestion {
+    kind: String,
+    position: Position,
+    players: [String; 2],
+    game_no: i32,
+    event: i32,
+    source: PracticeSource,
+}
+
+pub(crate) fn open_imported_practice(
+    window: &mut Window,
+    cx: &mut App,
+    questions: Vec<ImportedPracticeQuestion>,
+) {
+    let title = I18n::t(current_locale(cx), "recurring-mistakes", "practiceTitle");
+    let busy = ModalBusyLock::new_entity(false, cx);
+    let body = cx.new(|cx| {
+        DecisionPracticeDialogView::with_questions(
+            None,
+            questions
+                .into_iter()
+                .map(|question| RoundQuestion {
+                    kind: question.kind.into(),
+                    position: question.position.clone(),
+                    players: question.players.clone(),
+                    game_no: question.game_no,
+                    event: question.event,
+                    source: PracticeSource::Imported(Arc::new(question)),
+                })
+                .collect(),
+            busy.clone(),
+            window,
+            cx,
+        )
+    });
+    open_modal_dialog(
+        window,
+        cx,
+        ModalConfig::new(title)
+            .size(ModalSize::ExtraWide)
+            .busy_lock(busy),
+        move |_, _| body.clone().into_any_element(),
+        None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+        None,
+    );
 }
 
 pub(super) struct DecisionPracticeDialogView {
     facade: Option<BackendFacade>,
-    questions: Vec<DecisionHitRow>,
+    questions: Vec<RoundQuestion>,
     index: usize,
     board: Entity<BoardView>,
     checker_draft: Option<CheckerPracticeDraft>,
@@ -328,6 +386,27 @@ impl DecisionPracticeDialogView {
     pub(super) fn new(
         facade: Option<BackendFacade>,
         questions: Vec<DecisionHitRow>,
+        busy: ModalBusyLock,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let questions = questions
+            .into_iter()
+            .map(|row| RoundQuestion {
+                kind: row.kind,
+                position: row.position,
+                players: row.players,
+                game_no: row.reference.game_no,
+                event: row.reference.decision_no,
+                source: PracticeSource::Native(row.reference),
+            })
+            .collect();
+        Self::with_questions(facade, questions, busy, window, cx)
+    }
+
+    fn with_questions(
+        facade: Option<BackendFacade>,
+        questions: Vec<RoundQuestion>,
         busy: ModalBusyLock,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -377,7 +456,7 @@ impl DecisionPracticeDialogView {
         view
     }
 
-    fn current(&self) -> Option<&DecisionHitRow> {
+    fn current(&self) -> Option<&RoundQuestion> {
         self.questions.get(self.index)
     }
 
@@ -405,7 +484,8 @@ impl DecisionPracticeDialogView {
             let preview = self.outcome.as_ref().map(|o| {
                 let best = match o {
                     DecisionPracticeOutcome::Attempt(a) => &a.evaluation.best,
-                    DecisionPracticeOutcome::Revealed(r) => &r.best,
+                    DecisionPracticeOutcome::Revealed(r)
+                    | DecisionPracticeOutcome::NotEvaluated(r) => &r.best,
                 };
                 draft.project_notation_preview(best)
             });
@@ -441,19 +521,40 @@ impl DecisionPracticeDialogView {
         let Some(q) = self.current().cloned() else {
             return;
         };
+        if self.submitting || self.outcome.is_some() {
+            return;
+        }
+        self.error = None;
+        let reference = match q.source {
+            PracticeSource::Imported(question) => {
+                match question.check(&answer) {
+                    Ok(Some(evaluation)) => {
+                        self.outcome =
+                            Some(DecisionPracticeOutcome::Attempt(Box::new(MistakeAttempt {
+                                evaluation,
+                                original: question.original.clone(),
+                            })))
+                    }
+                    Ok(None) => {
+                        self.outcome = Some(DecisionPracticeOutcome::NotEvaluated(
+                            question.original.clone(),
+                        ))
+                    }
+                    Err(err) => {
+                        self.error = Some(format_domain_error(current_locale(cx), &err).into())
+                    }
+                }
+                self.sync_board(cx);
+                return;
+            }
+            PracticeSource::Native(reference) => reference,
+        };
         let Some(facade) = self.facade.clone() else {
             return;
         };
-        if self.submitting {
-            return;
-        }
         self.submitting = true;
         self.busy.set_busy_cx(true, cx);
-        self.error = None;
-        let req = MistakeAttemptRequest {
-            reference: q.reference,
-            answer,
-        };
+        let req = MistakeAttemptRequest { reference, answer };
         let Some(task) = spawn_facade_write(cx, move || async move {
             facade.attempt_recurring_mistake(req).await
         }) else {
@@ -489,16 +590,23 @@ impl DecisionPracticeDialogView {
         let Some(q) = self.current().cloned() else {
             return;
         };
+        if self.submitting || self.outcome.is_some() {
+            return;
+        }
+        self.error = None;
+        let reference = match q.source {
+            PracticeSource::Imported(question) => {
+                self.outcome = Some(DecisionPracticeOutcome::Revealed(question.original.clone()));
+                self.sync_board(cx);
+                return;
+            }
+            PracticeSource::Native(reference) => reference,
+        };
         let Some(facade) = self.facade.clone() else {
             return;
         };
-        if self.submitting {
-            return;
-        }
         self.submitting = true;
         self.busy.set_busy_cx(true, cx);
-        self.error = None;
-        let reference = q.reference;
         let Some(task) = spawn_facade_read(cx, move || async move {
             facade.reveal_recurring_mistake(&reference).await
         }) else {
@@ -572,8 +680,8 @@ impl Render for DecisionPracticeDialogView {
             "recurring-mistakes",
             "location",
             &[
-                ("game", Param::from(i64::from(q.reference.game_no))),
-                ("decision", Param::from(i64::from(q.reference.decision_no))),
+                ("game", Param::from(i64::from(q.game_no))),
+                ("decision", Param::from(i64::from(q.event))),
             ],
         );
 
@@ -741,24 +849,41 @@ impl Render for DecisionPracticeDialogView {
             DecisionPracticeOutcome::Attempt(attempt) => {
                 render_attempt_feedback(locale, p, &q, &attempt.evaluation)
             }
-            DecisionPracticeOutcome::Revealed(ans) => div()
-                .v_flex()
-                .gap(px(4.0))
-                .p(px(10.0))
-                .rounded(px(8.0))
-                .bg(p.surface_alt)
-                .border_1()
-                .border_color(p.border)
-                .child(div().text_body().text_color(p.text).child(format!(
-                    "{}: {} · {}: {} · {}: {}",
-                    rm("best"),
-                    localize_decision(locale, &ans.best),
-                    rm("played"),
-                    localize_decision(locale, &ans.played),
-                    rm("loss"),
-                    format_decimal(locale, ans.equity_loss, 3, 3)
-                )))
-                .into_any_element(),
+            DecisionPracticeOutcome::Revealed(ans) | DecisionPracticeOutcome::NotEvaluated(ans) => {
+                div()
+                    .v_flex()
+                    .gap(px(4.0))
+                    .p(px(10.0))
+                    .rounded(px(8.0))
+                    .bg(p.surface_alt)
+                    .border_1()
+                    .border_color(p.border)
+                    .when(
+                        matches!(outcome, DecisionPracticeOutcome::NotEvaluated(_)),
+                        |view| {
+                            let label = I18n::t(locale, "app", "matchAnalysis.unavailable");
+                            view.child(
+                                div()
+                                    .id("ds-prac-not-evaluated")
+                                    .test_support()
+                                    .role(gpui_kit::accesskit::Role::Group)
+                                    .aria_label(label)
+                                    .text_color(p.text)
+                                    .child(label),
+                            )
+                        },
+                    )
+                    .child(div().text_body().text_color(p.text).child(format!(
+                        "{}: {} · {}: {} · {}: {}",
+                        rm("best"),
+                        localize_decision(locale, &ans.best),
+                        rm("played"),
+                        localize_decision(locale, &ans.played),
+                        rm("loss"),
+                        format_decimal(locale, ans.equity_loss, 3, 3)
+                    )))
+                    .into_any_element()
+            }
         });
 
         div()
@@ -783,7 +908,10 @@ impl Render for DecisionPracticeDialogView {
                         div()
                             .text_meta()
                             .text_color(p.muted)
-                            .child(rm("practiceHelp")),
+                            .child(match &q.source {
+                                PracticeSource::Imported(_) => rm("xgSource"),
+                                PracticeSource::Native(_) => rm("practiceHelp"),
+                            }),
                     ),
             )
             .child(div().w_full().h(px(360.0)).child(self.board.clone()))
@@ -791,6 +919,19 @@ impl Render for DecisionPracticeDialogView {
                 this.child(StatusBanner::new("ds-prac-err", BannerKind::Error, err).palette(p))
             })
             .when_some(feedback, |this, fb| this.child(fb))
+            .when_some(
+                self.outcome.as_ref().and_then(|_| match &q.source {
+                    PracticeSource::Imported(question) => Some(&question.original),
+                    PracticeSource::Native(_) => None,
+                }),
+                |this, original| {
+                    this.child(div().text_meta().text_color(p.muted).child(format!(
+                        "{} · {}",
+                        original.engine,
+                        original.depth.as_deref().unwrap_or(rm("unknownDepth")),
+                    )))
+                },
+            )
             .child(controls)
             .into_any_element()
     }
@@ -799,7 +940,7 @@ impl Render for DecisionPracticeDialogView {
 fn render_attempt_feedback(
     locale: Locale,
     p: NeonPalette,
-    q: &DecisionHitRow,
+    q: &RoundQuestion,
     eval: &PracticeEvaluation,
 ) -> gpui_kit::AnyElement {
     let rm = |k: &'static str| I18n::t(locale, "recurring-mistakes", k);
@@ -809,7 +950,25 @@ fn render_attempt_feedback(
         PracticeVerdict::Error => (p.danger_bg, p.danger_text),
     };
 
+    let summary = format!(
+        "{}: {} ({}) · {}: {} ({}) · {}: {}",
+        I18n::t(locale, "position-browser", "practiceYourMove"),
+        localize_decision(locale, &eval.chosen),
+        eval.chosen_equity
+            .map(|e| format_equity(locale, e))
+            .unwrap_or_else(|| "—".into()),
+        rm("best"),
+        localize_decision(locale, &eval.best),
+        eval.best_equity
+            .map(|e| format_equity(locale, e))
+            .unwrap_or_else(|| "—".into()),
+        rm("loss"),
+        format_decimal(locale, eval.equity_loss, 3, 3)
+    );
     let mut box_el = div()
+        .id("ds-prac-attempt-feedback")
+        .role(gpui_kit::accesskit::Role::Group)
+        .aria_label(summary.clone())
         .v_flex()
         .gap(px(8.0))
         .p(px(10.0))
@@ -839,21 +998,7 @@ fn render_attempt_feedback(
                         .text_body()
                         .tabular_nums()
                         .text_color(p.text)
-                        .child(format!(
-                            "{}: {} ({}) · {}: {} ({}) · {}: {}",
-                            I18n::t(locale, "position-browser", "practiceYourMove"),
-                            localize_decision(locale, &eval.chosen),
-                            eval.chosen_equity
-                                .map(|e| format_equity(locale, e))
-                                .unwrap_or_else(|| "—".into()),
-                            rm("best"),
-                            localize_decision(locale, &eval.best),
-                            eval.best_equity
-                                .map(|e| format_equity(locale, e))
-                                .unwrap_or_else(|| "—".into()),
-                            rm("loss"),
-                            format_decimal(locale, eval.equity_loss, 3, 3)
-                        )),
+                        .child(summary),
                 ),
         );
 
@@ -883,5 +1028,5 @@ fn render_attempt_feedback(
         box_el = box_el.child(details);
     }
 
-    box_el.into_any_element()
+    box_el.test_support().into_any_element()
 }

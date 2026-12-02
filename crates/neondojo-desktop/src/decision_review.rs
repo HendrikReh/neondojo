@@ -33,8 +33,8 @@ use gpui_kit::{
 use library::{FolderImport, LibraryMode, LibraryPage, LibraryView, import_folder};
 use list::DecisionList;
 use neondojo::decision_library::{
-    Decision, DecisionLibrary, ErrorSearchCursor, ErrorSearchPage, ReviewCursor, ReviewFilter,
-    ReviewKind, ReviewPage, ReviewTarget,
+    Decision, DecisionLibrary, ErrorSearchCursor, ErrorSearchPage, ImportedPracticeQuestion,
+    ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewTarget,
 };
 use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
@@ -147,6 +147,7 @@ enum Operation {
     ReviewList(ReviewFilter, Vec<Option<ReviewCursor>>),
     ErrorSearch(String, Option<ReviewKind>, Vec<Option<ErrorSearchCursor>>),
     OpenError(ReviewTarget),
+    PracticeResults(Vec<ReviewTarget>),
     Select(i32),
     Event(uuid::Uuid),
     ReviewTarget(ReviewTarget),
@@ -169,6 +170,7 @@ enum Outcome {
         Vec<Option<ErrorSearchCursor>>,
     ),
     Imported(FolderImport),
+    PracticeResults(Vec<ImportedPracticeQuestion>),
     Deleted(uuid::Uuid),
 }
 
@@ -287,6 +289,7 @@ impl Review {
             Operation::ReviewList(..) => "decision_list",
             Operation::ErrorSearch(..) => "error_search",
             Operation::OpenError(_) => "error_open",
+            Operation::PracticeResults(_) => "error_practice",
             Operation::Select(_) | Operation::Event(_) | Operation::ReviewTarget(_) => "select",
             Operation::Save(_) => "save",
             Operation::SavePosition(_) => "save_position",
@@ -333,6 +336,9 @@ impl Review {
                 Operation::Event(id) => Some(db.event(id).await?),
                 Operation::ReviewTarget(target) | Operation::OpenError(target) => {
                     Some(db.open_review_target(target).await?)
+                }
+                Operation::PracticeResults(targets) => {
+                    return Ok(Outcome::PracticeResults(db.practice_page(targets).await?));
                 }
                 Operation::ErrorSearch(player, kind, cursors) => {
                     let after = cursors.last().copied().flatten();
@@ -396,6 +402,19 @@ impl Review {
                         view.library.visible = false;
                         view.decisions.visible = false;
                         view.errors.show(player, kind, cursors, page);
+                        cx.notify();
+                    }
+                    Ok(Outcome::PracticeResults(questions)) => {
+                        if questions.is_empty() {
+                            view.error = Some(
+                                I18n::t(current_locale(cx), "recurring-mistakes", "noQuestions")
+                                    .into(),
+                            );
+                        } else {
+                            crate::workspaces::positions::open_imported_practice(
+                                window, cx, questions,
+                            );
+                        }
                         cx.notify();
                     }
                     Ok(Outcome::Imported(report)) => {
