@@ -317,6 +317,9 @@ fn validate_schema(db: &Connection) -> Result<()> {
     if version >= 4 {
         expected.execute_batch(include_str!("../library_search.sql"))?;
     }
+    if version >= 5 {
+        expected.execute_batch(include_str!("../saved_positions.sql"))?;
+    }
     let schema = |db: &Connection| -> rusqlite::Result<Vec<_>> {
         db.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name")?
             .query_map([], |row| row.get::<_, String>(0))?

@@ -26,8 +26,8 @@ use gpui_kit::{
     component::input::{InputEvent, Textarea, TextareaState},
     div, px,
 };
-use library::{FolderImport, LibraryView, import_folder};
-use neondojo::decision_library::{Decision, DecisionLibrary, MatchPage};
+use library::{FolderImport, LibraryMode, LibraryPage, LibraryView, import_folder};
+use neondojo::decision_library::{Decision, DecisionLibrary};
 use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
 use recovery::RecoveryStatus;
@@ -134,16 +134,17 @@ enum Operation {
     Reopen,
     Import(PathBuf),
     OpenMatch(uuid::Uuid),
-    Browse(String, Vec<Option<i64>>),
+    Browse(LibraryMode, String, Vec<Option<i64>>),
     Select(i32),
     Event(uuid::Uuid),
     Save(String),
+    SavePosition(bool),
 }
 
 enum Outcome {
     Decision(Option<Box<Decision>>),
     Matches {
-        page: MatchPage,
+        page: LibraryPage,
         query: String,
         cursors: Vec<Option<i64>>,
     },
@@ -248,16 +249,18 @@ impl Review {
         self.error = None;
         let current_match = self.decision.as_ref().map(|d| d.played.match_uuid);
         let current = match op {
-            Operation::Save(_) => self.decision.clone(),
+            Operation::Save(_) | Operation::SavePosition(_) => self.decision.clone(),
             _ => None,
         };
         let name = match op {
             Operation::Reopen => "reopen",
             Operation::Import(_) => "import",
             Operation::OpenMatch(_) => "match_open",
-            Operation::Browse(..) => "search",
+            Operation::Browse(LibraryMode::Matches, ..) => "search",
+            Operation::Browse(LibraryMode::Saved, ..) => "saved_search",
             Operation::Select(_) | Operation::Event(_) => "select",
             Operation::Save(_) => "save",
+            Operation::SavePosition(_) => "save_position",
         };
         let start = Instant::now();
         let work = TokioBridge::write(cx, move || async move {
@@ -268,10 +271,16 @@ impl Review {
                 }
                 Operation::Import(path) => Some(db.import(path).await?),
                 Operation::OpenMatch(id) => Some(db.decision(id, 0).await?),
-                Operation::Browse(query, cursors) => {
-                    let page = db
-                        .matches(query.clone(), cursors.last().copied().flatten())
-                        .await?;
+                Operation::Browse(mode, query, cursors) => {
+                    let cursor = cursors.last().copied().flatten();
+                    let page = match mode {
+                        LibraryMode::Matches => {
+                            LibraryPage::Matches(db.matches(query.clone(), cursor).await?)
+                        }
+                        LibraryMode::Saved => {
+                            LibraryPage::Saved(db.saved_positions(query.clone(), cursor).await?)
+                        }
+                    };
                     return Ok(Outcome::Matches {
                         page,
                         query,
@@ -287,6 +296,12 @@ impl Review {
                     let mut d = current.context("Select a decision")?;
                     d.version = db.save(&d, text.clone()).await?;
                     d.comment = text;
+                    Some(d)
+                }
+                Operation::SavePosition(wanted) => {
+                    let mut d = current.context("Select a decision")?;
+                    db.set_saved(&d, wanted).await?;
+                    d.saved = wanted;
                     Some(d)
                 }
             };
@@ -305,7 +320,7 @@ impl Review {
                         tracing::info!(
                             storage = view.name,
                             operation = name,
-                            results = page.items.len(),
+                            results = page.len(),
                             elapsed_us = start.elapsed().as_micros() as u64,
                             "decision review"
                         );
@@ -326,6 +341,7 @@ impl Review {
                             "decision review"
                         );
                         view.library.imported = Some(report);
+                        view.library.mode = LibraryMode::Matches;
                         view.library.reset_input(window, cx);
                         view.library.page = None;
                         view.library.visible = true;
@@ -387,7 +403,7 @@ impl Review {
         self.library.visible = false;
         self.decision = decision;
         if self.decision.is_none() {
-            self.show_library(window, cx);
+            self.show_library(LibraryMode::Matches, window, cx);
         }
         cx.notify();
     }
@@ -405,14 +421,21 @@ impl Review {
         }
     }
 
-    fn show_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn show_library(&mut self, mode: LibraryMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.library.mode != mode {
+            self.library.mode = mode;
+            self.library.reset_input(window, cx);
+            self.library.query.clear();
+            self.library.cursors = vec![None];
+            self.library.page = None;
+        }
         self.library.visible = true;
         self.library_page(self.library.cursors.clone(), window, cx);
     }
 
     fn library_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.perform(
-            Operation::Browse(self.library.query_input(cx), vec![None]),
+            Operation::Browse(self.library.mode, self.library.query_input(cx), vec![None]),
             window,
             cx,
         );
@@ -425,7 +448,7 @@ impl Review {
         cx: &mut Context<Self>,
     ) {
         self.perform(
-            Operation::Browse(self.library.query.clone(), cursors),
+            Operation::Browse(self.library.mode, self.library.query.clone(), cursors),
             window,
             cx,
         );
@@ -575,6 +598,7 @@ impl Render for Review {
         let palette = NeonTheme::current_palette(cx);
         let dirty = self.dirty(cx);
         let locked = self.busy || dirty;
+        let standalone = matches!(self.db.as_deref(), Some(DecisionLibrary::Sqlite(_)));
         let mut layout = div()
             .size_full()
             .flex()
@@ -603,9 +627,28 @@ impl Render for Review {
                     .child(
                         ActionButton::new("review-library")
                             .label(label("library"))
-                            .disabled(locked || self.db.is_none() || self.library.visible)
-                            .on_click(cx.listener(|view, _, w, cx| view.show_library(w, cx))),
+                            .disabled(
+                                locked
+                                    || self.db.is_none()
+                                    || (self.library.visible
+                                        && self.library.mode == LibraryMode::Matches),
+                            )
+                            .on_click(cx.listener(|view, _, w, cx| {
+                                view.show_library(LibraryMode::Matches, w, cx)
+                            })),
                     )
+                    .children(standalone.then(|| {
+                        ActionButton::new("review-saved-positions")
+                            .label(label("savedPositions"))
+                            .disabled(
+                                locked
+                                    || (self.library.visible
+                                        && self.library.mode == LibraryMode::Saved),
+                            )
+                            .on_click(cx.listener(|view, _, w, cx| {
+                                view.show_library(LibraryMode::Saved, w, cx)
+                            }))
+                    }))
                     .child(
                         ActionButton::new("library-back")
                             .label(label("backToMatch"))
@@ -730,6 +773,19 @@ impl Render for Review {
                                     move |view, _, w, cx| view.perform(Operation::Event(id), w, cx)
                                 })),
                         )
+                        .children(standalone.then(|| {
+                            let wanted = !d.saved;
+                            ActionButton::new("review-save-position")
+                                .label(label(if wanted {
+                                    "savePosition"
+                                } else {
+                                    "removeSavedPosition"
+                                }))
+                                .disabled(locked)
+                                .on_click(cx.listener(move |view, _, w, cx| {
+                                    view.perform(Operation::SavePosition(wanted), w, cx)
+                                }))
+                        }))
                         .child(format!("{} {}", label("revision"), d.version)),
                 );
         }

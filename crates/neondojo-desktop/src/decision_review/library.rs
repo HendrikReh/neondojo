@@ -11,16 +11,44 @@ use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
     div,
 };
-use neondojo::decision_library::{DecisionLibrary, MatchPage};
+use neondojo::decision_library::{DecisionLibrary, MatchPage, SavedPositionPage};
 use neondojo_i18n::{I18n, Param};
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LibraryMode {
+    Matches,
+    Saved,
+}
+
+pub(super) enum LibraryPage {
+    Matches(MatchPage),
+    Saved(SavedPositionPage),
+}
+
+impl LibraryPage {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Matches(page) => page.items.len(),
+            Self::Saved(page) => page.items.len(),
+        }
+    }
+
+    fn next(&self) -> Option<i64> {
+        match self {
+            Self::Matches(page) => page.next,
+            Self::Saved(page) => page.next,
+        }
+    }
+}
+
 pub(super) struct LibraryView {
     pub(super) visible: bool,
+    pub(super) mode: LibraryMode,
     input: Entity<InputState>,
     pub(super) query: String,
     pub(super) cursors: Vec<Option<i64>>,
-    pub(super) page: Option<MatchPage>,
+    pub(super) page: Option<LibraryPage>,
     pub(super) imported: Option<FolderImport>,
 }
 
@@ -35,6 +63,7 @@ impl LibraryView {
         .detach();
         Self {
             visible: false,
+            mode: LibraryMode::Matches,
             input,
             query: String::new(),
             cursors: vec![None],
@@ -56,7 +85,7 @@ impl LibraryView {
         let locale = current_locale(cx);
         let label = |key| I18n::t(locale, "decisionReview", key);
         let palette = NeonTheme::current_palette(cx);
-        let next = self.page.as_ref().and_then(|page| page.next);
+        let next = self.page.as_ref().and_then(LibraryPage::next);
         let page_index = self.cursors.len();
         let mut content = div().flex().flex_col().flex_1().min_h_0().gap_2().child(
             div()
@@ -78,7 +107,9 @@ impl LibraryView {
                         .on_click(cx.listener(|view, _, w, cx| view.library_search(w, cx))),
                 ),
         );
-        if let Some(report) = &self.imported {
+        if self.mode == LibraryMode::Matches
+            && let Some(report) = &self.imported
+        {
             let summary = I18n::format(
                 locale,
                 "decisionReview",
@@ -120,41 +151,82 @@ impl LibraryView {
             .overflow_y_scroll()
             .min_h_0()
             .flex_1();
-        if let Some(page) = &self.page {
-            if page.items.is_empty() {
-                rows = rows.child(label("noMatches"));
+        let row = |button_id: String,
+                   title: String,
+                   detail: String,
+                   action: Operation,
+                   cx: &mut Context<Review>| {
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .px_2()
+                .py_2()
+                .border_b_1()
+                .border_color(palette.border)
+                .child(
+                    ActionButton::new(button_id)
+                        .label(title)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.perform(action.clone(), window, cx)
+                        })),
+                )
+                .child(detail)
+        };
+        match &self.page {
+            Some(page) if page.len() == 0 => {
+                let key = if self.mode == LibraryMode::Saved {
+                    "noSavedPositions"
+                } else {
+                    "noMatches"
+                };
+                rows = rows.child(label(key));
             }
-            for (index, row) in page.items.iter().enumerate() {
-                let id = row.id;
-                rows = rows.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .px_2()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(palette.border)
-                        .child(
-                            ActionButton::new(format!("library-match-{index}"))
-                                .label(row.filename.clone())
-                                .disabled(busy)
-                                .on_click(cx.listener(move |view, _, w, cx| {
-                                    view.perform(Operation::OpenMatch(id), w, cx)
-                                })),
-                        )
-                        .child(I18n::format(
-                            locale,
-                            "decisionReview",
-                            "matchDetails",
-                            &[
-                                ("white", Param::from(row.white.as_str())),
-                                ("black", Param::from(row.black.as_str())),
-                                ("count", Param::from(i64::from(row.position_count))),
-                            ],
-                        )),
-                );
+            Some(LibraryPage::Matches(page)) => {
+                for (index, item) in page.items.iter().enumerate() {
+                    let detail = I18n::format(
+                        locale,
+                        "decisionReview",
+                        "matchDetails",
+                        &[
+                            ("white", Param::from(item.white.as_str())),
+                            ("black", Param::from(item.black.as_str())),
+                            ("count", Param::from(i64::from(item.position_count))),
+                        ],
+                    );
+                    rows = rows.child(row(
+                        format!("library-match-{index}"),
+                        item.filename.clone(),
+                        detail,
+                        Operation::OpenMatch(item.id),
+                        cx,
+                    ));
+                }
             }
+            Some(LibraryPage::Saved(page)) => {
+                for (index, item) in page.items.iter().enumerate() {
+                    let (kind, number) = match item.checker_ply {
+                        Some(ply) => (label("ply"), ply),
+                        None => (label("cubeAction"), item.source_event),
+                    };
+                    let title = format!(
+                        "{} · {} {} · {kind} {number} · {}",
+                        item.filename,
+                        label("game"),
+                        item.game_no,
+                        item.notation
+                    );
+                    rows = rows.child(row(
+                        format!("saved-position-{index}"),
+                        title,
+                        format!("{} / {}", item.players[0], item.players[1]),
+                        Operation::Event(item.event_id),
+                        cx,
+                    ));
+                }
+            }
+            None => {}
         }
         content.child(rows).child(
             div()

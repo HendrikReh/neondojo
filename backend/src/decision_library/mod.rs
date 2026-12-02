@@ -33,6 +33,7 @@ pub struct Decision {
     pub analysis: Vec<ImportedAnalysisData>,
     pub comment: String,
     pub version: i64,
+    pub saved: bool,
     tags: Vec<String>,
 }
 
@@ -52,6 +53,24 @@ pub struct MatchPage {
     pub next: Option<i64>,
 }
 
+#[derive(Debug)]
+pub struct SavedPosition {
+    pub event_id: Uuid,
+    pub filename: String,
+    pub players: [String; 2],
+    pub game_no: i32,
+    pub source_event: i32,
+    pub checker_ply: Option<i32>,
+    pub notation: String,
+    sequence: i64,
+}
+
+#[derive(Debug)]
+pub struct SavedPositionPage {
+    pub items: Vec<SavedPosition>,
+    pub next: Option<i64>,
+}
+
 const PAGE_SIZE: usize = 25;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -63,6 +82,15 @@ pub struct Neighbors {
 }
 
 const NEIGHBORS: &str = include_str!("neighbors.sql");
+
+fn checked_query(query: String) -> Result<String> {
+    let query = query.trim().to_owned();
+    ensure!(
+        query.is_empty() || ((3..=200).contains(&query.chars().count()) && !query.contains('\0')),
+        "Search needs 3–200 characters"
+    );
+    Ok(query)
+}
 
 impl DecisionLibrary {
     pub async fn sqlite(path: PathBuf) -> Result<Self> {
@@ -104,12 +132,7 @@ impl DecisionLibrary {
     /// Browse newest imports first. A nonempty query matches a literal substring
     /// in the combined filename and player names. Reuse the cursor with the same query.
     pub async fn matches(&self, query: String, before: Option<i64>) -> Result<MatchPage> {
-        let query = query.trim().to_owned();
-        ensure!(
-            query.is_empty()
-                || ((3..=200).contains(&query.chars().count()) && !query.contains('\0')),
-            "Search needs 3–200 characters"
-        );
+        let query = checked_query(query)?;
         let mut items = match self {
             Self::Sqlite(db) => db.matches(query, before).await?,
             Self::Postgres(core) => {
@@ -213,10 +236,40 @@ impl DecisionLibrary {
                         .collect(),
                     comment: note.comment,
                     version: note.version,
+                    saved: false,
                     tags: note.tags,
                 })
             }
         }
+    }
+
+    pub async fn saved_positions(
+        &self,
+        query: String,
+        before: Option<i64>,
+    ) -> Result<SavedPositionPage> {
+        let Self::Sqlite(db) = self else {
+            anyhow::bail!("Saved Positions in the reviewer requires standalone SQLite");
+        };
+        let mut items = db.saved_positions(checked_query(query)?, before).await?;
+        let next = if items.len() > PAGE_SIZE {
+            items.pop();
+            items.last().map(|row| row.sequence)
+        } else {
+            None
+        };
+        Ok(SavedPositionPage { items, next })
+    }
+
+    pub async fn set_saved(&self, decision: &Decision, saved: bool) -> Result<()> {
+        let Self::Sqlite(db) = self else {
+            anyhow::bail!("Saved Positions in the reviewer requires standalone SQLite");
+        };
+        ensure!(
+            matches!(decision.played.kind.as_str(), "checker" | "cube"),
+            "Unsupported decision"
+        );
+        db.set_saved(decision.played.id, saved).await
     }
 
     pub async fn backup(&self, destination: PathBuf) -> Result<()> {

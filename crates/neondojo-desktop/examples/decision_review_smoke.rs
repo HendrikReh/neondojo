@@ -23,6 +23,9 @@ mod recovery;
 #[path = "decision_review_smoke/restore_pause.rs"]
 mod restore_pause;
 
+#[path = "decision_review_smoke/saved_positions.rs"]
+mod saved_positions;
+
 fn main() -> Result<()> {
     use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
     let launch = Instant::now();
@@ -57,6 +60,24 @@ fn main() -> Result<()> {
     } else {
         Storage::Sqlite(PathBuf::from(&args[1]))
     };
+    if args[0] == "saved-import" || args[0] == "saved-reopen" {
+        ensure!(
+            args.len() == 2,
+            "Usage: decision_review_smoke saved-import|saved-reopen SQLITE_PATH"
+        );
+        let importing = args[0] == "saved-import";
+        let source = importing.then(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/WC2014.xg")
+        });
+        return run_smoke(
+            storage,
+            source,
+            if importing { 0 } else { 6 },
+            saved_positions::check,
+            launch,
+            "saved positions",
+        );
+    }
     if args[0]
         .to_str()
         .is_some_and(|arg| arg.starts_with("recovery-"))

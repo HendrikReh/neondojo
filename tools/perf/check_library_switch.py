@@ -17,6 +17,7 @@ from check_interrupted_restore import (
     read_only,
     reopen_plan,
     verify_reopen,
+    upgrade_previous_fixture,
 )
 
 
@@ -43,7 +44,6 @@ def main():
     template = work/"previous-template.sqlite3"
     prepare_previous(args.previous, template)
     archive_hash = digest(archive)
-    prior_hash = digest(template)
     manifests = {key: sqlite_manifest(path) for key, path in (("snapshot", archive), ("previous", template))}
     plans, expected = {}, {}
     for key, path in (("snapshot", archive), ("previous", template)):
@@ -53,6 +53,10 @@ def main():
     require(set(manifests["snapshot"][0]) < set(manifests["previous"][0]),
             "Use the archived snapshot and the live library with additional matches")
     require(expected["snapshot"] != expected["previous"], "Use distinguishable versions of both notes")
+
+    upgrade_previous_fixture(args.driver, template, plans["previous"], expected["previous"], work)
+    require(sqlite_manifest(template) == manifests["previous"], "Previous fixture changed during migration")
+    prior_hash = digest(template)
 
     results = []
     for layout in ("root", "generation"):

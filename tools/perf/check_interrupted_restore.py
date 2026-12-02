@@ -132,6 +132,14 @@ def verify_reopen(driver, root, plan, expected, log):
                 "Restored note revision or occurrence differs")
 
 
+def upgrade_previous_fixture(driver, template, plan, expected, work):
+    # Apply startup migrations before using the database as a byte-for-byte baseline.
+    verify_reopen(driver, template, plan, expected, work/"prepare-previous.log")
+    with closing(sqlite3.connect(template)) as db:
+        require(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0,
+                "Could not checkpoint the migrated previous test library")
+
+
 def scenario(args, work, template, plans, expected, manifests, layout, phase, attempt):
     label = f"{layout}-{phase}-{attempt}"
     with tempfile.TemporaryDirectory(prefix=label+"-", dir=work) as directory:
@@ -204,6 +212,8 @@ def main():
             "The previous library must contain extra imports beyond the backup")
     require(all(expected["snapshot"][kind][0] != expected["previous"][kind][0]
                 for kind in ("checker", "cube")), "The note revisions must distinguish both libraries")
+    upgrade_previous_fixture(args.driver, template, plans["previous"], expected["previous"], work)
+    require(sqlite_manifest(template) == manifests["previous"], "Previous fixture changed during migration")
     results = [scenario(args, work, template, plans, expected, manifests, layout, phase, attempt)
                for layout in ("root", "generation")
                for phase in PHASES

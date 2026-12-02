@@ -1,5 +1,9 @@
 {
   "decisionReview": {
+    "savedPositions": "Saved Positions",
+    "savePosition": "Save position",
+    "removeSavedPosition": "Remove saved position",
+    "noSavedPositions": "No saved positions found.",
     "switchPrevious": "Switch to previous library",
     "switchingLibrary": "Switching library…",
     "switchedLibrary": "Library switched",

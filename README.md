@@ -67,6 +67,8 @@ Choose **Import XG folder…** to import XG files from a folder and its subfolde
 
 Choose **Back up…** to save a portable `.neondojo-sqlite` snapshot, including during an XG folder import. The snapshot contains matches and notes committed when the backup starts. Choose **Restore…** to validate a backup and open it as the active library. The app retains the previous library on disk and reopens the restored library on launch. Choose **Switch to previous library** to reopen the library that was active before the restore. You can use the same control to return to the restored library. [Live backup and restore comparison](docs/reviews/sqlite-gpui-backup-restore.md)
 
+Choose **Save position** on a checker play or cube action, then open **Saved Positions** to find it by filename or player. Select the saved row to reopen that exact decision with its original board, note, and imported analysis. **Remove saved position** removes it from the collection.
+
 ## Analyze your first match
 
 1. Press **⌘O** and choose the included [WC2014.xg](backend/tests/fixtures/WC2014.xg). It opens in **Analysis** with Akiko Yazawa and Douglas Mayfield, 10 games, and 460 positions. You can also import the smaller [tutorial.mat](backend/tests/fixtures/tutorial.mat).

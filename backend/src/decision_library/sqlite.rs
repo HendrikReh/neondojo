@@ -1,7 +1,7 @@
 mod backup;
 
 use super::{
-    Decision, LibraryMatch, NEIGHBORS, Neighbors, PAGE_SIZE,
+    Decision, LibraryMatch, NEIGHBORS, Neighbors, PAGE_SIZE, SavedPosition,
     catalog::{self, Catalog},
 };
 use crate::{
@@ -123,18 +123,21 @@ impl Match {
 }
 
 type Import = (Match, oneshot::Sender<Result<(Uuid, bool)>>);
-type Note = (Uuid, AnnotationUpdate, oneshot::Sender<Result<i64>>);
+enum Edit {
+    Note(Uuid, AnnotationUpdate, oneshot::Sender<Result<i64>>),
+    SavedPosition(Uuid, bool, oneshot::Sender<Result<()>>),
+}
 
 pub struct Library {
     session: Arc<backup::Session>,
     path: PathBuf,
     previous: Option<PathBuf>,
     imports: mpsc::Sender<Import>,
-    notes: mpsc::Sender<Note>,
+    edits: mpsc::Sender<Edit>,
 }
 
 const APP_ID: i32 = 0x4e444a31;
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i32)> {
     db.query_row(
@@ -185,6 +188,9 @@ fn configure_writer(mut db: Connection, initialize: bool) -> Result<Connection> 
         if current.1 < 4 {
             tx.execute_batch(include_str!("library_search.sql"))?;
         }
+        if current.1 < 5 {
+            tx.execute_batch(include_str!("saved_positions.sql"))?;
+        }
         tx.commit()?;
     }
     Ok(db)
@@ -208,7 +214,7 @@ impl Library {
         mut db: Connection,
     ) -> Result<Self> {
         let (imports, mut work) = mpsc::channel::<Import>(1);
-        let (notes, mut pending) = mpsc::channel::<Note>(1);
+        let (edits, mut pending) = mpsc::channel::<Edit>(1);
         let handle = tokio::runtime::Handle::current();
         let checkpoint_path = path.clone();
         std::thread::Builder::new()
@@ -217,18 +223,18 @@ impl Library {
                 let mut matches_since_checkpoint = 0;
                 let mut checkpoint: Option<tokio::task::JoinHandle<()>> = None;
                 loop {
-                    let (job, note) = handle.block_on(async {
+                    let (job, edit) = handle.block_on(async {
                         tokio::select! {
                             biased;
                             Some(job) = work.recv() => (Some(job), None),
-                            Some(note) = pending.recv() => (work.try_recv().ok(), Some(note)),
+                            Some(edit) = pending.recv() => (work.try_recv().ok(), Some(edit)),
                             else => (None,None),
                         }
                     });
-                    if job.is_none() && note.is_none() {
+                    if job.is_none() && edit.is_none() {
                         break;
                     }
-                    if write_group(&mut db, job, note, &mut pending) {
+                    if write_group(&mut db, job, edit, &mut pending) {
                         matches_since_checkpoint += 1;
                     }
                     if matches_since_checkpoint >= 32
@@ -249,7 +255,7 @@ impl Library {
             path,
             previous,
             imports,
-            notes,
+            edits,
         })
     }
 
@@ -311,8 +317,17 @@ impl Library {
 
     pub(super) async fn save(&self, id: Uuid, update: AnnotationUpdate) -> Result<i64> {
         let (reply, result) = oneshot::channel();
-        self.notes
-            .send((id, update, reply))
+        self.edits
+            .send(Edit::Note(id, update, reply))
+            .await
+            .map_err(|_| anyhow!("SQLite writer stopped"))?;
+        result.await?
+    }
+
+    pub(super) async fn set_saved(&self, id: Uuid, saved: bool) -> Result<()> {
+        let (reply, result) = oneshot::channel();
+        self.edits
+            .send(Edit::SavedPosition(id, saved, reply))
             .await
             .map_err(|_| anyhow!("SQLite writer stopped"))?;
         result.await?
@@ -352,7 +367,7 @@ impl Library {
             statement.raw_bind_parameter(2, PAGE_SIZE + 1)?;
             if !query.is_empty() {
                 // A quoted FTS phrase treats punctuation and operator names as text.
-                statement.raw_bind_parameter(3, format!("\"{}\"", query.replace('"', "\"\"")))?;
+                statement.raw_bind_parameter(3, fts_phrase(&query))?;
             }
             let mut rows = statement.raw_query();
             let mut items = Vec::new();
@@ -369,6 +384,47 @@ impl Library {
             Ok(items)
         })
         .await
+    }
+
+    pub(super) async fn saved_positions(
+        &self,
+        query: String,
+        before: Option<i64>,
+    ) -> Result<Vec<SavedPosition>> {
+        self.read(move |db| {
+            let from = if query.is_empty() {
+                ""
+            } else {
+                "JOIN match_search ON match_search.match_id=m.id AND match_search MATCH ?3"
+            };
+            let mut statement = db.prepare(&format!(
+                "SELECT e.id,m.filename,m.white,m.black,e.game_no,e.move_no,
+                        json_extract(d.position,'$.ply'),json_extract(e.data,'$.notation'),s.sequence
+                 FROM saved_positions s JOIN match_moves e ON e.id=s.move_id
+                 JOIN matches m ON m.id=e.match_uuid LEFT JOIN decisions d ON d.id=e.position_uuid
+                 {from} WHERE s.sequence<?1 ORDER BY s.sequence DESC LIMIT ?2"
+            ))?;
+            statement.raw_bind_parameter(1, before.unwrap_or(i64::MAX))?;
+            statement.raw_bind_parameter(2, PAGE_SIZE + 1)?;
+            if !query.is_empty() {
+                statement.raw_bind_parameter(3, fts_phrase(&query))?;
+            }
+            let mut rows = statement.raw_query();
+            let mut items = Vec::new();
+            while let Some(row) = rows.next()? {
+                items.push(SavedPosition {
+                    event_id: Uuid::from_bytes(row.get(0)?),
+                    filename: row.get(1)?,
+                    players: [row.get(2)?,row.get(3)?],
+                    game_no: row.get(4)?,
+                    source_event: row.get(5)?,
+                    checker_ply: row.get(6)?,
+                    notation: row.get(7)?,
+                    sequence: row.get(8)?,
+                });
+            }
+            Ok(items)
+        }).await
     }
 
     pub(super) async fn reopen(&self) -> Result<Option<Uuid>> {
@@ -398,16 +454,17 @@ impl Library {
 
     pub(super) async fn event(&self, id: Uuid) -> Result<Decision> {
         self.read(move |db| {
-            let (filename, white, black, count, data, position, comment, version) = db.query_row(
+            let (filename, white, black, count, data, position, comment, version, saved) = db.query_row(
                 "SELECT m.filename,m.white,m.black,m.decision_count,e.data,d.position,
-                        coalesce(d.comment,n.comment,''),coalesce(d.version,n.version,0)
+                        coalesce(d.comment,n.comment,''),coalesce(d.version,n.version,0),
+                        EXISTS(SELECT 1 FROM saved_positions WHERE move_id=e.id)
                  FROM match_moves e JOIN matches m ON m.id=e.match_uuid
                  LEFT JOIN decisions d ON d.id=e.position_uuid LEFT JOIN cube_notes n ON n.move_id=e.id
                  WHERE e.id=? AND e.kind IN ('checker','cube')",
                 [id.as_bytes()],
                 |r| Ok((
                     r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,
-                    r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?, r.get(6)?, r.get(7)?,
+                    r.get::<_, String>(4)?, r.get::<_, Option<String>>(5)?, r.get(6)?, r.get(7)?, r.get(8)?,
                 )),
             )?;
             let played: crate::move_catalog::StoredMove = serde_json::from_str(&data)?;
@@ -423,10 +480,14 @@ impl Library {
                 filename, players: [white, black], count, neighbors,
                 analysis: catalog::event_analysis(&db, &played)?,
                 played, checker: position.as_deref().map(serde_json::from_str).transpose()?,
-                comment, version, tags: vec![],
+                comment, version, saved, tags: vec![],
             })
         }).await
     }
+}
+
+fn fts_phrase(query: &str) -> String {
+    format!("\"{}\"", query.replace('"', "\"\""))
 }
 
 fn passive_checkpoint(path: &Path) -> Result<()> {
@@ -440,8 +501,8 @@ fn passive_checkpoint(path: &Path) -> Result<()> {
 fn write_group(
     db: &mut Connection,
     job: Option<Import>,
-    mut note: Option<Note>,
-    pending: &mut mpsc::Receiver<Note>,
+    mut edit: Option<Edit>,
+    pending: &mut mpsc::Receiver<Edit>,
 ) -> bool {
     let mut imported = None;
     let mut saved = None;
@@ -457,11 +518,11 @@ fn write_group(
                 )?;
             }
             imported = Some(id);
-            if note.is_none() {
-                note = pending.try_recv().ok();
+            if edit.is_none() {
+                edit = pending.try_recv().ok();
             }
         }
-        if let Some((id, update, _)) = &note {
+        if let Some(Edit::Note(id, update, _)) = &edit {
             let target = id.as_bytes();
             let checker = tx.query_row("SELECT position_uuid FROM match_moves WHERE id=? AND kind IN ('checker','cube')",
                 [target], |row|row.get::<_, Option<[u8;16]>>(0)).optional()?;
@@ -481,6 +542,19 @@ fn write_group(
                 saved = Some(update.expected_version + 1);
             }
         }
+        if let Some(Edit::SavedPosition(id, wanted, _)) = &edit {
+            if *wanted {
+                tx.execute(
+                    "INSERT INTO saved_positions(move_id) VALUES(?) ON CONFLICT(move_id) DO NOTHING",
+                    [id.as_bytes()],
+                )?;
+            } else {
+                tx.execute(
+                    "DELETE FROM saved_positions WHERE move_id=?",
+                    [id.as_bytes()],
+                )?;
+            }
+        }
         tx.commit()?;
         Ok(())
     })();
@@ -495,10 +569,16 @@ fn write_group(
                 .context("Match import failed")
         }));
     }
-    if let Some((_, _, reply)) = note {
-        let _ = reply.send(
-            committed().and_then(|_| saved.context("Annotation changed; reload before saving")),
-        );
+    match edit {
+        Some(Edit::Note(_, _, reply)) => {
+            let _ = reply.send(
+                committed().and_then(|_| saved.context("Annotation changed; reload before saving")),
+            );
+        }
+        Some(Edit::SavedPosition(_, _, reply)) => {
+            let _ = reply.send(committed().map(|_| ()));
+        }
+        None => {}
     }
     result.is_ok() && new_match
 }
@@ -527,7 +607,9 @@ mod tests {
             )?;
         }
         // Exercise the real version-three backfill and search an existing library.
-        tx.execute_batch("DROP TABLE match_search; PRAGMA user_version=3;")?;
+        tx.execute_batch(
+            "DROP TABLE saved_positions; DROP TABLE match_search; PRAGMA user_version=3;",
+        )?;
         tx.commit()?;
         drop(db);
         let library = DecisionLibrary::Sqlite(Library::open(path).await?);
@@ -541,6 +623,73 @@ mod tests {
             assert!(second.next.is_none());
         }
         assert!(library.matches("___".into(), None).await?.items.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn saved_positions_preserve_event_identity_through_backup_and_restart() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("library.sqlite");
+        let archive = directory.path().join("bookmarks.neondojo-sqlite");
+        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path.clone()).await?));
+        let first = library.import(wc2014()).await?;
+        let cube = library
+            .event(first.neighbors.next_cube.context("First cube action")?)
+            .await?;
+        let response = library
+            .event(cube.neighbors.next_cube.context("Cube response")?)
+            .await?;
+        assert_eq!(cube.played.position_id, response.played.position_id);
+        for ordinal in 0..25 {
+            let checker = library.decision(first.played.match_uuid, ordinal).await?;
+            library.set_saved(&checker, true).await?;
+        }
+        library.set_saved(&cube, true).await?;
+        library.set_saved(&cube, true).await?;
+        library.set_saved(&response, true).await?;
+        let first_page = library.saved_positions("mayfield".into(), None).await?;
+        assert_eq!(first_page.items.len(), 25);
+        assert_eq!(first_page.items[0].event_id, response.played.id);
+        assert_eq!(first_page.items[1].event_id, cube.played.id);
+        let last_page = library
+            .saved_positions("mayfield".into(), first_page.next)
+            .await?;
+        assert_eq!(last_page.items.len(), 2);
+        assert_eq!(last_page.items[1].event_id, first.played.id);
+        assert!(last_page.next.is_none());
+        assert!(
+            library
+                .saved_positions("unknown opponent".into(), None)
+                .await?
+                .items
+                .is_empty()
+        );
+        library.save(&first, "Keep this note".into()).await?;
+        library.backup(archive.clone()).await?;
+        drop(library);
+
+        let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path).await?));
+        let reopened = library.event(cube.played.id).await?;
+        assert!(reopened.saved);
+        assert_eq!(reopened.analysis[0].source_move_no, 9);
+        let annotated = library.event(first.played.id).await?;
+        assert!(annotated.saved);
+        assert_eq!(annotated.comment, "Keep this note");
+        library.set_saved(&annotated, false).await?;
+        library.set_saved(&cube, false).await?;
+        assert!(!library.event(cube.played.id).await?.saved);
+        assert!(library.event(response.played.id).await?.saved);
+        assert_eq!(
+            library.event(first.played.id).await?.comment,
+            "Keep this note"
+        );
+
+        let (restored, decision) = library.restore(archive).await?;
+        let decision = decision.context("Restored note")?;
+        assert!(decision.saved);
+        assert_eq!(decision.played.id, first.played.id);
+        assert_eq!(decision.comment, "Keep this note");
+        assert!(restored.event(cube.played.id).await?.saved);
         Ok(())
     }
 
@@ -612,7 +761,7 @@ mod tests {
 
     #[test]
     fn existing_libraries_preserve_saved_occurrences_and_roll_back_on_error() -> Result<()> {
-        for (prior, damaged) in [(1, false), (1, true), (2, false)] {
+        for (prior, damaged) in [(1, false), (1, true), (2, false), (4, false)] {
             let dir = tempfile::tempdir()?;
             let path = dir.path().join("library.sqlite");
             let mut db = Connection::open(&path)?;
@@ -635,6 +784,10 @@ mod tests {
                     "DROP TABLE imported_analyses; DROP TABLE match_moves; PRAGMA user_version=1",
                 )?;
             }
+            if prior == 4 {
+                tx.execute_batch(include_str!("cube_review.sql"))?;
+                tx.execute_batch(include_str!("library_search.sql"))?;
+            }
             if damaged {
                 tx.execute("UPDATE matches SET sgf='invalid'", [])?;
             }
@@ -644,7 +797,7 @@ mod tests {
             assert_eq!(opened.is_err(), damaged);
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-            assert_eq!(version, if damaged { 1 } else { 4 });
+            assert_eq!(version, if damaged { 1 } else { SCHEMA_VERSION });
             let (id, note, revision): ([u8;16],String,i32) = db.query_row(
                 if damaged { "SELECT d.id,d.comment,d.version FROM resume r JOIN decisions d ON d.id=r.decision_id" } else { "SELECT d.id,d.comment,d.version FROM resume r JOIN match_moves e ON e.id=r.move_id JOIN decisions d ON d.id=e.position_uuid" },
                 [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
@@ -682,7 +835,7 @@ mod tests {
             let (send_note, mut queued) = mpsc::channel(1);
             let (note_reply, mut saved) = oneshot::channel();
             send_note
-                .try_send((
+                .try_send(Edit::Note(
                     target,
                     AnnotationUpdate {
                         expected_version: 0,

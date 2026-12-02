@@ -1,5 +1,9 @@
 {
   "decisionReview": {
+    "savedPositions": "Gespeicherte Positionen",
+    "savePosition": "Position speichern",
+    "removeSavedPosition": "Gespeicherte Position entfernen",
+    "noSavedPositions": "Keine gespeicherten Positionen gefunden.",
     "switchPrevious": "Zur vorherigen Bibliothek wechseln",
     "switchingLibrary": "Bibliothek wird gewechselt …",
     "switchedLibrary": "Bibliothek gewechselt",
