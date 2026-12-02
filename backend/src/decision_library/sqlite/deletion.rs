@@ -17,13 +17,18 @@ pub(super) fn delete_match(tx: &Transaction<'_>, id: Uuid) -> Result<bool> {
         return Ok(false);
     }
 
-    tx.execute("DELETE FROM review_errors WHERE move_id IN (SELECT id FROM match_moves WHERE match_uuid=?1)", target)?;
-    for table in ["resume", "cube_notes"] {
-        tx.execute(
-            &format!("DELETE FROM {table} WHERE move_id IN ({UNSAVED_EVENTS})"),
-            target,
-        )?;
-    }
+    tx.execute(
+        "DELETE FROM review_errors WHERE move_id IN (SELECT id FROM match_moves WHERE match_uuid=?1)",
+        target,
+    )?;
+    tx.execute(
+        "DELETE FROM resume WHERE move_id IN (SELECT id FROM match_moves WHERE match_uuid=?1)",
+        target,
+    )?;
+    tx.execute(
+        &format!("DELETE FROM cube_notes WHERE move_id IN ({UNSAVED_EVENTS})"),
+        target,
+    )?;
     tx.execute(
         "DELETE FROM imported_analyses AS a WHERE a.match_uuid=?1 AND NOT EXISTS (
             SELECT 1 FROM match_moves e JOIN saved_positions s ON e.id=s.move_id
@@ -49,8 +54,21 @@ pub(super) fn delete_match(tx: &Transaction<'_>, id: Uuid) -> Result<bool> {
     if retained {
         // Imports use 32-byte SHA-256 digests. The 16-byte match UUID
         // reserves a distinct deduplication key for each retained host.
+        // Keep decision_count aligned with retained checker decisions while
+        // respecting the schema's CHECK(decision_count > 0) when only cube
+        // decisions are retained.
         tx.execute(
-            "UPDATE matches SET collection_only=1,hash=id,original=x'',sgf='',games='[]' WHERE id=?1",
+            "UPDATE matches
+             SET collection_only=1,
+                 hash=id,
+                 original=x'',
+                 sgf='',
+                 games='[]',
+                 decision_count=coalesce(
+                     nullif((SELECT count(*) FROM decisions WHERE match_id=?1), 0),
+                     (SELECT count(*) FROM match_moves WHERE match_uuid=?1)
+                 )
+             WHERE id=?1",
             target,
         )?;
     } else {

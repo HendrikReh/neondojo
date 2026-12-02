@@ -152,7 +152,9 @@ impl Review {
                 view.busy = false;
                 view.recovery = Some(match result {
                     Ok((db, decision)) => {
-                        view.db = Some(db);
+                        if let Some(previous) = view.db.replace(db) {
+                            TokioBridge::handle(cx).spawn_blocking(move || drop(previous));
+                        }
                         view.library = super::LibraryView::new(window, cx);
                         view.decisions = super::DecisionList::default();
                         view.errors = super::ErrorSearchView::new(window, cx);

@@ -19,12 +19,19 @@ use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::{
+    ffi::OsString,
     io::Read,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::JoinHandle,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use uuid::Uuid;
 
 struct Match {
@@ -139,16 +146,172 @@ enum Edit {
     DeleteMatch(Uuid, oneshot::Sender<Result<()>>),
 }
 
-pub struct Library {
-    session: Arc<backup::Session>,
-    path: PathBuf,
-    previous: Option<PathBuf>,
+struct WriterChannels {
     imports: mpsc::Sender<Import>,
     edits: mpsc::Sender<Edit>,
 }
 
+struct Lifecycle {
+    channels: Option<WriterChannels>,
+    writer: Option<JoinHandle<()>>,
+}
+
+struct ReadPoolState {
+    closed: bool,
+    in_flight: usize,
+    idle: Vec<Connection>,
+}
+
+#[derive(Clone)]
+struct ReadPool {
+    path: PathBuf,
+    permits: Arc<Semaphore>,
+    state: Arc<(Mutex<ReadPoolState>, Condvar)>,
+    #[cfg(test)]
+    opened_connections: Arc<AtomicUsize>,
+}
+
+impl ReadPool {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            permits: Arc::new(Semaphore::new(READ_POOL_SIZE)),
+            state: Arc::new((
+                Mutex::new(ReadPoolState {
+                    closed: false,
+                    in_flight: 0,
+                    idle: Vec::with_capacity(READ_POOL_SIZE),
+                }),
+                Condvar::new(),
+            )),
+            #[cfg(test)]
+            opened_connections: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| anyhow!("SQLite reader pool closed"))?;
+        let path = self.path.clone();
+        let state = self.state.clone();
+        #[cfg(test)]
+        let opened_connections = self.opened_connections.clone();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let (lock, cvar) = &*state;
+            let existing = {
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.closed {
+                    return Err(anyhow!("SQLite reader pool closed"));
+                }
+                guard.in_flight += 1;
+                guard.idle.pop()
+            };
+
+            struct InFlightGuard {
+                conn: Option<Connection>,
+                state: Arc<(Mutex<ReadPoolState>, Condvar)>,
+            }
+
+            impl Drop for InFlightGuard {
+                fn drop(&mut self) {
+                    // Close any unreturned SQLite connection BEFORE signalling in_flight == 0.
+                    drop(self.conn.take());
+                    let (lock, cvar) = &*self.state;
+                    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.in_flight -= 1;
+                    if guard.in_flight == 0 {
+                        cvar.notify_all();
+                    }
+                }
+            }
+
+            let mut guard = InFlightGuard {
+                conn: existing,
+                state: state.clone(),
+            };
+            if guard.conn.is_none() {
+                guard.conn = Some(open_reader(&path)?);
+                #[cfg(test)]
+                opened_connections.fetch_add(1, Ordering::Relaxed);
+            }
+            let result = f(guard.conn.as_ref().expect("reader connection initialized"));
+            if let Some(conn) = guard.conn.as_ref()
+                && !conn.is_autocommit()
+            {
+                let _ = conn.execute_batch("ROLLBACK");
+            }
+            let to_drop = {
+                let mut pool = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if !pool.closed
+                    && pool.idle.len() < READ_POOL_SIZE
+                    && guard.conn.as_ref().is_some_and(Connection::is_autocommit)
+                {
+                    pool.idle.push(guard.conn.take().unwrap());
+                    None
+                } else {
+                    guard.conn.take()
+                }
+            };
+            drop(to_drop);
+            let _ = cvar;
+            result
+        })
+        .await?
+    }
+
+    fn close_blocking(&self) {
+        self.permits.close();
+        let (lock, cvar) = &*self.state;
+        let idle = {
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.closed = true;
+            std::mem::take(&mut guard.idle)
+        };
+        drop(idle);
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while guard.in_flight > 0 {
+            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+        let extra = std::mem::take(&mut guard.idle);
+        drop(guard);
+        drop(extra);
+    }
+}
+
+pub struct Library {
+    session: Arc<backup::Session>,
+    path: PathBuf,
+    previous: Option<PathBuf>,
+    readers: ReadPool,
+    lifecycle: Mutex<Lifecycle>,
+    handoff: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    checkpoints_completed: Arc<AtomicU64>,
+}
+
 const APP_ID: i32 = 0x4e444a31;
 const SCHEMA_VERSION: i32 = 8;
+const BUSY_TIMEOUT_MS: u32 = 5_000;
+const READ_POOL_SIZE: usize = 4;
+const WAL_AUTOCHECKPOINT_PAGES: u32 = 2_000;
+const CHECKPOINT_COMMIT_INTERVAL: u32 = 128;
+const CHECKPOINT_MATCH_INTERVAL: u32 = 32;
+// 1,024 4 KiB WAL frames (24-byte frame header + 4096-byte page).
+const CHECKPOINT_WAL_BYTES: u64 = 1_024 * (4_096 + 24);
+
+#[cfg(test)]
+static ACTIVE_WRITER_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+static ACTIVE_CHECKPOINT_THREADS: AtomicUsize = AtomicUsize::new(0);
 
 fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i32)> {
     db.query_row(
@@ -159,25 +322,45 @@ fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i32)> {
     )
 }
 
+pub(super) fn open_reader(path: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    db.execute_batch(&format!(
+        "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; \
+         PRAGMA trusted_schema=OFF; \
+         PRAGMA query_only=ON; \
+         PRAGMA cache_size=-8192; \
+         PRAGMA temp_store=MEMORY;"
+    ))?;
+    Ok(db)
+}
+
 fn writer(path: &Path) -> Result<Connection> {
     configure_writer(Connection::open(path)?, true)
 }
 
 fn configure_writer(mut db: Connection, initialize: bool) -> Result<Connection> {
+    db.execute_batch(&format!(
+        "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA trusted_schema=OFF;"
+    ))?;
     let version = identity(&db)?;
     ensure!(
         (initialize && version == (0, 0, 0))
             || version.0 == APP_ID && (1..=SCHEMA_VERSION).contains(&version.1),
         "Unsupported decision library"
     );
-    db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
+    db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON;")?;
     let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
     let size: i32 = db.query_row("PRAGMA page_size", [], |r| r.get(0))?;
     ensure!(
         mode == "wal" && size == 4096,
         "Decision library requires 4 KiB WAL pages"
     );
-    db.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint=32768")?;
+    db.execute_batch(&format!(
+        "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES}"
+    ))?;
     if version.1 < SCHEMA_VERSION {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = identity(&tx)?;
@@ -237,46 +420,160 @@ impl Library {
         let (edits, mut pending) = mpsc::channel::<Edit>(1);
         let handle = tokio::runtime::Handle::current();
         let checkpoint_path = path.clone();
-        std::thread::Builder::new()
+        let wal_file = wal_path(&path);
+        #[cfg(test)]
+        let checkpoints_completed = Arc::new(AtomicU64::new(0));
+        #[cfg(test)]
+        let completed_counter = checkpoints_completed.clone();
+        #[cfg(test)]
+        ACTIVE_WRITER_THREADS.fetch_add(1, Ordering::AcqRel);
+        let writer = std::thread::Builder::new()
             .name("neondojo-sqlite-writer".into())
             .spawn(move || {
-                let mut matches_since_checkpoint = 0;
-                let mut checkpoint: Option<tokio::task::JoinHandle<()>> = None;
+                #[cfg(test)]
+                struct WriterGuard;
+                #[cfg(test)]
+                impl Drop for WriterGuard {
+                    fn drop(&mut self) {
+                        ACTIVE_WRITER_THREADS.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+                #[cfg(test)]
+                let _writer_guard = WriterGuard;
+
+                let mut matches_since_checkpoint: u32 = 0;
+                let mut commits_since_checkpoint: u32 = 0;
+                let mut last_wal_bytes = wal_file_len(&wal_file);
+                let mut checkpoint: Option<(JoinHandle<()>, Arc<AtomicBool>)> = None;
                 loop {
                     let (job, edit) = handle.block_on(async {
                         tokio::select! {
                             biased;
                             Some(job) = work.recv() => (Some(job), None),
                             Some(edit) = pending.recv() => (work.try_recv().ok(), Some(edit)),
-                            else => (None,None),
+                            else => (None, None),
                         }
                     });
                     if job.is_none() && edit.is_none() {
                         break;
                     }
-                    if write_group(&mut db, job, edit, &mut pending) {
-                        matches_since_checkpoint += 1;
+                    match write_group(&mut db, job, edit, &mut pending) {
+                        WriteOutcome::NoCommit => {}
+                        WriteOutcome::EditCommitted => {
+                            commits_since_checkpoint = commits_since_checkpoint.saturating_add(1);
+                        }
+                        WriteOutcome::MatchImported => {
+                            commits_since_checkpoint = commits_since_checkpoint.saturating_add(1);
+                            matches_since_checkpoint = matches_since_checkpoint.saturating_add(1);
+                        }
                     }
-                    if matches_since_checkpoint >= 32
-                        && checkpoint.as_ref().is_none_or(|task| task.is_finished())
+                    if checkpoint
+                        .as_ref()
+                        .is_some_and(|(_, done)| done.load(Ordering::Acquire))
+                        && let Some((task, _)) = checkpoint.take()
                     {
-                        matches_since_checkpoint = 0;
-                        let path = checkpoint_path.clone();
-                        checkpoint = Some(handle.spawn_blocking(move || {
-                            if let Err(error) = passive_checkpoint(&path) {
-                                eprintln!("SQLite passive checkpoint failed: {error}");
-                            }
-                        }));
+                        let _ = task.join();
+                    }
+                    if commits_since_checkpoint > 0 && checkpoint.is_none() {
+                        let wal_bytes = wal_file_len(&wal_file);
+                        if wal_bytes < last_wal_bytes {
+                            last_wal_bytes = wal_bytes;
+                        }
+                        let should_checkpoint = commits_since_checkpoint
+                            >= CHECKPOINT_COMMIT_INTERVAL
+                            || matches_since_checkpoint >= CHECKPOINT_MATCH_INTERVAL
+                            || wal_bytes.saturating_sub(last_wal_bytes) >= CHECKPOINT_WAL_BYTES;
+                        if should_checkpoint {
+                            commits_since_checkpoint = 0;
+                            matches_since_checkpoint = 0;
+                            last_wal_bytes = wal_bytes;
+                            checkpoint = spawn_passive_checkpoint(
+                                checkpoint_path.clone(),
+                                #[cfg(test)]
+                                completed_counter.clone(),
+                            );
+                        }
                     }
                 }
+                if let Some((task, _)) = checkpoint.take() {
+                    let _ = task.join();
+                }
+                drop(db);
+            })
+            .inspect_err(|_| {
+                #[cfg(test)]
+                ACTIVE_WRITER_THREADS.fetch_sub(1, Ordering::AcqRel);
             })?;
+        let readers = ReadPool::new(path.clone());
         Ok(Self {
             session,
             path,
             previous,
-            imports,
-            edits,
+            readers,
+            lifecycle: Mutex::new(Lifecycle {
+                channels: Some(WriterChannels { imports, edits }),
+                writer: Some(writer),
+            }),
+            handoff: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            checkpoints_completed,
         })
+    }
+
+    fn is_closed(&self) -> bool {
+        self.lifecycle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .channels
+            .is_none()
+    }
+
+    fn import_sender(&self) -> Result<mpsc::Sender<Import>> {
+        self.lifecycle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .channels
+            .as_ref()
+            .map(|channels| channels.imports.clone())
+            .ok_or_else(|| anyhow!("SQLite writer stopped"))
+    }
+
+    fn edit_sender(&self) -> Result<mpsc::Sender<Edit>> {
+        self.lifecycle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .channels
+            .as_ref()
+            .map(|channels| channels.edits.clone())
+            .ok_or_else(|| anyhow!("SQLite writer stopped"))
+    }
+
+    pub(super) async fn close(&self) {
+        let (channels, writer) = {
+            let mut guard = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            (guard.channels.take(), guard.writer.take())
+        };
+        drop(channels);
+        let readers = self.readers.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            readers.close_blocking();
+            if let Some(writer) = writer {
+                let _ = writer.join();
+            }
+        })
+        .await;
+    }
+
+    fn close_blocking(&self) {
+        let (channels, writer) = {
+            let mut guard = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            (guard.channels.take(), guard.writer.take())
+        };
+        drop(channels);
+        self.readers.close_blocking();
+        if let Some(writer) = writer {
+            let _ = writer.join();
+        }
     }
 
     pub(super) async fn backup(&self, destination: PathBuf) -> Result<()> {
@@ -285,12 +582,34 @@ impl Library {
     }
 
     pub(super) async fn restore(&self, source: PathBuf) -> Result<(Self, Option<Decision>)> {
+        let _handoff = self.handoff.lock().await;
+        ensure!(!self.is_closed(), "This standalone library is closed");
         let session = self.session.clone();
         let staged = tokio::task::spawn_blocking(move || session.stage(&source)).await??;
-        let (library, decision) = self.open_replacement(staged.path()).await?;
+        let (library, decision) = match self.open_replacement(staged.path()).await {
+            Ok(replacement) => replacement,
+            Err(error) => {
+                let _ = tokio::task::spawn_blocking(move || drop(staged)).await;
+                return Err(error);
+            }
+        };
         let session = self.session.clone();
         let previous = self.path.clone();
-        tokio::task::spawn_blocking(move || session.activate(staged, &previous)).await??;
+        let (staged, activation) = tokio::task::spawn_blocking(move || {
+            let mut staged = staged;
+            let result = session.activate(&mut staged, &previous);
+            (staged, result)
+        })
+        .await?;
+        if let Err(error) = activation {
+            // Explicitly close and join replacement writer, checkpoints, and readers
+            // BEFORE dropping `staged` (`TempDir`) so `.generations/<uuid>` is never
+            // unlinked while open.
+            library.close().await;
+            let _ = tokio::task::spawn_blocking(move || drop(staged)).await;
+            return Err(error);
+        }
+        self.close().await;
         Ok((library, decision))
     }
 
@@ -299,6 +618,8 @@ impl Library {
     }
 
     pub(super) async fn switch_previous(&self) -> Result<(Self, Option<Decision>)> {
+        let _handoff = self.handoff.lock().await;
+        ensure!(!self.is_closed(), "This standalone library is closed");
         let target = self
             .previous
             .clone()
@@ -306,7 +627,13 @@ impl Library {
         let (library, decision) = self.open_replacement(target.clone()).await?;
         let session = self.session.clone();
         let current = self.path.clone();
-        tokio::task::spawn_blocking(move || session.switch_previous(&current, &target)).await??;
+        let switched =
+            tokio::task::spawn_blocking(move || session.switch_previous(&current, &target)).await?;
+        if let Err(error) = switched {
+            library.close().await;
+            return Err(error);
+        }
+        self.close().await;
         Ok((library, decision))
     }
 
@@ -318,9 +645,19 @@ impl Library {
         })
         .await??;
         let library = Self::start(self.session.clone(), path, Some(self.path.clone()), db)?;
-        let decision = match library.reopen().await? {
-            Some(id) => Some(library.event(id).await?),
-            None => None,
+        let decision = match library.reopen().await {
+            Ok(Some(id)) => match library.event(id).await {
+                Ok(decision) => Some(decision),
+                Err(error) => {
+                    library.close().await;
+                    return Err(error);
+                }
+            },
+            Ok(None) => None,
+            Err(error) => {
+                library.close().await;
+                return Err(error);
+            }
         };
         Ok((library, decision))
     }
@@ -328,7 +665,7 @@ impl Library {
     pub(super) async fn import(&self, path: PathBuf) -> Result<(Uuid, bool)> {
         let data = tokio::task::spawn_blocking(move || Match::prepare(&path)).await??;
         let (reply, result) = oneshot::channel();
-        self.imports
+        self.import_sender()?
             .send((data, reply))
             .await
             .map_err(|_| anyhow!("SQLite writer stopped"))?;
@@ -337,7 +674,7 @@ impl Library {
 
     pub(super) async fn save(&self, id: Uuid, update: AnnotationUpdate) -> Result<i64> {
         let (reply, result) = oneshot::channel();
-        self.edits
+        self.edit_sender()?
             .send(Edit::Note(id, update, reply))
             .await
             .map_err(|_| anyhow!("SQLite writer stopped"))?;
@@ -346,7 +683,7 @@ impl Library {
 
     pub(super) async fn set_saved(&self, id: Uuid, saved: bool) -> Result<()> {
         let (reply, result) = oneshot::channel();
-        self.edits
+        self.edit_sender()?
             .send(Edit::SavedPosition(id, saved, reply))
             .await
             .map_err(|_| anyhow!("SQLite writer stopped"))?;
@@ -355,7 +692,7 @@ impl Library {
 
     pub(super) async fn delete_match(&self, id: Uuid) -> Result<()> {
         let (reply, result) = oneshot::channel();
-        self.edits
+        self.edit_sender()?
             .send(Edit::DeleteMatch(id, reply))
             .await
             .map_err(|_| anyhow!("SQLite writer stopped"))?;
@@ -398,7 +735,7 @@ impl Library {
         edit: MatchDetails,
     ) -> Result<MatchDetails> {
         let (reply, result) = oneshot::channel();
-        self.edits
+        self.edit_sender()?
             .send(Edit::MatchDetails(id, edit, reply))
             .await
             .map_err(|_| anyhow!("SQLite writer stopped"))?;
@@ -407,16 +744,9 @@ impl Library {
 
     pub(super) async fn read<T: Send + 'static>(
         &self,
-        f: impl FnOnce(Connection) -> Result<T> + Send + 'static,
+        f: impl FnOnce(&Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let path = self.path.clone();
-        tokio::task::spawn_blocking(move || {
-            f(Connection::open_with_flags(
-                path,
-                OpenFlags::SQLITE_OPEN_READ_ONLY,
-            )?)
-        })
-        .await?
+        self.readers.read(f).await
     }
 
     pub(super) async fn matches(
@@ -505,7 +835,11 @@ impl Library {
     pub(super) async fn reopen(&self) -> Result<Option<Uuid>> {
         self.read(|db| {
             let id: Option<[u8; 16]> = db.query_row(
-                "SELECT coalesce((SELECT move_id FROM resume WHERE slot=1),
+                "SELECT coalesce(
+                    (SELECT r.move_id FROM resume r
+                     JOIN match_moves e ON e.id=r.move_id
+                     JOIN matches m ON m.id=e.match_uuid
+                     WHERE r.slot=1 AND m.collection_only=0),
                     (SELECT e.id FROM matches m JOIN decisions d ON d.match_id=m.id AND d.ordinal=0
                      JOIN match_moves e ON e.position_uuid=d.id WHERE m.collection_only=0
                      ORDER BY m.rowid DESC LIMIT 1))",
@@ -564,16 +898,91 @@ impl Library {
     }
 }
 
+impl Drop for Library {
+    fn drop(&mut self) {
+        self.close_blocking();
+    }
+}
+
 fn fts_phrase(query: &str) -> String {
     format!("\"{}\"", query.replace('"', "\"\""))
 }
 
+fn wal_path(path: &Path) -> PathBuf {
+    let mut name = OsString::from(path.as_os_str());
+    name.push("-wal");
+    PathBuf::from(name)
+}
+
+fn wal_file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
+}
+
+fn spawn_passive_checkpoint(
+    path: PathBuf,
+    #[cfg(test)] completed: Arc<AtomicU64>,
+) -> Option<(JoinHandle<()>, Arc<AtomicBool>)> {
+    let done = Arc::new(AtomicBool::new(false));
+    let done_flag = done.clone();
+    #[cfg(test)]
+    ACTIVE_CHECKPOINT_THREADS.fetch_add(1, Ordering::AcqRel);
+    match std::thread::Builder::new()
+        .name("neondojo-sqlite-checkpoint".into())
+        .spawn(move || {
+            struct DoneGuard {
+                done: Arc<AtomicBool>,
+            }
+            impl Drop for DoneGuard {
+                fn drop(&mut self) {
+                    self.done.store(true, Ordering::Release);
+                    #[cfg(test)]
+                    ACTIVE_CHECKPOINT_THREADS.fetch_sub(1, Ordering::AcqRel);
+                }
+            }
+            let _guard = DoneGuard { done: done_flag };
+            match passive_checkpoint(&path) {
+                Ok(()) => {
+                    #[cfg(test)]
+                    completed.fetch_add(1, Ordering::AcqRel);
+                }
+                Err(error) => {
+                    eprintln!("SQLite passive checkpoint failed: {error}");
+                }
+            }
+        }) {
+        Ok(handle) => Some((handle, done)),
+        Err(error) => {
+            #[cfg(test)]
+            ACTIVE_CHECKPOINT_THREADS.fetch_sub(1, Ordering::AcqRel);
+            tracing::warn!(%error, "Could not spawn SQLite passive checkpoint thread");
+            None
+        }
+    }
+}
+
 fn passive_checkpoint(path: &Path) -> Result<()> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    db.execute_batch(
-        "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA wal_checkpoint(PASSIVE)",
-    )?;
+    db.execute_batch(&format!(
+        "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; \
+         PRAGMA trusted_schema=OFF; \
+         PRAGMA synchronous=FULL; \
+         PRAGMA fullfsync=ON;"
+    ))?;
+    let _ = db.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+        Ok((
+            row.get::<_, i32>(0)?,
+            row.get::<_, i32>(1)?,
+            row.get::<_, i32>(2)?,
+        ))
+    })?;
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WriteOutcome {
+    NoCommit,
+    EditCommitted,
+    MatchImported,
 }
 
 fn write_match_details(
@@ -618,7 +1027,7 @@ fn write_group(
     job: Option<Import>,
     mut edit: Option<Edit>,
     pending: &mut mpsc::Receiver<Edit>,
-) -> bool {
+) -> WriteOutcome {
     let mut imported = None;
     let mut saved = None;
     let mut details = None;
@@ -693,6 +1102,7 @@ fn write_group(
                 .context("Match import failed")
         }));
     }
+    let had_edit = edit.is_some();
     match edit {
         Some(Edit::Note(_, _, reply)) => {
             let _ = reply.send(
@@ -718,7 +1128,15 @@ fn write_group(
         }
         None => {}
     }
-    result.is_ok() && new_match
+    if result.is_err() {
+        WriteOutcome::NoCommit
+    } else if new_match {
+        WriteOutcome::MatchImported
+    } else if had_edit {
+        WriteOutcome::EditCommitted
+    } else {
+        WriteOutcome::NoCommit
+    }
 }
 
 #[cfg(test)]
@@ -900,15 +1318,18 @@ mod tests {
         let id = checker.played.match_uuid;
         let cube = library.event(checker.neighbors.next_cube.unwrap()).await?;
         let unsaved = library.decision(id, 1).await?;
+        library
+            .save(&unsaved, "Delete with the match".into())
+            .await?;
+        // Annotate the saved decisions LAST so `resume` points to a retained
+        // move when `delete_match` runs.
         for (decision, note) in [(&checker, "Retain checker"), (&cube, "Retain cube")] {
             assert!(!decision.analysis.is_empty());
             library.save(decision, note.into()).await?;
             library.set_saved(decision, true).await?;
         }
-        library
-            .save(&unsaved, "Delete with the match".into())
-            .await?;
         library.delete_match(id).await?;
+        assert!(library.reopen().await?.is_none());
         assert!(library.event(unsaved.played.id).await.is_err());
         assert!(library.decision(id, 0).await.is_err());
         assert!(library.match_details(id).await.is_err());
@@ -917,9 +1338,12 @@ mod tests {
 
         let library = Arc::new(DecisionLibrary::Sqlite(Library::open(path.clone()).await?));
         assert_retained_decisions(&library, &checker, &cube).await?;
-        let (original, sgf, decisions, events): (usize, usize, i64, i64) =
+        let (original, sgf, decisions, events, decision_count): (usize, usize, i64, i64, i32) =
             library_storage_counts(&path, id)?;
-        assert_eq!((original, sgf, decisions, events), (0, 0, 1, 2));
+        assert_eq!(
+            (original, sgf, decisions, events, decision_count),
+            (0, 0, 1, 2, 1)
+        );
         let replacement = library.import(wc2014()).await?;
         assert_ne!(replacement.played.match_uuid, id);
         assert!(!replacement.saved);
@@ -962,6 +1386,7 @@ mod tests {
         for (decision, note) in [(checker, "Retain checker"), (cube, "Retain cube")] {
             let reopened = library.event(decision.played.id).await?;
             assert!(reopened.saved && !reopened.source_available);
+            assert_eq!(reopened.count, 1);
             assert_eq!(reopened.played.position_id, decision.played.position_id);
             assert_eq!(
                 reopened.played.gnubg_match_id,
@@ -977,15 +1402,19 @@ mod tests {
         Ok(())
     }
 
-    fn library_storage_counts(path: &Path, match_id: Uuid) -> Result<(usize, usize, i64, i64)> {
+    fn library_storage_counts(
+        path: &Path,
+        match_id: Uuid,
+    ) -> Result<(usize, usize, i64, i64, i32)> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         Ok(db.query_row(
             "SELECT length(original),length(sgf),
                  (SELECT count(*) FROM decisions WHERE match_id=?1),
-                 (SELECT count(*) FROM match_moves WHERE match_uuid=?1)
+                 (SELECT count(*) FROM match_moves WHERE match_uuid=?1),
+                 decision_count
              FROM matches WHERE id=?1",
             [match_id.as_bytes()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?)
     }
 
@@ -1344,6 +1773,179 @@ mod tests {
                 }
             );
         }
+        Ok(())
+    }
+
+    fn xg_rollout() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/xg-rollout.xg")
+    }
+
+    #[tokio::test]
+    async fn read_pool_reuses_bounded_connections_with_hardened_pragmas() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("pool.sqlite");
+        let library = Arc::new(Library::open(path.clone()).await?);
+        let (match_id, _) = library.import(wc2014()).await?;
+        let first_event = library.checker_event(match_id, 0).await?;
+
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..24 {
+            let library = library.clone();
+            tasks.spawn(async move {
+                library
+                    .read(|db| {
+                        let busy: i64 = db.query_row("PRAGMA busy_timeout", [], |r| r.get(0))?;
+                        let trusted: i64 =
+                            db.query_row("PRAGMA trusted_schema", [], |r| r.get(0))?;
+                        let query_only: i64 =
+                            db.query_row("PRAGMA query_only", [], |r| r.get(0))?;
+                        let cache: i64 = db.query_row("PRAGMA cache_size", [], |r| r.get(0))?;
+                        Ok((busy, trusted, query_only, cache))
+                    })
+                    .await
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (busy, trusted, query_only, cache) = result??;
+            assert_eq!(busy, i64::from(BUSY_TIMEOUT_MS));
+            assert_eq!(trusted, 0);
+            assert_eq!(query_only, 1);
+            assert_eq!(cache, -8192);
+        }
+        let opened = library.readers.opened_connections.load(Ordering::Relaxed);
+        assert!(
+            (1..=READ_POOL_SIZE).contains(&opened),
+            "expected 1..={READ_POOL_SIZE} pooled reader opens, got {opened}"
+        );
+        assert_eq!(
+            library.event(first_event).await?.played.match_uuid,
+            match_id
+        );
+        library.close().await;
+        assert!(library.event(first_event).await.is_err());
+
+        // Verify writer connection pragmas as well.
+        let writer_db = writer(&path)?;
+        let busy: i64 = writer_db.query_row("PRAGMA busy_timeout", [], |r| r.get(0))?;
+        let trusted: i64 = writer_db.query_row("PRAGMA trusted_schema", [], |r| r.get(0))?;
+        assert_eq!(busy, i64::from(BUSY_TIMEOUT_MS));
+        assert_eq!(trusted, 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn non_import_edits_trigger_background_passive_checkpoints_and_bound_wal() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("edits.sqlite");
+        let library = Library::open(path.clone()).await?;
+        let (match_id, _) = library.import(wc2014()).await?;
+        let event_id = library.checker_event(match_id, 0).await?;
+        // Close and reopen so the WAL starts empty before the 500 non-import edits.
+        library.close().await;
+        drop(library);
+
+        let library = Library::open(path.clone()).await?;
+        let wal = wal_path(&path);
+        // 500 edits with a ~12 KiB comment (~4 pages per commit = ~8+ MiB uncheckpointed)
+        // must both trigger background PASSIVE checkpoints and keep the WAL bounded.
+        let payload = "x".repeat(12_000);
+        let mut version = 0;
+        for step in 0..500 {
+            version = library
+                .save(
+                    event_id,
+                    AnnotationUpdate {
+                        expected_version: version,
+                        comment: format!("edit-{step:03}-{payload}"),
+                        tags: vec![],
+                    },
+                )
+                .await?;
+        }
+        // Measure WAL size while the library is still open (before close truncates it).
+        let wal_after_edits = wal_file_len(&wal);
+        // Wait for any final in-flight background checkpoint thread to finish.
+        library.close().await;
+        let checkpoints = library.checkpoints_completed.load(Ordering::Acquire);
+        assert!(
+            checkpoints >= 2,
+            "expected at least 2 background passive checkpoints across 500 non-import edits, got {checkpoints}"
+        );
+        // WAL must remain bounded near the 2,000-page ceiling even under zero-gap writes.
+        let max_expected_wal = u64::from(WAL_AUTOCHECKPOINT_PAGES + 128) * (4_096 + 24);
+        assert!(
+            wal_after_edits <= max_expected_wal,
+            "WAL size grew unboundedly: {wal_after_edits} bytes (limit {max_expected_wal})"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn delete_match_clears_resume_for_saved_decisions_and_handles_cube_only_retention()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("delete_resume.sqlite");
+        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+
+        // Two active matches: annotate a saved decision on the newer match last,
+        // then delete that match and assert reopen() falls back to the surviving match.
+        let survivor = library.import(xg_rollout()).await?;
+        let doomed = library.import(wc2014()).await?;
+        let doomed_id = doomed.played.match_uuid;
+        let saved_checker_0 = doomed;
+        let saved_checker_1 = library.decision(doomed_id, 1).await?;
+        library.set_saved(&saved_checker_0, true).await?;
+        library.set_saved(&saved_checker_1, true).await?;
+        library
+            .save(&saved_checker_1, "Annotated saved checker last".into())
+            .await?;
+
+        library.delete_match(doomed_id).await?;
+        let reopened = library
+            .reopen()
+            .await?
+            .context("Surviving active match should reopen")?;
+        assert_eq!(reopened.played.match_uuid, survivor.played.match_uuid);
+        assert_eq!(reopened.played.id, survivor.played.id);
+        let (_, _, decisions, events, decision_count) = library_storage_counts(&path, doomed_id)?;
+        assert_eq!((decisions, events, decision_count), (2, 2, 2));
+        assert_eq!(library.event(saved_checker_0.played.id).await?.count, 2);
+
+        // Delete the surviving match with ONLY a cube decision saved (0 checker
+        // decisions retained) and annotated last.
+        let survivor_id = survivor.played.match_uuid;
+        let survivor_cube = library
+            .event(
+                survivor
+                    .neighbors
+                    .next_cube
+                    .context("Cube decision in xg-rollout fixture")?,
+            )
+            .await?;
+        library.set_saved(&survivor_cube, true).await?;
+        library
+            .save(&survivor_cube, "Annotated saved cube last".into())
+            .await?;
+        library.delete_match(survivor_id).await?;
+        assert!(library.reopen().await?.is_none());
+        let retained_cube = library.event(survivor_cube.played.id).await?;
+        assert!(retained_cube.saved && !retained_cube.source_available);
+        assert_eq!(retained_cube.comment, "Annotated saved cube last");
+        let (_, _, decisions, events, decision_count) = library_storage_counts(&path, survivor_id)?;
+        assert_eq!((decisions, events, decision_count), (0, 1, 1));
+
+        // Even if a pre-existing database has a stale `resume` row pointing at a
+        // `collection_only = 1` match, `reopen()` must ignore it.
+        drop(library);
+        let db = writer(&path)?;
+        db.execute(
+            "INSERT INTO resume(slot,move_id) VALUES(1,?1)
+             ON CONFLICT(slot) DO UPDATE SET move_id=excluded.move_id",
+            [saved_checker_1.played.id.as_bytes()],
+        )?;
+        drop(db);
+        let reopened_lib = DecisionLibrary::Sqlite(Library::open(path).await?);
+        assert!(reopened_lib.reopen().await?.is_none());
         Ok(())
     }
 }
