@@ -459,11 +459,17 @@ pub fn render_recurring_mistakes(
     .row_count(data.groups.len() + 1)
     .child(
         table::header("mistakes-head", palette).children(columns.iter().enumerate().map(
+            // Headings follow their values: text starts left, numbers and
+            // the Practice button end right.
             |(idx, (width, label))| {
-                width.apply(if idx < 7 {
-                    layout.heading(idx, label, palette)
-                } else {
-                    layout.head(idx, palette).child(*label)
+                width.apply(match idx {
+                    0 | 1 => layout.heading(idx, label, palette),
+                    2..=6 => layout.heading_end(idx, label, palette),
+                    _ => layout
+                        .head(idx, palette)
+                        .h_flex()
+                        .justify_end()
+                        .child(*label),
                 })
             },
         )),

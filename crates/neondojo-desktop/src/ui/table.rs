@@ -267,6 +267,11 @@ impl Layout {
         self.heading_with(head(index + 1), index, label, p, |_, _| {})
     }
 
+    /// A heading that ends where right-aligned values, such as numbers, end.
+    pub fn heading_end(&self, index: usize, label: &'static str, p: NeonPalette) -> TableHead {
+        self.aligned_heading(head(index + 1), index, label, p, Align::End, |_, _| {})
+    }
+
     pub fn heading_with(
         &self,
         head: TableHead,
@@ -275,19 +280,31 @@ impl Layout {
         p: NeonPalette,
         on_sort: impl Fn(&mut Window, &mut App) + 'static,
     ) -> TableHead {
+        self.aligned_heading(head, index, label, p, Align::Start, on_sort)
+    }
+
+    fn aligned_heading(
+        &self,
+        head: TableHead,
+        index: usize,
+        label: &'static str,
+        p: NeonPalette,
+        align: Align,
+        on_sort: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> TableHead {
         let sort = self
             .sort()
             .filter(|(column, _)| *column == index)
             .map(|(_, desc)| desc);
         let id = self.id;
-        let head = head.child(sort_button(index, label, sort, p, move |window, cx| {
+        let button = aligned_sort_button(index, label, sort, p, align, move |window, cx| {
             update_preferences(id, cx, |prefs| {
                 prefs.sort = Some(TableSort::new(index.to_string(), sort == Some(false)));
             });
             on_sort(window, cx);
             window.refresh();
-        }));
-        self.resize_head(head, index, p)
+        });
+        self.resize_head(head.child(button), index, p)
     }
 
     pub fn text_header(
@@ -328,6 +345,12 @@ impl Render for ColumnDragPreview {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Align {
+    Start,
+    End,
+}
+
 pub fn sort_button(
     index: usize,
     label: &'static str,
@@ -335,13 +358,28 @@ pub fn sort_button(
     p: NeonPalette,
     on_sort: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui_kit::base::Button {
+    aligned_sort_button(index, label, descending, p, Align::Start, on_sort)
+}
+
+fn aligned_sort_button(
+    index: usize,
+    label: &'static str,
+    descending: Option<bool>,
+    p: NeonPalette,
+    align: Align,
+    on_sort: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui_kit::base::Button {
     gpui_kit::base::Button::new(("sort-column", index))
         .accessibility_label(label)
         .focus_visible(move |style| style.border_1().border_color(p.accent))
         .w_full()
-        .justify_start()
         .cursor_pointer()
-        .pr(px(6.))
+        // Start-aligned labels keep clear of the resize handle; end-aligned
+        // labels share the cell's right edge with the values below them.
+        .map(|button| match align {
+            Align::Start => button.justify_start().pr(px(6.)),
+            Align::End => button.justify_end(),
+        })
         .child(div().min_w_0().truncate().child(label))
         .when_some(descending, |button, descending| {
             button
