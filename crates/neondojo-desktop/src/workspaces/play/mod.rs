@@ -57,7 +57,7 @@ use crate::workspaces::play::board_dialog::{
 use crate::workspaces::play::board_stage::{PlayBoardStage, PlayStageEvent, PlayStageSnapshot};
 use crate::workspaces::play::dialogs::{
     PlayFeedbackCallbacks, PlayResultCallbacks, ResignLevel, has_play_move_preview,
-    render_coach_panel, render_cube_dialog_body, render_feedback_body, render_forfeit_dialog_body,
+    render_cube_dialog_body, render_feedback_body, render_forfeit_dialog_body,
     render_learning_review_body, render_pause_warning_body, render_resign_dialog_body,
     render_result_dialog_body,
 };
@@ -97,7 +97,7 @@ use neondojo_board::{
     BearoffDirection, BoardThemeConfig, BoardView, BoardViewMode, PlayFrame, PlayOrientation,
     PlaySoundKind, ThemeAtlasCache, project_move,
 };
-use neondojo_i18n::{I18n, Param, format_int, format_ply};
+use neondojo_i18n::I18n;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -345,6 +345,8 @@ impl PlayWorkspace {
                 cx,
             )
         });
+        let status_view: gpui_kit::AnyView = match_header_status.clone().into();
+        board_stage.update(cx, |stage, cx| stage.set_status_view(status_view, cx));
         let sounds_enabled = local_state.play_sounds;
         let preview_board = cx.new(|cx| {
             let mut bv = BoardView::new("play-candidate-preview-board", atlas);
@@ -890,6 +892,12 @@ impl PlayWorkspace {
                 self.dispatch_action(PlayActionKind::Pass, None, None, None, window, cx);
             }
             PlayStageEvent::ContinueDecision => self.continue_pending_decision(window, cx),
+            PlayStageEvent::OpenCoachDetails => {
+                self.coach_details_open = true;
+                self.sync_preview_board(cx);
+                self.push_stage_snapshot(cx);
+                cx.notify();
+            }
             PlayStageEvent::RequestHint => {
                 self.request_feedback(FeedbackOperation::Hint, window, cx)
             }
@@ -1491,6 +1499,8 @@ impl PlayWorkspace {
                 Some("double" | "take" | "drop")
             );
 
+        let coach_feedback = self.coach_decision(session.as_ref(), cx).is_some();
+
         let header_white = white_name.clone();
         let header_black = black_name.clone();
         let hint_open = self.hint_open;
@@ -1515,6 +1525,7 @@ impl PlayWorkspace {
             can_continue_coach_pass,
             can_continue_coach_roll,
             can_continue_coach_cube,
+            coach_feedback,
             opening_phase,
             white_name,
             black_name,
@@ -1707,57 +1718,6 @@ impl PlayWorkspace {
         let fb = play_feedback_state(Some(session));
         let sounds_on = self.sounds_enabled;
 
-        let white = self.player_name(Some(session), 0, cx);
-        let black = self.player_name(Some(session), 1, cx);
-        let score_line = format!(
-            "{white} {} : {} {black}",
-            format_int(locale, i64::from(session.scores[0])),
-            format_int(locale, i64::from(session.scores[1]))
-        );
-        let format_line = if session.match_length > 0 {
-            format!(
-                "{} · {} {}",
-                I18n::format(
-                    locale,
-                    "app",
-                    "board.points",
-                    &[("count", Param::from(session.match_length))]
-                ),
-                I18n::t(locale, "play", "game"),
-                format_int(locale, i64::from(session.game_no))
-            )
-        } else {
-            format!(
-                "{} · {} {}",
-                I18n::t(locale, "app", "common.moneyGame"),
-                I18n::t(locale, "play", "game"),
-                format_int(locale, i64::from(session.game_no))
-            )
-        };
-
-        let strength_text = if let Some(diff) = session.engine.difficulty {
-            let key = match diff {
-                neondojo::engines::SageDifficulty::Beginner => "beginner",
-                neondojo::engines::SageDifficulty::Casual => "casual",
-                neondojo::engines::SageDifficulty::Intermediate => "intermediate",
-                neondojo::engines::SageDifficulty::FullStrength => "full_strength",
-            };
-            I18n::t(locale, "play", key).to_string()
-        } else if session.engine.top_two {
-            format!(
-                "{} + {}",
-                format_ply(locale, session.engine.plies.max(1) as u32),
-                I18n::t(locale, "profile", "top_two")
-            )
-        } else {
-            format_ply(locale, session.engine.plies.max(1) as u32)
-        };
-        let bot_name = if session.engine.id == "bgsage" {
-            "NeonGammon"
-        } else {
-            "GNUbg"
-        };
-
         let mode_disabled = ui_busy
             || paused
             || matches!(session.phase, PlayPhase::MatchOver)
@@ -1800,43 +1760,6 @@ impl PlayWorkspace {
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
-            .child(
-                div()
-                    .v_flex()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .text_subject()
-                                    .tabular_nums()
-                                    .text_color(p.text)
-                                    .child(score_line),
-                            )
-                            .child(
-                                div()
-                                    .text_meta()
-                                    .tabular_nums()
-                                    .text_color(p.muted)
-                                    .child(format_line),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(div().text_meta().text_color(p.muted).child(format!(
-                                "{} · {bot_name} · {strength_text}",
-                                I18n::t(locale, "play", "botEngine")
-                            )))
-                            .child("·")
-                            .child(self.match_header_status.clone()),
-                    ),
-            )
             .child(
                 div()
                     .h_flex()
@@ -2072,7 +1995,7 @@ impl Render for PlayWorkspace {
             && interruption.is_none()
             && !self.pause_warning_open
             && !self.forfeit_open
-            && self.coach_decision(session.as_ref(), cx).is_none()
+            && !(self.coach_details_open && self.coach_decision(session.as_ref(), cx).is_some())
         {
             self.render_error_banner(p, cx)
         } else {
@@ -2106,35 +2029,6 @@ impl Render for PlayWorkspace {
                 }),
                 cx,
             )
-        });
-
-        let coach_panel = session.as_ref().and_then(|s| {
-            let dec = self.coach_decision(Some(s), cx)?;
-            let err = if self.coach_details_open {
-                None
-            } else {
-                self.render_error_banner(p, cx)
-            };
-            let w_cont = cx.weak_entity();
-            let w_det = cx.weak_entity();
-            Some(render_coach_panel(
-                s,
-                dec,
-                ui_busy,
-                err,
-                p,
-                Rc::new(move |win, cx| {
-                    let _ = w_cont.update(cx, |ws, cx| ws.continue_pending_decision(win, cx));
-                }),
-                Rc::new(move |_win, cx| {
-                    let _ = w_det.update(cx, |ws, cx| {
-                        ws.coach_details_open = true;
-                        ws.sync_preview_board(cx);
-                        cx.notify();
-                    });
-                }),
-                cx,
-            ))
         });
 
         let narrow = window.viewport_size().width < px(900.0);
@@ -2287,20 +2181,7 @@ impl Render for PlayWorkspace {
                             .min_h(px(0.0))
                             .gap(px(8.0))
                             .when_some(review_toolbar, |this, tb| this.child(tb))
-                            .child(
-                                // The Coach panel takes the turn toolbar's place
-                                // beside the board, so the board keeps its size.
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_stretch()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .min_h(px(0.0))
-                                    .gap(px(8.0))
-                                    .child(self.board_stage.clone())
-                                    .when_some(coach_panel, |this, panel| this.child(panel)),
-                            )
+                            .child(self.board_stage.clone())
                             .when_some(board_dialog, |this, dlg| this.child(dlg)),
                     ),
             )

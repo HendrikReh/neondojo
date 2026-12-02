@@ -802,13 +802,13 @@ pub fn render_feedback_body(
     Some(panel.into_any_element())
 }
 
-/// Width of the Coach panel beside the board. It matches the turn toolbar
-/// (`play-board-toolbar`) it replaces, so the board keeps its size when
-/// feedback appears or is continued.
+/// Width of the Live Play column beside the board (player cards, turn toolbar,
+/// Coach panel). It stays fixed, so the board keeps its size.
 pub const PLAY_SIDE_PANEL_WIDTH: f32 = 220.0;
 
-/// Renders the Coach feedback panel beside the board (`PlayCoachFeedback.tsx`).
-/// It takes the place of the turn toolbar while feedback is pending.
+/// Renders the Coach feedback panel for the column beside the board
+/// (`PlayCoachFeedback.tsx`). It takes the turn toolbar's place while feedback
+/// is pending.
 #[allow(clippy::too_many_arguments)]
 pub fn render_coach_panel(
     session: &PlaySession,
@@ -862,9 +862,7 @@ pub fn render_coach_panel(
         .id("play-coach-panel")
         .test_support()
         .v_flex()
-        .w(px(PLAY_SIDE_PANEL_WIDTH))
-        .flex_shrink_0()
-        .self_start()
+        .w_full()
         .gap(px(8.0))
         .px(px(12.0))
         .py(px(8.0))
