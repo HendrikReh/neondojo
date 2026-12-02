@@ -174,6 +174,28 @@ impl InteractiveCheckerTurn {
         DieUsage::for_turn(&dice, &played)
     }
 
+    /// Die states for the two displayed dice, greying out dice that no legal
+    /// continuation of the staged steps can play (including a forced pass).
+    pub fn dice_usage_with_blocked(&self) -> [DieUsage; 2] {
+        let dice = self.dice();
+        let played: Vec<u8> = self.steps.iter().map(|s| s.die).collect();
+        let index = self.steps.len();
+        let continuations = self.matching_turns();
+        let remaining_moves = continuations
+            .iter()
+            .map(|turn| turn.steps.len().saturating_sub(index))
+            .max()
+            .unwrap_or(0);
+        let mut playable: Vec<u8> = continuations
+            .iter()
+            .flat_map(|turn| turn.dice.iter().skip(index))
+            .filter_map(|&die| u8::try_from(die).ok())
+            .collect();
+        playable.sort_unstable();
+        playable.dedup();
+        DieUsage::for_turn_with_blocked(&dice, &played, &playable, remaining_moves)
+    }
+
     pub fn matching_turns(&self) -> Vec<&CheckerTurn> {
         self.turns
             .iter()
@@ -306,6 +328,81 @@ mod tests {
         let turns = compute_checker_turns(board, player, [i32::from(dice[0]), i32::from(dice[1])])
             .expect("valid position");
         InteractiveCheckerTurn::new(dice.to_vec(), turns)
+    }
+
+    #[test]
+    fn blocked_dice_forced_pass() {
+        // 10/9 and 10/4 are both blocked: neither die can be played.
+        let mut board = [0i32; 26];
+        board[10] = 1;
+        board[9] = -2;
+        board[4] = -2;
+        let turn = turn_for(&board, 0, [6, 1]);
+        assert_eq!(
+            turn.dice_usage_with_blocked(),
+            [DieUsage::Blocked, DieUsage::Blocked]
+        );
+        let black = turn_for(&mirror_board(&board), 1, [6, 1]);
+        assert_eq!(
+            black.dice_usage_with_blocked(),
+            [DieUsage::Blocked, DieUsage::Blocked]
+        );
+    }
+
+    #[test]
+    fn blocked_dice_only_one_die_playable() {
+        // 10/4 is blocked and 10/9/3 too, so only the 1 can be played.
+        let mut board = [0i32; 26];
+        board[10] = 1;
+        board[4] = -2;
+        board[3] = -2;
+        let mut turn = turn_for(&board, 0, [6, 1]);
+        assert_eq!(
+            turn.dice_usage_with_blocked(),
+            [DieUsage::Blocked, DieUsage::Unused]
+        );
+        turn.click_point(10).expect("10/9 with the 1");
+        assert!(turn.is_complete());
+        assert_eq!(
+            turn.dice_usage_with_blocked(),
+            [DieUsage::Blocked, DieUsage::Used]
+        );
+    }
+
+    #[test]
+    fn blocked_dice_both_playable_stay_open() {
+        let mut turn = turn_for(&initial_board(), 0, [6, 1]);
+        assert_eq!(
+            turn.dice_usage_with_blocked(),
+            [DieUsage::Unused, DieUsage::Unused]
+        );
+        turn.click_point(8).expect("8/7 or 8/2");
+        let usage = turn.dice_usage_with_blocked();
+        assert!(!usage.contains(&DieUsage::Blocked));
+    }
+
+    #[test]
+    fn blocked_dice_double_with_two_legal_moves() {
+        // 10/8/6 is legal, 6/4 is blocked: only two of four moves play.
+        let mut board = [0i32; 26];
+        board[10] = 1;
+        board[4] = -2;
+        let mut turn = turn_for(&board, 0, [2, 2]);
+        assert_eq!(
+            turn.dice_usage_with_blocked(),
+            [DieUsage::Unused, DieUsage::Blocked]
+        );
+        turn.click_point(10).expect("10/8");
+        assert_eq!(
+            turn.dice_usage_with_blocked(),
+            [DieUsage::Half, DieUsage::Blocked]
+        );
+        turn.click_point(8).expect("8/6");
+        assert!(turn.is_complete());
+        assert_eq!(
+            turn.dice_usage_with_blocked(),
+            [DieUsage::Used, DieUsage::Blocked]
+        );
     }
 
     #[test]

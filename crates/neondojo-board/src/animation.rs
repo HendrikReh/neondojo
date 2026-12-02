@@ -43,9 +43,90 @@ pub enum DieUsage {
     Half,
     /// Entire die faded to `0.28` opacity (`0.55` when hovered & actionable).
     Used,
+    /// The die cannot be played legally and is drawn greyed out.
+    Blocked,
+    /// Half of a double: left half used, right half cannot be played.
+    UsedBlocked,
+    /// Half of a double: left half still to play, right half cannot be played.
+    HalfBlocked,
+}
+
+/// State of one half of a die; a double's die stands for two moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DieHalf {
+    Unused,
+    Used,
+    Blocked,
 }
 
 impl DieUsage {
+    /// `[left, right]` half states. The left half is consumed first.
+    pub fn halves(self) -> [DieHalf; 2] {
+        match self {
+            Self::Unused => [DieHalf::Unused, DieHalf::Unused],
+            Self::Half => [DieHalf::Used, DieHalf::Unused],
+            Self::Used => [DieHalf::Used, DieHalf::Used],
+            Self::Blocked => [DieHalf::Blocked, DieHalf::Blocked],
+            Self::UsedBlocked => [DieHalf::Used, DieHalf::Blocked],
+            Self::HalfBlocked => [DieHalf::Unused, DieHalf::Blocked],
+        }
+    }
+
+    /// Combines `[left, right]` half states into a die state. A blocked left
+    /// half implies a blocked right half, because moves are used in order.
+    pub fn from_halves(halves: [DieHalf; 2]) -> Self {
+        match halves {
+            [DieHalf::Unused, DieHalf::Unused] => Self::Unused,
+            [DieHalf::Used, DieHalf::Unused] => Self::Half,
+            [DieHalf::Used, DieHalf::Used] => Self::Used,
+            [DieHalf::Used, DieHalf::Blocked] => Self::UsedBlocked,
+            [DieHalf::Unused, DieHalf::Blocked] => Self::HalfBlocked,
+            [DieHalf::Blocked, _] => Self::Blocked,
+            // Moves are used left to right, so a used right half follows a used left half.
+            [DieHalf::Unused, DieHalf::Used] => Self::Half,
+        }
+    }
+
+    /// Like [`Self::for_turn`], but greys out dice that cannot be played.
+    /// `playable` holds the die values the remaining legal moves can still
+    /// use, `remaining_moves` how many moves the legal turns still allow.
+    pub fn for_turn_with_blocked(
+        dice: &[u8],
+        played_dice: &[u8],
+        playable: &[u8],
+        remaining_moves: usize,
+    ) -> [Self; 2] {
+        if dice.len() < 2 {
+            return [Self::Unused, Self::Unused];
+        }
+        if dice[0] == dice[1] {
+            // Four moves, two per die: used first, then playable, then blocked.
+            let used = played_dice.len().min(4);
+            let open = remaining_moves.min(4 - used);
+            let slot = |k: usize| {
+                if k < used {
+                    DieHalf::Used
+                } else if k < used + open {
+                    DieHalf::Unused
+                } else {
+                    DieHalf::Blocked
+                }
+            };
+            [
+                Self::from_halves([slot(0), slot(1)]),
+                Self::from_halves([slot(2), slot(3)]),
+            ]
+        } else {
+            let mut base = Self::for_turn(dice, played_dice);
+            for (usage, value) in base.iter_mut().zip(dice) {
+                if *usage == Self::Unused && !playable.contains(value) {
+                    *usage = Self::Blocked;
+                }
+            }
+            base
+        }
+    }
+
     /// Computes `[die_0_usage, die_1_usage]` from the active dice and played
     /// step dice list (`usePlayTurn.ts:68-70`).
     pub fn for_turn(dice: &[u8], played_dice: &[u8]) -> [Self; 2] {
@@ -569,6 +650,74 @@ fn evaluate_frame(frame: &PlayFrame, elapsed: Duration, reduced: bool) -> Active
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn die_usage_halves_round_trip() {
+        for usage in [
+            DieUsage::Unused,
+            DieUsage::Half,
+            DieUsage::Used,
+            DieUsage::Blocked,
+            DieUsage::UsedBlocked,
+            DieUsage::HalfBlocked,
+        ] {
+            assert_eq!(DieUsage::from_halves(usage.halves()), usage);
+        }
+    }
+
+    #[test]
+    fn for_turn_with_blocked_greys_unplayable_dice() {
+        use DieUsage::*;
+        // Forced pass: nothing is playable.
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[6, 1], &[], &[], 0),
+            [Blocked, Blocked]
+        );
+        // Only the 1 can be played.
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[6, 1], &[], &[1], 1),
+            [Blocked, Unused]
+        );
+        // The 1 was played, the 6 cannot follow.
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[6, 1], &[1], &[], 0),
+            [Blocked, Used]
+        );
+        // Both playable: same as `for_turn`.
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[6, 1], &[6], &[1], 1),
+            DieUsage::for_turn(&[6, 1], &[6])
+        );
+    }
+
+    #[test]
+    fn for_turn_with_blocked_splits_doubles_into_moves() {
+        use DieUsage::*;
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[2, 2], &[], &[2], 4),
+            [Unused, Unused]
+        );
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[2, 2], &[], &[2], 3),
+            [Unused, HalfBlocked]
+        );
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[2, 2], &[], &[2], 2),
+            [Unused, Blocked]
+        );
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[2, 2], &[2], &[2], 1),
+            [Half, Blocked]
+        );
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[2, 2], &[2, 2, 2], &[], 0),
+            [Used, UsedBlocked]
+        );
+        assert_eq!(
+            DieUsage::for_turn_with_blocked(&[2, 2], &[], &[], 0),
+            [Blocked, Blocked]
+        );
+    }
 
     #[test]
     fn cubic_bezier_is_monotonic_and_matches_endpoints() {
