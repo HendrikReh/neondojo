@@ -1,5 +1,6 @@
 //! Native first-workflow view shared by the standalone library and its PostgreSQL baseline.
 mod library;
+mod list;
 mod metadata;
 mod recovery;
 
@@ -28,7 +29,10 @@ use gpui_kit::{
     div, px,
 };
 use library::{FolderImport, LibraryMode, LibraryPage, LibraryView, import_folder};
-use neondojo::decision_library::{Decision, DecisionLibrary};
+use list::DecisionList;
+use neondojo::decision_library::{
+    Decision, DecisionLibrary, ReviewCursor, ReviewFilter, ReviewPage, ReviewTarget,
+};
 use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
 use recovery::RecoveryStatus;
@@ -137,8 +141,10 @@ enum Operation {
     OpenMatch(uuid::Uuid),
     DeleteMatch(uuid::Uuid),
     Browse(LibraryMode, String, Vec<Option<i64>>),
+    ReviewList(ReviewFilter, Vec<Option<ReviewCursor>>),
     Select(i32),
     Event(uuid::Uuid),
+    ReviewTarget(ReviewTarget),
     Save(String),
     SavePosition(bool),
 }
@@ -150,6 +156,7 @@ enum Outcome {
         query: String,
         cursors: Vec<Option<i64>>,
     },
+    ReviewList(ReviewPage, ReviewFilter, Vec<Option<ReviewCursor>>),
     Imported(FolderImport),
     Deleted(uuid::Uuid),
 }
@@ -161,6 +168,7 @@ struct Review {
     board: Entity<BoardView>,
     editor: Entity<TextareaState>,
     library: LibraryView,
+    decisions: DecisionList,
     busy: bool,
     recovery: Option<RecoveryStatus>,
     error: Option<String>,
@@ -230,6 +238,7 @@ impl Review {
             board,
             editor,
             library: LibraryView::new(window, cx),
+            decisions: DecisionList::default(),
             busy: true,
             recovery: None,
             error: None,
@@ -262,7 +271,8 @@ impl Review {
             Operation::DeleteMatch(_) => "match_delete",
             Operation::Browse(LibraryMode::Matches, ..) => "search",
             Operation::Browse(LibraryMode::Saved, ..) => "saved_search",
-            Operation::Select(_) | Operation::Event(_) => "select",
+            Operation::ReviewList(..) => "decision_list",
+            Operation::Select(_) | Operation::Event(_) | Operation::ReviewTarget(_) => "select",
             Operation::Save(_) => "save",
             Operation::SavePosition(_) => "save_position",
         };
@@ -295,11 +305,18 @@ impl Review {
                         cursors,
                     });
                 }
+                Operation::ReviewList(filter, cursors) => {
+                    let id = current_match.context("Select a match")?;
+                    let after = cursors.last().copied().flatten();
+                    let page = db.review_page(id, filter, after).await?;
+                    return Ok(Outcome::ReviewList(page, filter, cursors));
+                }
                 Operation::Select(n) => Some(
                     db.decision(current_match.context("Select a match")?, n)
                         .await?,
                 ),
                 Operation::Event(id) => Some(db.event(id).await?),
+                Operation::ReviewTarget(target) => Some(db.open_review_target(target).await?),
                 Operation::Save(text) => {
                     let mut d = current.context("Select a decision")?;
                     d.version = db.save(&d, text.clone()).await?;
@@ -336,6 +353,12 @@ impl Review {
                         view.library.query = query;
                         view.library.cursors = cursors;
                         view.library.visible = true;
+                        view.decisions.visible = false;
+                        cx.notify();
+                    }
+                    Ok(Outcome::ReviewList(page, filter, cursors)) => {
+                        view.library.visible = false;
+                        view.decisions.show(page, filter, cursors);
                         cx.notify();
                     }
                     Ok(Outcome::Imported(report)) => {
@@ -369,6 +392,7 @@ impl Review {
                         {
                             view.decision = None;
                         }
+                        view.decisions = DecisionList::default();
                         view.library.page = None;
                         view.library_page(vec![None], window, cx);
                     }
@@ -426,6 +450,7 @@ impl Review {
             );
         }
         self.library.visible = false;
+        self.decisions.visible = false;
         self.decision = decision;
         if self.decision.is_none() {
             self.show_library(LibraryMode::Matches, window, cx);
@@ -689,8 +714,18 @@ impl Render for Review {
         layout = layout.child(self.recovery_controls(cx));
         if self.library.visible {
             layout = layout.child(self.library.render(self.busy, standalone, cx));
+        } else if self.decisions.visible
+            && let Some(d) = &self.decision
+        {
+            layout = layout.child(self.decisions.render(&d.players, self.busy, cx));
         } else if let Some(d) = &self.decision {
             let p = &d.played;
+            let before_roll = d.target.is_before_roll();
+            let notation = if before_roll {
+                I18n::t(locale, "analysis-source", "noDouble")
+            } else {
+                p.notation.as_str()
+            };
             let ordinal = d.checker.as_ref().map(|position| position.ordinal);
             let mut nav = div().flex().gap_2();
             for (key, operation) in [
@@ -734,7 +769,7 @@ impl Render for Review {
                     label("decision"),
                     checker.ordinal + 1,
                     d.count,
-                    p.notation
+                    notation
                 ),
                 None => format!(
                     "{} {}   ·   {} {}   ·   {} · {}",
@@ -743,7 +778,7 @@ impl Render for Review {
                     label("cubeAction"),
                     p.move_no,
                     d.players[usize::from(p.player == 1)],
-                    p.notation
+                    notation
                 ),
             };
             let ids = format!("GNUbg   {}:{}", p.position_id, p.gnubg_match_id);
@@ -763,6 +798,14 @@ impl Render for Review {
                                 .disabled(self.busy)
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.edit_match_details(window, cx);
+                                }))
+                        }))
+                        .children((standalone && d.source_available).then(|| {
+                            ActionButton::new("review-decisions")
+                                .label(I18n::t(locale, "review-statistics", "decisions"))
+                                .disabled(locked)
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.open_decision_list(window, cx);
                                 }))
                         }))
                         .children((!d.source_available).then(|| {
@@ -789,49 +832,54 @@ impl Render for Review {
                         .aria_label(ids.clone())
                         .child(ids),
                 )
-                .child(imported_analysis(d, locale))
-                .child(
-                    Textarea::new(&self.editor)
-                        .aria_label(label("note"))
-                        .disabled(self.busy),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            ActionButton::new("review-save")
-                                .label(label("save"))
-                                .disabled(self.busy || !dirty)
-                                .on_click(cx.listener(|view, _, w, cx| {
-                                    view.save(w, cx);
-                                })),
-                        )
-                        .child(
-                            ActionButton::new("review-reload")
-                                .label(label("reload"))
-                                .disabled(self.busy)
-                                .on_click(cx.listener({
-                                    let id = p.id;
-                                    move |view, _, w, cx| view.perform(Operation::Event(id), w, cx)
-                                })),
-                        )
-                        .children(standalone.then(|| {
-                            let wanted = !d.saved;
-                            ActionButton::new("review-save-position")
-                                .label(label(if wanted {
-                                    "savePosition"
-                                } else {
-                                    "removeSavedPosition"
-                                }))
-                                .disabled(locked)
-                                .on_click(cx.listener(move |view, _, w, cx| {
-                                    view.perform(Operation::SavePosition(wanted), w, cx)
-                                }))
-                        }))
-                        .child(format!("{} {}", label("revision"), d.version)),
-                );
+                .child(imported_analysis(d, locale));
+            if !before_roll {
+                layout = layout
+                    .child(
+                        Textarea::new(&self.editor)
+                            .aria_label(label("note"))
+                            .disabled(self.busy),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                ActionButton::new("review-save")
+                                    .label(label("save"))
+                                    .disabled(self.busy || !dirty)
+                                    .on_click(cx.listener(|view, _, w, cx| {
+                                        view.save(w, cx);
+                                    })),
+                            )
+                            .child(
+                                ActionButton::new("review-reload")
+                                    .label(label("reload"))
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener({
+                                        let id = p.id;
+                                        move |view, _, w, cx| {
+                                            view.perform(Operation::Event(id), w, cx)
+                                        }
+                                    })),
+                            )
+                            .children(standalone.then(|| {
+                                let wanted = !d.saved;
+                                ActionButton::new("review-save-position")
+                                    .label(label(if wanted {
+                                        "savePosition"
+                                    } else {
+                                        "removeSavedPosition"
+                                    }))
+                                    .disabled(locked)
+                                    .on_click(cx.listener(move |view, _, w, cx| {
+                                        view.perform(Operation::SavePosition(wanted), w, cx)
+                                    }))
+                            }))
+                            .child(format!("{} {}", label("revision"), d.version)),
+                    );
+            }
         }
         if self.busy {
             layout = layout.child(label("working"));

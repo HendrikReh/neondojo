@@ -2,7 +2,8 @@ mod backup;
 mod deletion;
 
 use super::{
-    Decision, LibraryMatch, MatchDetails, NEIGHBORS, Neighbors, PAGE_SIZE, SavedPosition,
+    Decision, LibraryMatch, MatchDetails, NEIGHBORS, Neighbors, PAGE_SIZE, ReviewTarget,
+    SavedPosition,
     catalog::{self, Catalog},
 };
 use crate::{
@@ -396,7 +397,7 @@ impl Library {
         result.await?
     }
 
-    async fn read<T: Send + 'static>(
+    pub(super) async fn read<T: Send + 'static>(
         &self,
         f: impl FnOnce(Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
@@ -546,7 +547,7 @@ impl Library {
                 })
             })?;
             Ok(Decision {
-                filename, source_available, players: [white, black], count, neighbors,
+                filename, target: ReviewTarget::Played(id), source_available, players: [white, black], count, neighbors,
                 analysis: catalog::event_analysis(&snapshot, &played)?,
                 played, checker: position.as_deref().map(serde_json::from_str).transpose()?,
                 comment, version, saved, tags: vec![],
@@ -718,6 +719,99 @@ mod tests {
 
     fn wc2014() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg")
+    }
+
+    #[tokio::test]
+    async fn review_list_paginates_and_opens_played_and_pre_roll_decisions() -> Result<()> {
+        use crate::decision_library::{ReviewFilter, ReviewKind, ReviewTarget};
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("library.sqlite");
+        let library = DecisionLibrary::Sqlite(Library::open(path.clone()).await?);
+        let first = library.import(wc2014()).await?;
+        let id = first.played.match_uuid;
+        library.save(&first, "Opening roll".into()).await?;
+        let db = writer(&path)?;
+        db.execute(
+            "DELETE FROM imported_analyses WHERE match_uuid=?1 AND game_no=1 AND source_move_no=1",
+            [id.as_bytes()],
+        )?;
+        drop(db);
+
+        let mut rows = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = library
+                .review_page(id, ReviewFilter::default(), cursor)
+                .await?;
+            rows.extend(page.items);
+            cursor = page.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.kind == ReviewKind::Checker)
+                .count(),
+            460
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.kind == ReviewKind::Cube
+                    && matches!(row.target, ReviewTarget::Played(_)))
+                .count(),
+            24
+        );
+        assert!(rows.windows(2).all(|pair| {
+            (pair[0].game_no, pair[0].move_no, pair[0].kind)
+                < (pair[1].game_no, pair[1].move_no, pair[1].kind)
+        }));
+        assert!(rows[0].equity_loss.is_none() && rows[0].severity.is_none());
+        assert_eq!(
+            library.open_review_target(rows[0].target).await?.comment,
+            "Opening roll"
+        );
+        let preview = rows
+            .iter()
+            .find(|r| matches!(r.target, ReviewTarget::BeforeRoll(_)))
+            .unwrap();
+        let ReviewTarget::BeforeRoll(event) = preview.target else {
+            unreachable!()
+        };
+        let played = library.event(event).await?;
+        let opened = library.open_review_target(preview.target).await?;
+        assert_eq!(opened.played.position_id, played.played.position_id);
+        assert_ne!(opened.played.gnubg_match_id, played.played.gnubg_match_id);
+        assert_eq!(opened.played.dice, [0, 0]);
+        assert!(opened.analysis.iter().all(|record| record.kind == "cube"));
+        assert!(
+            library
+                .save(&opened, "Wrong decision".into())
+                .await
+                .is_err()
+        );
+
+        let filter = ReviewFilter {
+            kind: Some(ReviewKind::Cube),
+            player: Some(1),
+            errors_only: true,
+        };
+        let page = library.review_page(id, filter, None).await?;
+        let errors = rows.iter().filter(|row| {
+            row.kind == ReviewKind::Cube
+                && row.player == 1
+                && row
+                    .severity
+                    .is_some_and(|grade| grade != crate::model::MoveSeverity::None)
+        });
+        assert!(!page.items.is_empty());
+        assert!(
+            page.items
+                .iter()
+                .map(|r| r.target)
+                .eq(errors.take(page.items.len()).map(|r| r.target))
+        );
+        Ok(())
     }
 
     #[tokio::test]

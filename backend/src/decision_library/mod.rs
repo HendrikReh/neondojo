@@ -1,6 +1,7 @@
 //! Storage boundary for the standalone XG decision reviewer.
 mod catalog;
 mod metadata;
+mod review;
 mod sqlite;
 
 use crate::{
@@ -16,6 +17,7 @@ use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
 pub use metadata::MatchDetails;
+pub use review::{ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewRow, ReviewTarget};
 
 pub fn sqlite_version() -> &'static str {
     rusqlite::version()
@@ -29,6 +31,7 @@ pub enum DecisionLibrary {
 #[derive(Clone, Debug)]
 pub struct Decision {
     pub filename: String,
+    pub target: ReviewTarget,
     pub source_available: bool,
     pub players: [String; 2],
     pub count: i32,
@@ -248,6 +251,7 @@ impl DecisionLibrary {
                     .await?;
                 Ok(Decision {
                     filename: summary.filename,
+                    target: ReviewTarget::Played(id),
                     source_available: summary.source_available,
                     players: [summary.white, summary.black],
                     count: summary.position_count,
@@ -292,7 +296,8 @@ impl DecisionLibrary {
             anyhow::bail!("Saved Positions in the reviewer requires standalone SQLite");
         };
         ensure!(
-            matches!(decision.played.kind.as_str(), "checker" | "cube"),
+            !decision.target.is_before_roll()
+                && matches!(decision.played.kind.as_str(), "checker" | "cube"),
             "Unsupported decision"
         );
         db.set_saved(decision.played.id, saved).await
@@ -337,6 +342,10 @@ impl DecisionLibrary {
     }
 
     pub async fn save(&self, decision: &Decision, comment: String) -> Result<i64> {
+        ensure!(
+            !decision.target.is_before_roll(),
+            "Pre-roll cube previews are read-only"
+        );
         let update = AnnotationUpdate {
             tags: decision.tags.clone(),
             expected_version: decision.version,

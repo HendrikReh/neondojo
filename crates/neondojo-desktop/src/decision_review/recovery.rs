@@ -154,6 +154,7 @@ impl Review {
                     Ok((db, decision)) => {
                         view.db = Some(db);
                         view.library = super::LibraryView::new(window, cx);
+                        view.decisions = super::DecisionList::default();
                         view.apply_decision(decision, operation, start, window, cx);
                         done
                     }
