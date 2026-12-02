@@ -3217,6 +3217,7 @@ fn job_event_progress_patches_in_place_without_db_fetch() {
         updated_at: t0,
     };
 
+    let mut last_event_id = 1;
     let stale = JobEvent {
         id: 1,
         job_id: job.id,
@@ -3224,7 +3225,11 @@ fn job_event_progress_patches_in_place_without_db_fetch() {
         data: serde_json::json!({"status": "running", "progress": 5}),
         created_at: t_old,
     };
-    assert!(!apply_job_event_progress(&mut job, &stale));
+    assert!(!apply_job_event_progress(
+        &mut job,
+        &stale,
+        &mut last_event_id
+    ));
     assert_eq!(job.progress, 10);
 
     let fresh = JobEvent {
@@ -3239,7 +3244,12 @@ fn job_event_progress_patches_in_place_without_db_fetch() {
         }),
         created_at: t1,
     };
-    assert!(apply_job_event_progress(&mut job, &fresh));
+    assert!(apply_job_event_progress(
+        &mut job,
+        &fresh,
+        &mut last_event_id
+    ));
+    assert_eq!(last_event_id, 2);
     assert_eq!(job.progress, 42);
     assert_eq!(job.completed_games, 2);
     assert_eq!(job.updated_at, t1);
@@ -3340,7 +3350,7 @@ fn move_history_reuses_layout_during_job_updates(cx: &mut TestAppContext) {
                         }
                     }));
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-                super::jobs::forward_job_events(initial, Box::pin(events), tx, || async {
+                super::jobs::forward_job_events(initial, 0, Box::pin(events), tx, || async {
                     panic!("progress should not fetch a checkpoint")
                 })
                 .await;
@@ -3388,6 +3398,7 @@ async fn job_burst_publishes_the_latest_progress_and_immediate_checkpoint() {
     let id = job.id;
     let forward = tokio::spawn(super::jobs::forward_job_events(
         job,
+        0,
         Box::pin(stream),
         tx,
         move || std::future::ready(Ok(checkpoint.clone())),
@@ -3473,4 +3484,535 @@ fn statistics_clear_on_snapshot_changes_and_late_comparisons_do_not_repopulate_t
             );
         })
     });
+}
+
+struct MockJobWatchBackend {
+    get_job_responses: std::sync::Mutex<std::collections::VecDeque<Result<Job, DomainError>>>,
+    stream_responses: std::sync::Mutex<
+        std::collections::VecDeque<Result<neondojo::facade::JobEventStream, DomainError>>,
+    >,
+    get_job_calls: std::sync::Mutex<Vec<Uuid>>,
+    watch_calls: std::sync::Mutex<Vec<(Uuid, i64)>>,
+}
+
+impl MockJobWatchBackend {
+    fn new(
+        get_job_responses: Vec<Result<Job, DomainError>>,
+        stream_responses: Vec<Result<neondojo::facade::JobEventStream, DomainError>>,
+    ) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            get_job_responses: std::sync::Mutex::new(get_job_responses.into()),
+            stream_responses: std::sync::Mutex::new(stream_responses.into()),
+            get_job_calls: std::sync::Mutex::new(Vec::new()),
+            watch_calls: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl super::jobs::JobWatchBackend for MockJobWatchBackend {
+    fn get_job(&self, id: Uuid) -> neondojo::facade::FacadeFuture<'_, Job> {
+        self.get_job_calls.lock().unwrap().push(id);
+        let resp = self
+            .get_job_responses
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(DomainError::missing()));
+        Box::pin(std::future::ready(resp))
+    }
+
+    fn watch_job_events(
+        &self,
+        id: Uuid,
+        after: i64,
+    ) -> neondojo::facade::FacadeFuture<'_, neondojo::facade::JobEventStream> {
+        self.watch_calls.lock().unwrap().push((id, after));
+        let resp = self
+            .stream_responses
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(DomainError::unavailable("no scripted stream")));
+        Box::pin(std::future::ready(resp))
+    }
+}
+
+async fn pump_until(
+    cx: &mut TestAppContext,
+    mut predicate: impl FnMut(&mut gpui_kit::App) -> bool,
+) {
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if cx.update(&mut predicate) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    cx.run_until_parked();
+    assert!(
+        cx.update(&mut predicate),
+        "condition was not reached before timeout"
+    );
+}
+
+#[gpui_kit::test]
+async fn terminal_job_event_with_older_timestamp_is_not_dropped_before_stream_eof(
+    cx: &mut TestAppContext,
+) {
+    use super::jobs::{AnalysisJobEvent, MatchAnalysisJobEntity};
+    use neondojo::model::JobEvent;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+
+    let match_id = Uuid::new_v4();
+    let t_event = Utc::now();
+    let t_job_updated = t_event + chrono::Duration::seconds(5);
+    let mut running_job = sample_job(Uuid::new_v4(), "running", None, None);
+    running_job.kind = "match".into();
+    running_job.position_uuid = None;
+    running_job.match_uuid = Some(match_id);
+    running_job.progress = 90;
+    running_job.updated_at = t_job_updated;
+    let job_id = running_job.id;
+
+    let mut completed_job = running_job.clone();
+    completed_job.status = "completed".into();
+    completed_job.progress = 100;
+    completed_job.completed_games = 1;
+
+    // Terminal event carries created_at < job.updated_at followed immediately by stream EOF.
+    let terminal_event = JobEvent {
+        id: 7,
+        job_id,
+        event: "completed".into(),
+        data: serde_json::json!({
+            "status": "completed",
+            "progress": 100,
+            "completed_games": 1,
+            "total_games": 1
+        }),
+        created_at: t_event,
+    };
+    let stream: neondojo::facade::JobEventStream =
+        Box::pin(futures_util::stream::iter([terminal_event]));
+
+    let backend = MockJobWatchBackend::new(
+        vec![Ok(running_job.clone()), Ok(completed_job.clone())],
+        vec![Ok(stream)],
+    );
+
+    let emitted_statuses: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let emitted_clone = Rc::clone(&emitted_statuses);
+    let (entity, _sub) = cx.update(|cx| {
+        let entity = cx.new(MatchAnalysisJobEntity::new);
+        let sub = cx.subscribe(&entity, move |_, event: &AnalysisJobEvent, _| {
+            if let AnalysisJobEvent::MatchJobUpdated { job, .. } = event {
+                emitted_clone.borrow_mut().push(job.status.clone());
+            }
+        });
+        entity.update(cx, |jobs, cx| {
+            jobs.test_watch_backend = Some(backend.clone());
+            jobs.remaining
+                .entry(job_id)
+                .or_default()
+                .sync_from_server(&AnalysisRemainingTime {
+                    job_id,
+                    status: "running".into(),
+                    state: RemainingTimeState::Estimated,
+                    basis: Some(RemainingTimeBasis::Observed),
+                    remaining_ms: Some(15_000.0),
+                    total_moves: 50,
+                    completed_moves: 40,
+                    timed_moves: 40,
+                    measured_elapsed_ms: 10_000.0,
+                    current_game_elapsed_ms: 0.0,
+                    sampled_at: Utc::now(),
+                    attempt: 1,
+                });
+            jobs.ensure_countdown_ticker_for_test(cx);
+            assert!(jobs.has_countdown_task());
+            jobs.track_match_job(match_id, running_job.clone(), cx);
+        });
+        (entity, sub)
+    });
+
+    pump_until(cx, |cx| {
+        let jobs = entity.read(cx);
+        jobs.active_match_jobs
+            .get(&job_id)
+            .is_some_and(|j| j.status == "completed")
+            && !jobs.has_watch_task(job_id)
+    })
+    .await;
+
+    cx.update(|cx| {
+        let jobs = entity.read(cx);
+        assert_eq!(jobs.active_job_count(), 0);
+        assert!(!jobs.has_watch_task(job_id));
+        assert!(jobs.remaining.is_empty());
+        assert!(!jobs.has_countdown_task());
+    });
+    assert!(
+        emitted_statuses.borrow().iter().any(|s| s == "completed"),
+        "expected MatchJobUpdated(completed), saw {:?}",
+        emitted_statuses.borrow()
+    );
+}
+
+#[gpui_kit::test]
+async fn premature_stream_close_cleans_watch_task_reconciles_and_reattaches(
+    cx: &mut TestAppContext,
+) {
+    use super::jobs::{MatchAnalysisJobEntity, watch_reconnect_backoff};
+    use neondojo::model::JobEvent;
+    use tokio::sync::mpsc;
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+
+    // Part 1: Premature non-terminal EOF -> watch_tasks cleanup -> get_job reconciliation
+    // -> bounded backoff -> re-attach with monotonic last_event_id -> completion.
+    let match_id = Uuid::new_v4();
+    let mut running_job = sample_job(Uuid::new_v4(), "running", None, None);
+    running_job.kind = "match".into();
+    running_job.position_uuid = None;
+    running_job.match_uuid = Some(match_id);
+    running_job.progress = 20;
+    let job_id = running_job.id;
+
+    let mut reconciled_job = running_job.clone();
+    reconciled_job.progress = 55;
+
+    let mut completed_job = running_job.clone();
+    completed_job.status = "completed".into();
+    completed_job.progress = 100;
+    completed_job.completed_games = 1;
+
+    // Stream 1 emits a non-terminal progress event (id=10) and closes prematurely.
+    let first_stream: neondojo::facade::JobEventStream =
+        Box::pin(futures_util::stream::iter([JobEvent {
+            id: 10,
+            job_id,
+            event: "progress".into(),
+            data: serde_json::json!({"status": "running", "progress": 35}),
+            created_at: Utc::now(),
+        }]));
+    // Stream 2 stays open until we send a terminal event so we can observe re-attachment.
+    let (stream2_tx, stream2_rx) = mpsc::unbounded_channel();
+    let second_stream: neondojo::facade::JobEventStream = Box::pin(futures_util::stream::unfold(
+        stream2_rx,
+        |mut rx| async move { Some((rx.recv().await?, rx)) },
+    ));
+
+    let backend = MockJobWatchBackend::new(
+        vec![
+            Ok(running_job.clone()),    // initial get_job on watcher #1
+            Ok(reconciled_job.clone()), // reconciliation get_job after premature EOF
+            Ok(reconciled_job.clone()), // initial get_job on watcher #2
+            Ok(completed_job.clone()),  // refresh get_job on terminal event in watcher #2
+        ],
+        vec![Ok(first_stream), Ok(second_stream)],
+    );
+
+    let entity = cx.update(|cx| {
+        let entity = cx.new(MatchAnalysisJobEntity::new);
+        entity.update(cx, |jobs, cx| {
+            jobs.test_watch_backend = Some(backend.clone());
+            jobs.remaining
+                .entry(job_id)
+                .or_default()
+                .sync_from_server(&AnalysisRemainingTime {
+                    job_id,
+                    status: "running".into(),
+                    state: RemainingTimeState::Estimated,
+                    basis: Some(RemainingTimeBasis::Observed),
+                    remaining_ms: Some(20_000.0),
+                    total_moves: 60,
+                    completed_moves: 15,
+                    timed_moves: 15,
+                    measured_elapsed_ms: 5_000.0,
+                    current_game_elapsed_ms: 0.0,
+                    sampled_at: Utc::now(),
+                    attempt: 1,
+                });
+            jobs.ensure_countdown_ticker_for_test(cx);
+            jobs.track_match_job(match_id, running_job.clone(), cx);
+        });
+        entity
+    });
+
+    // Wait for stream 1 EOF -> watch_tasks removed -> get_job reconciliation applied (progress=55)
+    // -> bounded backoff timer pending.
+    pump_until(cx, |cx| {
+        let jobs = entity.read(cx);
+        !jobs.has_watch_task(job_id)
+            && jobs.has_reconcile_task(job_id)
+            && jobs
+                .active_match_jobs
+                .get(&job_id)
+                .is_some_and(|j| j.progress == 55)
+    })
+    .await;
+
+    assert_eq!(
+        backend.watch_calls.lock().unwrap().as_slice(),
+        &[(job_id, 0)]
+    );
+
+    // Advance clock past bounded backoff so watcher #2 re-attaches with after=10.
+    cx.executor().advance_clock(watch_reconnect_backoff(1));
+
+    pump_until(cx, |cx| {
+        backend.watch_calls.lock().unwrap().len() == 2 && entity.read(cx).has_watch_task(job_id)
+    })
+    .await;
+
+    assert_eq!(
+        backend.watch_calls.lock().unwrap().as_slice(),
+        &[(job_id, 0), (job_id, 10)]
+    );
+
+    // Send terminal event on stream 2 and verify clean completion.
+    stream2_tx
+        .send(JobEvent {
+            id: 11,
+            job_id,
+            event: "completed".into(),
+            data: serde_json::json!({"status": "completed", "progress": 100, "completed_games": 1, "total_games": 1}),
+            created_at: Utc::now(),
+        })
+        .unwrap();
+    drop(stream2_tx);
+
+    pump_until(cx, |cx| {
+        let jobs = entity.read(cx);
+        jobs.active_job_count() == 0 && !jobs.has_watch_task(job_id) && !jobs.has_countdown_task()
+    })
+    .await;
+
+    // Part 2: watch_job_events returns Err and reconciliation get_job returns 404 ->
+    // active state cleared and countdown_task stopped.
+    let mut missing_job = sample_job(Uuid::new_v4(), "running", None, None);
+    missing_job.kind = "match".into();
+    missing_job.position_uuid = None;
+    missing_job.match_uuid = Some(match_id);
+    let missing_id = missing_job.id;
+
+    let backend_404 = MockJobWatchBackend::new(
+        vec![Ok(missing_job.clone()), Err(DomainError::missing())],
+        vec![Err(DomainError::unavailable("stream failed"))],
+    );
+
+    cx.update(|cx| {
+        entity.update(cx, |jobs, cx| {
+            jobs.test_watch_backend = Some(backend_404.clone());
+            jobs.remaining
+                .entry(missing_id)
+                .or_default()
+                .sync_from_server(&AnalysisRemainingTime {
+                    job_id: missing_id,
+                    status: "running".into(),
+                    state: RemainingTimeState::Estimated,
+                    basis: Some(RemainingTimeBasis::Observed),
+                    remaining_ms: Some(9_000.0),
+                    total_moves: 30,
+                    completed_moves: 10,
+                    timed_moves: 10,
+                    measured_elapsed_ms: 3_000.0,
+                    current_game_elapsed_ms: 0.0,
+                    sampled_at: Utc::now(),
+                    attempt: 1,
+                });
+            jobs.ensure_countdown_ticker_for_test(cx);
+            assert!(jobs.has_countdown_task());
+            jobs.track_match_job(match_id, missing_job.clone(), cx);
+        });
+    });
+
+    pump_until(cx, |cx| {
+        let jobs = entity.read(cx);
+        !jobs.has_watch_task(missing_id)
+            && !jobs.has_reconcile_task(missing_id)
+            && !jobs.active_match_jobs.contains_key(&missing_id)
+            && jobs.remaining.is_empty()
+            && !jobs.has_countdown_task()
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+fn job_errors_format_in_german_via_domain_error_catalog(cx: &mut TestAppContext) {
+    use super::jobs::format_job_error;
+    use neondojo::{
+        configuration::ConfigurationIssue,
+        domain_error::{DomainError, ErrorKind},
+    };
+    use neondojo_i18n::Locale;
+
+    init_headless_test_env(cx);
+
+    let mut err = DomainError::new(
+        ErrorKind::UnprocessableEntity,
+        "Some settings are unavailable on this computer",
+    );
+    err.body.code = Some("unavailable_resources".into());
+    err.body.issues = Some(vec![ConfigurationIssue {
+        path: "analysis.engine".into(),
+        code: "bgsage_unavailable".into(),
+        message: "The NeonGammon installation is unavailable".into(),
+        engine: None,
+    }]);
+
+    cx.update(|cx| crate::i18n::set_locale(Locale::De, cx));
+    let locale = cx.update(|cx| crate::i18n::current_locale(cx));
+    assert_eq!(locale, Locale::De);
+
+    let de = format_job_error(locale, &err);
+    let en = format_job_error(Locale::En, &err);
+    assert!(
+        de.contains("Einige dieser Einstellungen sind auf diesem Computer nicht verfügbar."),
+        "expected German base message, got: {de}"
+    );
+    assert!(
+        de.contains("NeonGammon-Installation"),
+        "expected German issue message, got: {de}"
+    );
+    assert_ne!(de, en);
+    assert_ne!(de, err.to_string());
+}
+
+#[gpui_kit::test]
+fn statistics_renders_partial_coverage_em_dash_breakdown_and_comparison_without_summary(
+    cx: &mut TestAppContext,
+) {
+    use neondojo::analysis_statistics::catalog::{CatalogAnalysisSummary, MatchAnalysisStatistics};
+    use neondojo::model::PlayerAnalysisSummary;
+    use neondojo_i18n::Locale;
+
+    init_headless_test_env(cx);
+    let (window, entity) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+
+    let match_id = Uuid::new_v4();
+    let comparable_entry = |idx: usize| AnalysisCatalogEntry {
+        id: format!("job:{idx}"),
+        source: "native".into(),
+        scope: "match".into(),
+        engine: "GNUbg".into(),
+        depth: Some(format!("{idx}-ply")),
+        game_no: None,
+        position_id: None,
+        created_at: Utc::now(),
+        status: "completed".into(),
+        complete: true,
+        checker_count: 10,
+        cube_count: 2,
+        job: None,
+    };
+
+    cx.update_window(window, |_, window, cx| {
+        entity.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(match_id);
+            ws.catalog_items = vec![comparable_entry(1), comparable_entry(2)];
+            ws.select_detail_tab(AnalysisDetailTab::Statistics, window, cx);
+            ws.statistics = Some(MatchAnalysisStatistics {
+                needs_cube_rule_reanalysis: false,
+                analysis_id: Some("job:1".into()),
+                error_breakdown: None,
+                summary: Some(CatalogAnalysisSummary {
+                    engine: "GNUbg".into(),
+                    plies: Some(2),
+                    recorded_depth: Some("2-ply".into()),
+                    total_games: 3,
+                    completed_games: 1,
+                    total_moves: 30,
+                    analyzed_moves: 12,
+                    players: [
+                        PlayerAnalysisSummary {
+                            player: 0,
+                            doubtful: 2,
+                            bad: 1,
+                            blunder: 1,
+                            very_bad: 0,
+                            ..Default::default()
+                        },
+                        PlayerAnalysisSummary {
+                            player: 1,
+                            doubtful: 1,
+                            bad: 2,
+                            blunder: 0,
+                            very_bad: 1,
+                            ..Default::default()
+                        },
+                    ],
+                    performance_rating: None,
+                }),
+                games: vec![],
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+
+        // Partial coverage badge/caption in English.
+        let badge = window.find("analysis-stats-partial-coverage");
+        assert!(badge.visible());
+        let en_label = badge.label().unwrap_or("");
+        assert!(
+            en_label.contains("Partial coverage")
+                && en_label.contains("1 of 3 games fully analyzed")
+                && en_label.contains("12 of 30 checker moves analyzed"),
+            "unexpected EN partial coverage caption: {en_label}"
+        );
+
+        // Checker/Cube grade cells render em dash ("—") when error_breakdown is None.
+        for player in [0, 1] {
+            for severity in ["doubtful", "bad", "blunder", "very_bad"] {
+                let checker_id = gpui_kit::SharedString::from(format!(
+                    "stats-grade-{player}-{severity}-checker"
+                ));
+                let cube_id =
+                    gpui_kit::SharedString::from(format!("stats-grade-{player}-{severity}-cube"));
+                assert_eq!(window.find(checker_id).value(), Some("—"));
+                assert_eq!(window.find(cube_id).value(), Some("—"));
+            }
+        }
+        assert!(window.find("analysis-match-comparison").visible());
+
+        // Partial coverage badge/caption switches to German live.
+        crate::i18n::set_locale(Locale::De, cx);
+        window.render_frame(cx);
+        let de_badge = window.find("analysis-stats-partial-coverage");
+        let de_label = de_badge.label().unwrap_or("");
+        assert!(
+            de_label.contains("Teilweise Abdeckung")
+                && de_label.contains("1 von 3 Spielen vollständig analysiert")
+                && de_label.contains("12 von 30 Checkerzügen analysiert"),
+            "unexpected DE partial coverage caption: {de_label}"
+        );
+
+        // Comparison still renders when stats.summary is None and >= 2 comparable entries exist.
+        entity.update(cx, |ws, cx| {
+            ws.statistics = Some(MatchAnalysisStatistics {
+                needs_cube_rule_reanalysis: false,
+                analysis_id: Some("job:1".into()),
+                summary: None,
+                games: vec![],
+                error_breakdown: None,
+            });
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.find("analysis-stats-empty").visible());
+        assert!(window.find("analysis-match-comparison").visible());
+    })
+    .unwrap();
 }

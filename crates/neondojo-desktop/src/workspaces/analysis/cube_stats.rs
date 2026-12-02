@@ -451,8 +451,8 @@ pub fn render_cube_inspector(props: CubeViewProps<'_>, cx: &App) -> impl IntoEle
 pub struct StatsDrilldownTarget {
     pub player: i32,
     pub severity: MoveSeverity,
-    pub checker_count: i32,
-    pub cube_count: i32,
+    pub checker_count: Option<i32>,
+    pub cube_count: Option<i32>,
 }
 
 #[derive(Clone)]
@@ -480,6 +480,41 @@ pub fn stats_uses_two_columns(inspector_width_px: f32) -> bool {
     inspector_width_px >= STATS_TWO_COLUMN_MIN_WIDTH
 }
 
+fn format_partial_coverage_caption(
+    locale: Locale,
+    summary: &neondojo::analysis_statistics::catalog::CatalogAnalysisSummary,
+) -> String {
+    let mut details = Vec::new();
+    if summary.completed_games < summary.total_games {
+        details.push(I18n::format(
+            locale,
+            "review-statistics",
+            "coverage",
+            &[
+                ("completed", summary.completed_games.into()),
+                ("total", summary.total_games.into()),
+            ],
+        ));
+    }
+    if summary.analyzed_moves < summary.total_moves {
+        details.push(I18n::format(
+            locale,
+            "review-statistics",
+            "decisionsCoverage",
+            &[
+                ("analyzed", summary.analyzed_moves.into()),
+                ("total", summary.total_moves.into()),
+            ],
+        ));
+    }
+    let badge = I18n::t(locale, "review-statistics", "partialCoverage");
+    if details.is_empty() {
+        badge.to_string()
+    } else {
+        format!("{badge} · {}", details.join(" · "))
+    }
+}
+
 /// Renders the Statistics inspector tab with grade matrix, drill-down popover,
 /// per-game table, `MatchAnalysisComparison`, and responsive ≥1050px 2-column switch.
 pub fn render_statistics_inspector(
@@ -501,8 +536,25 @@ pub fn render_statistics_inspector(
             .into_any_element();
     }
 
-    let Some(stats) = props.statistics else {
-        return div()
+    // MatchAnalysisComparison (compare 2 catalog entries) renders whenever >= 2 comparable
+    // entries exist, even if `stats` or `stats.summary` is `None`.
+    let has_comparison = props
+        .catalog_items
+        .iter()
+        .filter(|e| e.scope == "match" || e.scope == "game")
+        .count()
+        >= 2;
+    let comparison_section = render_match_analysis_comparison(
+        props.catalog_items,
+        props.compare,
+        &props.players,
+        p,
+        window,
+        cx,
+    );
+
+    let no_summary_banner = || {
+        div()
             .id("analysis-stats-empty")
             .test_support()
             .p(px(12.0))
@@ -513,20 +565,20 @@ pub fn render_statistics_inspector(
             .text_meta()
             .text_color(p.muted)
             .child(I18n::t(locale, "review-statistics", "noSummary"))
-            .into_any_element();
     };
 
-    let Some(summary) = stats.summary.as_ref() else {
-        return div()
-            .p(px(12.0))
-            .rounded(px(6.0))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .text_meta()
-            .text_color(p.muted)
-            .child(I18n::t(locale, "review-statistics", "noSummary"))
-            .into_any_element();
+    let Some(stats) = props.statistics else {
+        if has_comparison {
+            return div()
+                .id("analysis-statistics-inspector")
+                .test_support()
+                .v_flex()
+                .gap(px(12.0))
+                .child(no_summary_banner())
+                .child(comparison_section)
+                .into_any_element();
+        }
+        return no_summary_banner().into_any_element();
     };
 
     let mut top_section =
@@ -546,133 +598,148 @@ pub fn render_statistics_inspector(
                 )
             });
 
-    // Player summary cards (Total / Checker / Cube + grade matrix)
-    let player_cards = (0..2usize).map(|idx| {
-        let ps = &summary.players[idx];
-        let pr_val = summary
-            .performance_rating
-            .as_ref()
-            .and_then(|r| r.players.get(idx))
-            .and_then(|p| p.value);
-        let breakdown: Option<&PlayerErrorBreakdown> =
-            stats.error_breakdown.as_ref().and_then(|arr| arr.get(idx));
+    if let Some(summary) = stats.summary.as_ref() {
+        let is_partial = summary.completed_games < summary.total_games
+            || summary.analyzed_moves < summary.total_moves;
+        if is_partial {
+            let caption = format_partial_coverage_caption(locale, summary);
+            top_section = top_section.child(
+                div()
+                    .id("analysis-stats-partial-coverage")
+                    .test_support()
+                    .aria_label(caption.clone())
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(p.warning_bg)
+                    .text_meta()
+                    .text_color(p.warning_text)
+                    .child(caption),
+            );
+        }
 
-        render_player_stats_card(
-            idx as i32,
-            &props.players[idx],
-            ps,
-            pr_val,
-            breakdown,
-            props.active_drilldown,
-            &props.callbacks,
-            p,
-            cx,
-        )
-    });
+        // Player summary cards (Total / Checker / Cube + grade matrix)
+        let player_cards = (0..2usize).map(|idx| {
+            let ps = &summary.players[idx];
+            let pr_val = summary
+                .performance_rating
+                .as_ref()
+                .and_then(|r| r.players.get(idx))
+                .and_then(|p| p.value);
+            let breakdown: Option<&PlayerErrorBreakdown> =
+                stats.error_breakdown.as_ref().and_then(|arr| arr.get(idx));
 
-    if two_col {
-        top_section = top_section.child(
-            div()
-                .id("analysis-stats-two-col-grid")
-                .test_support()
-                .h_flex()
-                .items_start()
-                .gap(px(10.0))
-                .children(player_cards.map(|card| div().flex_1().child(card))),
-        );
+            render_player_stats_card(
+                idx as i32,
+                &props.players[idx],
+                ps,
+                pr_val,
+                breakdown,
+                props.active_drilldown,
+                &props.callbacks,
+                p,
+                cx,
+            )
+        });
+
+        if two_col {
+            top_section = top_section.child(
+                div()
+                    .id("analysis-stats-two-col-grid")
+                    .test_support()
+                    .h_flex()
+                    .items_start()
+                    .gap(px(10.0))
+                    .children(player_cards.map(|card| div().flex_1().child(card))),
+            );
+        } else {
+            top_section = top_section.child(
+                div()
+                    .id("analysis-stats-single-col")
+                    .test_support()
+                    .v_flex()
+                    .gap(px(10.0))
+                    .children(player_cards),
+            );
+        }
+
+        // Active drill-down popover
+        if let Some(dd) = props.active_drilldown {
+            let on_checker = props.callbacks.on_drill_checker.clone();
+            let on_cube = props.callbacks.on_drill_cube.clone();
+            let on_close = props.callbacks.on_open_drilldown.clone();
+            let pname = props.players[usize::try_from(dd.player).unwrap_or(0).min(1)].clone();
+            let checker_label = match dd.checker_count {
+                Some(n) => format!("{} ({n})", I18n::t(locale, "review-statistics", "checker")),
+                None => format!("{} (—)", I18n::t(locale, "review-statistics", "checker")),
+            };
+            let cube_label = match dd.cube_count {
+                Some(n) => format!("{} ({n})", I18n::t(locale, "review-statistics", "cube")),
+                None => format!("{} (—)", I18n::t(locale, "review-statistics", "cube")),
+            };
+
+            top_section = top_section.child(
+                div()
+                    .id("analysis-stats-drilldown-popover")
+                    .test_support()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(p.selected)
+                    .border_1()
+                    .border_color(p.accent)
+                    .child(
+                        div()
+                            .text_label()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(format!(
+                                "{pname} · {}",
+                                SeverityStyle::resolve(dd.severity, &p).label(locale)
+                            )),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap(px(6.0))
+                            .child(
+                                ActionButton::new("drill-checker-btn")
+                                    .label(checker_label)
+                                    .disabled(dd.checker_count == Some(0))
+                                    .palette(p)
+                                    .on_click(move |_, w, cx| {
+                                        on_checker(dd.player, dd.severity, w, cx)
+                                    }),
+                            )
+                            .child(
+                                ActionButton::new("drill-cube-btn")
+                                    .label(cube_label)
+                                    .disabled(dd.cube_count == Some(0))
+                                    .palette(p)
+                                    .on_click(move |_, w, cx| {
+                                        on_cube(dd.player, dd.severity, w, cx)
+                                    }),
+                            )
+                            .child(
+                                ActionButton::new("drill-close-btn")
+                                    .icon(ActionIconName::Close)
+                                    .dense_nav()
+                                    .palette(p)
+                                    .on_click(move |_, w, cx| on_close(None, w, cx)),
+                            ),
+                    ),
+            );
+        }
     } else {
-        top_section = top_section.child(
-            div()
-                .id("analysis-stats-single-col")
-                .test_support()
-                .v_flex()
-                .gap(px(10.0))
-                .children(player_cards),
-        );
-    }
-
-    // Active drill-down popover
-    if let Some(dd) = props.active_drilldown {
-        let on_checker = props.callbacks.on_drill_checker.clone();
-        let on_cube = props.callbacks.on_drill_cube.clone();
-        let on_close = props.callbacks.on_open_drilldown.clone();
-        let pname = props.players[usize::try_from(dd.player).unwrap_or(0).min(1)].clone();
-
-        top_section = top_section.child(
-            div()
-                .id("analysis-stats-drilldown-popover")
-                .test_support()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(6.0))
-                .bg(p.selected)
-                .border_1()
-                .border_color(p.accent)
-                .child(
-                    div()
-                        .text_label()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text)
-                        .child(format!(
-                            "{pname} · {}",
-                            SeverityStyle::resolve(dd.severity, &p).label(locale)
-                        )),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .gap(px(6.0))
-                        .child(
-                            ActionButton::new("drill-checker-btn")
-                                .label(format!(
-                                    "{} ({})",
-                                    I18n::t(locale, "review-statistics", "checker"),
-                                    dd.checker_count
-                                ))
-                                .disabled(dd.checker_count == 0)
-                                .palette(p)
-                                .on_click(move |_, w, cx| {
-                                    on_checker(dd.player, dd.severity, w, cx)
-                                }),
-                        )
-                        .child(
-                            ActionButton::new("drill-cube-btn")
-                                .label(format!(
-                                    "{} ({})",
-                                    I18n::t(locale, "review-statistics", "cube"),
-                                    dd.cube_count
-                                ))
-                                .disabled(dd.cube_count == 0)
-                                .palette(p)
-                                .on_click(move |_, w, cx| on_cube(dd.player, dd.severity, w, cx)),
-                        )
-                        .child(
-                            ActionButton::new("drill-close-btn")
-                                .icon(ActionIconName::Close)
-                                .dense_nav()
-                                .palette(p)
-                                .on_click(move |_, w, cx| on_close(None, w, cx)),
-                        ),
-                ),
-        );
+        top_section = top_section.child(no_summary_banner());
     }
 
     // Per-game statistics table
     let games_table = render_per_game_table(&stats.games, &props.callbacks, p, cx);
-
-    // MatchAnalysisComparison (compare 2 catalog entries)
-    let comparison_section = render_match_analysis_comparison(
-        props.catalog_items,
-        props.compare,
-        &props.players,
-        p,
-        window,
-        cx,
-    );
 
     div()
         .id("analysis-statistics-inspector")
@@ -700,35 +767,43 @@ fn render_player_stats_card(
     let locale = current_locale(cx);
     let total_loss = summary.checker_equity_loss + summary.cube_equity_loss;
 
-    let sev_rows: [(MoveSeverity, &str, i32, i32, i32); 4] = [
-        (
-            MoveSeverity::Doubtful,
-            "?!",
-            summary.doubtful,
-            breakdown.map(|b| b.checker.doubtful).unwrap_or(0),
-            breakdown.map(|b| b.cube.doubtful).unwrap_or(0),
-        ),
-        (
-            MoveSeverity::Bad,
-            "?",
-            summary.bad,
-            breakdown.map(|b| b.checker.bad).unwrap_or(0),
-            breakdown.map(|b| b.cube.bad).unwrap_or(0),
-        ),
-        (
-            MoveSeverity::Blunder,
-            "??",
-            summary.blunder,
-            breakdown.map(|b| b.checker.blunder).unwrap_or(0),
-            breakdown.map(|b| b.cube.blunder).unwrap_or(0),
-        ),
-        (
-            MoveSeverity::VeryBad,
-            "???",
-            summary.very_bad,
-            breakdown.map(|b| b.checker.very_bad).unwrap_or(0),
-            breakdown.map(|b| b.cube.very_bad).unwrap_or(0),
-        ),
+    struct GradeRow {
+        severity: MoveSeverity,
+        glyph: &'static str,
+        total: i32,
+        checker: Option<i32>,
+        cube: Option<i32>,
+    }
+
+    let sev_rows = [
+        GradeRow {
+            severity: MoveSeverity::Doubtful,
+            glyph: "?!",
+            total: summary.doubtful,
+            checker: breakdown.map(|b| b.checker.doubtful),
+            cube: breakdown.map(|b| b.cube.doubtful),
+        },
+        GradeRow {
+            severity: MoveSeverity::Bad,
+            glyph: "?",
+            total: summary.bad,
+            checker: breakdown.map(|b| b.checker.bad),
+            cube: breakdown.map(|b| b.cube.bad),
+        },
+        GradeRow {
+            severity: MoveSeverity::Blunder,
+            glyph: "??",
+            total: summary.blunder,
+            checker: breakdown.map(|b| b.checker.blunder),
+            cube: breakdown.map(|b| b.cube.blunder),
+        },
+        GradeRow {
+            severity: MoveSeverity::VeryBad,
+            glyph: "???",
+            total: summary.very_bad,
+            checker: breakdown.map(|b| b.checker.very_bad),
+            cube: breakdown.map(|b| b.cube.very_bad),
+        },
     ];
 
     div()
@@ -810,19 +885,26 @@ fn render_player_stats_card(
                     (Fill(0.), I18n::t(locale, "review-statistics", "cube")),
                 ]);
                 let widths = columns.map(|(width, _)| width);
-                let sev_rows =
-                    layout.sorted(sev_rows.into_iter().enumerate(), |(severity, row), col| {
-                        table::SortKey::number(match col {
-                            0 => *severity as i32,
-                            1 => row.2,
-                            2 => row.3,
-                            _ => row.4,
-                        })
-                    });
+                let sev_rows = layout.sorted(
+                    sev_rows.into_iter().enumerate(),
+                    |(severity, row), col| match col {
+                        0 => table::SortKey::number(*severity as i32),
+                        1 => table::SortKey::number(row.total),
+                        2 => table::SortKey::optional(row.checker.map(f64::from)),
+                        _ => table::SortKey::optional(row.cube.map(f64::from)),
+                    },
+                );
                 let grid = table::sized(("stats-grades", player_idx as usize), p, widths, 6.)
                     .child(layout.aligned_text_header("headings", p, &columns, |i| i > 0))
                     .children(sev_rows.into_iter().map(|(_, row)| row).enumerate().map(
-                        |(i, (sev, glyph, tot, chk, cub))| {
+                        |(i, row)| {
+                            let GradeRow {
+                                severity: sev,
+                                glyph,
+                                total: tot,
+                                checker: chk,
+                                cube: cub,
+                            } = row;
                             let st = SeverityStyle::resolve(sev, &p);
                             let target = StatsDrilldownTarget {
                                 player: player_idx,
@@ -832,6 +914,12 @@ fn render_player_stats_card(
                             };
                             let is_active = active_drilldown == Some(target);
                             let on_dd = callbacks.on_open_drilldown.clone();
+                            let checker_text = chk
+                                .map(|n| n.to_string())
+                                .unwrap_or_else(|| "—".to_string());
+                            let cube_text = cub
+                                .map(|n| n.to_string())
+                                .unwrap_or_else(|| "—".to_string());
                             table::row(
                                 SharedString::from(format!(
                                     "stats-grade-{player_idx}-{}",
@@ -867,14 +955,32 @@ fn render_player_stats_card(
                                     .apply(table::cell(3))
                                     .text_right()
                                     .text_color(p.muted)
-                                    .child(format!("{chk}")),
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "stats-grade-{player_idx}-{}-checker",
+                                                sev.as_str()
+                                            )))
+                                            .test_support()
+                                            .aria_value(checker_text.clone())
+                                            .child(checker_text),
+                                    ),
                             )
                             .child(
                                 widths[3]
                                     .apply(table::cell(4))
                                     .text_right()
                                     .text_color(p.muted)
-                                    .child(format!("{cub}")),
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "stats-grade-{player_idx}-{}-cube",
+                                                sev.as_str()
+                                            )))
+                                            .test_support()
+                                            .aria_value(cube_text.clone())
+                                            .child(cube_text),
+                                    ),
                             )
                         },
                     ));
@@ -1011,7 +1117,7 @@ fn render_match_analysis_comparison(
     p: NeonPalette,
     window: &mut Window,
     cx: &mut Context<AnalysisWorkspace>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let locale = current_locale(cx);
     let comparable: Vec<&AnalysisCatalogEntry> = catalog_items
         .iter()

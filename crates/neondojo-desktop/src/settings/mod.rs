@@ -145,6 +145,109 @@ pub struct AppliedSettingsEvent {
 
 pub type OnSettingsApplied = Rc<dyn Fn(AppliedSettingsEvent, &mut Window, &mut App) + 'static>;
 
+/// Step that failed during [`SettingsDialogView::apply_draft`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApplyDraftStep {
+    ProfileConfiguration,
+    HostSettings,
+    OpenSage,
+    MyPlayerProfile,
+}
+
+/// Partial-progress outcome of [`SettingsDialogView::apply_draft`].
+///
+/// Captures every destination that succeeded before a subsequent destination
+/// failed so committed revisions and settings are rebased before surfacing the
+/// error.
+#[derive(Debug, Default)]
+pub(crate) struct ApplyDraftOutcome {
+    pub saved_cfg: Option<neondojo::configuration::ConfigurationState>,
+    pub saved_host: Option<neondojo::settings::AppSettings>,
+    pub saved_sage: Option<OpenSageInstallation>,
+    pub saved_my: Option<neondojo::player_directory::MyPlayerProfile>,
+    pub failed_step: Option<ApplyDraftStep>,
+    pub error: Option<neondojo::domain_error::DomainError>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_apply_draft_steps<F1, Fut1, F2, Fut2, F3, Fut3, F4, Fut4>(
+    update_cfg: Option<UpdateConfiguration>,
+    host_payload: Option<neondojo::settings::AppSettings>,
+    sage_update: Option<(i64, String)>,
+    my_profile_update: Option<Option<Uuid>>,
+    save_cfg: F1,
+    save_host: F2,
+    verify_sage: F3,
+    set_my_profile: F4,
+) -> ApplyDraftOutcome
+where
+    F1: FnOnce(UpdateConfiguration) -> Fut1,
+    Fut1: std::future::Future<
+            Output = Result<
+                neondojo::configuration::ConfigurationState,
+                neondojo::domain_error::DomainError,
+            >,
+        >,
+    F2: FnOnce(neondojo::settings::AppSettings) -> Fut2,
+    Fut2: std::future::Future<
+            Output = Result<neondojo::settings::AppSettings, neondojo::domain_error::DomainError>,
+        >,
+    F3: FnOnce(i64, String) -> Fut3,
+    Fut3: std::future::Future<
+            Output = Result<OpenSageInstallation, neondojo::domain_error::DomainError>,
+        >,
+    F4: FnOnce(Option<Uuid>) -> Fut4,
+    Fut4: std::future::Future<
+            Output = Result<
+                neondojo::player_directory::MyPlayerProfile,
+                neondojo::domain_error::DomainError,
+            >,
+        >,
+{
+    let mut outcome = ApplyDraftOutcome::default();
+    if let Some(input) = update_cfg {
+        match save_cfg(input).await {
+            Ok(cfg) => outcome.saved_cfg = Some(cfg),
+            Err(err) => {
+                outcome.failed_step = Some(ApplyDraftStep::ProfileConfiguration);
+                outcome.error = Some(err);
+                return outcome;
+            }
+        }
+    }
+    if let Some(settings) = host_payload {
+        match save_host(settings).await {
+            Ok(host) => outcome.saved_host = Some(host),
+            Err(err) => {
+                outcome.failed_step = Some(ApplyDraftStep::HostSettings);
+                outcome.error = Some(err);
+                return outcome;
+            }
+        }
+    }
+    if let Some((version, path)) = sage_update {
+        match verify_sage(version, path).await {
+            Ok(inst) => outcome.saved_sage = Some(inst),
+            Err(err) => {
+                outcome.failed_step = Some(ApplyDraftStep::OpenSage);
+                outcome.error = Some(err);
+                return outcome;
+            }
+        }
+    }
+    if let Some(id) = my_profile_update {
+        match set_my_profile(id).await {
+            Ok(my) => outcome.saved_my = Some(my),
+            Err(err) => {
+                outcome.failed_step = Some(ApplyDraftStep::MyPlayerProfile);
+                outcome.error = Some(err);
+                return outcome;
+            }
+        }
+    }
+    outcome
+}
+
 /// Complete stateful GPUI Settings & Profiles modal view.
 pub struct SettingsDialogView {
     facade: Option<BackendFacade>,
@@ -776,83 +879,30 @@ impl SettingsDialogView {
                 .then_some(self.draft.draft_my_player_profile);
 
             let task = TokioBridge::spawn_write(cx, async move {
-                let saved_cfg = if let Some(input) = update_cfg {
-                    Some(facade.save_configuration(input).await?)
-                } else {
-                    None
-                };
-                let saved_host = if let Some(settings) = host_payload {
-                    Some(facade.save_settings(settings).await?)
-                } else {
-                    None
-                };
-                let saved_sage = if let Some((version, path)) = sage_update {
-                    Some(facade.verify_open_sage(version, path).await?)
-                } else {
-                    None
-                };
-                let saved_my = if let Some(id) = my_profile_update {
-                    Some(facade.set_my_player_profile(id).await?)
-                } else {
-                    None
-                };
-                Ok::<_, neondojo::domain_error::DomainError>((
-                    saved_cfg, saved_host, saved_sage, saved_my,
-                ))
+                execute_apply_draft_steps(
+                    update_cfg,
+                    host_payload,
+                    sage_update,
+                    my_profile_update,
+                    |input| facade.save_configuration(input),
+                    |settings| facade.save_settings(settings),
+                    |version, path| facade.verify_open_sage(version, path),
+                    |id| facade.set_my_player_profile(id),
+                )
+                .await
             });
 
             cx.spawn_in(window, async move |this, cx| {
-                let Ok(res) = task.await else {
-                    return;
-                };
-                let _ = this.update_in(cx, |view, window, cx| {
-                    view.saving = false;
-                    view.busy.set_busy_cx(false, cx);
-                    match res {
-                        Ok((saved_cfg, saved_host, saved_sage, saved_my)) => {
-                            if let Some(cfg_state) = saved_cfg {
-                                view.active_profile_id = Some(cfg_state.active_profile.id);
-                                view.active_profile_name =
-                                    SharedString::from(cfg_state.active_profile.name);
-                                view.active_profile_revision = cfg_state.active_profile.revision;
-                                view.profile_differences = cfg_state.differences;
-                                view.draft.rebase_profile(
-                                    cfg_state.current_configuration,
-                                    cfg_state.revision,
-                                );
-                            }
-                            if let Some(host) = saved_host {
-                                view.draft.saved_host = host.clone();
-                                view.draft.draft_host = host;
-                                view.draft.gnubg_edited = false;
-                                cx.emit(GnubgInstallationVerified);
-                            }
-                            if let Some(inst) = saved_sage {
-                                view.draft.saved_sage_path = inst.python_path.clone();
-                                view.draft.draft_sage_path = inst.python_path.clone();
-                                view.sage_installation = Some(inst);
-                            }
-                            if let Some(my) = saved_my {
-                                let id = my.profile.map(|p| p.id);
-                                view.draft.saved_my_player_profile = id;
-                                view.draft.draft_my_player_profile = id;
-                            }
-                            view.commit_live_ui_effects(window, cx);
-                            if let Some(dest) = continue_after {
-                                view.continue_to(dest, window, cx);
-                            }
-                        }
-                        Err(err) => {
-                            let locale = current_locale(cx);
-                            view.conflict = err.kind == ErrorKind::Conflict;
-                            view.save_error = Some(if view.conflict {
-                                I18n::t(locale, "settings", "conflict").into()
-                            } else {
-                                format_domain_error(locale, &err).into()
-                            });
-                        }
+                let res = task.await;
+                let _ = this.update_in(cx, |view, window, cx| match res {
+                    Ok(outcome) => {
+                        view.apply_draft_outcome(outcome, continue_after, window, cx);
                     }
-                    cx.notify();
+                    Err(_) => {
+                        view.saving = false;
+                        view.busy.set_busy_cx(false, cx);
+                        cx.notify();
+                    }
                 });
             })
             .detach();
@@ -871,11 +921,69 @@ impl SettingsDialogView {
         }
     }
 
+    pub(crate) fn apply_draft_outcome(
+        &mut self,
+        outcome: ApplyDraftOutcome,
+        continue_after: Option<GuardedDestination>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.saving = false;
+        self.busy.set_busy_cx(false, cx);
+
+        let committed_cfg = outcome.saved_cfg.is_some();
+        if let Some(cfg_state) = outcome.saved_cfg {
+            self.active_profile_id = Some(cfg_state.active_profile.id);
+            self.active_profile_name = SharedString::from(cfg_state.active_profile.name);
+            self.active_profile_revision = cfg_state.active_profile.revision;
+            self.profile_differences = cfg_state.differences;
+            self.draft
+                .rebase_profile(cfg_state.current_configuration, cfg_state.revision);
+        }
+        if let Some(host) = outcome.saved_host {
+            self.draft.saved_host = host.clone();
+            self.draft.draft_host = host;
+            self.draft.gnubg_edited = false;
+            cx.emit(GnubgInstallationVerified);
+        }
+        if let Some(inst) = outcome.saved_sage {
+            self.draft.saved_sage_path = inst.python_path.clone();
+            self.draft.draft_sage_path = inst.python_path.clone();
+            self.sage_installation = Some(inst);
+        }
+        if let Some(my) = outcome.saved_my {
+            let id = my.profile.map(|p| p.id);
+            self.draft.saved_my_player_profile = id;
+            self.draft.draft_my_player_profile = id;
+        }
+
+        if committed_cfg || outcome.error.is_none() {
+            self.commit_live_ui_effects(window, cx);
+        }
+
+        if let Some(err) = outcome.error {
+            let locale = current_locale(cx);
+            self.conflict = err.kind == ErrorKind::Conflict;
+            self.save_error = Some(if self.conflict {
+                I18n::t(locale, "settings", "conflict").into()
+            } else {
+                format_domain_error(locale, &err).into()
+            });
+        } else {
+            self.save_error = None;
+            self.conflict = false;
+            if let Some(dest) = continue_after {
+                self.continue_to(dest, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     fn commit_live_ui_effects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let locale = config_locale_to_locale(&self.draft.draft_config.general.locale);
-        let palette_id = ui_theme_to_palette_id(&self.draft.draft_config.appearance.ui_theme);
-        let mode = config_mode_to_theme_mode(&self.draft.draft_config.appearance.mode);
-        let board_theme = self.draft.draft_config.appearance.board_theme.clone();
+        let locale = config_locale_to_locale(&self.draft.saved_config.general.locale);
+        let palette_id = ui_theme_to_palette_id(&self.draft.saved_config.appearance.ui_theme);
+        let mode = config_mode_to_theme_mode(&self.draft.saved_config.appearance.mode);
+        let board_theme = self.draft.saved_config.appearance.board_theme.clone();
         let system_dark = ResolvedMode::from_window_appearance(window.appearance()).is_dark();
 
         set_locale(locale, cx);
@@ -904,7 +1012,7 @@ impl SettingsDialogView {
             state.appearance.theme = palette_id;
             state.appearance.mode = mode;
             state.board_theme = board_theme.clone();
-            state.play_sounds = self.draft.draft_config.general.play_sounds;
+            state.play_sounds = self.draft.saved_config.general.play_sounds;
             if let Some(path) = &self.persist_path {
                 state.save_debounced(path);
             }
@@ -912,7 +1020,7 @@ impl SettingsDialogView {
         }
 
         if let Some(cb) = self.on_applied.clone() {
-            let board_config = appearance_to_board_config(&self.draft.draft_config.appearance);
+            let board_config = appearance_to_board_config(&self.draft.saved_config.appearance);
             cb(
                 AppliedSettingsEvent {
                     locale,
