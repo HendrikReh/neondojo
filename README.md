@@ -50,6 +50,25 @@ open target/local-desktop/NeonDojo.app
 
 In **Settings → Engines**, choose **Check installation**. It evaluates a real position to verify GNUbg and its weights. If Finder cannot locate GNUbg, enter its full executable path, run the check, and choose **Apply**. For development, `cargo run --locked -p neondojo-desktop` starts the app from the checkout.
 
+### Standalone SQLite decision review
+
+Build the standalone review bundle and launch it from Finder or the terminal.
+
+```sh
+./tools/build_local_desktop.sh --standalone-sqlite --locked
+open "target/local-desktop/NeonDojo Standalone.app"
+```
+
+Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg). Choose **Last** to jump to game 10, ply 65, inspect the imported 3-ply bearoff evaluation, enter a decision note, and click **Save note**. After quitting and relaunching, the reviewer opens the most recently saved note and its board. The standalone app keeps its library under `~/Library/Application Support/NeonDojo Standalone/`. [SQLite and native PostgreSQL catalog comparison](docs/reviews/sqlite-gpui-import-catalogs.md)
+
+**Next cube** and **Previous cube** step through played cube actions across games. From the first WC2014 position, **Next cube** opens Douglas Mayfield’s game 1 double. The next cube action is Akiko Yazawa’s drop. Each has its own note and imported analysis. Saving a cube note makes that action the one the reviewer reopens on launch. [Cube decision and restart comparison](docs/reviews/sqlite-gpui-cube-review.md)
+
+Choose **Import XG folder…** to import XG files from a folder and its subfolders. The importer skips hidden files and reports duplicates, failures, and unsupported files. Open **Match library** to browse the latest imports, or search for a filename or player using at least three characters. Clear the query and submit it to browse all matches again. Select a filename to open its first checker decision. [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
+
+Choose **Back up…** to save a portable `.neondojo-sqlite` snapshot, including during an XG folder import. The snapshot contains matches and notes committed when the backup starts. Choose **Restore…** to validate a backup and open it as the active library. The app retains the previous library on disk and reopens the restored library on launch. Choose **Switch to previous library** to reopen the library that was active before the restore. You can use the same control to return to the restored library. [Live backup and restore comparison](docs/reviews/sqlite-gpui-backup-restore.md)
+
+Choose **Save position** on a checker play or cube action, then open **Saved Positions** to find it by filename or player. Select the saved row to reopen that exact decision with its original board, note, and imported analysis. **Remove saved position** removes it from the collection.
+
 ## Analyze your first match
 
 1. Press **⌘O** and choose the included [WC2014.xg](backend/tests/fixtures/WC2014.xg). It opens in **Analysis** with Akiko Yazawa and Douglas Mayfield, 10 games, and 460 positions. You can also import the smaller [tutorial.mat](backend/tests/fixtures/tutorial.mat).

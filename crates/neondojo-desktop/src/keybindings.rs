@@ -234,6 +234,19 @@ impl Default for MenuState {
     }
 }
 
+pub(crate) fn standard_edit_items(locale: Locale) -> Vec<MenuItem> {
+    let menu = |key| I18n::t(locale, "app", key);
+    vec![
+        MenuItem::os_action(menu("menu.undo"), Undo, OsAction::Undo),
+        MenuItem::os_action(menu("menu.redo"), Redo, OsAction::Redo),
+        MenuItem::separator(),
+        MenuItem::os_action(menu("menu.cut"), Cut, OsAction::Cut),
+        MenuItem::os_action(menu("menu.copy"), Copy, OsAction::Copy),
+        MenuItem::os_action(menu("menu.paste"), Paste, OsAction::Paste),
+        MenuItem::os_action(menu("menu.selectAll"), SelectAll, OsAction::SelectAll),
+    ]
+}
+
 /// Builds the full native macOS menu bar (`NeonDojo`, `File`, `Edit`, `View`,
 /// `Profile`, `Analysis`, `Window`, `Help`) localized to `state.locale`.
 pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
@@ -300,19 +313,15 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
         },
         Menu {
             name: menu("menu.edit").into(),
-            items: vec![
-                MenuItem::os_action(menu("menu.undo"), Undo, OsAction::Undo),
-                MenuItem::os_action(menu("menu.redo"), Redo, OsAction::Redo),
-                MenuItem::separator(),
-                MenuItem::os_action(menu("menu.cut"), Cut, OsAction::Cut),
-                MenuItem::os_action(menu("menu.copy"), Copy, OsAction::Copy),
-                MenuItem::os_action(menu("menu.paste"), Paste, OsAction::Paste),
-                MenuItem::os_action(menu("menu.selectAll"), SelectAll, OsAction::SelectAll),
-                MenuItem::separator(),
-                MenuItem::action(menu("menu.find"), FocusSearch),
-                MenuItem::action(I18n::t(l, "app", "app.positionId"), CopyPositionId)
-                    .disabled(!analysis_active),
-            ],
+            items: standard_edit_items(l)
+                .into_iter()
+                .chain([
+                    MenuItem::separator(),
+                    MenuItem::action(menu("menu.find"), FocusSearch),
+                    MenuItem::action(I18n::t(l, "app", "app.positionId"), CopyPositionId)
+                        .disabled(!analysis_active),
+                ])
+                .collect(),
             disabled: false,
         },
         Menu {

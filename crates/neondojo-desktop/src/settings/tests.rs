@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
+use gpui_kit::{BorrowAppContext, Role, TestAppContext, WindowOptions, test::TestWindowExt};
 use neondojo::configuration::{ConfigurationBookProvider, ConfigurationEngine, ConfigurationScope};
 
 fn open_settings(
@@ -16,7 +16,14 @@ fn open_settings_with_state(
 ) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        let themes_dir = state.bootstrap.custom_themes_dir.clone();
         crate::configure_app(state, false, cx);
+        if let Some(directory) = themes_dir {
+            cx.update_global::<DesktopAppContext, _>(|app, _| {
+                app.bootstrap.custom_themes_dir = Some(directory.clone());
+                app.board_atlas = Arc::new(Mutex::new(ThemeAtlasCache::new(Some(directory), 4)));
+            });
+        }
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| {
                 SettingsDialogView::new(
@@ -670,17 +677,11 @@ async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mu
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
     let entry = neondojo_board::import_bgblitz_theme(&source, &installed).unwrap();
     let id = entry.id.clone();
-    let (window, settings) = open_settings(cx, SettingsCategory::Board);
+    let mut state = LocalUiState::default();
+    state.bootstrap.custom_themes_dir = Some(installed.clone());
+    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
     cx.update(|cx| {
-        let mut app = cx.global::<DesktopAppContext>().clone();
-        app.bootstrap.custom_themes_dir = Some(installed.clone());
-        app.board_atlas
-            .lock()
-            .unwrap()
-            .install_bgblitz_entry(entry.clone());
-        cx.set_global(app);
         settings.update(cx, |v, cx| {
-            v.bgblitz_themes.push(entry.clone());
             v.draft.saved_config.appearance.dice_theme = Some(id.clone());
             cx.notify();
         });

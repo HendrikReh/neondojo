@@ -1,0 +1,76 @@
+{
+  "macos": "27.0.1",
+  "chip": "Apple M4 Pro",
+  "postgres": "postgres (PostgreSQL) 16.13 (Homebrew)",
+  "sqlite": "3.51.3",
+  "matches": 112,
+  "checker_decisions": 24755,
+  "played_events": 26288,
+  "analyses": 38323,
+  "stats": {
+    "SQLite": {
+      "backup_ms": 875.327,
+      "backup_bytes": 359342080,
+      "imported": 14,
+      "restore_p50_ms": 724.44
+    },
+    "PostgreSQL": {
+      "backup_ms": 2652.161,
+      "backup_bytes": 77550122,
+      "imported": 14,
+      "restore_p50_ms": 9077.418
+    }
+  },
+  "samples": [
+    {
+      "engine": "SQLite",
+      "pair": 1,
+      "restore_ms": 743.261
+    },
+    {
+      "engine": "PostgreSQL",
+      "pair": 1,
+      "restore_ms": 8968.274
+    },
+    {
+      "engine": "PostgreSQL",
+      "pair": 2,
+      "restore_ms": 9077.418
+    },
+    {
+      "engine": "SQLite",
+      "pair": 2,
+      "restore_ms": 709.117
+    },
+    {
+      "engine": "SQLite",
+      "pair": 3,
+      "restore_ms": 721.392
+    },
+    {
+      "engine": "PostgreSQL",
+      "pair": 3,
+      "restore_ms": 9325.874
+    },
+    {
+      "engine": "PostgreSQL",
+      "pair": 4,
+      "restore_ms": 16472.804
+    },
+    {
+      "engine": "SQLite",
+      "pair": 4,
+      "restore_ms": 724.44
+    },
+    {
+      "engine": "SQLite",
+      "pair": 5,
+      "restore_ms": 754.107
+    },
+    {
+      "engine": "PostgreSQL",
+      "pair": 5,
+      "restore_ms": 8951.719
+    }
+  ]
+}

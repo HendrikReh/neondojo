@@ -1,0 +1,204 @@
+{
+  "postgres": "postgres (PostgreSQL) 16.13 (Homebrew)",
+  "sqlite": "3.51.3",
+  "macos": "27.0.1",
+  "chip": "Apple M4 Pro",
+  "matches": [
+    {
+      "filename": "WC2014.xg",
+      "white": "Akiko Yazawa",
+      "black": "Douglas Mayfield",
+      "decisions": 460,
+      "sha256": "5785ae4d210dc07bca9d1adb8ac8e0d077d5bff00e0162fd9b6a2a6f5183445f"
+    },
+    {
+      "filename": "xg-rollout.XG",
+      "white": "XG_V1",
+      "black": "XG_V1",
+      "decisions": 69,
+      "sha256": "292d16b2416df4e4b672cdd1cab10c1417d731efb8bf3692118f2f725540de95"
+    }
+  ],
+  "samples": [
+    {
+      "import_ms": 172.342,
+      "open_ms": 1.072,
+      "browse_ms": 0.856,
+      "filename_search_ms": 0.772,
+      "player_search_ms": 0.757,
+      "pair": 1,
+      "engine": "SQLite"
+    },
+    {
+      "import_ms": 368.5,
+      "open_ms": 3.611,
+      "browse_ms": 0.369,
+      "filename_search_ms": 0.448,
+      "player_search_ms": 0.382,
+      "pair": 1,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 344.05,
+      "open_ms": 3.038,
+      "browse_ms": 0.392,
+      "filename_search_ms": 0.435,
+      "player_search_ms": 0.531,
+      "pair": 2,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 280.477,
+      "open_ms": 0.888,
+      "browse_ms": 0.755,
+      "filename_search_ms": 0.936,
+      "player_search_ms": 0.655,
+      "pair": 2,
+      "engine": "SQLite"
+    },
+    {
+      "import_ms": 171.445,
+      "open_ms": 0.972,
+      "browse_ms": 0.726,
+      "filename_search_ms": 0.857,
+      "player_search_ms": 0.75,
+      "pair": 3,
+      "engine": "SQLite"
+    },
+    {
+      "import_ms": 342.919,
+      "open_ms": 3.664,
+      "browse_ms": 0.379,
+      "filename_search_ms": 1.004,
+      "player_search_ms": 0.433,
+      "pair": 3,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 346.753,
+      "open_ms": 3.181,
+      "browse_ms": 0.429,
+      "filename_search_ms": 1.084,
+      "player_search_ms": 0.667,
+      "pair": 4,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 171.411,
+      "open_ms": 0.918,
+      "browse_ms": 0.796,
+      "filename_search_ms": 0.752,
+      "player_search_ms": 0.646,
+      "pair": 4,
+      "engine": "SQLite"
+    },
+    {
+      "import_ms": 173.862,
+      "open_ms": 1.082,
+      "browse_ms": 0.8,
+      "filename_search_ms": 0.694,
+      "player_search_ms": 0.701,
+      "pair": 5,
+      "engine": "SQLite"
+    },
+    {
+      "import_ms": 347.303,
+      "open_ms": 3.32,
+      "browse_ms": 0.35,
+      "filename_search_ms": 0.485,
+      "player_search_ms": 1.046,
+      "pair": 5,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 363.508,
+      "open_ms": 2.999,
+      "browse_ms": 0.361,
+      "filename_search_ms": 1.063,
+      "player_search_ms": 0.363,
+      "pair": 6,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 173.2,
+      "open_ms": 0.952,
+      "browse_ms": 3.207,
+      "filename_search_ms": 2.241,
+      "player_search_ms": 1.263,
+      "pair": 6,
+      "engine": "SQLite"
+    },
+    {
+      "import_ms": 171.392,
+      "open_ms": 0.918,
+      "browse_ms": 0.752,
+      "filename_search_ms": 0.8,
+      "player_search_ms": 0.719,
+      "pair": 7,
+      "engine": "SQLite"
+    },
+    {
+      "import_ms": 379.965,
+      "open_ms": 3.949,
+      "browse_ms": 0.364,
+      "filename_search_ms": 0.487,
+      "player_search_ms": 1.059,
+      "pair": 7,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 510.71,
+      "open_ms": 3.678,
+      "browse_ms": 0.443,
+      "filename_search_ms": 3.986,
+      "player_search_ms": 0.423,
+      "pair": 8,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 187.859,
+      "open_ms": 1.005,
+      "browse_ms": 0.777,
+      "filename_search_ms": 0.754,
+      "player_search_ms": 0.731,
+      "pair": 8,
+      "engine": "SQLite"
+    },
+    {
+      "import_ms": 176.178,
+      "open_ms": 1.022,
+      "browse_ms": 0.77,
+      "filename_search_ms": 0.93,
+      "player_search_ms": 0.724,
+      "pair": 9,
+      "engine": "SQLite"
+    },
+    {
+      "import_ms": 363.39,
+      "open_ms": 3.528,
+      "browse_ms": 0.894,
+      "filename_search_ms": 0.562,
+      "player_search_ms": 1.25,
+      "pair": 9,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 360.318,
+      "open_ms": 3.763,
+      "browse_ms": 0.461,
+      "filename_search_ms": 0.681,
+      "player_search_ms": 0.556,
+      "pair": 10,
+      "engine": "PostgreSQL"
+    },
+    {
+      "import_ms": 169.969,
+      "open_ms": 1.046,
+      "browse_ms": 2.958,
+      "filename_search_ms": 4.303,
+      "player_search_ms": 0.763,
+      "pair": 10,
+      "engine": "SQLite"
+    }
+  ]
+}

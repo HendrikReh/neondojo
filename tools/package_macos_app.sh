@@ -7,12 +7,20 @@ binary="$root/target/local-desktop/release/neondojo-desktop"
 app_out="$root/target/local-desktop/NeonDojo.app"
 cargo_toml="$root/crates/neondojo-desktop/Cargo.toml"
 
+app_name=NeonDojo
+bundle_id=dev.neondojo.desktop
+
 usage() {
-    printf 'Usage: %s [--binary PATH] [--output PATH]\n' "$(basename -- "$0")" >&2
+    printf 'Usage: %s [--binary PATH] [--output PATH] [--standalone-sqlite]\n' "$(basename -- "$0")" >&2
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --standalone-sqlite)
+            app_name="NeonDojo Standalone"
+            bundle_id=dev.neondojo.standalone
+            shift
+            ;;
         --binary)
             [ "$#" -ge 2 ] || { usage; exit 1; }
             binary="$2"
@@ -164,15 +172,15 @@ cat > "$contents_dir/Info.plist" <<EOF
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>NeonDojo</string>
+    <string>${app_name}</string>
     <key>CFBundleExecutable</key>
     <string>neondojo-desktop</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.neondojo.desktop</string>
+    <string>${bundle_id}</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>NeonDojo</string>
+    <string>${app_name}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
