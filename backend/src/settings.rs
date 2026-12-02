@@ -679,12 +679,22 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
     } else {
         open_sage::verified(&state.pool, threads).await.ok()
     };
-    let sage_version = match &sage {
-        Some(s) => SageEngine::new(s.clone())?
-            .saved_version()
-            .map(str::to_owned),
-        None => None,
-    };
+    // During a benchmark the saved snapshot is not probed again. One this release
+    // cannot run counts as unavailable, as a failed probe does when idle.
+    let engine = sage
+        .clone()
+        .and_then(|snapshot| match SageEngine::new(snapshot) {
+            Ok(engine) => Some(engine),
+            Err(error) => {
+                tracing::warn!(%error, "Saved NeonGammon installation is not usable");
+                None
+            }
+        });
+    let sage = sage.filter(|_| engine.is_some());
+    let sage_version = engine
+        .as_ref()
+        .and_then(SageEngine::saved_version)
+        .map(str::to_owned);
     let sage_plies = if sage
         .as_ref()
         .is_some_and(|snapshot| snapshot.one_ply_verified)

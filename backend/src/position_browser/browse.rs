@@ -198,7 +198,6 @@ pub(crate) async fn search_saved_positions(
     let mut items = Vec::with_capacity(rows.len());
     let mut next_cursor = None;
     let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
     for row in rows {
         let position: Position =
             serde_json::from_value(row.get("position")).map_err(anyhow::Error::from)?;
@@ -259,8 +258,10 @@ pub(crate) async fn search_saved_positions(
             native_error,
         });
     }
-    load_notes(&s.pool, &mut items).await?;
-    load_deck_memberships(&s.pool, &mut items).await?;
+    // Notes and deck memberships come from the same snapshot as the page.
+    load_notes(&mut tx, &mut items).await?;
+    load_deck_memberships(&mut tx, &mut items).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(PositionBrowserPage {
         items,
         next_cursor,
@@ -464,7 +465,10 @@ fn push_page(sql: &mut QueryBuilder<'_, Postgres>) {
 
 /// Match, game, position and move notes of every position on the page in one
 /// query, in the same order per position as before.
-pub(super) async fn load_notes(pool: &PgPool, items: &mut [PositionBrowserHit]) -> ApiResult<()> {
+pub(super) async fn load_notes(
+    conn: &mut PgConnection,
+    items: &mut [PositionBrowserHit],
+) -> ApiResult<()> {
     if items.is_empty() {
         return Ok(());
     }
@@ -473,7 +477,7 @@ pub(super) async fn load_notes(pool: &PgPool, items: &mut [PositionBrowserHit]) 
         "SELECT p.id,a.target_kind,a.tags,left(a.comment,280) AS comment_excerpt FROM positions p LEFT JOIN match_games g ON g.match_uuid=p.match_uuid AND g.game_no=p.game_no JOIN annotations a ON {NOTE_SCOPE} WHERE p.id=ANY($1) ORDER BY p.id,a.target_kind,a.id"
     ))
     .bind(ids)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await
     .map_err(anyhow::Error::from)?;
     let mut notes = HashMap::<Uuid, Vec<PositionBrowserNote>>::new();
@@ -501,7 +505,7 @@ pub(super) async fn load_notes(pool: &PgPool, items: &mut [PositionBrowserHit]) 
 }
 
 pub(super) async fn load_deck_memberships(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     items: &mut [PositionBrowserHit],
 ) -> ApiResult<()> {
     if items.is_empty() {
@@ -510,7 +514,7 @@ pub(super) async fn load_deck_memberships(
     let ids: Vec<Uuid> = items.iter().map(|hit| hit.position.id).collect();
     let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(&format!(
         "SELECT p.id,dk.id,dk.name FROM positions p LEFT JOIN match_games g ON g.match_uuid=p.match_uuid AND g.game_no=p.game_no JOIN learning_cards c ON c.signature={CHECKER_SIGNATURE} JOIN deck_cards dc ON dc.card_id=c.id JOIN decks dk ON dk.id=dc.deck_id WHERE p.id=ANY($1) ORDER BY lower(dk.name) COLLATE \"C\",dk.name COLLATE \"C\",dk.id"
-    )).bind(ids).fetch_all(pool).await.map_err(anyhow::Error::from)?;
+    )).bind(ids).fetch_all(conn).await.map_err(anyhow::Error::from)?;
     let mut memberships = HashMap::<Uuid, Vec<PositionDeckMembership>>::new();
     for (position, id, name) in rows {
         memberships

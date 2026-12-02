@@ -9,7 +9,7 @@ use axum::{Router, extract::State, http::StatusCode, routing::get};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{PgPool, Postgres, QueryBuilder, Row};
+use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use std::collections::{BTreeSet, HashMap};
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;

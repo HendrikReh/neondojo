@@ -125,26 +125,20 @@ impl<'a> MatchImport<'a> {
             imported.positions.len() <= 100_000,
             "Too many positions in one file"
         );
-        let hash = format!("{:x}", Sha256::digest(bytes));
-        let metadata = crate::databases::source_metadata(sgf);
         let analysis_source = sgf.to_owned();
         let declared_cap = imported.max_cube_value.unwrap_or(32768);
         let parsed_format = crate::import::MatchFormat::from_extension(format);
-        let original_for_rules = if matches!(
-            parsed_format,
-            Some(crate::import::MatchFormat::Xg | crate::import::MatchFormat::Ogxm)
-        ) {
-            bytes.to_vec()
-        } else {
-            Vec::new()
-        };
-        let (source_moves, source_analysis, (beaver_enabled, max_cube_value)) =
+        let original = bytes.to_vec();
+        // Hashing and parsing a large source would stall the async runtime.
+        let (hash, metadata, source_moves, source_analysis, (beaver_enabled, max_cube_value)) =
             tokio::task::spawn_blocking(move || {
+                let hash = format!("{:x}", Sha256::digest(&original));
+                let metadata = crate::databases::source_metadata(&analysis_source);
                 let (moves, analysis) =
                     crate::imported_analysis::extract_with_moves(&analysis_source)?;
                 let rules = match parsed_format {
                     Some(crate::import::MatchFormat::Sgf | crate::import::MatchFormat::Bgf) => (Some(false), Some(declared_cap)),
-                    Some(fmt) => match fmt.extract_rollout_rules(&original_for_rules) {
+                    Some(fmt) => match fmt.extract_rollout_rules(&original) {
                         Ok(rules) => rules,
                         Err(error) => {
                             tracing::warn!(format = fmt.id(), %error, "Could not extract rollout rules during import");
@@ -153,7 +147,7 @@ impl<'a> MatchImport<'a> {
                     },
                     None => (None, None),
                 };
-                anyhow::Ok((moves, analysis, rules))
+                anyhow::Ok((hash, metadata, moves, analysis, rules))
             })
             .await??;
         Ok(Self {
