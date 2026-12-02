@@ -8,8 +8,8 @@ pub mod themes;
 pub mod view;
 
 pub use animation::{
-    ActiveVisual, BoardAnimationState, CheckerFrame, DiceFrame, DieUsage, PlayFrame, checker_frame,
-    cubic_bezier_checker, reverse_frame,
+    ActiveVisual, BoardAnimationState, CheckerFrame, DiceFrame, DieHalf, DieUsage, PlayFrame,
+    checker_frame, cubic_bezier_checker, reverse_frame,
 };
 pub use audio::{DEFAULT_PLAY_SOUND_VOLUME, DecodedClip, PlayAudioEngine, PlaySoundKind};
 pub use geometry::{

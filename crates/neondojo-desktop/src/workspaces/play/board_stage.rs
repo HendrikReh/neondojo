@@ -559,6 +559,12 @@ impl PlayBoardStage {
             dice.can_confirm = can_confirm;
             dice.can_roll = self.snapshot.roll_ready && prev_roll.is_some();
             dice.can_pass = self.snapshot.can_pass || self.snapshot.can_continue_coach_pass;
+            if matches!(session.phase, PlayPhase::Move)
+                && session.position.player == session.human_player
+            {
+                // Grey out dice that no legal move can still play.
+                dice.used = checker.dice_usage_with_blocked();
+            }
             if animating || pending_roll.is_some() {
                 dice.used = [DieUsage::Unused, DieUsage::Unused];
             } else if prev_roll.is_some() {

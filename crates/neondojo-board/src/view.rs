@@ -5,7 +5,7 @@
 
 mod accessibility;
 
-use crate::animation::{ActiveVisual, BoardAnimationState, DieUsage, PlayFrame};
+use crate::animation::{ActiveVisual, BoardAnimationState, DieHalf, DieUsage, PlayFrame};
 use crate::audio::PlayAudioEngine;
 use crate::geometry::{
     ArrowGeometry, BoardGeometry, BoardHitboxes, BoardTransform, BoardViewMode, CheckerMotion,
@@ -1834,54 +1834,31 @@ fn paint_board(
         });
 
         if let Some((full_img, dim_img)) = bgblitz_die {
-            match usage {
-                DieUsage::Unused => {
-                    let img_to_draw = if die.value.is_none() {
-                        dim_img
-                    } else {
-                        full_img
-                    };
-                    let _ = window.paint_image(
-                        bounds,
-                        bounds,
-                        Corners::default(),
-                        img_to_draw,
-                        0,
-                        false,
-                    );
-                }
-                DieUsage::Used => {
-                    let _ =
-                        window.paint_image(bounds, bounds, Corners::default(), dim_img, 0, false);
-                }
-                DieUsage::Half => {
-                    // Exact half-die mask: left 50% at 0.28 alpha, right 50% at 1.0 alpha.
-                    let half_w = bounds.size.width / 2.0;
-                    let left_clip = Bounds {
-                        origin: bounds.origin,
-                        size: size(half_w, bounds.size.height),
-                    };
-                    let right_clip = Bounds {
-                        origin: point(bounds.origin.x + half_w, bounds.origin.y),
-                        size: size(bounds.size.width - half_w, bounds.size.height),
-                    };
-                    let _ = window.paint_image(
-                        left_clip,
-                        bounds,
-                        Corners::default(),
-                        dim_img,
-                        0,
-                        false,
-                    );
-                    let _ = window.paint_image(
-                        right_clip,
-                        bounds,
-                        Corners::default(),
-                        full_img,
-                        0,
-                        false,
-                    );
-                }
+            // Each half is drawn on its own so a double can show used, open
+            // and blocked moves together. Blocked halves are greyed out.
+            let [left, right] = usage.halves();
+            let half_w = bounds.size.width / 2.0;
+            let left_clip = Bounds {
+                origin: bounds.origin,
+                size: size(half_w, bounds.size.height),
+            };
+            let right_clip = Bounds {
+                origin: point(bounds.origin.x + half_w, bounds.origin.y),
+                size: size(bounds.size.width - half_w, bounds.size.height),
+            };
+            let halves = if left == right {
+                vec![(bounds, left)]
+            } else {
+                vec![(left_clip, left), (right_clip, right)]
+            };
+            for (clip, state) in halves {
+                let (image, grayscale) = match state {
+                    DieHalf::Unused if die.value.is_none() => (Arc::clone(&dim_img), false),
+                    DieHalf::Unused => (Arc::clone(&full_img), false),
+                    DieHalf::Used => (Arc::clone(&dim_img), false),
+                    DieHalf::Blocked => (Arc::clone(&full_img), true),
+                };
+                let _ = window.paint_image(clip, bounds, Corners::default(), image, 0, grayscale);
             }
         } else {
             let die_builtin =
@@ -2161,12 +2138,17 @@ fn paint_themed_die(
     let (face_a, face_b) = pal.die_face_stops(light);
     let ink: Hsla = rgb(if light { 0x19221e } else { 0xfff9e5 }).into();
 
-    let draw_with_alpha = |window: &mut Window, alpha: f32| {
+    let draw_with_alpha = |window: &mut Window, alpha: f32, grey: bool| {
         let mut e0 = edge_a;
         let mut e1 = edge_b;
         let mut f0 = face_a;
         let mut f1 = face_b;
         let mut pip_col = ink;
+        if grey {
+            for color in [&mut e0, &mut e1, &mut f0, &mut f1, &mut pip_col] {
+                color.s = 0.0;
+            }
+        }
         e0.a *= alpha;
         e1.a *= alpha;
         f0.a *= alpha;
@@ -2239,35 +2221,38 @@ fn paint_themed_die(
         }
     };
 
-    match usage {
-        DieUsage::Unused => draw_with_alpha(window, base_alpha),
-        DieUsage::Used => {
+    let draw_half = |window: &mut Window, state: DieHalf| match state {
+        DieHalf::Unused => draw_with_alpha(window, base_alpha, false),
+        DieHalf::Used => {
             let used_alpha = if hovered { 0.55 } else { 0.28 };
-            draw_with_alpha(window, base_alpha * used_alpha);
+            draw_with_alpha(window, base_alpha * used_alpha, false);
         }
-        DieUsage::Half => {
-            let half_w = bounds.size.width / 2.0;
-            let left_mask = gpui_kit::ContentMask {
-                bounds: Bounds {
-                    origin: bounds.origin,
-                    size: size(half_w, bounds.size.height),
-                },
-            };
-            let right_mask = gpui_kit::ContentMask {
-                bounds: Bounds {
-                    origin: point(bounds.origin.x + half_w, bounds.origin.y),
-                    size: size(bounds.size.width - half_w, bounds.size.height),
-                },
-            };
-            window.with_content_mask(Some(left_mask), |window| {
-                draw_with_alpha(window, base_alpha * 0.28);
-            });
-            window.with_content_mask(Some(right_mask), |window| {
-                draw_with_alpha(window, base_alpha);
-            });
-        }
+        DieHalf::Blocked => draw_with_alpha(window, base_alpha * BLOCKED_DIE_ALPHA, true),
+    };
+    let [left, right] = usage.halves();
+    if left == right {
+        draw_half(window, left);
+    } else {
+        let half_w = bounds.size.width / 2.0;
+        let left_mask = gpui_kit::ContentMask {
+            bounds: Bounds {
+                origin: bounds.origin,
+                size: size(half_w, bounds.size.height),
+            },
+        };
+        let right_mask = gpui_kit::ContentMask {
+            bounds: Bounds {
+                origin: point(bounds.origin.x + half_w, bounds.origin.y),
+                size: size(bounds.size.width - half_w, bounds.size.height),
+            },
+        };
+        window.with_content_mask(Some(left_mask), |window| draw_half(window, left));
+        window.with_content_mask(Some(right_mask), |window| draw_half(window, right));
     }
 }
+
+/// Opacity of a greyed-out die that cannot be played.
+const BLOCKED_DIE_ALPHA: f32 = 0.7;
 
 fn build_triangle_path(a: Point<Pixels>, b: Point<Pixels>, c: Point<Pixels>) -> Option<Path> {
     let mut builder = PathBuilder::fill();
