@@ -242,6 +242,7 @@ pub fn render_move_history_pane(
                                 list_players[usize::from(player)].clone(),
                                 position.notation.clone(),
                             )
+                            .show_player_name(false)
                             .dice(dice)
                             .assessment(badge)
                             .selected(row.is_selected(active_target.as_ref()))

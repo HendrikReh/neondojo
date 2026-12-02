@@ -233,7 +233,7 @@ Drop match files or a folder on the panel, or press **⌘O** to choose files. To
 | 3 | **Game selector** | Choose a game, or use the arrows for the previous and next game. Each entry shows the starting score, the number of moves and the Crawford status. |
 | 4 | **Analysis tabs** | **Checker**, **Statistics**, **Cube**, **Notes** and **Study cards**. |
 | 5 | **Analyze / Analysis options** | Choose the engine, depth and scope for a new calculation. The header shows the progress of running jobs. |
-| 6 | **Move history** | Every move of the game with notation, player, dice and equity loss. Doubles, takes and passes appear between the checker moves. |
+| 6 | **Move history** | Every checker move with notation, the player marker, dice and equity loss. Doubles, takes and passes appear between the checker moves with the player's name. |
 | 7 | **Board views** | **Initial**, **Arrows** and **Final** show the position before, during and after the selected move. |
 | 8 | **Save position / Search this position** | Bookmark the decision into [Positions](#5-positions), or search the library for the same board. |
 | 9 | **Evaluation pane** | **Candidate moves**, **Compare moves**, **Dice equity** and **Game rolls**. |
@@ -241,7 +241,7 @@ Drop match files or a folder on the panel, or press **⌘O** to choose files. To
 
 The arrows above the board step to the previous and next decision. With no control focused, **Left** and **Right** do the same. **Game plan** below the board classifies each side's structure, as described in the [glossary](#13-glossary).
 
-**Move history colors:** Each row shows the equity loss of the move. `0.000` means the best move was played and a dash means the move has not been evaluated. Colored badges mark the grades from *Questionable* to *Large Blunder*, as defined in the [error grades](#error-grades) table. Hover over a value to see its grade, source and depth. Use the filters at the top of the list to show every move, all errors or a single grade. The filter preserves the board selection.
+**Move history colors:** Each row shows the equity loss of the move. `0.000` means the best move was played and a dash means the move has not been evaluated. Colored badges mark the grades from *Questionable* to *Large Blunder*, as defined in the [error grades](#error-grades) table. Hover over a checker row to see the player's name, grade, analysis source and depth. Use the filters at the top of the list to show every move, all errors or a single grade. The filter preserves the board selection.
 
 **Resizing the board:** Drag the divider beside the board, or focus it and use **Left**/**Right**. Hold **Shift** for larger steps. **Home** and **End** jump to the smallest and largest width. Double-click the divider to make the board as large as the window allows, and press **Enter** to restore the default size. Each tab remembers its own board width.
 
