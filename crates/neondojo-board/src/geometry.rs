@@ -308,6 +308,23 @@ pub struct BgBlitzMetrics {
     pub numbers_y: [f32; 2],
 }
 
+impl BgBlitzMetrics {
+    /// Left edge of a checker `width` wide in BGBlitz column `column`.
+    ///
+    /// The XML columns mark where each point's slot starts. BGBlitz artwork
+    /// centers the triangles in slots one point pitch wide, so playing points
+    /// (`1..=6`, `8..=13`) center the checker in that pitch. The bar (`7`) and
+    /// tray (`0`, `14`) keep the plain column origin.
+    pub fn checker_left(&self, column: usize, width: f32) -> f32 {
+        let pitch = match column {
+            1..=6 => (self.columns[6] - self.columns[1]) / 5.0,
+            8..=13 => (self.columns[13] - self.columns[8]) / 5.0,
+            _ => width,
+        };
+        self.columns[column] + self.checker_offset_x + (pitch.max(width) - width) / 2.0
+    }
+}
+
 /// Active board layout coordinate space (built-in `680×470` vs BGBlitz XML).
 #[derive(Clone, Debug, PartialEq)]
 pub enum BoardGeometry {
@@ -580,7 +597,7 @@ pub fn point_stack_geometry(point: i32, count: i32, geom: &BoardGeometry) -> Sta
                 inset
             };
             StackGeometry {
-                x: m.columns[column] + m.checker_offset_x,
+                x: m.checker_left(column, width),
                 y,
                 width,
                 height,
@@ -1186,7 +1203,7 @@ pub fn interactive_point_rects(geom: &BoardGeometry) -> Vec<(i32, LogicalRect)> 
                 )
             }
             BoardGeometry::BgBlitz(m) => (
-                m.columns[pc.column] + m.checker_offset_x - 2.0,
+                m.checker_left(pc.column, m.white_checker_size.0) - 2.0,
                 m.white_checker_size.0 + 4.0,
             ),
         };
@@ -1365,6 +1382,55 @@ mod tests {
             numbers_x: 257.0,
             numbers_y: [682.0, 764.0],
         }
+    }
+
+    fn bg_quantum_metrics() -> BgBlitzMetrics {
+        BgBlitzMetrics {
+            bg_width: 1490.0,
+            bg_height: 988.0,
+            columns: [
+                41.0, 157.0, 248.0, 339.0, 430.0, 520.0, 611.0, 702.0, 792.0, 882.0, 973.0, 1063.0,
+                1152.0, 1240.0, 1358.0,
+            ],
+            checker_offset_x: 0.0,
+            checker_offset_y: 10.0,
+            white_checker_size: (82.0, 84.0),
+            black_checker_size: (82.0, 84.0),
+            ..cl_green_metrics()
+        }
+    }
+
+    #[test]
+    fn bgblitz_checkers_center_on_the_point_pitch() {
+        // Triangle axes measured in the BG Quantum background artwork.
+        let geom = BoardGeometry::BgBlitz(bg_quantum_metrics());
+        for (point, axis) in [
+            (13, 202.5),
+            (16, 474.5),
+            (18, 655.5),
+            (19, 839.5),
+            (21, 1020.5),
+        ] {
+            let stack = point_stack_geometry(point, 2, &geom);
+            let center = stack.x + stack.width / 2.0;
+            assert!(
+                (center - axis).abs() < 3.0,
+                "point {point}: checker center {center} vs triangle axis {axis}"
+            );
+        }
+        // Mirrored points share the same column and therefore the same x.
+        assert_eq!(
+            point_stack_geometry(1, 1, &geom).x,
+            point_stack_geometry(24, 1, &geom).x
+        );
+        // The bar and the tray keep the plain column origin.
+        assert_eq!(point_stack_geometry(25, 1, &geom).x, 702.0);
+        assert_eq!(point_stack_geometry(-1, 1, &geom).x, 1358.0);
+        // Hit targets follow the checkers.
+        let rects = interactive_point_rects(&geom);
+        let (_, p13) = rects.iter().find(|(p, _)| *p == 13).unwrap();
+        let stack = point_stack_geometry(13, 1, &geom);
+        assert!((p13.x + p13.width / 2.0 - (stack.x + stack.width / 2.0)).abs() < 1e-3);
     }
 
     #[test]
