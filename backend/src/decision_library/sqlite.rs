@@ -128,6 +128,7 @@ type Note = (Uuid, AnnotationUpdate, oneshot::Sender<Result<i64>>);
 pub struct Library {
     session: Arc<backup::Session>,
     path: PathBuf,
+    previous: Option<PathBuf>,
     imports: mpsc::Sender<Import>,
     notes: mpsc::Sender<Note>,
 }
@@ -145,10 +146,14 @@ fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i32)> {
 }
 
 fn writer(path: &Path) -> Result<Connection> {
-    let mut db = Connection::open(path)?;
+    configure_writer(Connection::open(path)?, true)
+}
+
+fn configure_writer(mut db: Connection, initialize: bool) -> Result<Connection> {
     let version = identity(&db)?;
     ensure!(
-        version == (0, 0, 0) || version.0 == APP_ID && (1..=SCHEMA_VERSION).contains(&version.1),
+        (initialize && version == (0, 0, 0))
+            || version.0 == APP_ID && (1..=SCHEMA_VERSION).contains(&version.1),
         "Unsupported decision library"
     );
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
@@ -162,7 +167,7 @@ fn writer(path: &Path) -> Result<Connection> {
     if version.1 < SCHEMA_VERSION {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = identity(&tx)?;
-        if current == (0, 0, 0) {
+        if initialize && current == (0, 0, 0) {
             tx.execute_batch(include_str!("schema.sql"))?;
             tx.pragma_update(None, "application_id", APP_ID)?;
         } else {
@@ -187,14 +192,21 @@ fn writer(path: &Path) -> Result<Connection> {
 
 impl Library {
     pub(super) async fn open(path: PathBuf) -> Result<Self> {
-        let (session, path) =
-            tokio::task::spawn_blocking(move || backup::Session::open(path)).await??;
-        Self::open_generation(Arc::new(session), path).await
+        let (session, selection, db) = tokio::task::spawn_blocking(move || {
+            let (session, selection) = backup::Session::open(path)?;
+            let db = writer(&selection.current)?;
+            Ok::<_, anyhow::Error>((session, selection, db))
+        })
+        .await??;
+        Self::start(Arc::new(session), selection.current, selection.previous, db)
     }
 
-    async fn open_generation(session: Arc<backup::Session>, path: PathBuf) -> Result<Self> {
-        let db_path = path.clone();
-        let mut db = tokio::task::spawn_blocking(move || writer(&db_path)).await??;
+    fn start(
+        session: Arc<backup::Session>,
+        path: PathBuf,
+        previous: Option<PathBuf>,
+        mut db: Connection,
+    ) -> Result<Self> {
         let (imports, mut work) = mpsc::channel::<Import>(1);
         let (notes, mut pending) = mpsc::channel::<Note>(1);
         let handle = tokio::runtime::Handle::current();
@@ -235,6 +247,7 @@ impl Library {
         Ok(Self {
             session,
             path,
+            previous,
             imports,
             notes,
         })
@@ -248,14 +261,41 @@ impl Library {
     pub(super) async fn restore(&self, source: PathBuf) -> Result<(Self, Option<Decision>)> {
         let session = self.session.clone();
         let staged = tokio::task::spawn_blocking(move || session.stage(&source)).await??;
-        let library = Self::open_generation(self.session.clone(), staged.path()).await?;
+        let (library, decision) = self.open_replacement(staged.path()).await?;
+        let session = self.session.clone();
+        let previous = self.path.clone();
+        tokio::task::spawn_blocking(move || session.activate(staged, &previous)).await??;
+        Ok((library, decision))
+    }
+
+    pub(super) fn can_switch_previous(&self) -> bool {
+        self.previous.is_some()
+    }
+
+    pub(super) async fn switch_previous(&self) -> Result<(Self, Option<Decision>)> {
+        let target = self
+            .previous
+            .clone()
+            .context("No previous standalone library is recorded")?;
+        let (library, decision) = self.open_replacement(target.clone()).await?;
+        let session = self.session.clone();
+        let current = self.path.clone();
+        tokio::task::spawn_blocking(move || session.switch_previous(&current, &target)).await??;
+        Ok((library, decision))
+    }
+
+    async fn open_replacement(&self, path: PathBuf) -> Result<(Self, Option<Decision>)> {
+        let db_path = path.clone();
+        let db = tokio::task::spawn_blocking(move || {
+            let db = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            configure_writer(db, false)
+        })
+        .await??;
+        let library = Self::start(self.session.clone(), path, Some(self.path.clone()), db)?;
         let decision = match library.reopen().await? {
             Some(id) => Some(library.event(id).await?),
             None => None,
         };
-        let session = self.session.clone();
-        let previous = self.path.clone();
-        tokio::task::spawn_blocking(move || session.activate(staged, &previous)).await??;
         Ok((library, decision))
     }
 

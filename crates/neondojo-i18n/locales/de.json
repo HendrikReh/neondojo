@@ -1,5 +1,8 @@
 {
   "decisionReview": {
+    "switchPrevious": "Zur vorherigen Bibliothek wechseln",
+    "switchingLibrary": "Bibliothek wird gewechselt …",
+    "switchedLibrary": "Bibliothek gewechselt",
     "backup": "Sichern…",
     "restore": "Wiederherstellen…",
     "backingUp": "Sicherung wird erstellt…",

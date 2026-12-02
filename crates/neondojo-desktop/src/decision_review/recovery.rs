@@ -62,14 +62,21 @@ pub(super) enum RecoveryStatus {
     Restoring,
     BackedUp,
     Restored,
+    Switching,
+    Switched,
     Failed(String),
+}
+
+enum LibraryChange {
+    Restore(PathBuf),
+    SwitchPrevious,
 }
 
 impl Review {
     fn recovery_running(&self) -> bool {
         matches!(
             self.recovery,
-            Some(RecoveryStatus::BackingUp | RecoveryStatus::Restoring)
+            Some(RecoveryStatus::BackingUp | RecoveryStatus::Restoring | RecoveryStatus::Switching)
         )
     }
 
@@ -104,15 +111,41 @@ impl Review {
     }
 
     fn restore_from(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_library(LibraryChange::Restore(path), window, cx);
+    }
+
+    fn change_library(
+        &mut self,
+        change: LibraryChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(db) = self.db.clone() else { return };
         if self.busy || self.recovery_running() || self.dirty(cx) {
             return;
         }
         self.busy = true;
         self.error = None;
-        self.recovery = Some(RecoveryStatus::Restoring);
+        let (operation, pending, done) = match &change {
+            LibraryChange::Restore(_) => (
+                "restore",
+                RecoveryStatus::Restoring,
+                RecoveryStatus::Restored,
+            ),
+            LibraryChange::SwitchPrevious => (
+                "switch_previous",
+                RecoveryStatus::Switching,
+                RecoveryStatus::Switched,
+            ),
+        };
+        self.recovery = Some(pending);
         let start = Instant::now();
-        let work = TokioBridge::write(cx, move || async move { db.restore(path).await });
+        let work = TokioBridge::write(cx, move || async move {
+            match change {
+                LibraryChange::Restore(path) => db.restore(path).await,
+                LibraryChange::SwitchPrevious => db.switch_previous().await,
+            }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await.map_err(anyhow::Error::from).and_then(|r| r);
             let _ = this.update_in(cx, |view, window, cx| {
@@ -121,8 +154,8 @@ impl Review {
                     Ok((db, decision)) => {
                         view.db = Some(db);
                         view.library = super::LibraryView::new(window, cx);
-                        view.apply_decision(decision, "restore", start, window, cx);
-                        RecoveryStatus::Restored
+                        view.apply_decision(decision, operation, start, window, cx);
+                        done
                     }
                     Err(error) => RecoveryStatus::Failed(format!("{error:#}")),
                 });
@@ -217,12 +250,24 @@ impl Review {
                     .disabled(unavailable || self.busy || self.dirty(cx))
                     .on_click(cx.listener(|view, _, window, cx| view.choose_restore(window, cx))),
             );
+        if self.db.as_ref().is_some_and(|db| db.can_switch_previous()) {
+            controls = controls.child(
+                ActionButton::new("review-switch-previous")
+                    .label(label("switchPrevious"))
+                    .disabled(unavailable || self.busy || self.dirty(cx))
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.change_library(LibraryChange::SwitchPrevious, window, cx);
+                    })),
+            );
+        }
         if let Some(status) = &self.recovery {
             let message = match status {
                 RecoveryStatus::BackingUp => label("backingUp"),
                 RecoveryStatus::Restoring => label("restoring"),
                 RecoveryStatus::BackedUp => label("backedUp"),
                 RecoveryStatus::Restored => label("restored"),
+                RecoveryStatus::Switching => label("switchingLibrary"),
+                RecoveryStatus::Switched => label("switchedLibrary"),
                 RecoveryStatus::Failed(error) => error.as_str(),
             };
             controls = controls.child(

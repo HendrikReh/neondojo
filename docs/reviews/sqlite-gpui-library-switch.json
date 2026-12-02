@@ -1,0 +1,28 @@
+{
+  "macos": "27.0.1",
+  "chip": "Apple M4 Pro",
+  "trials": [
+    {
+      "previous_layout": "root",
+      "restored_matches": 112,
+      "active_matches_after_restart": 126,
+      "previous_checker_revision": 2,
+      "previous_cube_revision": 2,
+      "snapshot_checker_revision": 1,
+      "snapshot_cube_revision": 1,
+      "both_libraries_byte_identical": true,
+      "round_trip": "passed"
+    },
+    {
+      "previous_layout": "generation",
+      "restored_matches": 112,
+      "active_matches_after_restart": 126,
+      "previous_checker_revision": 2,
+      "previous_cube_revision": 2,
+      "snapshot_checker_revision": 1,
+      "snapshot_cube_revision": 1,
+      "both_libraries_byte_identical": true,
+      "round_trip": "passed"
+    }
+  ]
+}

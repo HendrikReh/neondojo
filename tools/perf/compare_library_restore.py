@@ -143,7 +143,7 @@ def main():
                 require(pid(output) != pid(reopened), "Restart must use a fresh process")
                 samples.append(dict(engine=engine,pair=index+1,restore_ms=int(event["elapsed_us"])/1000))
                 if engine == "SQLite":
-                    generation = path.with_suffix(".sqlite3.current").read_text()
+                    generation = path.with_suffix(".sqlite3.current").read_text().splitlines()[0]
                     active = path.with_suffix(".sqlite3.generations")/generation/"library.sqlite3"
                     manifest = sqlite_manifest(active)
                     require(path.is_file(), "The previous SQLite generation was retained")

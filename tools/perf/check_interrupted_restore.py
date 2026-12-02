@@ -70,12 +70,15 @@ def reopen_plan(path, archive):
     return plan, expected
 
 
-def selected(root):
+def library_selection(root):
     selector = root.with_suffix(".sqlite3.current")
     if not selector.exists():
-        return root
-    generation = str(UUID(selector.read_text()))
-    return root.with_suffix(".sqlite3.generations")/generation/"library.sqlite3"
+        return root, None
+    paths = [root if token == "root" else
+             root.with_suffix(".sqlite3.generations")/str(UUID(token))/"library.sqlite3"
+             for token in selector.read_text().splitlines()]
+    require(len(paths) in (1, 2), "Invalid standalone library selector")
+    return paths[0], paths[1] if len(paths) == 2 else None
 
 
 def previous_generation(root, template, layout):
@@ -137,7 +140,7 @@ def scenario(args, work, template, plans, expected, manifests, layout, phase, at
         before = digest(previous)
         remaining = interrupt([args.driver, "recovery-restore", root, plans["snapshot"]],
                               phase, work/f"{label}-killed.log")
-        active = selected(root)
+        active, retained = library_selection(root)
         state = "snapshot" if phase in PUBLISHED else "previous"
         require(active.is_file() and (active != previous) == (state == "snapshot"),
                 f"Wrong selector state after {label}")
@@ -146,8 +149,10 @@ def scenario(args, work, template, plans, expected, manifests, layout, phase, at
         candidate = generations/str(UUID(marker.name))/"library.sqlite3"
         require(candidate.parent.is_dir(), "Restore did not create its staging directory")
         require((candidate == active) == (state == "snapshot"), "Unexpected staging ownership")
+        if state == "snapshot":
+            require(retained == previous, "Activation did not record the previous library")
         verify_reopen(args.driver, root, plans[state], expected[state], work/f"{label}-reopen.log")
-        require(selected(root) == active, "Restart changed the selection")
+        require(library_selection(root) == (active, retained), "Restart changed the selection")
         with closing(read_only(active)) as db:
             require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Active library integrity")
         require(sqlite_manifest(active) == manifests[state], "Active library differs from its expected manifest")

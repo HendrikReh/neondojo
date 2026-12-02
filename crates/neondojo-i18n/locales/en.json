@@ -1,5 +1,8 @@
 {
   "decisionReview": {
+    "switchPrevious": "Switch to previous library",
+    "switchingLibrary": "Switching library…",
+    "switchedLibrary": "Library switched",
     "backup": "Back up…",
     "restore": "Restore…",
     "backingUp": "Creating backup…",

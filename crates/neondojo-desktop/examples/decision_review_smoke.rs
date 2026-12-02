@@ -63,13 +63,14 @@ fn main() -> Result<()> {
     {
         ensure!(
             args.len() == 3,
-            "Usage: decision_review_smoke recovery-backup|recovery-restore|recovery-reopen STORAGE PLAN [RESTORE_PHASE]"
+            "Usage: decision_review_smoke recovery-backup|recovery-restore|recovery-reopen|recovery-switch STORAGE PLAN [RESTORE_PHASE]"
         );
         let plan: recovery::RecoveryPlan = serde_json::from_slice(&std::fs::read(&args[2])?)?;
         let advance = match args[0].to_str() {
             Some("recovery-backup") => recovery::RecoveryPlan::backup,
             Some("recovery-restore") => recovery::RecoveryPlan::restore,
             Some("recovery-reopen") => recovery::RecoveryPlan::reopen,
+            Some("recovery-switch") => recovery::RecoveryPlan::switch_previous,
             _ => anyhow::bail!("Unknown recovery workflow"),
         };
         return run_smoke(

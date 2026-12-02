@@ -245,6 +245,18 @@ impl DecisionLibrary {
         }
     }
 
+    pub fn can_switch_previous(&self) -> bool {
+        matches!(self, Self::Sqlite(db) if db.can_switch_previous())
+    }
+
+    pub async fn switch_previous(&self) -> Result<(Arc<Self>, Option<Decision>)> {
+        let Self::Sqlite(db) = self else {
+            anyhow::bail!("Previous library switching is available for standalone SQLite");
+        };
+        let (library, decision) = db.switch_previous().await?;
+        Ok((Arc::new(Self::Sqlite(library)), decision))
+    }
+
     pub async fn save(&self, decision: &Decision, comment: String) -> Result<i64> {
         let update = AnnotationUpdate {
             tags: decision.tags.clone(),

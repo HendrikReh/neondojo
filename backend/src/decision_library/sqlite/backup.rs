@@ -19,8 +19,13 @@ pub(super) struct Session {
     publication: Mutex<()>,
 }
 
+pub(super) struct Selection {
+    pub(super) current: PathBuf,
+    pub(super) previous: Option<PathBuf>,
+}
+
 impl Session {
-    pub(super) fn open(root: PathBuf) -> Result<(Self, PathBuf)> {
+    pub(super) fn open(root: PathBuf) -> Result<(Self, Selection)> {
         let root = fs::canonicalize(parent(&root))?.join(
             root.file_name()
                 .context("Choose a standalone library file")?,
@@ -33,7 +38,7 @@ impl Session {
             .open(sibling(&root, ".lock"))?;
         lock.try_lock()
             .context("This standalone library is already open")?;
-        let selected = selected_path(&root)?;
+        let selected = read_selection(&root)?;
         let session = Self {
             root,
             _lock: lock,
@@ -88,36 +93,23 @@ impl Session {
     }
 
     pub(super) fn activate(&self, staged: Staged, previous: &Path) -> Result<()> {
-        let _publication = self
-            .publication
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Standalone library publication failed"))?;
+        let _publication = self.lock_publication()?;
+        let selection = read_selection(&self.root)?;
         ensure!(
-            selected_path(&self.root)? == previous,
+            selection.current == previous,
             "The active library changed during restore"
         );
-        let root_dir = parent(&self.root);
-        let generations = sibling(&self.root, ".generations");
-        let markers = generations.join(".staging");
-        if let Some(id) = generation_id(previous, &generations) {
-            // The currently selected generation is about to become a retained library.
-            // Retire its marker first so a later startup can never reap it.
-            self.retire_selected_marker(&markers, id)?;
-        }
-        let mut selector = NamedTempFile::new_in(staged.directory.path())?;
-        selector.write_all(staged.id.as_bytes())?;
+        self.retain_selection(&selection)?;
+        self.publish(&staged.path(), previous, staged.directory.path())?;
 
-        selector.as_file().sync_all()?;
-        tracing::debug!(target: "neondojo::decision_library::restore", phase = "before-publish");
-        selector.persist(sibling(&self.root, ".current"))?;
-        tracing::debug!(target: "neondojo::decision_library::restore", phase = "after-publish");
-        // After publication the selector owns this generation. Keep it even if a directory
-        // sync reports an error, since the current process and selector must agree.
+        // The selector owns this generation after publication.
         let _ = staged.directory.keep();
         let finish = || -> Result<()> {
-            sync_directory(root_dir)?;
-            tracing::debug!(target: "neondojo::decision_library::restore", phase = "synced");
-            remove_marker(&markers, &staged.id)
+            self.sync_selector()?;
+            remove_marker(
+                &sibling(&self.root, ".generations").join(".staging"),
+                &staged.id,
+            )
         };
         if let Err(error) = finish() {
             tracing::warn!(%error, "Could not finish publishing the standalone library selector");
@@ -125,19 +117,82 @@ impl Session {
         Ok(())
     }
 
-    fn clean_staging(&self, selected: &Path) -> Result<()> {
+    pub(super) fn switch_previous(&self, from: &Path, to: &Path) -> Result<()> {
+        let _publication = self.lock_publication()?;
+        let selection = read_selection(&self.root)?;
+        ensure!(
+            selection.current == from && selection.previous.as_deref() == Some(to) && to.is_file(),
+            "The previous library is no longer available"
+        );
+        self.retain_selection(&selection)?;
+        self.publish(to, from, parent(&self.root))?;
+        if let Err(error) = self.sync_selector() {
+            tracing::warn!(%error, "Could not finish syncing the standalone library selector");
+        }
+        Ok(())
+    }
+
+    fn lock_publication(&self) -> Result<std::sync::MutexGuard<'_, ()>> {
+        self.publication
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Standalone library publication failed"))
+    }
+
+    fn retain_selection(&self, selection: &Selection) -> Result<()> {
         let generations = sibling(&self.root, ".generations");
         let markers = generations.join(".staging");
         if !is_directory(&generations)? || !is_directory(&markers)? {
             return Ok(());
         }
-        let active = match fs::canonicalize(selected) {
-            Ok(path) => Some(path),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && selected == self.root => {
-                None
+        for library in std::iter::once(&selection.current).chain(selection.previous.iter()) {
+            if let Some(id) = generation_id(library, &generations) {
+                self.retire_selected_marker(&markers, id)?;
             }
-            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    }
+
+    fn publish(&self, current: &Path, previous: &Path, directory: &Path) -> Result<()> {
+        let generations = sibling(&self.root, ".generations");
+        let token = |library: &Path| -> Result<String> {
+            if library == self.root {
+                Ok("root".into())
+            } else {
+                generation_id(library, &generations)
+                    .map(str::to_owned)
+                    .context("Invalid standalone library location")
+            }
         };
+        let mut selector = NamedTempFile::new_in(directory)?;
+        writeln!(selector, "{}\n{}", token(current)?, token(previous)?)?;
+        selector.as_file().sync_all()?;
+        tracing::debug!(target: "neondojo::decision_library::restore", phase = "before-publish");
+        selector.persist(sibling(&self.root, ".current"))?;
+        tracing::debug!(target: "neondojo::decision_library::restore", phase = "after-publish");
+        Ok(())
+    }
+
+    fn sync_selector(&self) -> Result<()> {
+        sync_directory(parent(&self.root))?;
+        tracing::debug!(target: "neondojo::decision_library::restore", phase = "synced");
+        Ok(())
+    }
+
+    fn clean_staging(&self, selected: &Selection) -> Result<()> {
+        let generations = sibling(&self.root, ".generations");
+        let markers = generations.join(".staging");
+        if !is_directory(&generations)? || !is_directory(&markers)? {
+            return Ok(());
+        }
+        let mut protected = Vec::new();
+        for path in std::iter::once(&selected.current).chain(selected.previous.iter()) {
+            protected.push(path.clone());
+            match fs::canonicalize(path) {
+                Ok(path) => protected.push(path),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         for entry in fs::read_dir(&markers)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -148,11 +203,7 @@ impl Session {
                 continue;
             }
             let candidate = generations.join(id);
-            if selected.starts_with(&candidate)
-                || active
-                    .as_ref()
-                    .is_some_and(|path| path.starts_with(&candidate))
-            {
+            if protected.iter().any(|path| path.starts_with(&candidate)) {
                 self.retire_selected_marker(&markers, id)?;
             } else {
                 // Keep the marker until removal finishes, so an interrupted cleanup is
@@ -322,21 +373,47 @@ fn remove_marker(markers: &Path, id: &str) -> Result<()> {
     }
 }
 
-fn selected_path(root: &Path) -> Result<PathBuf> {
-    match File::open(sibling(root, ".current")) {
-        Ok(file) => {
-            let mut value = String::new();
-            file.take(37).read_to_string(&mut value)?;
-            let id = Uuid::parse_str(&value).context("Invalid standalone library selector")?;
-            let path = sibling(root, ".generations")
-                .join(id.to_string())
-                .join("library.sqlite3");
-            ensure!(path.is_file(), "The selected library generation is missing");
-            Ok(path)
+fn read_selection(root: &Path) -> Result<Selection> {
+    let file = match File::open(sibling(root, ".current")) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Selection {
+                current: root.into(),
+                previous: None,
+            });
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(root.into()),
-        Err(error) => Err(error.into()),
-    }
+        Err(error) => return Err(error.into()),
+    };
+    let mut value = String::new();
+    // Two canonical UUIDs and two newlines fit in 74 bytes.
+    file.take(75).read_to_string(&mut value)?;
+    let mut locations = value.lines();
+    let path = |token: &str| {
+        if token == "root" {
+            return Ok(root.into());
+        }
+        let id = Uuid::parse_str(token).context("Invalid standalone library selector")?;
+        Ok::<_, anyhow::Error>(
+            sibling(root, ".generations")
+                .join(id.to_string())
+                .join("library.sqlite3"),
+        )
+    };
+    let current = path(
+        locations
+            .next()
+            .context("Empty standalone library selector")?,
+    )?;
+    let previous = locations.next().map(path).transpose()?;
+    ensure!(
+        value.len() < 75 && locations.next().is_none() && previous.as_ref() != Some(&current),
+        "Invalid standalone library selector"
+    );
+    ensure!(
+        current.is_file(),
+        "The selected library generation is missing"
+    );
+    Ok(Selection { current, previous })
 }
 
 fn parent(path: &Path) -> &Path {
@@ -378,11 +455,15 @@ mod tests {
             Ok((id, path))
         };
         let (active, active_dir) = make_generation("active")?;
-        let (_, previous_dir) = make_generation("older library")?;
+        let (previous, previous_dir) = make_generation("previous library")?;
+        let (_, older_dir) = make_generation("older library")?;
         let (abandoned, abandoned_dir) = make_generation("partial copy")?;
-        fs::write(sibling(&root, ".current"), &active)?;
+        fs::write(
+            sibling(&root, ".current"),
+            format!("{active}\n{previous}\n"),
+        )?;
         let dangling = Uuid::new_v4().to_string();
-        for id in [&active, &abandoned, &dangling] {
+        for id in [&active, &previous, &abandoned, &dangling] {
             File::create_new(markers.join(id))?;
         }
         #[cfg(unix)]
@@ -397,9 +478,13 @@ mod tests {
         drop(session);
 
         let (_session, selected) = Session::open(root)?;
-        assert_eq!(fs::read_to_string(selected)?, "active");
+        assert_eq!(fs::read_to_string(selected.current)?, "active");
         assert_eq!(
             fs::read_to_string(previous_dir.join("library.sqlite3"))?,
+            "previous library"
+        );
+        assert_eq!(
+            fs::read_to_string(older_dir.join("library.sqlite3"))?,
             "older library"
         );
         assert!(active_dir.is_dir());
@@ -434,6 +519,8 @@ mod tests {
         let archive = directory.path().join("notes.neondojo-sqlite");
         let invalid = directory.path().join("invalid.neondojo-sqlite");
         let library = Arc::new(DecisionLibrary::Sqlite(Library::open(root.clone()).await?));
+        assert!(!library.can_switch_previous());
+        assert!(library.switch_previous().await.is_err());
         assert!(Library::open(root.clone()).await.is_err());
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg");
         let checker = library.import(fixture).await?;
@@ -450,7 +537,7 @@ mod tests {
         wrong_schema.execute_batch("CREATE TABLE unrelated(a INTEGER)")?;
         drop(wrong_schema);
         assert!(library.restore(invalid).await.is_err());
-        assert_eq!(selected_path(&root)?, root);
+        assert_eq!(read_selection(&root)?.current, root);
         let current = library.event(cube.played.id).await?;
         library.save(&current, "Newer cube note".into()).await?;
         let (restored, decision) = library.restore(archive).await?;
@@ -459,7 +546,7 @@ mod tests {
             library.event(cube.played.id).await?.comment,
             "Newer cube note"
         );
-        assert_ne!(selected_path(&root)?, root);
+        assert_ne!(read_selection(&root)?.current, root);
         drop(restored);
         drop(library);
 
@@ -471,6 +558,27 @@ mod tests {
         assert_eq!(
             reopened.event(checker.played.id).await?.comment,
             "Checker note"
+        );
+        assert!(reopened.can_switch_previous());
+        let (previous, decision) = reopened.switch_previous().await?;
+        assert_eq!(
+            decision.context("Previous cube note")?.comment,
+            "Newer cube note"
+        );
+        assert_eq!(
+            previous.event(checker.played.id).await?.comment,
+            "Checker note"
+        );
+        assert_eq!(read_selection(&root)?.current, root);
+        let (snapshot, decision) = previous.switch_previous().await?;
+        assert_eq!(decision.context("Snapshot cube note")?.comment, "Cube note");
+        assert_eq!(
+            snapshot.event(checker.played.id).await?.comment,
+            "Checker note"
+        );
+        assert_eq!(
+            read_selection(&root)?.previous.as_deref(),
+            Some(root.as_path())
         );
         assert!(root.is_file());
         Ok(())

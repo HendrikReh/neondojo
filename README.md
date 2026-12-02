@@ -65,7 +65,7 @@ Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg)
 
 Choose **Import XG folder…** to import XG files from a folder and its subfolders. The importer skips hidden files and reports duplicates, failures, and unsupported files. Open **Match library** to browse the latest imports, or search for a filename or player using at least three characters. Clear the query and submit it to browse all matches again. Select a filename to open its first checker decision. [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
 
-Choose **Back up…** to save a portable `.neondojo-sqlite` snapshot, including during an XG folder import. The snapshot contains matches and notes committed when the backup starts. Choose **Restore…** to validate a backup and open it as the active library. The app retains the previous library on disk and reopens the restored library on launch. [Live backup and restore comparison](docs/reviews/sqlite-gpui-backup-restore.md)
+Choose **Back up…** to save a portable `.neondojo-sqlite` snapshot, including during an XG folder import. The snapshot contains matches and notes committed when the backup starts. Choose **Restore…** to validate a backup and open it as the active library. The app retains the previous library on disk and reopens the restored library on launch. Choose **Switch to previous library** to reopen the library that was active before the restore. You can use the same control to return to the restored library. [Live backup and restore comparison](docs/reviews/sqlite-gpui-backup-restore.md)
 
 ## Analyze your first match
 

@@ -376,7 +376,7 @@ impl Review {
                 elapsed_us = start.elapsed().as_micros() as u64,
                 "decision review"
             );
-        } else if operation == "restore" {
+        } else if matches!(operation, "restore" | "switch_previous") {
             tracing::info!(
                 storage = self.name,
                 operation,

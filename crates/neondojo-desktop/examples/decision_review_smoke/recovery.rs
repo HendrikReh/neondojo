@@ -106,6 +106,36 @@ impl RecoveryPlan {
         true
     }
 
+    pub(super) fn switch_previous(
+        &self,
+        stage: &mut u8,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        if !review_ready(window) {
+            return false;
+        }
+        match *stage {
+            0 => {
+                let button = window.find("review-switch-previous");
+                assert_ne!(button.disabled(), Some(true));
+                window.click("review-switch-previous", cx);
+                *stage = 1;
+            }
+            1 if window.find("review-recovery-status").label() == Some("Library switched") => {
+                self.check(window, true);
+                window.click("first", cx);
+                *stage = 2;
+            }
+            2 => {
+                self.check(window, false);
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+
     fn check_ids(&self, window: &Window, cube: bool) {
         let ids = if cube {
             &self.cube_ids
