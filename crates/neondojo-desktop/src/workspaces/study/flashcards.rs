@@ -1330,26 +1330,42 @@ pub fn render_flashcards_browser(
                 )
                 .into_any_element()
         } else {
-            let columns = [
+            let layout = table::Layout::new("study-card-browser-table", cx);
+            let columns = layout.columns([
                 (Fixed(22.), ""),
                 (Fill(0.), I18n::t(locale, "learning", "question")),
                 (Fixed(92.), I18n::t(locale, "learning", "tags")),
-            ];
+            ]);
             let cell = table::cells(&columns);
-            let mut table = table::root("study-card-browser-table", palette)
-                .flex_1()
+            let mut table =
+                table::sized(
+                    "study-card-browser-table",
+                    palette,
+                    columns.map(|(width, _)| width),
+                    6.,
+                )
                 .accessibility_label(I18n::t(locale, "study", "cards"))
                 .row_count(page_data.items.len() + 1)
                 .column_count(columns.len())
                 .child(
                     table::header("heading", palette)
-                        .child(columns[0].0.apply(table::head(1)).aria_label(I18n::t(
-                            locale,
-                            "library",
-                            "selection",
-                        )))
+                        .child(
+                            columns[0]
+                                .0
+                                .apply(layout.head(0, palette))
+                                .aria_label(I18n::t(locale, "library", "selection")),
+                        )
                         .children(columns.iter().enumerate().skip(1).map(
-                            |(idx, (width, label))| width.apply(table::head(idx + 1)).child(*label),
+                            |(idx, (width, label))| {
+                                let reload = cb.on_select_page.clone();
+                                width.apply(layout.heading_with(
+                                    table::head(idx + 1),
+                                    idx,
+                                    label,
+                                    palette,
+                                    move |window, cx| reload(1, window, cx),
+                                ))
+                            },
                         )),
                 );
             for (idx, item) in page_data.items.iter().enumerate() {
@@ -1452,7 +1468,7 @@ pub fn render_flashcards_browser(
                     )),
                 );
             }
-            table.into_any_element()
+            table::scroll("study-card-browser-scroll", table).into_any_element()
         }
     } else {
         card_status()
@@ -2483,7 +2499,8 @@ pub fn open_anki_sync_overview_modal(
                                 )),
                             );
                         } else {
-                            let columns = [
+                            let layout = table::Layout::new("anki-history-table", cx);
+                            let columns = layout.columns([
                                 (
                                     Fixed(136.),
                                     I18n::t(locale, "card-practice", "ankiHistoryTime"),
@@ -2505,17 +2522,45 @@ pub fn open_anki_sync_overview_modal(
                                     I18n::t(locale, "card-practice", "ankiHistoryDetails"),
                                 ),
                                 (Fixed(106.), I18n::t(locale, "library", "actions")),
-                            ];
+                            ]);
                             let cell = table::cells(&columns);
-                            let mut history = table::root("anki-history-table", p)
-                                .accessibility_label(I18n::t(
-                                    locale,
-                                    "card-practice",
-                                    "ankiHistory",
-                                ))
-                                .column_count(columns.len())
-                                .row_count(rows.len() + 1)
-                                .child(table::text_header("heading", p, &columns));
+                            let mut history = table::sized(
+                                "anki-history-table",
+                                p,
+                                columns.map(|(width, _)| width),
+                                6.,
+                            )
+                            .accessibility_label(I18n::t(locale, "card-practice", "ankiHistory"))
+                            .column_count(columns.len())
+                            .row_count(rows.len() + 1)
+                            .child(
+                                table::header("heading", p).children(
+                                    columns.iter().enumerate().map(|(index, (width, label))| {
+                                        width.apply(if index < 5 {
+                                            layout.heading(index, label, p)
+                                        } else {
+                                            layout.head(index, p).child(*label)
+                                        })
+                                    }),
+                                ),
+                            );
+                            let rows = layout.sorted(rows, |entry, col| match col {
+                                0 => table::SortKey::number(
+                                    entry.finished_at.timestamp_millis() as f64
+                                ),
+                                1 => table::SortKey::number(match entry.outcome {
+                                    SyncOutcome::Synced => 0,
+                                    SyncOutcome::NoMatches => 1,
+                                    SyncOutcome::Failed => 2,
+                                }),
+                                2 => table::SortKey::number(entry.received_reviews as f64),
+                                3 => table::SortKey::number(entry.sent_reviews as f64),
+                                4 => entry
+                                    .error_detail
+                                    .as_ref()
+                                    .map_or(table::SortKey::Missing, table::SortKey::text),
+                                _ => table::SortKey::Missing,
+                            });
                             for (idx, entry) in rows.into_iter().enumerate() {
                                 let eid = entry.id;
                                 let is_open_fail = entry.outcome == SyncOutcome::Failed
@@ -2568,7 +2613,8 @@ pub fn open_anki_sync_overview_modal(
                                     )),
                                 );
                             }
-                            hist_box = hist_box.child(history);
+                            hist_box =
+                                hist_box.child(table::scroll("anki-history-scroll", history));
                         }
                         card = card.child(hist_box);
                     }

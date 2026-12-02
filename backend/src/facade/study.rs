@@ -228,9 +228,18 @@ impl BackendFacade {
         deck_id: Option<Uuid>,
         query: CardQuery,
     ) -> FacadeFuture<'_, CardPage> {
+        self.search_cards_sorted(deck_id, query, None)
+    }
+
+    pub fn search_cards_sorted(
+        &self,
+        deck_id: Option<Uuid>,
+        query: CardQuery,
+        sort: Option<(learning::CardTableSort, bool)>,
+    ) -> FacadeFuture<'_, CardPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            learning::search_cards_service(&self.state, deck_id, query).await
+            learning::search_cards_service(&self.state, deck_id, query, sort).await
         })
     }
 

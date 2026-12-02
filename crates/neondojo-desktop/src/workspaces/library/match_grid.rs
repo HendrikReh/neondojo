@@ -72,7 +72,7 @@ impl MatchColumn {
 
     fn width(self, ws: &LibraryWorkspace) -> u32 {
         match self {
-            Self::Select => self.min_width(),
+            Self::Select => ws.columns.selection_width(),
             Self::Occurrence(col) => ws.columns.width_of_occurrence(col),
             Self::Data(col) => ws.columns.width_of(col),
         }
@@ -156,6 +156,9 @@ impl MatchColumn {
                 let mut labels = Vec::new();
                 let mut includes_stored_status = false;
                 for job in ws.bulk_tracker.jobs_for_match(item.id) {
+                    if stored == Some("completed") && job.status == "completed" {
+                        continue;
+                    }
                     includes_stored_status |= Some(job.status.as_str()) == stored;
                     let status = format_library_analysis_status(Some(&job.status), locale);
                     let progress = if job.status == "running" {
@@ -392,7 +395,7 @@ impl LibraryWorkspace {
         if let TableEvent::ColumnWidthsChanged(widths) = event {
             for (spec, width) in table.read(cx).delegate().columns.iter().zip(widths) {
                 let width = f32::from(*width).round() as u32;
-                if spec.kind != MatchColumn::Select && width != spec.width {
+                if width != spec.width {
                     self.columns
                         .set_width(spec.kind.id(), spec.kind.min_width(), width);
                 }
@@ -471,7 +474,7 @@ impl TableDelegate for MatchGrid {
             .width(px(spec.width as f32))
             .min_width(px(spec.kind.min_width() as f32))
             .max_width(px(MAX_COLUMN_WIDTH as f32))
-            .resizable(spec.kind != MatchColumn::Select);
+            .resizable(true);
         col.sort = spec.sort;
         col
     }

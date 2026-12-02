@@ -1,13 +1,17 @@
 //! NeonDojo's dense styling for GPUI Kit's semantic table primitives.
 //! Row and column indices are one-based, including the heading row.
 
+use std::{cell::Cell, cmp::Ordering, rc::Rc};
+
+use crate::local_state::{LocalUiState, MAX_COLUMN_WIDTH, TablePreferences, TableSort};
 use crate::theme::{NeonPalette, NeonTypographyExt};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, TestSupportExt,
+    App, AppContext, BorrowAppContext, Context, DragMoveEvent, ElementId, Global,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement, Styled, TestSupportExt, Window,
     base::{StyledExt, Table, TableCell, TableHead, TableRow},
-    component::{Sizable, table as kit},
-    div, px,
+    canvas, div, px,
 };
 
 /// Apply the same width to a column's heading and each of its cells.
@@ -20,7 +24,11 @@ pub enum ColumnWidth {
 impl ColumnWidth {
     pub fn apply<T: Styled>(self, element: T) -> T {
         match self {
-            Self::Fixed(width) => element.w(px(width)).flex_shrink_0(),
+            Self::Fixed(width) => element
+                .w(px(width))
+                .min_w_0()
+                .flex_shrink_0()
+                .overflow_hidden(),
             Self::Fill(min) => element.flex_1().min_w(px(min)),
         }
     }
@@ -71,20 +79,6 @@ pub fn header(id: impl Into<ElementId>, p: NeonPalette) -> TableRow {
         .text_color(p.muted)
 }
 
-/// Builds a heading row from the same column widths used by its data cells.
-pub fn text_header(
-    id: impl Into<ElementId>,
-    p: NeonPalette,
-    columns: &[(ColumnWidth, &'static str)],
-) -> TableRow {
-    header(id, p).children(
-        columns
-            .iter()
-            .enumerate()
-            .map(|(index, (width, label))| width.apply(head(index + 1)).child(*label)),
-    )
-}
-
 /// Creates one-based data cells with the widths in the column definition.
 pub fn cells<'a>(columns: &'a [(ColumnWidth, &'static str)]) -> impl Fn(usize) -> TableCell + 'a {
     move |index| columns[index - 1].0.apply(cell(index))
@@ -111,37 +105,408 @@ pub fn cell(index: usize) -> TableCell {
     TableCell::new(("cell", index), index)
 }
 
-/// A dense, stateless GPUI Kit Table for read-only columns with arbitrary cell content.
+/// Render compact summary rows with sortable data and arbitrary cell content.
 pub fn summary<const N: usize, E: IntoElement>(
+    layout: Layout,
     label: impl Into<SharedString>,
     palette: NeonPalette,
     columns: [(ColumnWidth, &'static str); N],
-    rows: impl IntoIterator<Item = [E; N]>,
-) -> kit::Table {
-    let header = kit::TableRow::new().children(columns.iter().map(|(width, label)| {
-        width
-            .apply(kit::TableHead::new().min_w_0())
-            .text_table_heading()
-            .child(*label)
-    }));
-    let body = rows.into_iter().map(|row| {
-        kit::TableRow::new().children(columns.iter().zip(row).map(|((width, _), value)| {
-            width
-                .apply(kit::TableCell::new().min_w_0())
-                .text_table()
-                .child(value)
-        }))
+    rows: impl IntoIterator<Item = ([SortKey; N], [E; N])>,
+) -> impl IntoElement {
+    let columns = layout.columns(columns);
+    let cells = cells(&columns);
+    let rows = layout.sorted(rows, |(keys, _), col| {
+        keys.get(col).cloned().unwrap_or(SortKey::Missing)
     });
-    kit::Table::new()
-        .small()
+    let grid = sized(layout.id, palette, columns.map(|(width, _)| width), 6.)
         .accessibility_label(label)
-        .bg(palette.surface)
-        .text_color(palette.text)
-        .child(
-            kit::TableHeader::new()
-                .bg(palette.surface_alt)
-                .text_color(palette.muted)
-                .child(header),
+        .row_count(rows.len() + 1)
+        .column_count(N)
+        .child(layout.text_header("headings", palette, &columns))
+        .children(
+            rows.into_iter()
+                .enumerate()
+                .map(|(index, (_, cells_content))| {
+                    row(("summary-row", index), index + 2, palette)
+                        .text_color(palette.text)
+                        .children(
+                            cells_content
+                                .into_iter()
+                                .enumerate()
+                                .map(|(col, content)| cells(col + 1).child(content)),
+                        )
+                }),
+        );
+    scroll("summary-scroll", grid)
+}
+
+/// The identity belongs to the table, independent of its current query or locale.
+pub struct Layout {
+    id: &'static str,
+    prefs: TablePreferences,
+}
+
+impl Layout {
+    pub fn new(id: &'static str, cx: &App) -> Self {
+        let prefs = cx
+            .try_global::<LocalUiState>()
+            .and_then(|state| state.tables.get(id))
+            .cloned()
+            .unwrap_or_default();
+        Self { id, prefs }
+    }
+
+    pub fn width(&self, index: usize, default: ColumnWidth) -> ColumnWidth {
+        self.prefs
+            .widths
+            .get(&index.to_string())
+            .map_or(default, |width| ColumnWidth::Fixed(*width as f32))
+    }
+
+    pub fn widths<const N: usize>(&self, widths: [ColumnWidth; N]) -> [ColumnWidth; N] {
+        std::array::from_fn(|index| self.width(index, widths[index]))
+    }
+
+    pub fn columns<const N: usize>(
+        &self,
+        columns: [(ColumnWidth, &'static str); N],
+    ) -> [(ColumnWidth, &'static str); N] {
+        std::array::from_fn(|index| (self.width(index, columns[index].0), columns[index].1))
+    }
+
+    pub fn sort(&self) -> Option<(usize, bool)> {
+        let sort = self.prefs.sort.as_ref()?;
+        Some((sort.column.parse().ok()?, sort.descending))
+    }
+
+    pub fn sorted<T>(
+        &self,
+        rows: impl IntoIterator<Item = T>,
+        key: impl Fn(&T, usize) -> SortKey,
+    ) -> Vec<T> {
+        let mut rows: Vec<_> = rows.into_iter().collect();
+        if let Some((column, descending)) = self.sort() {
+            rows.sort_by_cached_key(|row| DirectedKey(key(row, column), descending));
+        }
+        rows
+    }
+
+    pub fn head(&self, index: usize, p: NeonPalette) -> TableHead {
+        self.resize_head(head(index + 1), index, p)
+    }
+
+    pub fn resize_head(&self, head: TableHead, index: usize, p: NeonPalette) -> TableHead {
+        let id = self.id;
+        let measured = Rc::new(Cell::new(px(0.)));
+        let column = ColumnDrag { id, index };
+        let measure = measured.clone();
+        head.relative()
+            .child(
+                canvas(
+                    move |bounds, _, _| measure.set(bounds.size.width),
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div()
+                    .id(("resize-column", index))
+                    .test_support()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(6.))
+                    .occlude()
+                    .cursor_col_resize()
+                    .hover(move |style| style.bg(p.accent.opacity(0.35)))
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        cx.stop_propagation();
+                        cx.set_global(ResizeStart {
+                            column,
+                            x: event.position.x,
+                            width: measured.get(),
+                        });
+                    })
+                    .on_drag(column, |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.new(|_| ColumnDragPreview)
+                    })
+                    .on_drag_move(move |event: &DragMoveEvent<ColumnDrag>, window, cx| {
+                        if *event.drag(cx) != column {
+                            return;
+                        }
+                        let Some(origin) = cx
+                            .try_global::<ResizeStart>()
+                            .filter(|origin| origin.column == column)
+                        else {
+                            return;
+                        };
+                        let width =
+                            f32::from(origin.width + event.event.position.x - origin.x).round();
+                        let width = (width as u32).clamp(24, MAX_COLUMN_WIDTH);
+                        let column = index.to_string();
+                        if cx
+                            .try_global::<LocalUiState>()
+                            .and_then(|state| state.tables.get(id))
+                            .and_then(|prefs| prefs.widths.get(&column))
+                            == Some(&width)
+                        {
+                            return;
+                        }
+                        update_preferences(id, cx, |prefs| {
+                            prefs.widths.insert(column, width);
+                        });
+                        window.refresh();
+                    }),
+            )
+    }
+
+    pub fn heading(&self, index: usize, label: &'static str, p: NeonPalette) -> TableHead {
+        self.heading_with(head(index + 1), index, label, p, |_, _| {})
+    }
+
+    pub fn heading_with(
+        &self,
+        head: TableHead,
+        index: usize,
+        label: &'static str,
+        p: NeonPalette,
+        on_sort: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> TableHead {
+        let sort = self
+            .sort()
+            .filter(|(column, _)| *column == index)
+            .map(|(_, desc)| desc);
+        let id = self.id;
+        let head = head.child(sort_button(index, label, sort, p, move |window, cx| {
+            update_preferences(id, cx, |prefs| {
+                prefs.sort = Some(TableSort::new(index.to_string(), sort == Some(false)));
+            });
+            on_sort(window, cx);
+            window.refresh();
+        }));
+        self.resize_head(head, index, p)
+    }
+
+    pub fn text_header(
+        &self,
+        id: impl Into<ElementId>,
+        p: NeonPalette,
+        columns: &[(ColumnWidth, &'static str)],
+    ) -> TableRow {
+        header(id, p).children(
+            columns
+                .iter()
+                .enumerate()
+                .map(|(index, (width, label))| width.apply(self.heading(index, label, p))),
         )
-        .child(kit::TableBody::new().children(body))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ColumnDrag {
+    id: &'static str,
+    index: usize,
+}
+
+// GPUI can repaint the header between mouse-down and drag activation.
+struct ResizeStart {
+    column: ColumnDrag,
+    x: Pixels,
+    width: Pixels,
+}
+
+impl Global for ResizeStart {}
+
+struct ColumnDragPreview;
+
+impl Render for ColumnDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+pub fn sort_button(
+    index: usize,
+    label: &'static str,
+    descending: Option<bool>,
+    p: NeonPalette,
+    on_sort: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui_kit::base::Button {
+    gpui_kit::base::Button::new(("sort-column", index))
+        .accessibility_label(label)
+        .focus_visible(move |style| style.border_1().border_color(p.accent))
+        .w_full()
+        .justify_start()
+        .cursor_pointer()
+        .pr(px(6.))
+        .child(div().min_w_0().truncate().child(label))
+        .when_some(descending, |button, descending| {
+            button
+                .text_color(p.accent)
+                .child(if descending { "↓" } else { "↑" })
+        })
+        .on_click(move |_, window, cx| on_sort(window, cx))
+}
+
+pub fn update_preferences(
+    id: &'static str,
+    cx: &mut App,
+    update: impl FnOnce(&mut TablePreferences),
+) {
+    if cx.has_global::<LocalUiState>() {
+        cx.update_global::<LocalUiState, _>(|state, _| {
+            update(state.tables.entry(id.to_owned()).or_default());
+            #[cfg(not(test))]
+            state.save_debounced(LocalUiState::default_path());
+        });
+    }
+}
+
+/// The underlying value of a cell, before display formatting or localization.
+#[derive(Clone, PartialEq, PartialOrd)]
+pub enum SortKey {
+    Number(f64),
+    Pair(i32, i32),
+    Equity(String, f64),
+    Text(String),
+    Missing,
+}
+
+impl SortKey {
+    pub fn text(value: impl AsRef<str>) -> Self {
+        Self::Text(value.as_ref().to_lowercase())
+    }
+
+    pub fn number(value: impl Into<f64>) -> Self {
+        let value = value.into();
+        if value.is_finite() {
+            Self::Number(value)
+        } else {
+            Self::Missing
+        }
+    }
+
+    pub fn equity(unit: &str, value: Option<f64>) -> Self {
+        value
+            .filter(|value| value.is_finite())
+            .map_or(Self::Missing, |value| Self::Equity(unit.to_owned(), value))
+    }
+
+    pub fn optional(value: Option<impl Into<f64>>) -> Self {
+        value.map_or(Self::Missing, Self::number)
+    }
+}
+
+struct DirectedKey(SortKey, bool);
+
+impl Ord for DirectedKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        use SortKey::Missing;
+        match (&self.0, &other.0) {
+            (Missing, Missing) => Ordering::Equal,
+            (Missing, _) => Ordering::Greater,
+            (_, Missing) => Ordering::Less,
+            (left, right) => {
+                let order = left.partial_cmp(right).unwrap_or(Ordering::Equal);
+                if self.1 { order.reverse() } else { order }
+            }
+        }
+    }
+}
+
+impl PartialOrd for DirectedKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for DirectedKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for DirectedKey {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{NeonPaletteId, ResolvedMode};
+    use gpui_kit::{TestAppContext, point, test::TestWindowExt};
+
+    struct Results;
+
+    impl Render for Results {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let palette = NeonPalette::resolve(NeonPaletteId::Graphite, ResolvedMode::Light);
+            let layout = Layout::new("resize-sort-test", cx);
+            let columns = layout.columns([
+                (ColumnWidth::Fill(100.), "Move"),
+                (ColumnWidth::Fixed(80.), "Loss"),
+            ]);
+            let rows = layout.sorted(
+                [("large", Some(10)), ("missing", None), ("small", Some(2))],
+                |row, col| {
+                    if col == 0 {
+                        SortKey::text(row.0)
+                    } else {
+                        SortKey::optional(row.1)
+                    }
+                },
+            );
+            let cell = cells(&columns);
+            scroll(
+                "results-scroll",
+                sized("results", palette, columns.map(|c| c.0), 6.)
+                    .child(layout.text_header("headings", palette, &columns))
+                    .children(rows.into_iter().enumerate().map(|(index, (id, value))| {
+                        row(id, index + 2, palette).child(cell(1).child(id)).child(
+                            cell(2).child(
+                                value.map_or_else(|| "—".to_owned(), |value| value.to_string()),
+                            ),
+                        )
+                    })),
+            )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn resizing_and_sorting_survive_reopening_the_table(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(LocalUiState::default()));
+        let window = cx.add_window(|_, _| Results);
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("ui-state.json");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find(("resize-column", 1usize)).bounds().center();
+            window.drag(from, point(from.x + px(42.), from.y), cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(("heading", 2usize)).bounds().size.width,
+                px(122.)
+            );
+            window.click(("sort-column", 1usize), cx);
+            assert!(window.find("small").bounds().top() < window.find("large").bounds().top());
+            window.click(("sort-column", 1usize), cx);
+            assert!(window.find("large").bounds().top() < window.find("small").bounds().top());
+            assert!(window.find("small").bounds().top() < window.find("missing").bounds().top());
+            cx.global::<LocalUiState>().save_atomic(&settings).unwrap();
+        })
+        .unwrap();
+        cx.update(|cx| cx.set_global(LocalUiState::load_or_default(&settings)));
+        let reopened = cx.add_window(|_, _| Results);
+        cx.update_window(reopened.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(("heading", 2usize)).bounds().size.width,
+                px(122.)
+            );
+            assert!(window.find("large").bounds().top() < window.find("small").bounds().top());
+            assert!(window.find("small").bounds().top() < window.find("missing").bounds().top());
+        })
+        .unwrap();
+    }
 }

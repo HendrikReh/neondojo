@@ -23,7 +23,7 @@ use gpui_kit::{
     px,
 };
 use neondojo::api::MatchAnalysisEngine;
-use neondojo::configuration::{ConfigurationBookProvider, ConfigurationScope};
+use neondojo::configuration::{ConfigurationBook, ConfigurationBookProvider, ConfigurationScope};
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
 use neondojo::opening_book::{BookConfigWrite, BookStatus};
@@ -254,7 +254,11 @@ fn render_threshold_field(
         .child(input.clone())
 }
 
-/// Interactive view hosted inside the nested Opening Book modal dialog.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OpeningBookSettingsRevision(i64);
+impl gpui_kit::Global for OpeningBookSettingsRevision {}
+
+/// Interactive view hosted inside the Opening Book modal dialog.
 pub struct OpeningBookDialogView {
     facade: Option<BackendFacade>,
     version: i64,
@@ -412,6 +416,7 @@ impl OpeningBookDialogView {
                         view.bgdb_status = Some(saved.status);
                         view.xg_status = Some(saved.xg_status);
                         window.close_dialog(cx);
+                        cx.set_global(OpeningBookSettingsRevision(saved.config.version));
                     }
                     Ok(Err(err)) => {
                         let locale = current_locale(cx);
@@ -584,23 +589,30 @@ impl Render for OpeningBookDialogView {
     }
 }
 
-/// Opens the nested Opening Book management modal over the Settings dialog.
+/// Opens the Opening Book management modal from Settings or Analysis.
 pub fn open_opening_book_dialog(
     window: &mut Window,
     cx: &mut App,
     facade: Option<BackendFacade>,
-    initial_provider: String,
-    initial_path: String,
-    initial_xg_path: String,
+    initial: Option<&ConfigurationBook>,
 ) {
+    let (provider, path, xg_path) = initial.map_or(("automatic", "", ""), |book| {
+        let provider = match book.provider {
+            ConfigurationBookProvider::Off => "off",
+            ConfigurationBookProvider::Automatic => "automatic",
+            ConfigurationBookProvider::Backgammondb => "backgammondb",
+            ConfigurationBookProvider::Xg => "xg",
+        };
+        (provider, book.path.as_str(), book.xg_path.as_str())
+    });
     let locale = current_locale(cx);
     let busy = ModalBusyLock::new_entity(false, cx);
     let view = cx.new(|cx| {
         OpeningBookDialogView::new(
             facade,
-            initial_provider,
-            initial_path,
-            initial_xg_path,
+            provider.to_owned(),
+            path.to_owned(),
+            xg_path.to_owned(),
             busy.clone(),
             window,
             cx,

@@ -78,6 +78,13 @@ pub struct CardQuery {
     /// New and due may overlap. Reviewed means at least one completed review.
     pub status: Option<CardReviewState>,
 }
+/// Sort order for page-based native card browsing.
+#[derive(Clone, Copy)]
+pub enum CardTableSort {
+    Question,
+    Tags,
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CardDeck {
     pub id: Uuid,
@@ -151,6 +158,7 @@ impl CardQuery {
 // container, while the snapshot still points to the original source match.
 // Each game lookup names one game by its key. A single subquery joining both
 // lookups with OR made PostgreSQL scan every game for each card and note pair.
+// Resolve move IDs as an array so the planner can combine the annotation indexes.
 pub(super) const NOTE_SCOPE: &str = r#"(
     a.match_uuid=(c.payload#>>'{source,match_id}')::uuid
     OR a.position_uuid=(c.payload#>>'{source,position_id}')::uuid
@@ -163,7 +171,7 @@ pub(super) const NOTE_SCOPE: &str = r#"(
         SELECT g.id FROM positions p JOIN match_games g ON g.match_uuid=p.match_uuid AND g.game_no=p.game_no
         WHERE p.id=(c.payload#>>'{source,position_id}')::uuid
     )
-    OR a.move_uuid IN (
+    OR a.move_uuid = ANY(ARRAY(
         SELECT mv.id FROM match_moves mv
         WHERE mv.position_uuid=(c.payload#>>'{source,position_id}')::uuid
         OR (mv.match_uuid=(c.payload#>>'{source,match_id}')::uuid
@@ -179,7 +187,7 @@ pub(super) const NOTE_SCOPE: &str = r#"(
                 AND ma.data->>'played'<>'no double'
             )
         )
-    )
+    ))
 )"#;
 pub(super) fn filters(sql: &mut QueryBuilder<'_, Postgres>, q: &CardQuery, deck: Option<Uuid>) {
     sql.push(" WHERE true");
@@ -303,8 +311,9 @@ pub(crate) async fn search_cards_service(
     state: &AppState,
     deck_id: Option<Uuid>,
     query: CardQuery,
+    sort: Option<(CardTableSort, bool)>,
 ) -> Result<CardPage, crate::domain_error::DomainError> {
-    let Json(page) = load(state, deck_id, query).await?;
+    let Json(page) = load_sorted(state, deck_id, query, sort).await?;
     Ok(page)
 }
 
@@ -377,7 +386,21 @@ pub(super) async fn load(
     path: Option<Uuid>,
     query: CardQuery,
 ) -> ApiResult<Json<CardPage>> {
+    load_sorted(state, path, query, None).await
+}
+
+async fn load_sorted(
+    state: &AppState,
+    path: Option<Uuid>,
+    query: CardQuery,
+    sort: Option<(CardTableSort, bool)>,
+) -> ApiResult<Json<CardPage>> {
     let q = query.validate()?;
+    if sort.is_some() && q.after.is_some() {
+        return Err(ApiError::invalid(
+            "Card sorting requires page-based pagination",
+        ));
+    }
     if path.zip(q.deck_id).is_some_and(|(a, b)| a != b) {
         return Err(ApiError::invalid(
             "deck_id does not match the requested deck",
@@ -403,7 +426,27 @@ pub(super) async fn load(
     if let Some(after) = q.after {
         sql.push(" AND c.id>").push_bind(after);
     }
-    sql.push(" ORDER BY c.id LIMIT ").push_bind(limit + 1);
+    sql.push(" ORDER BY ");
+    if let Some((sort, descending)) = sort {
+        match sort {
+            CardTableSort::Question => {
+                sql.push("lower(COALESCE(NULLIF(btrim(c.payload->>'prompt'),''),
+                    COALESCE(c.payload#>>'{players,0}','') || ' vs ' || COALESCE(c.payload#>>'{players,1}',''))) ");
+            }
+            CardTableSort::Tags => {
+                sql.push(format!(
+                    "(SELECT lower(string_agg(DISTINCT tag, ', ' ORDER BY tag))
+                    FROM annotations a CROSS JOIN unnest(a.tags) AS tag WHERE {NOTE_SCOPE}) "
+                ));
+            }
+        }
+        sql.push(if descending {
+            "DESC NULLS LAST, "
+        } else {
+            "ASC NULLS LAST, "
+        });
+    }
+    sql.push("c.id LIMIT ").push_bind(limit + 1);
     if let Some(offset) = offset {
         sql.push(" OFFSET ").push_bind(offset);
     }
@@ -414,7 +457,9 @@ pub(super) async fn load(
         .map_err(anyhow::Error::from)?;
     let next_cursor = if rows.len() > limit as usize {
         rows.truncate(limit as usize);
-        rows.last().map(|r| r.id)
+        sort.is_none()
+            .then(|| rows.last().map(|row| row.id))
+            .flatten()
     } else {
         None
     };

@@ -896,6 +896,89 @@ fn init_headless_test_env(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn opening_book_status_offers_management_only_when_unavailable(cx: &mut TestAppContext) {
+    use neondojo::opening_book::{BookConfig, lookup, lookup_with_rules};
+
+    init_headless_test_env(cx);
+    let match_id = Uuid::new_v4();
+    let imported = neondojo::import::parse_sgf("(;GM[6]RU[Jacoby];W[31hefe])").unwrap();
+    let opening = &imported.positions[0];
+    let position = Position {
+        player: opening.player,
+        board: opening.board.clone(),
+        position_id: opening.position_id.clone(),
+        gnubg_match_id: opening.match_id.clone(),
+        ..sample_position(match_id, 1, 1)
+    };
+    let missing_books = tempdir().unwrap();
+    let mut config = BookConfig {
+        version: 1,
+        provider: "off".into(),
+        path: missing_books
+            .path()
+            .join("missing.sqlite")
+            .display()
+            .to_string(),
+        xg_path: missing_books
+            .path()
+            .join("missing.ob")
+            .display()
+            .to_string(),
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let off = runtime.block_on(lookup(&config, &position, None)).unwrap();
+    config.provider = "automatic".into();
+    let unavailable = runtime.block_on(lookup(&config, &position, None)).unwrap();
+    let no_entry = runtime
+        .block_on(lookup_with_rules(&config, &position, None, None))
+        .unwrap();
+
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(match_id);
+            let position_id = position.id;
+            ws.positions = vec![position];
+            ws.select_checker_position(position_id, window, cx);
+        });
+        let toggle = "analysis-opening-book-toggle";
+        let shortcut = "analysis-manage-opening-books";
+        for (result, label) in [
+            (off, "Off"),
+            (no_entry, "No book entry"),
+            (unavailable, "Book unavailable"),
+        ] {
+            workspace.update(cx, |ws, cx| {
+                ws.opening_book = Some(result);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let expected = format!("Opening book. {label}");
+            assert_eq!(window.find(toggle).label(), Some(expected.as_str()));
+            assert_eq!(
+                window.try_find(shortcut).is_some(),
+                label == "Book unavailable"
+            );
+        }
+        assert_eq!(window.find(shortcut).label(), Some("Manage opening books"));
+        window.click(shortcut, cx);
+        window.render_frame(cx);
+        assert!(window.find("book-bgdb-path-input").visible());
+        assert!(window.find("book-xg-path-input").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn study_cards_deck_picker_clears_the_previous_decks_suggestions(cx: &mut TestAppContext) {
     init_headless_test_env(cx);
     let (window, workspace) = cx.update(|cx| {
@@ -1810,6 +1893,14 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                             probabilities: vec![0.53, 0.14, 0.01, 0.47, 0.12, 0.01],
                             plies: Some(3),
                         },
+                        Candidate {
+                            rank: 3,
+                            notation: "24/23 13/10".into(),
+                            path: None,
+                            equity: 0.140,
+                            probabilities: vec![0.52, 0.14, 0.01, 0.48, 0.12, 0.01],
+                            plies: Some(3),
+                        },
                     ],
                 }),
             });
@@ -1827,6 +1918,15 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-move-history-pane").visible());
         assert!(window.find("analysis-board-pane").visible());
         assert!(window.find("analysis-game-plan-panel").visible());
+        assert!(
+            window.try_find("move-history-player-name").is_none(),
+            "checker rows show the player marker without repeating the name",
+        );
+        let move_row = window.find(format!("move-row-{pos1_id}"));
+        let description = move_row
+            .label()
+            .expect("checker row has an accessible name");
+        assert!(description.contains("Alice") && description.contains("3–1"));
         assert_eq!(
             window.find("analysis-candidate-table").role(),
             Some(gpui_kit::Role::Table)
@@ -1839,14 +1939,39 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
             window.find("candidate-equity-0").role(),
             Some(gpui_kit::Role::Cell)
         );
-        let filters = "analysis-move-filter-bar";
-        assert_eq!(
-            window
-                .within(filters)
-                .find_all_by_role(Role::RadioButton)
-                .len(),
-            6
+        let notation = window.find("candidate-move-2").bounds();
+        let depth = window.find("candidate-depth-2").bounds();
+        assert!(
+            depth.left() >= notation.right() && depth.top() < notation.bottom(),
+            "candidate notation and depth must fit side by side",
         );
+        let filters = "analysis-move-filter-bar";
+        for (locale, errors_label) in [
+            (neondojo_i18n::Locale::En, "Errors"),
+            (neondojo_i18n::Locale::De, "Fehler"),
+        ] {
+            crate::i18n::set_locale(locale, cx);
+            window.render_frame(cx);
+            let radios = window.within(filters).find_all_by_role(Role::RadioButton);
+            assert_eq!(radios.len(), 6);
+            assert_eq!(radios[1].label(), Some(errors_label));
+            let history = window.find("analysis-move-history-pane").bounds();
+            let first_move = window.find(format!("move-row-{pos1_id}")).bounds();
+            let top = radios[0].bounds().top();
+            let gap = first_move.top() - top;
+            assert!(
+                gap <= px(32.),
+                "{locale:?}: first move starts {gap} below the filters"
+            );
+            for radio in radios {
+                let bounds = radio.bounds();
+                assert_eq!(bounds.top(), top, "{locale:?}: {:?} wrapped", radio.label());
+                assert!(bounds.left() >= history.left() && bounds.right() <= history.right());
+                assert!(first_move.top() >= bounds.bottom());
+            }
+        }
+        crate::i18n::set_locale(neondojo_i18n::Locale::En, cx);
+        window.render_frame(cx);
         window.within(filters).click(4usize, cx);
         window.render_frame(cx);
         assert_eq!(entity.read(cx).move_filter, MoveHistoryFilter::Blunder);
@@ -2938,6 +3063,48 @@ async fn late_assessments_cannot_replace_the_visible_games_errors(cx: &mut TestA
             assert_eq!(ws.error_positions, vec![pid]);
             assert_eq!(ws.active_checker_position_id(), Some(pid));
         });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn right_arrow_keeps_advancing_after_clicking_a_history_row(cx: &mut TestAppContext) {
+    init_headless_test_env(cx);
+    let (win, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AnalysisWorkspace::new(window, cx))
+            })
+        })
+        .unwrap();
+    let match_id = Uuid::new_v4();
+    let positions = (1..=4)
+        .map(|ply| sample_position(match_id, 1, ply))
+        .collect::<Vec<_>>();
+    let first_id = positions[0].id;
+    cx.update_window(win, |_, window, cx| {
+        workspace.update(cx, |ws, cx| {
+            ws.welcome_mode = false;
+            ws.match_id = Some(match_id);
+            ws.current_game_no = Some(1);
+            ws.positions = positions;
+            ws.select_checker_position(first_id, window, cx);
+        });
+        window.render_frame(cx);
+        window.click(format!("move-row-{first_id}"), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            workspace.read(cx).active_checker_position_id(),
+            Some(first_id)
+        );
+        for expected_ply in 2..=4 {
+            window.press("right", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                workspace.read(cx).active_position().unwrap().ply,
+                expected_ply
+            );
+        }
     })
     .unwrap();
 }

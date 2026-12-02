@@ -115,6 +115,14 @@ pub struct BookCube {
     pub plies: Option<i32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookLookupStatus {
+    Ready,
+    NoEntry,
+    Off,
+    Unavailable,
+}
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct BookLookup {
     pub provider: String,
@@ -127,6 +135,9 @@ pub struct BookLookup {
     pub provenance: Option<BookProvenance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xg_position: Option<xg_book::XgPositionResult>,
+    #[serde(skip)]
+    #[schema(ignore)]
+    unavailable: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -198,6 +209,19 @@ pub async fn status(config: &BookConfig) -> BookStatus {
 }
 
 impl BookLookup {
+    /// Status for in-process review. The REST representation retains its hit and reason fields.
+    pub fn status(&self) -> BookLookupStatus {
+        if self.hit {
+            BookLookupStatus::Ready
+        } else if self.provider == "off" {
+            BookLookupStatus::Off
+        } else if self.unavailable {
+            BookLookupStatus::Unavailable
+        } else {
+            BookLookupStatus::NoEntry
+        }
+    }
+
     fn miss(reason: impl Into<String>) -> Self {
         Self {
             provider: String::new(),
@@ -209,6 +233,7 @@ impl BookLookup {
             cube: None,
             provenance: None,
             xg_position: None,
+            unavailable: false,
         }
     }
 }

@@ -89,7 +89,10 @@ pub(super) async fn lookup_bgdb(
                     result.provenance = Some(provenance);
                 }
             }
-            Err(error) => result.reason = Some(format!("Opening book unavailable: {error:#}")),
+            Err(error) => {
+                result.unavailable = true;
+                result.reason = Some(format!("Opening book unavailable: {error:#}"));
+            }
         }
         result
     })
@@ -161,9 +164,9 @@ impl LookupCache {
                 "Money-game beaver rule is not recorded; no book context assumed",
             )));
         }
-        let mut result = if matches!(config.provider.as_str(), "automatic" | "backgammondb")
-            && (!money || beaver == Some(false))
-        {
+        let use_bgdb = matches!(config.provider.as_str(), "automatic" | "backgammondb")
+            && (!money || beaver == Some(false));
+        let mut result = if use_bgdb {
             lookup_bgdb(config, canonical, expected_engine_version).await?
         } else {
             BookLookup::miss(if config.provider == "xg" {
@@ -186,9 +189,15 @@ impl LookupCache {
                     result.reason = None;
                     result.xg_position = Some(reference);
                 }
+                Ok(None) if result.unavailable => {
+                    result.unavailable = false;
+                    result.reason =
+                        Some("No XG position reference for this board and rule context".into());
+                }
                 Ok(None) => {}
-                Err(error) if config.provider == "xg" => {
-                    result.reason = Some(format!("XG opening book unavailable: {error:#}"))
+                Err(error) if !use_bgdb => {
+                    result.unavailable = true;
+                    result.reason = Some(format!("XG opening book unavailable: {error:#}"));
                 }
                 Err(error) => {
                     tracing::debug!(error=?error,"Optional XG position reference unavailable")

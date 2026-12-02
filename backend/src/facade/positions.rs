@@ -132,9 +132,17 @@ impl BackendFacade {
         &self,
         query: DecisionSearchQuery,
     ) -> FacadeFuture<'_, DecisionSearchPage> {
+        self.search_decisions_sorted(query, recurring_mistakes::DecisionSearchSort::Loss)
+    }
+
+    pub fn search_decisions_sorted(
+        &self,
+        query: DecisionSearchQuery,
+        sort: recurring_mistakes::DecisionSearchSort,
+    ) -> FacadeFuture<'_, DecisionSearchPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            recurring_mistakes::search_decisions_service(&self.state, query).await
+            recurring_mistakes::search_decisions_sorted_service(&self.state, query, sort).await
         })
     }
 

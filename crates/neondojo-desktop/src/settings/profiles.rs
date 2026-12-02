@@ -446,22 +446,35 @@ pub fn render_profiles_section(
         ];
         panel
             .child(table::summary(
+                table::Layout::new("settings-profile-differences", cx),
                 I18n::t(locale, "profile", "field"),
                 palette,
                 columns,
                 differences.iter().map(|diff| {
-                    [
-                        div().min_w_0().child(format_diff_path(locale, &diff.path)),
-                        div()
-                            .min_w_0()
-                            .text_color(palette.muted)
-                            .child(format_diff_value(locale, &diff.saved)),
-                        div()
-                            .min_w_0()
-                            .text_color(palette.accent)
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(format_diff_value(locale, &diff.current)),
-                    ]
+                    let field = format_diff_path(locale, &diff.path);
+                    let saved = format_diff_value(locale, &diff.saved);
+                    let current = format_diff_value(locale, &diff.current);
+                    let key = |value: &serde_json::Value, label: &str| {
+                        value
+                            .as_f64()
+                            .map_or_else(|| table::SortKey::text(label), table::SortKey::number)
+                    };
+                    (
+                        [
+                            table::SortKey::text(&field),
+                            key(&diff.saved, &saved),
+                            key(&diff.current, &current),
+                        ],
+                        [
+                            div().min_w_0().child(field),
+                            div().min_w_0().text_color(palette.muted).child(saved),
+                            div()
+                                .min_w_0()
+                                .text_color(palette.accent)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(current),
+                        ],
+                    )
                 }),
             ))
             .into_any_element()

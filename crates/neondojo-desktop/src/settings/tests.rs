@@ -1,6 +1,6 @@
 use super::*;
-use gpui_kit::{Role, TestAppContext, WindowOptions, test::TestWindowExt};
-use neondojo::configuration::{ConfigurationEngine, ConfigurationScope};
+use gpui_kit::{BorrowAppContext, Role, TestAppContext, WindowOptions, test::TestWindowExt};
+use neondojo::configuration::{ConfigurationBookProvider, ConfigurationEngine, ConfigurationScope};
 
 fn open_settings(
     cx: &mut TestAppContext,
@@ -16,7 +16,14 @@ fn open_settings_with_state(
 ) -> (gpui_kit::AnyWindowHandle, Entity<SettingsDialogView>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        let themes_dir = state.bootstrap.custom_themes_dir.clone();
         crate::configure_app(state, false, cx);
+        if let Some(directory) = themes_dir {
+            cx.update_global::<DesktopAppContext, _>(|app, _| {
+                app.bootstrap.custom_themes_dir = Some(directory.clone());
+                app.board_atlas = Arc::new(Mutex::new(ThemeAtlasCache::new(Some(directory), 4)));
+            });
+        }
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| {
                 SettingsDialogView::new(
@@ -670,17 +677,11 @@ async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mu
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
     let entry = neondojo_board::import_bgblitz_theme(&source, &installed).unwrap();
     let id = entry.id.clone();
-    let (window, settings) = open_settings(cx, SettingsCategory::Board);
+    let mut state = LocalUiState::default();
+    state.bootstrap.custom_themes_dir = Some(installed.clone());
+    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
     cx.update(|cx| {
-        let mut app = cx.global::<DesktopAppContext>().clone();
-        app.bootstrap.custom_themes_dir = Some(installed.clone());
-        app.board_atlas
-            .lock()
-            .unwrap()
-            .install_bgblitz_entry(entry.clone());
-        cx.set_global(app);
         settings.update(cx, |v, cx| {
-            v.bgblitz_themes.push(entry.clone());
             v.draft.saved_config.appearance.dice_theme = Some(id.clone());
             cx.notify();
         });
@@ -756,6 +757,8 @@ async fn theme_removal_checks_usage_and_confirmation_and_allows_reimport(cx: &mu
 async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     cx: &mut TestAppContext,
 ) {
+    let tmp = tempfile::tempdir().unwrap();
+    let credential_path = tmp.path().join("assessment-provider.json");
     let (window, settings) = open_settings(cx, SettingsCategory::AiProvider);
     let facade = cx.update(|cx| {
         TokioBridge::init(cx).unwrap();
@@ -769,9 +772,11 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
                 .with_openai_key(""),
         )
     });
+    let fallback_model = facade.state().assessment_model();
     cx.update_window(window, |_, window, cx| {
         settings.update(cx, |view, cx| {
             view.facade = Some(facade.clone());
+            view.provider.credentials_path = Some(credential_path.clone());
             cx.notify();
         });
         window.render_frame(cx);
@@ -792,6 +797,19 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     let saved = facade.state().desktop_assessment_provider().unwrap();
     assert!(saved.configured());
     assert_eq!(saved.model(), "my-assessment-model");
+    assert_eq!(facade.state().assessment_model(), saved.model());
+    let restored = super::provider::load_credentials(&credential_path)
+        .unwrap()
+        .unwrap();
+    assert!(restored.configured());
+    assert_eq!(restored.model(), saved.model());
+    assert_eq!(restored.base_url(), saved.base_url());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = std::fs::metadata(&credential_path).unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o777, 0o600);
+    }
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("remove-assessment-provider", cx);
@@ -799,4 +817,79 @@ async fn provider_key_is_masked_and_save_and_remove_update_the_running_backend(
     .unwrap();
     cx.run_until_parked();
     assert!(facade.state().desktop_assessment_provider().is_none());
+    assert_eq!(facade.state().assessment_model(), fallback_model);
+    assert!(!credential_path.exists());
+    assert!(
+        super::provider::load_credentials(&credential_path)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+async fn only_a_successful_check_of_the_saved_gnubg_installation_updates_health(
+    cx: &mut TestAppContext,
+) {
+    use std::{cell::Cell, os::unix::fs::PermissionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("gnubg");
+    std::fs::write(
+        &binary,
+        "#!/bin/sh
+echo 'GNU Backgammon fixture'
+if [ \"$1\" = --version ]; then exit 0; fi
+echo '    1. Cubeful 0-ply    8/5 6/5                      Eq.: +0.219'
+echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
+",
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let (window, settings) = open_settings(cx, SettingsCategory::Engines);
+    let verification_count = Rc::new(Cell::new(0));
+    let _subscription = cx.update(|cx| {
+        cx.background_executor().allow_parking();
+        TokioBridge::init(cx).unwrap();
+        let handle = TokioBridge::handle(cx);
+        let _guard = handle.enter();
+        let pool = sqlx::PgPool::connect_lazy_with(
+            sqlx::postgres::PgConnectOptions::new().socket(dir.path()),
+        );
+        let facade = BackendFacade::new(neondojo::api::AppState::new(
+            pool,
+            neondojo::engine::Engine::new("unused".into()),
+        ));
+        settings.update(cx, |view, _| {
+            view.facade = Some(facade);
+            view.draft.draft_host.gnubg_path = binary.to_str().unwrap().into();
+        });
+        let verification_count = verification_count.clone();
+        cx.subscribe(&settings, move |_, _: &GnubgInstallationVerified, _| {
+            verification_count.set(verification_count.get() + 1);
+        })
+    });
+
+    for saved in [false, true] {
+        let task = cx
+            .update_window(window, |_, window, cx| {
+                settings.update(cx, |view, cx| {
+                    if saved {
+                        view.draft.saved_host = view.draft.draft_host.clone();
+                    }
+                    view.check_gnubg(window, cx);
+                    view._gnubg_check_task.take().unwrap()
+                })
+            })
+            .unwrap();
+        task.await;
+        cx.update(|cx| {
+            assert_eq!(
+                settings.read(cx).draft.gnubg_checked_version.as_deref(),
+                Some("GNU Backgammon fixture")
+            );
+            assert_eq!(verification_count.get(), usize::from(saved));
+        });
+    }
 }

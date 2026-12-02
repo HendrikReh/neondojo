@@ -85,6 +85,63 @@ async fn fixture(pool: &PgPool, count: u128) -> (axum::Router, Uuid, Uuid, Uuid)
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn desktop_card_sort_orders_questions_and_tags_before_pagination(pool: PgPool) {
+    use neondojo::learning::{CardQuery, CardTableSort};
+    let (_, deck, _, _) = fixture(&pool, 3).await;
+    for (number, prompt, tag) in [
+        (1, "Zulu", "middle"),
+        (2, "Bravo", "zulu"),
+        (3, "Alpha", "alpha"),
+    ] {
+        sqlx::query("UPDATE learning_cards SET payload=jsonb_set(payload,'{prompt}',to_jsonb($2::text)) WHERE id=$1")
+            .bind(Uuid::from_u128(number)).bind(prompt).execute(&pool).await.unwrap();
+        let match_id = Uuid::new_v4();
+        let sgf = format!("(;GM[6]PW[{prompt}]PB[Test]MI[length:7];W[31hefe])");
+        let imported = store::import_match(
+            &pool,
+            prompt,
+            "sgf",
+            sgf.as_bytes(),
+            &sgf,
+            &import::parse_sgf(&sgf).unwrap(),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO annotations (id,version,match_uuid,tags) VALUES ($1,1,$2,ARRAY[$3])",
+        )
+        .bind(match_id)
+        .bind(imported.r#match.id)
+        .bind(tag)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE learning_cards SET payload=jsonb_set(payload,'{source,match_id}',to_jsonb($2::text)) #- '{source,position_id}' WHERE id=$1")
+            .bind(Uuid::from_u128(number)).bind(imported.r#match.id.to_string()).execute(&pool).await.unwrap();
+    }
+    let facade = neondojo::facade::BackendFacade::new(api::AppState::new(
+        pool,
+        Engine::new("unused".into()),
+    ));
+    for (field, descending, expected) in [
+        (CardTableSort::Question, false, 3),
+        (CardTableSort::Tags, true, 2),
+    ] {
+        let query = CardQuery {
+            page: Some(1),
+            limit: Some(1),
+            ..Default::default()
+        };
+        let page = facade
+            .search_cards_sorted(Some(deck), query, Some((field, descending)))
+            .await
+            .unwrap();
+        assert_eq!(page.total, 3);
+        assert_eq!(page.items[0].card.id, Uuid::from_u128(expected));
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn search_filters_before_pagination_and_shares_one_row_across_decks(pool: PgPool) {
     let (app, a, b, position) = fixture(&pool, 61).await;
     let (status, first) = call(&app, "/api/cards?limit=50").await;

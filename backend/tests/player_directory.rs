@@ -123,6 +123,22 @@ async fn source_aliases_stay_separate_until_assigned_and_apply_to_future_imports
     .await;
     assert_eq!(matches["items"].as_array().unwrap().len(), 2);
     assert!(matches["next_cursor"].is_string());
+    for sort in ["opponent", "player_score", "player_pr"] {
+        let page = call(
+            &app,
+            "GET",
+            &format!(
+                "/api/library/matches?player_id={id}&sort={sort}&direction=desc&page=1&limit=1"
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(page["total"], 3);
+        if sort == "opponent" {
+            assert_eq!(page["items"][0]["white"], "Someone");
+        }
+    }
     let matches = call(
         &app,
         "GET",

@@ -21,7 +21,7 @@ pub struct AssessmentProvider {
 }
 
 impl AssessmentProvider {
-    /// Validates the complete credential before it is saved to Keychain or used for requests.
+    /// Validates the complete credential before it is stored or used for requests.
     pub fn from_settings(base_url: &str, model: &str, key: String) -> Option<Self> {
         let base = url::Url::parse(base_url.trim()).ok()?;
         if base.scheme() != "https"

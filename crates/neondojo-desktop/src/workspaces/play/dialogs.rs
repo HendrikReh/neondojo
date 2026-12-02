@@ -504,7 +504,13 @@ pub fn render_decision_details(
 
     // Ranked alternatives table
     if !decision.alternatives.is_empty() {
-        let widths = [Fill(80.), Fixed(62.), Fixed(72.), Fixed(148.)];
+        let id = if full {
+            "play-feedback-alternatives"
+        } else {
+            "play-coach-alternatives"
+        };
+        let layout = table::Layout::new(id, cx);
+        let widths = layout.widths([Fill(80.), Fixed(62.), Fixed(72.), Fixed(148.)]);
         let mut table = table::sized(
             "play-feedback-alternatives",
             p,
@@ -513,29 +519,39 @@ pub fn render_decision_details(
         )
         .child(
             table::header("headings", p)
-                .child(widths[0].apply(table::head(1)).child(I18n::t(
-                    locale,
-                    "play-mode",
-                    "selected",
+                .child(widths[0].apply(layout.heading(
+                    0,
+                    I18n::t(locale, "play-mode", "selected"),
+                    p,
                 )))
-                .child(widths[1].apply(table::head(2)).text_right().child("Δ"))
+                .child(widths[1].apply(layout.heading(1, "Δ", p)))
                 .when(full, |this| {
-                    this.child(widths[2].apply(table::head(3)).text_right().child(I18n::t(
-                        locale,
-                        "play-mode",
-                        "equity",
+                    this.child(widths[2].apply(layout.heading(
+                        2,
+                        I18n::t(locale, "play-mode", "equity"),
+                        p,
                     )))
-                    .child(
-                        widths[3].apply(table::head(4)).text_right().child(I18n::t(
-                            locale,
-                            "play-mode",
-                            "probabilities",
-                        )),
-                    )
+                    .child(widths[3].apply(layout.heading(
+                        3,
+                        I18n::t(locale, "play-mode", "probabilities"),
+                        p,
+                    )))
                 }),
         );
 
-        for (idx, alt) in decision.alternatives.iter().enumerate() {
+        let alternatives = layout.sorted(
+            decision.alternatives.iter().enumerate(),
+            |(_, alt), col| match col {
+                0 => table::SortKey::text(&alt.notation),
+                1 => table::SortKey::number(alt.loss),
+                2 => table::SortKey::optional(alt.equity),
+                3 => table::SortKey::optional(
+                    alt.probabilities.as_ref().and_then(|p| p.first().copied()),
+                ),
+                _ => table::SortKey::Missing,
+            },
+        );
+        for (row, (idx, alt)) in alternatives.into_iter().enumerate() {
             let is_move = alt.action == "move";
             let selected = is_move && selected_candidate == Some(idx);
             let on_select = cb.on_select_candidate.clone();
@@ -554,7 +570,7 @@ pub fn render_decision_details(
             table = table.child(
                 table::row(
                     SharedString::from(format!("play-feedback-alt-{idx}")),
-                    idx + 2,
+                    row + 2,
                     p,
                 )
                 .bg(if selected { p.selected } else { p.surface })

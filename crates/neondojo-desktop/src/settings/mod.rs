@@ -49,8 +49,9 @@ use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
 use gpui_kit::{
-    App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
+    App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
+    Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{InputEvent, InputState},
@@ -59,8 +60,8 @@ use gpui_kit::{
     px,
 };
 use neondojo::configuration::{
-    ConfigurationBookProvider, ConfigurationDifference, ConfigurationDirection, ConfigurationPlay,
-    ConfigurationProfile, RestoreConfiguration, UpdateConfiguration,
+    ConfigurationDifference, ConfigurationDirection, ConfigurationPlay, ConfigurationProfile,
+    RestoreConfiguration, UpdateConfiguration,
 };
 use neondojo::domain_error::ErrorKind;
 use neondojo::facade::BackendFacade;
@@ -181,6 +182,11 @@ pub struct SettingsDialogView {
     _verify_sage_task: Option<Task<()>>,
     verify_sage_generation: u64,
 }
+
+/// A successful probe of the active GNUbg settings.
+pub(crate) struct GnubgInstallationVerified;
+
+impl EventEmitter<GnubgInstallationVerified> for SettingsDialogView {}
 
 impl SettingsDialogView {
     #[allow(clippy::too_many_arguments)]
@@ -703,23 +709,12 @@ impl SettingsDialogView {
                 cx.notify();
             }
             GuardedDestination::SwitchProfile(id) => self.activate_profile(id, window, cx),
-            GuardedDestination::OpeningBook => {
-                let book = &self.draft.draft_config.opening_book;
-                let provider = match book.provider {
-                    ConfigurationBookProvider::Off => "off",
-                    ConfigurationBookProvider::Automatic => "automatic",
-                    ConfigurationBookProvider::Backgammondb => "backgammondb",
-                    ConfigurationBookProvider::Xg => "xg",
-                };
-                open_opening_book_dialog(
-                    window,
-                    cx,
-                    self.facade.clone(),
-                    provider.to_string(),
-                    book.path.clone(),
-                    book.xg_path.clone(),
-                );
-            }
+            GuardedDestination::OpeningBook => open_opening_book_dialog(
+                window,
+                cx,
+                self.facade.clone(),
+                Some(&self.draft.draft_config.opening_book),
+            ),
         }
     }
 
@@ -815,6 +810,7 @@ impl SettingsDialogView {
                                 view.draft.saved_host = host.clone();
                                 view.draft.draft_host = host;
                                 view.draft.gnubg_edited = false;
+                                cx.emit(GnubgInstallationVerified);
                             }
                             if let Some(inst) = saved_sage {
                                 view.draft.saved_sage_path = inst.python_path.clone();
@@ -931,11 +927,16 @@ impl SettingsDialogView {
         let path = self.draft.draft_host.gnubg_path.clone();
         let threads = self.draft.draft_host.gnubg_threads;
         self.checking_gnubg = true;
+        self.draft.gnubg_checked_version = None;
         self.gnubg_check_error = None;
         cx.notify();
 
+        let probe_path = path.clone();
         let task =
-            TokioBridge::spawn_read(cx, async move { facade.check_gnubg(path, threads).await });
+            TokioBridge::spawn_read(
+                cx,
+                async move { facade.check_gnubg(probe_path, threads).await },
+            );
         self._gnubg_check_task = Some(cx.spawn_in(window, async move |this, cx| {
             let Ok(res) = task.await else {
                 return;
@@ -945,10 +946,21 @@ impl SettingsDialogView {
                     return;
                 }
                 view.checking_gnubg = false;
+                if view.draft.draft_host.gnubg_path != path
+                    || view.draft.draft_host.gnubg_threads != threads
+                {
+                    cx.notify();
+                    return;
+                }
                 match res {
                     Ok(ok) => {
                         view.draft.gnubg_checked_version = Some(ok.version);
                         view.draft.gnubg_edited = false;
+                        if view.draft.saved_host.gnubg_path == path
+                            && view.draft.saved_host.gnubg_threads == threads
+                        {
+                            cx.emit(GnubgInstallationVerified);
+                        }
                     }
                     Err(err) => {
                         let locale = current_locale(cx);

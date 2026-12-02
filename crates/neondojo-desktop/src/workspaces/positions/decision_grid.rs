@@ -10,6 +10,7 @@ use crate::i18n::{LocaleGlobal, current_locale};
 use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, TestSupportExt,
@@ -104,9 +105,13 @@ impl DecisionSearchView {
             .map(|kind| DecisionColumnSpec {
                 kind,
                 width: self.table_layout.width_for(kind),
-                sort: (kind == DecisionTableColumn::Loss).then_some(match self.direction {
-                    LossDirection::Asc => ColumnSort::Ascending,
-                    LossDirection::Desc => ColumnSort::Descending,
+                sort: Some(if kind != self.sort_column {
+                    ColumnSort::Default
+                } else {
+                    match self.direction {
+                        LossDirection::Asc => ColumnSort::Ascending,
+                        LossDirection::Desc => ColumnSort::Descending,
+                    }
                 }),
             })
             .collect();
@@ -133,6 +138,7 @@ impl DecisionSearchView {
                         self.table_layout.set_width(spec.kind, width);
                     }
                 }
+                self.persist_table_preferences(cx);
                 cx.notify();
             }
             TableEvent::SelectRow(row_ix) => {
@@ -172,18 +178,6 @@ impl TableDelegate for DecisionGrid {
         col
     }
 
-    fn perform_sort(
-        &mut self,
-        col_ix: usize,
-        _: ColumnSort,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) {
-        if self.columns[col_ix].kind == DecisionTableColumn::Loss {
-            let _ = self.owner.update(cx, |v, cx| v.toggle_loss_sort(cx));
-        }
-    }
-
     fn render_th(
         &mut self,
         col_ix: usize,
@@ -195,46 +189,34 @@ impl TableDelegate for DecisionGrid {
         let p = NeonTheme::current_palette(cx);
         let label = I18n::t(locale, "decision-search", spec.kind.id());
 
-        if spec.kind == DecisionTableColumn::Loss {
-            let owner = self.owner.clone();
-            let icon = match spec.sort {
-                Some(ColumnSort::Ascending) => ActionIconName::SortUp,
-                _ => ActionIconName::SortDown,
-            };
-            return gpui_kit::base::Button::new("ds-sort-loss")
-                .justify_start()
-                .accessibility_label(label)
-                .tab_index(0)
-                .focus_visible(move |s| s.border_2().border_color(p.accent).rounded(px(4.0)))
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .h_flex()
-                .items_center()
-                .gap(px(4.0))
-                .px(px(6.0))
-                .text_table_heading()
-                .text_color(p.accent)
-                .cursor_pointer()
-                .on_click(move |_, _, cx| {
-                    let _ = owner.update(cx, |v, cx| v.toggle_loss_sort(cx));
-                })
-                .child(label)
-                .child(action_icon(icon, 12.0, p.accent))
-                .into_any_element();
-        }
-
-        div()
+        let owner = self.owner.clone();
+        let icon = match spec.sort {
+            Some(ColumnSort::Ascending) => Some(ActionIconName::SortUp),
+            Some(ColumnSort::Descending) => Some(ActionIconName::SortDown),
+            _ => None,
+        };
+        gpui_kit::base::Button::new(SharedString::from(format!("ds-sort-{}", spec.kind.id())))
+            .justify_start()
+            .accessibility_label(label)
+            .tab_index(0)
+            .focus_visible(move |s| s.border_2().border_color(p.accent).rounded(px(4.0)))
             .flex_1()
             .min_w_0()
             .h_full()
             .h_flex()
             .items_center()
+            .gap(px(4.0))
             .px(px(6.0))
             .text_table_heading()
-            .text_color(p.muted)
-            .child(div().truncate().child(label))
-            .into_any_element()
+            .text_color(if icon.is_some() { p.accent } else { p.muted })
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                let _ = owner.update(cx, |v, cx| v.toggle_sort(spec.kind, cx));
+            })
+            .child(div().min_w_0().truncate().child(label))
+            .when_some(icon, |button, icon| {
+                button.child(action_icon(icon, 12.0, p.accent))
+            })
     }
 
     fn render_tr(
