@@ -465,11 +465,7 @@ pub fn render_recurring_mistakes(
                 width.apply(match idx {
                     0 | 1 => layout.heading(idx, label, palette),
                     2..=6 => layout.heading_end(idx, label, palette),
-                    _ => layout
-                        .head(idx, palette)
-                        .h_flex()
-                        .justify_end()
-                        .child(*label),
+                    _ => layout.head_end(idx, label, palette),
                 })
             },
         )),

@@ -307,18 +307,36 @@ impl Layout {
         self.resize_head(head.child(button), index, p)
     }
 
+    /// A plain heading that ends where right-aligned cells, such as row actions, end.
+    pub fn head_end(&self, index: usize, label: &'static str, p: NeonPalette) -> TableHead {
+        self.head(index, p).h_flex().justify_end().child(label)
+    }
+
     pub fn text_header(
         &self,
         id: impl Into<ElementId>,
         p: NeonPalette,
         columns: &[(ColumnWidth, &'static str)],
     ) -> TableRow {
-        header(id, p).children(
-            columns
-                .iter()
-                .enumerate()
-                .map(|(index, (width, label))| width.apply(self.heading(index, label, p))),
-        )
+        self.aligned_text_header(id, p, columns, |_| false)
+    }
+
+    /// Sortable headings where `end(index)` marks the zero-based columns whose
+    /// values are right-aligned.
+    pub fn aligned_text_header(
+        &self,
+        id: impl Into<ElementId>,
+        p: NeonPalette,
+        columns: &[(ColumnWidth, &'static str)],
+        end: impl Fn(usize) -> bool,
+    ) -> TableRow {
+        header(id, p).children(columns.iter().enumerate().map(|(index, (width, label))| {
+            width.apply(if end(index) {
+                self.heading_end(index, label, p)
+            } else {
+                self.heading(index, label, p)
+            })
+        }))
     }
 }
 

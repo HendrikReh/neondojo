@@ -524,14 +524,14 @@ pub fn render_decision_details(
                     I18n::t(locale, "play-mode", "selected"),
                     p,
                 )))
-                .child(widths[1].apply(layout.heading(1, "Δ", p)))
+                .child(widths[1].apply(layout.heading_end(1, "Δ", p)))
                 .when(full, |this| {
-                    this.child(widths[2].apply(layout.heading(
+                    this.child(widths[2].apply(layout.heading_end(
                         2,
                         I18n::t(locale, "play-mode", "equity"),
                         p,
                     )))
-                    .child(widths[3].apply(layout.heading(
+                    .child(widths[3].apply(layout.heading_end(
                         3,
                         I18n::t(locale, "play-mode", "probabilities"),
                         p,

@@ -96,6 +96,7 @@ fn history_table(
     columns: &[(table::ColumnWidth, &'static str)],
     rows: usize,
     palette: NeonPalette,
+    end: impl Fn(usize) -> bool,
 ) -> Table {
     table::sized(id, palette, columns.iter().map(|(width, _)| *width), 6.)
         .accessibility_label(title)
@@ -109,7 +110,7 @@ fn history_table(
                 .text_color(palette.text)
                 .child(title),
         )
-        .child(layout.text_header("heading", palette, columns))
+        .child(layout.aligned_text_header("heading", palette, columns, end))
 }
 
 /// Renders Study → Practice History (trend chart + session/day tables + drill-down detail view).
@@ -281,6 +282,7 @@ pub fn render_practice_history(
             &columns,
             day_count,
             palette,
+            |i| i == 3,
         );
         let days = std::sync::Arc::new(day_rows);
         let selected = state.selected.clone();
@@ -403,6 +405,7 @@ pub fn render_practice_history(
             &columns,
             round_count,
             palette,
+            |i| i == 2,
         );
         let rounds = std::sync::Arc::new(round_rows);
         let selected = state.selected.clone();
@@ -506,6 +509,7 @@ pub fn render_practice_history(
             &columns,
             transfer_count,
             palette,
+            |_| false,
         );
         let transfers = std::sync::Arc::new(transfer_rows);
         let selected = state.selected.clone();

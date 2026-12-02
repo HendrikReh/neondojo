@@ -171,7 +171,11 @@ impl Render for ImportedDialog {
                 table::header("headings", p).gap(px(4.)).children(
                     headings.into_iter().enumerate().map(|(i, (heading, tip))| {
                         widths[i]
-                            .apply(layout.heading(i, heading, p))
+                            .apply(if i == 0 {
+                                layout.heading(i, heading, p)
+                            } else {
+                                layout.heading_end(i, heading, p)
+                            })
                             .when_some(tip, |head, text| {
                                 head.tooltip(move |w, cx| Tooltip::new(text).build(w, cx))
                             })
