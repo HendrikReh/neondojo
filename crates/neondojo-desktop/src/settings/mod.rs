@@ -44,7 +44,10 @@ use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::decimal_input::{DecimalInput, DecimalInputConfig};
-use crate::ui::engine_choices::{EnginePurpose, configuration_engine, supported_depth_or_first};
+use crate::ui::engine_choices::{
+    EnginePurpose, PlyStrength, analysis_engine, configuration_engine, engine_id,
+    supported_depth_or_first,
+};
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem, TextNavOrientation};
@@ -59,6 +62,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
+use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::{
     ConfigurationDifference, ConfigurationDirection, ConfigurationPlay, ConfigurationProfile,
     RestoreConfiguration, UpdateConfiguration,
@@ -71,7 +75,7 @@ use neondojo::profiles::{
     ActivateConfigurationProfile, CreateConfigurationProfile, DeleteConfigurationProfile,
     ProfileSourceAction, RenameConfigurationProfile, SaveConfigurationProfile,
 };
-use neondojo::settings::{EngineInfo, OpenSageInstallation};
+use neondojo::settings::{EngineInfo, OpenSageInstallation, supports_top_two};
 use neondojo_board::{
     BgBlitzThemeEntry, BoardThemeConfig, BoardView, ThemeAtlasCache, discover_bgblitz_themes,
 };
@@ -84,6 +88,8 @@ use uuid::Uuid;
 /// Confirmed play preferences used when opening New Match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavedPlayDefaults {
+    pub(crate) engine: MatchAnalysisEngine,
+    pub(crate) strength: PlyStrength,
     pub revision: i64,
     pub human_player: i32,
     pub match_length: i32,
@@ -94,6 +100,8 @@ pub struct SavedPlayDefaults {
 impl Default for SavedPlayDefaults {
     fn default() -> Self {
         Self {
+            engine: MatchAnalysisEngine::Gnubg,
+            strength: PlyStrength::Ply(1),
             revision: 0,
             human_player: 0,
             match_length: 5,
@@ -105,7 +113,14 @@ impl Default for SavedPlayDefaults {
 
 impl SavedPlayDefaults {
     pub(crate) fn from_profile(play: &ConfigurationPlay, revision: i64) -> Self {
+        let engine = analysis_engine(&play.engine);
         Self {
+            engine,
+            strength: if play.top_two && supports_top_two(engine_id(engine), play.plies) {
+                PlyStrength::TopTwo
+            } else {
+                PlyStrength::Ply(play.plies)
+            },
             revision,
             human_player: play.human_player.clamp(0, 1),
             match_length: play.match_length,

@@ -547,6 +547,9 @@ impl PlayWorkspace {
 
     fn show_setup(&mut self, focus_on_open: bool) {
         if !self.setup_open {
+            if let Some(saved) = self.setup_choices.saved {
+                self.setup_choices.restore_bot_default(saved, &self.engines);
+            }
             self.setup_choices.mode_override = None;
             self.setup_choices.training_auto_analysis_override = None;
             self.setup_choices.human_player_override = None;
@@ -620,6 +623,10 @@ impl PlayWorkspace {
             .is_none_or(|saved| defaults.revision >= saved.revision)
         {
             self.setup_choices.saved = Some(defaults);
+            if !self.setup_choices.bot_edited {
+                self.setup_choices
+                    .restore_bot_default(defaults, &self.engines);
+            }
             self.push_stage_snapshot(cx);
             cx.notify();
         }
