@@ -25,17 +25,33 @@ The filter matches substrings, so `play::` also selects `open_sage_play::` and `
 
 [cargo-nextest](https://nexte.st/) runs each test in its own process and in parallel across test binaries. With nextest installed, `cargo nextest run --workspace` replaces `cargo test --workspace` and does not run doctests; `-E 'binary(integration) & test(/^play::/)'` selects exactly the `play` module of the integration tests. On November 21, 2026, on the Mac mini M4 Pro, the default suite of 604 tests took 56 s with `cargo test` and 54 s with nextest, after the build. With one binary per test file, `cargo test` had needed 100 s. After a change in the library, rebuilding the tests took 4.0 s instead of 6.3 s.
 
-### Continuous integration
+### Local verification
 
-[GitHub Actions](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/ci.yml) runs the default tier every night at 02:17 UTC on `main` and on pushes to `release/**`. Pull requests and pushes to `main` do not trigger a run, so run the relevant checks locally before merging; `gh workflow run ci.yml --ref <branch>` starts a run for a pushed branch. The `Rust` job runs `cargo fmt`, Clippy, and `cargo test -p neondojo -p neondojo-rules -p neondojo-i18n` against a PostgreSQL 17 service on Ubuntu. The `Desktop (macOS GPUI)` job runs `cargo fmt`, Clippy, and headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` on `macos-15`. It also starts PostgreSQL for the native first-run test, which switches from English to German and back across a restart using a fresh SQLx database. The `Python tools` job runs `python3 -m unittest discover -s tools -p 'test_*.py'`. Rust CI also verifies the checked-in OpenAPI document. The Rust toolchain is pinned in the workflow (`1.100.1`), so new Clippy lints only arrive when someone updates that pin.
+`tools/verify_local.sh` runs the default tier on this Mac. It replaces the GitHub Actions test workflows, which are disabled: NeonDojo has a single developer and a single target machine. Run it before merging.
 
-The Rust CI job checks Library job tracking against PostgreSQL. Its reconnect test disconnects the listener in an isolated SQLx database and verifies the visible match and bulk-job status through completion. To run it separately with the maintenance `DATABASE_URL`, use `cargo test -p neondojo --test integration row_and_bulk_follow_commits_and_reconcile_after_listener_reconnect`.
+```sh
+tools/verify_local.sh                # committed HEAD in a clean worktree
+tools/verify_local.sh --standalone   # also the standalone SQLite checks
+tools/verify_local.sh --in-place     # this checkout, uncommitted changes included
+```
 
-The standalone workflow runs on Apple Silicon macOS for relevant pull requests and on manual dispatch. It packages the standalone app with pinned SQLite 3.51.3, compares all 738 WC2014 decision rows and their open targets against a disposable native PostgreSQL 16 library, and verifies that saved checker and cube decisions reopen with their original notes and analysis after match deletion and again after restoring a backup. The checks run without opening a GPUI window. [Standalone SQLite workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/standalone-sqlite.yml)
+By default the script checks out the commit in `target/worktrees/verify-local` under the main checkout. It removes every file that is not in the commit except `target/`, so a check cannot pass because of an untracked file and later runs build incrementally. A lock folder next to the worktree keeps two runs from sharing it. A note warns when the current checkout has uncommitted changes, because those are not part of the run. `--commit <rev>` checks another commit.
 
-Run the standalone workflow manually to get the preview ZIP from the run's **Artifacts** section. After the checks pass, the run uploads the same app bundle it built, named `NeonDojo-Standalone-<app-version>-<commit>-arm64.zip`. For a disposable launch test on this Mac, extract the ZIP outside the checkout and start the app's executable with `--sqlite-library /path/to/test.sqlite3`. Pass the path to `WC2014.xg` as the next argument to import it on launch. For an upgrade test, use a copy of the older library and omit the XG argument so the app opens its saved decision.
+The script stops at the first failure and prints the time of each step:
 
-CI has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives. The board tests that load every local archive from `themes/` therefore skip that part. The ignored Rust tests and the macOS-specific code paths still need a local run before a release.
+1. It checks that the PostgreSQL test server is reachable. The default is the Compose maintenance database on port 54329. `NEONDOJO_TEST_DATABASE_URL` selects another server whose role has `CREATEDB`. Use a separate server when another agent runs the same SQLx tests at the same time.
+2. `cargo fmt --all --check` and Clippy for the whole workspace with `-D warnings`.
+3. `cargo test --locked --workspace` with the test URL and `RUST_MIN_STACK=16777216`, which debug match-analysis futures need. This includes the headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` and the native first-run test, which switches from English to German and back across a restart using a fresh SQLx database.
+4. It compares the generated OpenAPI document with `docs/openapi.json`.
+5. `python3 -m unittest discover -s tools -p 'test_*.py'`.
+
+The checks use the active `rustup` toolchain, which the script prints first. Nothing pins it any more, so new Clippy lints arrive with a toolchain update.
+
+`--standalone` adds three checks. They package the standalone app with pinned SQLite 3.51.3 and compare all 738 WC2014 decision rows and their open targets against a disposable native PostgreSQL 16 library, which uses a Unix socket and its own temporary folder. They also verify that saved checker and cube decisions reopen with their original notes and analysis after match deletion and again after restoring a backup. The checks run without opening a GPUI window. Homebrew `postgresql@16` must be installed.
+
+The standalone checks leave the tested bundle at `target/local-desktop/NeonDojo Standalone.app` in the worktree they ran in. For a disposable launch test, copy it outside the checkout and start the app's executable with `--sqlite-library /path/to/test.sqlite3`. Pass the path to `WC2014.xg` as the next argument to import it on launch. For an upgrade test, use a copy of the older library and omit the XG argument so the app opens its saved decision.
+
+The default tier has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives. The board tests that load every local archive from `themes/` therefore skip that part when the archives are missing; the clean worktree never has them. Run the ignored Rust tests that a change affects separately, and run all of them before a release.
 
 ### Documentation site
 
