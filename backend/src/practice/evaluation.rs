@@ -3,6 +3,7 @@ use crate::{
     api::{ApiError, ApiResult, AppState},
     engine::{Candidate, CubeEquities},
     engines::AnalysisEngine,
+    imported_analysis::{ImportedAnalysisData, ImportedCandidate},
     match_analysis::{
         CubeEquityUnit, CubeEvaluation, Decision, cube_options, evaluated_equities, normalized_loss,
     },
@@ -378,6 +379,67 @@ fn stored_evaluation(
             Some(result)
         }
     }
+}
+
+/// Grade from one verified XG record. An uncovered legal answer stays ungraded.
+pub(crate) fn evaluate_xg_stored(
+    kind: &str,
+    position: &Position,
+    saved: SavedEvaluation<'_>,
+    record: &ImportedAnalysisData,
+    answer: &PracticeAnswer,
+) -> ApiResult<Option<PracticeEvaluation>> {
+    let checked = validate(kind, position, answer)?;
+    if matches!(checked, CheckedAnswer::ForcedPass) {
+        return Ok(Some(PracticeEvaluation::forced_pass()));
+    }
+    if let Some(result) = stored_evaluation(position, &saved, &checked) {
+        return Ok(Some(result));
+    }
+    let CheckedAnswer::Checker { board } = checked else {
+        return Ok(None);
+    };
+    Ok(comparable_xg_checker(position, &board, record, &saved))
+}
+
+fn comparable_xg_checker(
+    position: &Position,
+    board: &[i32; 26],
+    record: &ImportedAnalysisData,
+    saved: &SavedEvaluation<'_>,
+) -> Option<PracticeEvaluation> {
+    fn equity(candidate: &ImportedCandidate) -> Option<f64> {
+        candidate.equity.filter(|e| e.is_finite() && *e != -99.0)
+    }
+    let best = record.candidates.iter().find(|c| c.rank == 1)?;
+    // XG can mix book, rollout and static evaluations in one candidate list.
+    // Distinct checker plays need an explicitly matching evaluation level.
+    if !matches!(best.method.as_deref(), Some("evaluation" | "xgroller"))
+        || best.depth.as_deref().is_none_or(str::is_empty)
+        || best.equity_kind != "cubeful"
+    {
+        return None;
+    }
+    let mut matching = record.candidates.iter().filter(|c| {
+        c.rank > 0
+            && c.method == best.method
+            && c.depth == best.depth
+            && c.depth_plies == best.depth_plies
+            && c.equity_kind == best.equity_kind
+            && after_play(position, &c.notation).as_ref() == Some(board)
+    });
+    let chosen = matching.next()?;
+    let chosen_equity = equity(chosen)?;
+    if matching.any(|c| equity(c).is_none_or(|e| (e - chosen_equity).abs() > 1e-7)) {
+        return None;
+    }
+    PracticeEvaluation::scored(
+        &chosen.notation,
+        &best.notation,
+        chosen_equity,
+        equity(best)?,
+        PracticeProvenance::stored(saved)?,
+    )
 }
 
 async fn fresh_checker(
