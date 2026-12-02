@@ -68,6 +68,12 @@ pub struct PlayStageSnapshot {
     pub can_pass: bool,
     pub can_continue_coach_move: bool,
     pub can_continue_coach_pass: bool,
+    /// Coach feedback on a skipped double is pending; clicking the dice
+    /// continues it like the **Continue** button and rolls.
+    pub can_continue_coach_roll: bool,
+    /// Coach feedback on a double, take or drop is pending; clicking the cube
+    /// (or visible dice) continues it like the **Continue** button.
+    pub can_continue_coach_cube: bool,
     pub opening_phase: bool,
     pub white_name: String,
     pub black_name: String,
@@ -90,6 +96,8 @@ impl Default for PlayStageSnapshot {
             can_pass: false,
             can_continue_coach_move: false,
             can_continue_coach_pass: false,
+            can_continue_coach_roll: false,
+            can_continue_coach_cube: false,
             opening_phase: false,
             white_name: "White".to_string(),
             black_name: "Black".to_string(),
@@ -271,6 +279,10 @@ impl PlayBoardStage {
                 }
             }
             BoardEvent::CubeClicked => {
+                if self.snapshot.can_continue_coach_cube {
+                    cx.emit(PlayStageEvent::ContinueDecision);
+                    return;
+                }
                 let fb = play_feedback_state(Some(session));
                 if self.snapshot.roll_ready && session.can_double && fb.routine_roll.is_none() {
                     cx.emit(PlayStageEvent::Double);
@@ -285,7 +297,10 @@ impl PlayBoardStage {
                     cx.emit(PlayStageEvent::Roll);
                     return;
                 }
-                if self.snapshot.can_continue_coach_pass {
+                if self.snapshot.can_continue_coach_pass
+                    || self.snapshot.can_continue_coach_roll
+                    || self.snapshot.can_continue_coach_cube
+                {
                     cx.emit(PlayStageEvent::ContinueDecision);
                     return;
                 }
@@ -442,7 +457,9 @@ impl PlayBoardStage {
 
         let can_confirm =
             (self.snapshot.can_move && !self.snapshot.busy && !animating && completed.is_some())
-                || self.snapshot.can_continue_coach_move;
+                || self.snapshot.can_continue_coach_move
+                || self.snapshot.can_continue_coach_roll
+                || self.snapshot.can_continue_coach_cube;
         let may_double = session.can_double && fb.routine_roll.is_none();
 
         let interaction = if review_active {
@@ -465,8 +482,10 @@ impl PlayBoardStage {
                     pending_roll,
                     Some(PlayActionKind::Roll | PlayActionKind::OpeningRoll)
                 );
-            interaction.can_double = self.snapshot.roll_ready && may_double;
-            interaction.cube_interactive = self.snapshot.roll_ready;
+            interaction.can_double =
+                (self.snapshot.roll_ready && may_double) || self.snapshot.can_continue_coach_cube;
+            interaction.cube_interactive =
+                self.snapshot.roll_ready || self.snapshot.can_continue_coach_cube;
             Some(interaction)
         };
 

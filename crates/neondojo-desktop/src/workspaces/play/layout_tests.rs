@@ -1115,6 +1115,68 @@ async fn coach_dice_continue_the_pending_move_and_details_allow_a_retry(cx: &mut
 }
 
 #[gpui_kit::test]
+async fn coach_cube_feedback_continues_from_the_dice_or_the_cube(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let mut session = super::tests::make_session(PlayPhase::Roll, PlayMode::Coach);
+    let mut decision = super::tests::make_pending_decision("roll", false, "bad");
+    decision.move_index = None;
+    decision.loss = Some(0.08);
+    session.pending_decision = Some(decision.clone());
+
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (board, sessions) = cx.update(|cx| {
+        let stage = play.read(cx).board_stage.clone();
+        let observed = events.clone();
+        cx.subscribe(&stage, move |_, event, _| {
+            observed.borrow_mut().push(*event)
+        })
+        .detach();
+        let sessions = play.read(cx).session_entity().clone();
+        sessions.update(cx, |se, cx| {
+            se.set_session_for_test(session.clone(), false, cx)
+        });
+        (stage.read(cx).board_view().clone(), sessions)
+    });
+    let click_board = |window: &mut Window, cx: &mut App, target: &str| {
+        let hits = board.read(cx).last_hitboxes();
+        let bounds = match target {
+            "dice" => hits.dice_pair_bounds,
+            _ => hits.cube_bounds,
+        };
+        let origin = window.find("play-live-board").bounds().origin;
+        window.click_at("play-live-board", bounds.unwrap().center() - origin, cx);
+    };
+
+    // A skipped double continues (and rolls) from the bot's dice, not from the cube.
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("play-coach-continue").visible());
+        click_board(window, cx, "cube");
+        assert!(
+            events.borrow().is_empty(),
+            "the cube must not roll or double"
+        );
+        click_board(window, cx, "dice");
+    })
+    .unwrap();
+    assert_eq!(*events.borrow(), [PlayStageEvent::ContinueDecision]);
+
+    // A double, take or drop continues from the cube.
+    events.borrow_mut().clear();
+    decision.action = Some("double".to_string());
+    session.pending_decision = Some(decision);
+    session.version += 1;
+    cx.update(|cx| sessions.update(cx, |se, cx| se.set_session_for_test(session, false, cx)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("play-coach-continue").visible());
+        click_board(window, cx, "cube");
+    })
+    .unwrap();
+    assert_eq!(*events.borrow(), [PlayStageEvent::ContinueDecision]);
+}
+
+#[gpui_kit::test]
 async fn training_feedback_keeps_continue_visible_with_many_alternatives(cx: &mut TestAppContext) {
     let (window, play) = open_play(cx);
     cx.update(|cx| {

@@ -1439,7 +1439,7 @@ impl PlayWorkspace {
         let coach_pending = (fb.mode == PlayMode::Coach
             && matches!(
                 fb.pending.and_then(|d| d.action.as_deref()),
-                Some("move") | Some("pass")
+                Some("move" | "pass" | "roll" | "double" | "take" | "drop")
             ))
         .then_some(fb.pending)
         .flatten();
@@ -1481,6 +1481,15 @@ impl PlayWorkspace {
             can_continue_coach && coach_pending.and_then(|d| d.action.as_deref()) == Some("move");
         let can_continue_coach_pass =
             can_continue_coach && coach_pending.and_then(|d| d.action.as_deref()) == Some("pass");
+        // A skipped double continues when the dice are clicked again; double,
+        // take and drop also continue from the cube.
+        let can_continue_coach_roll =
+            can_continue_coach && coach_pending.and_then(|d| d.action.as_deref()) == Some("roll");
+        let can_continue_coach_cube = can_continue_coach
+            && matches!(
+                coach_pending.and_then(|d| d.action.as_deref()),
+                Some("double" | "take" | "drop")
+            );
 
         let header_white = white_name.clone();
         let header_black = black_name.clone();
@@ -1504,6 +1513,8 @@ impl PlayWorkspace {
             can_pass,
             can_continue_coach_move,
             can_continue_coach_pass,
+            can_continue_coach_roll,
+            can_continue_coach_cube,
             opening_phase,
             white_name,
             black_name,

@@ -1658,6 +1658,8 @@
     "continue": "Weiter",
     "details": "Details",
     "coachMoveHelp": "Mit „Weiter“ oder einem Klick auf die Würfel spielst du diesen Zug. Ändern kannst du ihn über „Details“ → „Noch einmal versuchen“.",
+    "coachRollHelp": "Mit „Weiter“ oder einem Klick auf die Würfel würfelst du.",
+    "coachCubeHelp": "Mit „Weiter“ oder einem Klick auf den Doppler bleibt es bei dieser Doppleraktion.",
     "warning": "Diese Entscheidung überschreitet deine Warnschwelle. Möchtest du sie noch einmal prüfen?",
     "feedback": "Rückmeldung zur Entscheidung",
     "doubled": "Verdoppelt",

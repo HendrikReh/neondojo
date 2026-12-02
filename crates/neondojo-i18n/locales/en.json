@@ -1658,6 +1658,8 @@
     "continue": "Continue",
     "details": "Details",
     "coachMoveHelp": "Choose Continue or click the dice to play this move. To change it, choose Details → Try again.",
+    "coachRollHelp": "Choose Continue or click the dice to roll.",
+    "coachCubeHelp": "Choose Continue or click the cube to keep this cube decision.",
     "warning": "This decision exceeds your warning threshold. Would you like to reconsider?",
     "feedback": "Decision feedback",
     "doubled": "Doubled",
