@@ -98,7 +98,9 @@ standalone_parity() {
     -p neondojo-desktop --example decision_review_smoke
   # Keep the PostgreSQL Unix socket address short.
   run_dir="$(mktemp -d /tmp/neondojo-verify.XXXXXX)"
-  if ! python3 -B tools/perf/compare_decision_list.py --storage-only \
+  # Without a locale, PostgreSQL on macOS stops at startup ("postmaster became
+  # multithreaded"). Agents and background shells often have none.
+  if ! LC_ALL="${LC_ALL:-en_US.UTF-8}" python3 -B tools/perf/compare_decision_list.py --storage-only \
       --pg-bin "$pg_bin" --work-dir "$run_dir/parity"; then
     cat "$run_dir/parity/comparison.log" "$run_dir/parity/postgres.log" 2>/dev/null || true
     rm -rf "$run_dir"
