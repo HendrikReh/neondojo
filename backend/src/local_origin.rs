@@ -10,9 +10,8 @@
 //!   authority) is not a loopback name is rejected.
 //! - **Cross-site requests:** a page can send form-encoded, multipart or
 //!   `text/plain` POSTs without a CORS preflight. Unsafe methods therefore
-//!   need a loopback or Tauri `Origin`; without `Origin`, a browser's
-//!   `Sec-Fetch-Site: cross-site` is rejected. `Origin` is checked first
-//!   because Tauri's WebView reports its custom-scheme requests as cross-site.
+//!   need a loopback `Origin`; without `Origin`, a browser's
+//!   `Sec-Fetch-Site: cross-site` is rejected.
 //!
 //! Requests without these headers (command-line clients, in-process tests)
 //! pass: only browsers send them, and only browsers need the protection.
@@ -28,13 +27,6 @@ use axum::{
 /// `*.localhost` is deliberately not accepted: not every resolver pins those
 /// names to loopback, so a rebinding domain could use them.
 const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
-
-/// Origins of the Tauri shell's WebView (v1 on macOS, v2 on Windows/Linux).
-const TAURI_ORIGINS: [&str; 3] = [
-    "tauri://localhost",
-    "http://tauri.localhost",
-    "https://tauri.localhost",
-];
 
 /// Axum middleware that rejects requests from a foreign site with HTTP 403.
 pub(crate) async fn guard(request: Request, next: Next) -> Result<Response, ApiError> {
@@ -103,15 +95,9 @@ fn is_loopback_authority(authority: &str) -> bool {
             .any(|loopback| host.eq_ignore_ascii_case(loopback))
 }
 
-/// `http://` plus a loopback authority, or one of the Tauri origins. `null`
-/// (sandboxed frames, `file:` pages) and every other origin are refused.
+/// `http://` plus a loopback authority. `null` (sandboxed frames, `file:`
+/// pages) and every other origin are refused.
 fn is_allowed_origin(origin: &str) -> bool {
-    if TAURI_ORIGINS
-        .iter()
-        .any(|tauri| origin.eq_ignore_ascii_case(tauri))
-    {
-        return true;
-    }
     origin
         .get(..7)
         .filter(|scheme| scheme.eq_ignore_ascii_case("http://"))
@@ -209,9 +195,6 @@ mod tests {
             "http://localhost:5173",
             "http://127.0.0.1:61234",
             "http://[::1]:8787",
-            "tauri://localhost",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
         ] {
             for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
                 assert_eq!(
@@ -229,7 +212,10 @@ mod tests {
             "http://app.localhost:8787",
             "file://",
             "http://127.0.0.1:8787/",
-            "tauri://evil",
+            // No client uses a Tauri WebView.
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
             "",
         ] {
             for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
@@ -268,15 +254,6 @@ mod tests {
                 None
             );
         }
-        // Tauri's WebView reports its own requests as cross-site.
-        assert_eq!(
-            status(
-                Method::POST,
-                "/api/imports",
-                &[cross, ("origin", "tauri://localhost")]
-            ),
-            None
-        );
         assert_eq!(status(Method::GET, "/api/health", &[cross]), None);
         assert_eq!(status(Method::POST, "/api/imports", &[]), None);
     }
@@ -304,7 +281,7 @@ mod tests {
             assert_eq!(status(Method::GET, path, &[]), None, "{path}");
             assert_eq!(
                 status(Method::GET, path, &[cross, ("origin", "tauri://localhost")]),
-                None,
+                Some(StatusCode::FORBIDDEN),
                 "{path}"
             );
             assert_eq!(

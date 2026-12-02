@@ -11,7 +11,7 @@ cargo run --locked --quiet -p neondojo --example openapi > docs/openapi.json
 The API has no authentication and is meant to be reached from the same machine only. Besides binding to loopback (`NEONDOJO_BIND`), every request, including paths outside `/api`, passes one guard (`backend/src/local_origin.rs`) that answers HTTP 403 with the usual `{ "error": ... }` body when:
 
 - `Host` (or the HTTP/2 authority) is not `localhost`, `127.0.0.1` or `[::1]`, with any port. This blocks DNS rebinding, so the API cannot be reached through another host name, including a LAN address.
-- A `POST`, `PUT`, `PATCH` or `DELETE` carries an `Origin` other than `http://localhost`, `http://127.0.0.1` or `http://[::1]` (any port), `tauri://localhost` or `http(s)://tauri.localhost`. `Origin: null` is refused.
+- A `POST`, `PUT`, `PATCH` or `DELETE` carries an `Origin` other than `http://localhost`, `http://127.0.0.1` or `http://[::1]` (any port). `Origin: null` is refused.
 - Such a request has no `Origin` but `Sec-Fetch-Site: cross-site`.
 
 Clients that send neither `Origin` nor `Sec-Fetch-Site`, such as `curl` or scripts, are not affected.

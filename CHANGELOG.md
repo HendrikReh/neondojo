@@ -12,6 +12,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 - Show NeonGammon as unavailable in **Settings** while a benchmark runs if its saved installation can no longer be used. The engine list failed with an error before.
 - Refuse third-party Anki packages with more than 200 decks, more than 512 MiB of card records in total, or a manifest over 1 MiB. NeonDojo rolls back such a package and continues with the next one. [Study and Anki](docs/reference/study.md#flashcards-and-anki)
 - Show notes and deck memberships in the position browser from the same database snapshot as the page.
+- Refuse state-changing API requests from Tauri origins (`tauri://localhost`, `http(s)://tauri.localhost`). NeonDojo never shipped a Tauri shell, so the command-line backend now allows writes only from loopback `http://` origins and no longer sends CORS headers. [Local access](docs/development/api.md#local-access)
 
 ## [1.6.1] - 2026-12-01
 

@@ -134,8 +134,13 @@ async fn cross_site_state_changes_are_refused(pool: PgPool) {
     let multipart_type = format!("multipart/form-data; boundary={BOUNDARY}");
     let job = format!("/api/jobs/{}/cancel", Uuid::new_v4());
     let benchmark = format!("/api/benchmarks/{}/cancel", Uuid::new_v4());
-    let refused: [&[(&str, &str)]; 4] = [
+    let refused: [&[(&str, &str)]; 5] = [
         &[("origin", "https://attacker.example")],
+        // No client uses a Tauri WebView.
+        &[
+            ("origin", "tauri://localhost"),
+            ("sec-fetch-site", "cross-site"),
+        ],
         // Sandboxed frames (such as Anki card previews) and file: pages.
         &[("origin", "null")],
         &[("origin", "http://localhost.attacker.example:8787")],
@@ -177,7 +182,7 @@ async fn local_and_headerless_clients_are_served(pool: PgPool) {
     let app = support::app(&pool, "/missing/gnubg");
     let multipart_type = format!("multipart/form-data; boundary={BOUNDARY}");
     let cancel = format!("/api/jobs/{}/cancel", Uuid::new_v4());
-    let allowed: [&[(&str, &str)]; 6] = [
+    let allowed: [&[(&str, &str)]; 5] = [
         // Local tools and proxies call from a loopback listener on any port.
         &[
             ("host", "127.0.0.1:61234"),
@@ -189,12 +194,6 @@ async fn local_and_headerless_clients_are_served(pool: PgPool) {
             ("origin", "http://localhost:5173"),
         ],
         &[("host", "[::1]:8787"), ("origin", "http://[::1]:8787")],
-        // Tauri's WebView calls the API from its custom scheme.
-        &[
-            ("host", "127.0.0.1:8787"),
-            ("origin", "tauri://localhost"),
-            ("sec-fetch-site", "cross-site"),
-        ],
         &[("host", "localhost:8787")],
         // Command-line clients and in-process callers send neither header.
         &[],
