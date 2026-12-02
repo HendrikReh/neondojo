@@ -1,5 +1,15 @@
 {
   "decisionReview": {
+    "backup": "Sichern…",
+    "restore": "Wiederherstellen…",
+    "backingUp": "Sicherung wird erstellt…",
+    "restoring": "Sicherung wird wiederhergestellt…",
+    "backedUp": "Sicherung gespeichert",
+    "restored": "Bibliothek wiederhergestellt",
+    "restoreSwitch": "Sicherung als aktive Bibliothek öffnen? Die bisherige Bibliothek bleibt auf dem Datenträger.",
+    "restoreReplace": "Inhalt der verbundenen PostgreSQL-Bibliothek ersetzen?",
+    "restoreConfirm": "Wiederherstellen",
+    "cancel": "Abbrechen",
     "importFolder": "XG-Ordner importieren…",
     "library": "Match-Bibliothek",
     "backToMatch": "Zurück zum Match",

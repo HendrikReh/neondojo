@@ -222,7 +222,10 @@ pub(super) async fn import_folder(db: &DecisionLibrary, path: PathBuf) -> Result
         }
         match db.import_file(file.path).await {
             Ok((_, true)) => report.duplicates += 1,
-            Ok((_, false)) => report.imported += 1,
+            Ok((_, false)) => {
+                report.imported += 1;
+                tracing::info!(imported = report.imported, "Folder match committed");
+            }
             Err(error) => report
                 .failures
                 .push(format!("{} — {error:#}", file.display_name)),

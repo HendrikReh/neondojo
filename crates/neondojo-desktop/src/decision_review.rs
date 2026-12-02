@@ -1,5 +1,8 @@
 //! Native first-workflow view shared by the standalone library and its PostgreSQL baseline.
 mod library;
+mod recovery;
+
+pub use recovery::{BackupReviewTo, ImportReviewPath, RestoreReviewFrom};
 
 use crate::{
     app_context::DesktopAppContext,
@@ -27,6 +30,7 @@ use library::{FolderImport, LibraryView, import_folder};
 use neondojo::decision_library::{Decision, DecisionLibrary, MatchPage};
 use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
+use recovery::RecoveryStatus;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 gpui_kit::actions!(decision_review, [SaveDecisionNote]);
@@ -110,6 +114,7 @@ pub fn open_window(
             disabled: false,
         },
     ]);
+    recovery::register_actions(window, &review, cx);
     let importer = review.clone();
     cx.on_action(move |_: &ImportMatchFiles, cx| {
         let _ = window.update(cx, |_, w, cx| {
@@ -153,6 +158,7 @@ struct Review {
     editor: Entity<TextareaState>,
     library: LibraryView,
     busy: bool,
+    recovery: Option<RecoveryStatus>,
     error: Option<String>,
 }
 
@@ -221,6 +227,7 @@ impl Review {
             editor,
             library: LibraryView::new(window, cx),
             busy: true,
+            recovery: None,
             error: None,
             decision: None,
         }
@@ -325,39 +332,63 @@ impl Review {
                         view.library_search(window, cx);
                     }
                     Ok(Outcome::Decision(decision)) => {
-                        if let Some(d) = &decision {
-                            show_board(&view.board, d, cx);
-                            view.editor.update(cx, |field, cx| {
-                                field.set_value(d.comment.clone(), window, cx)
-                            });
-                            tracing::info!(
-                                storage = view.name,
-                                operation = name,
-                                occurrence = %d.played.position_uuid.unwrap_or(d.played.id),
-                                ordinal = d.checker.as_ref().map(|p|p.ordinal),
-                                game = d.played.game_no,
-                                ply = d.checker.as_ref().map(|p|p.ply),
-                                kind = %d.played.kind,
-                                source_event = d.played.move_no,
-                                analysis_records = d.analysis.len(),
-                                version = d.version,
-                                note_chars = d.comment.chars().count(),
-                                elapsed_us = start.elapsed().as_micros() as u64,
-                                "decision review"
-                            );
-                        }
-                        view.library.visible = false;
-                        view.decision = decision.map(|decision| *decision);
-                        if view.decision.is_none() {
-                            view.show_library(window, cx);
-                        }
-                        cx.notify();
+                        view.apply_decision(
+                            decision.map(|decision| *decision),
+                            name,
+                            start,
+                            window,
+                            cx,
+                        );
                     }
                     Err(e) => view.fail(e, cx),
                 }
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    fn apply_decision(
+        &mut self,
+        decision: Option<Decision>,
+        operation: &str,
+        start: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(d) = &decision {
+            show_board(&self.board, d, cx);
+            self.editor.update(cx, |field, cx| {
+                field.set_value(d.comment.clone(), window, cx)
+            });
+            tracing::info!(
+                storage = self.name,
+                operation,
+                occurrence = %d.played.position_uuid.unwrap_or(d.played.id),
+                ordinal = d.checker.as_ref().map(|p|p.ordinal),
+                game = d.played.game_no,
+                ply = d.checker.as_ref().map(|p|p.ply),
+                kind = %d.played.kind,
+                source_event = d.played.move_no,
+                analysis_records = d.analysis.len(),
+                version = d.version,
+                note_chars = d.comment.chars().count(),
+                elapsed_us = start.elapsed().as_micros() as u64,
+                "decision review"
+            );
+        } else if operation == "restore" {
+            tracing::info!(
+                storage = self.name,
+                operation,
+                elapsed_us = start.elapsed().as_micros() as u64,
+                "decision review"
+            );
+        }
+        self.library.visible = false;
+        self.decision = decision;
+        if self.decision.is_none() {
+            self.show_library(window, cx);
+        }
         cx.notify();
     }
 
@@ -587,6 +618,7 @@ impl Render for Review {
                     )
                     .child(self.name),
             );
+        layout = layout.child(self.recovery_controls(cx));
         if self.library.visible {
             layout = layout.child(self.library.render(self.busy, cx));
         } else if let Some(d) = &self.decision {

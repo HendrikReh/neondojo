@@ -1,3 +1,5 @@
+mod backup;
+
 use super::{
     Decision, LibraryMatch, NEIGHBORS, Neighbors, PAGE_SIZE,
     catalog::{self, Catalog},
@@ -15,6 +17,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -123,31 +126,29 @@ type Import = (Match, oneshot::Sender<Result<(Uuid, bool)>>);
 type Note = (Uuid, AnnotationUpdate, oneshot::Sender<Result<i64>>);
 
 pub struct Library {
+    session: Arc<backup::Session>,
     path: PathBuf,
     imports: mpsc::Sender<Import>,
     notes: mpsc::Sender<Note>,
 }
 
+const APP_ID: i32 = 0x4e444a31;
+const SCHEMA_VERSION: i32 = 4;
+
+fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i32)> {
+    db.query_row(
+        "SELECT application_id,user_version,(SELECT count(*) FROM sqlite_schema)
+         FROM pragma_application_id,pragma_user_version",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+}
+
 fn writer(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(path)?;
-    let identity = |db: &Connection| {
-        db.query_row(
-            "SELECT application_id,user_version,(SELECT count(*) FROM sqlite_schema)
-         FROM pragma_application_id,pragma_user_version",
-            [],
-            |row| {
-                Ok((
-                    row.get::<_, i32>(0)?,
-                    row.get::<_, i32>(1)?,
-                    row.get::<_, i32>(2)?,
-                ))
-            },
-        )
-    };
     let version = identity(&db)?;
-    const APP_ID: i32 = 0x4e444a31;
     ensure!(
-        version == (0, 0, 0) || version.0 == APP_ID && (1..=4).contains(&version.1),
+        version == (0, 0, 0) || version.0 == APP_ID && (1..=SCHEMA_VERSION).contains(&version.1),
         "Unsupported decision library"
     );
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
@@ -158,7 +159,7 @@ fn writer(path: &Path) -> Result<Connection> {
         "Decision library requires 4 KiB WAL pages"
     );
     db.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA cache_size=-16384; PRAGMA wal_autocheckpoint=32768")?;
-    if version.1 < 4 {
+    if version.1 < SCHEMA_VERSION {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = identity(&tx)?;
         if current == (0, 0, 0) {
@@ -166,7 +167,7 @@ fn writer(path: &Path) -> Result<Connection> {
             tx.pragma_update(None, "application_id", APP_ID)?;
         } else {
             ensure!(
-                current.0 == APP_ID && (1..=4).contains(&current.1),
+                current.0 == APP_ID && (1..=SCHEMA_VERSION).contains(&current.1),
                 "Unsupported decision library"
             );
         }
@@ -186,6 +187,12 @@ fn writer(path: &Path) -> Result<Connection> {
 
 impl Library {
     pub(super) async fn open(path: PathBuf) -> Result<Self> {
+        let (session, path) =
+            tokio::task::spawn_blocking(move || backup::Session::open(path)).await??;
+        Self::open_generation(Arc::new(session), path).await
+    }
+
+    async fn open_generation(session: Arc<backup::Session>, path: PathBuf) -> Result<Self> {
         let db_path = path.clone();
         let mut db = tokio::task::spawn_blocking(move || writer(&db_path)).await??;
         let (imports, mut work) = mpsc::channel::<Import>(1);
@@ -226,10 +233,30 @@ impl Library {
                 }
             })?;
         Ok(Self {
+            session,
             path,
             imports,
             notes,
         })
+    }
+
+    pub(super) async fn backup(&self, destination: PathBuf) -> Result<()> {
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || backup::export(&path, &destination)).await?
+    }
+
+    pub(super) async fn restore(&self, source: PathBuf) -> Result<(Self, Option<Decision>)> {
+        let session = self.session.clone();
+        let staged = tokio::task::spawn_blocking(move || session.stage(&source)).await??;
+        let library = Self::open_generation(self.session.clone(), staged.path()).await?;
+        let decision = match library.reopen().await? {
+            Some(id) => Some(library.event(id).await?),
+            None => None,
+        };
+        let session = self.session.clone();
+        let previous = self.path.clone();
+        tokio::task::spawn_blocking(move || session.activate(staged, &previous)).await??;
+        Ok((library, decision))
     }
 
     pub(super) async fn import(&self, path: PathBuf) -> Result<(Uuid, bool)> {

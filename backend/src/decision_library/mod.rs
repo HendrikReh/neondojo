@@ -10,7 +10,7 @@ use crate::{
     runtime::{CoreConfig, CoreRuntime},
 };
 use anyhow::{Result, ensure};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
 pub fn sqlite_version() -> &'static str {
@@ -215,6 +215,32 @@ impl DecisionLibrary {
                     version: note.version,
                     tags: note.tags,
                 })
+            }
+        }
+    }
+
+    pub async fn backup(&self, destination: PathBuf) -> Result<()> {
+        match self {
+            Self::Sqlite(db) => db.backup(destination).await,
+            Self::Postgres(core) => {
+                core.facade().export_backup_to_path(&destination).await?;
+                Ok(())
+            }
+        }
+    }
+
+    pub async fn restore(
+        self: &Arc<Self>,
+        source: PathBuf,
+    ) -> Result<(Arc<Self>, Option<Decision>)> {
+        match self.as_ref() {
+            Self::Sqlite(db) => {
+                let (library, decision) = db.restore(source).await?;
+                Ok((Arc::new(Self::Sqlite(library)), decision))
+            }
+            Self::Postgres(core) => {
+                core.facade().restore_backup_path(&source, true).await?;
+                Ok((self.clone(), self.reopen().await?))
             }
         }
     }

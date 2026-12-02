@@ -1,5 +1,15 @@
 {
   "decisionReview": {
+    "backup": "Back up…",
+    "restore": "Restore…",
+    "backingUp": "Creating backup…",
+    "restoring": "Restoring backup…",
+    "backedUp": "Backup saved",
+    "restored": "Library restored",
+    "restoreSwitch": "Open the backup as the active library? The previous library will be kept on disk.",
+    "restoreReplace": "Replace the contents of the connected PostgreSQL library?",
+    "restoreConfirm": "Restore",
+    "cancel": "Cancel",
     "importFolder": "Import XG folder…",
     "library": "Match library",
     "backToMatch": "Back to match",

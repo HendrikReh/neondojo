@@ -18,11 +18,14 @@ use std::{
 const CUBE_NOTE: &str = "Revisit the opening-game double before the drop.";
 const NOTE: &str = "Recheck the final bearoff in game 10.";
 
+#[path = "decision_review_smoke/recovery.rs"]
+mod recovery;
+
 fn main() -> Result<()> {
     let launch = Instant::now();
     tracing_subscriber::fmt()
         .with_ansi(false)
-        .with_env_filter("neondojo_desktop=info")
+        .with_env_filter("neondojo_desktop=info,neondojo::decision_library=info")
         .init();
     println!(
         "Review SQLite runtime {}",
@@ -35,6 +38,30 @@ fn main() -> Result<()> {
     } else {
         Storage::Sqlite(PathBuf::from(&args[1]))
     };
+    if args[0]
+        .to_str()
+        .is_some_and(|arg| arg.starts_with("recovery-"))
+    {
+        ensure!(
+            args.len() == 3,
+            "Usage: decision_review_smoke recovery-backup|recovery-restore|recovery-reopen STORAGE PLAN"
+        );
+        let plan: recovery::RecoveryPlan = serde_json::from_slice(&std::fs::read(&args[2])?)?;
+        let advance = match args[0].to_str() {
+            Some("recovery-backup") => recovery::RecoveryPlan::backup,
+            Some("recovery-restore") => recovery::RecoveryPlan::restore,
+            Some("recovery-reopen") => recovery::RecoveryPlan::reopen,
+            _ => anyhow::bail!("Unknown recovery workflow"),
+        };
+        return run_smoke(
+            storage,
+            None,
+            0,
+            move |stage, window, cx| advance(&plan, stage, window, cx),
+            launch,
+            "backup and restore",
+        );
+    }
     if args[0] == "library-bench" {
         ensure!(
             args.len() == 3,
