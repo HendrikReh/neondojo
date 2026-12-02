@@ -1,7 +1,7 @@
 //! Reusable move history row (`MoveHistoryContent.tsx`).
 //!
-//! Displays ply number, localized compact notation, player color dot, player
-//! name, dice roll, right-aligned 3-decimal equity loss (`tabular_nums()`), and
+//! Displays ply number, localized compact notation, player marker, optional
+//! player name, dice roll, right-aligned 3-decimal equity loss, and
 //! severity badge with detailed provenance tooltip.
 
 use crate::i18n::current_locale;
@@ -9,8 +9,8 @@ use crate::review::severity::SeverityStyle;
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use gpui_kit::{
     App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, base::StyledExt,
-    component::tooltip::Tooltip, div, prelude::FluentBuilder, px, rgb,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, TestSupportExt, Window,
+    base::StyledExt, component::tooltip::Tooltip, div, prelude::FluentBuilder, px, rgb,
 };
 use neondojo::model::MoveSeverity;
 use neondojo_i18n::{
@@ -46,6 +46,7 @@ pub struct MoveHistoryRow {
     /// `0` = White, `1` = Black.
     player: u8,
     player_name: SharedString,
+    show_player_name: bool,
     dice: Vec<u8>,
     notation: String,
     board: Option<[i8; 26]>,
@@ -68,6 +69,7 @@ impl MoveHistoryRow {
             ply_label: ply_label.into(),
             player,
             player_name: player_name.into(),
+            show_player_name: true,
             dice: Vec::new(),
             notation: notation.into(),
             board: None,
@@ -80,6 +82,11 @@ impl MoveHistoryRow {
 
     pub fn dice(mut self, dice: Vec<u8>) -> Self {
         self.dice = dice;
+        self
+    }
+
+    pub fn show_player_name(mut self, show_player_name: bool) -> Self {
+        self.show_player_name = show_player_name;
         self
     }
 
@@ -144,7 +151,7 @@ impl RenderOnce for MoveHistoryRow {
             .as_ref()
             .map(|a| SeverityStyle::resolve(a.severity, &p));
 
-        let tooltip_text = match (&self.assessment, &severity_style) {
+        let assessment_details = match (&self.assessment, &severity_style) {
             (Some(a), Some(style)) => {
                 let src_key = match a.source {
                     AssessmentSource::Imported => "imported",
@@ -167,6 +174,21 @@ impl RenderOnce for MoveHistoryRow {
             }
             _ => I18n::t(locale, "app", "matchAnalysis.unavailable").to_string(),
         };
+        let accessible_name = (!self.show_player_name).then(|| {
+            let dice = dice_str
+                .as_ref()
+                .map(|dice| format!(" · {dice}"))
+                .unwrap_or_default();
+            format!(
+                "{} · {notation} · {}{dice} · {assessment_details}",
+                self.ply_label, self.player_name,
+            )
+        });
+        let tooltip_text = if self.show_player_name {
+            assessment_details
+        } else {
+            format!("{} · {assessment_details}", self.player_name)
+        };
 
         let dot_fill = if self.player == 0 {
             rgb(0xf6f6f2)
@@ -179,6 +201,102 @@ impl RenderOnce for MoveHistoryRow {
             p.border_strong
         };
 
+        let player_details = div()
+            .h_flex()
+            .items_center()
+            .gap(px(6.0))
+            .text_meta()
+            .text_color(p.muted)
+            .child(
+                div()
+                    .w(px(8.0))
+                    .h(px(8.0))
+                    .rounded_full()
+                    .bg(dot_fill)
+                    .border_1()
+                    .border_color(dot_border)
+                    .flex_shrink_0(),
+            )
+            .when(self.show_player_name, |this| {
+                this.child(
+                    div()
+                        .id("move-history-player-name")
+                        .test_support()
+                        .truncate()
+                        .child(self.player_name),
+                )
+            })
+            .when_some(dice_str, |this, dice| {
+                this.when(self.show_player_name, |this| this.child("·"))
+                    .child(div().tabular_nums().text_color(p.text).child(dice))
+            });
+
+        let metadata_height = px(16.0);
+        let assessment = match (self.assessment, severity_style) {
+            (Some(a), Some(style)) => {
+                let loss_str = format_decimal(locale, a.equity_loss, 3, 3);
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .text_table()
+                            .when(!self.show_player_name, |el| el.line_height(metadata_height))
+                            .tabular_nums()
+                            .text_color(if style.is_error() { style.fg } else { p.muted })
+                            .child(loss_str),
+                    )
+                    .when(style.is_error(), |this| {
+                        this.child(
+                            div()
+                                .text_micro()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .px(px(6.0))
+                                .py(px(if self.show_player_name { 2.0 } else { 1.0 }))
+                                .rounded(px(4.0))
+                                .bg(style.bg)
+                                .text_color(style.fg)
+                                .child(style.label(locale)),
+                        )
+                    })
+                    .into_any_element()
+            }
+            _ => div()
+                .text_meta()
+                .text_color(p.muted)
+                .flex_shrink_0()
+                .child("—")
+                .into_any_element(),
+        };
+
+        let move_details = div().v_flex().flex_1().min_w(px(0.0)).gap(px(2.0)).child(
+            div()
+                .text_table()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text)
+                .truncate()
+                .child(notation),
+        );
+        let (move_details, side_assessment) = if self.show_player_name {
+            (move_details.child(player_details), Some(assessment))
+        } else {
+            (
+                move_details.child(
+                    div()
+                        .h_flex()
+                        .h(metadata_height)
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.0))
+                        .child(player_details)
+                        .child(assessment),
+                ),
+                None,
+            )
+        };
+
         let row_bg = if self.selected { p.selected } else { p.surface };
         let hover_bg = if self.selected {
             p.selected
@@ -188,6 +306,9 @@ impl RenderOnce for MoveHistoryRow {
 
         gpui_kit::base::Button::new(self.id)
             .aria_selected(self.selected)
+            .when_some(accessible_name, |this, label| {
+                this.accessibility_label(label)
+            })
             .h_flex()
             .items_center()
             .gap(px(10.0))
@@ -213,80 +334,7 @@ impl RenderOnce for MoveHistoryRow {
                     .text_color(p.muted)
                     .child(self.ply_label),
             )
-            .child(
-                div()
-                    .v_flex()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_table()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .truncate()
-                            .child(notation),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .text_meta()
-                            .text_color(p.muted)
-                            .child(
-                                div()
-                                    .w(px(8.0))
-                                    .h(px(8.0))
-                                    .rounded_full()
-                                    .bg(dot_fill)
-                                    .border_1()
-                                    .border_color(dot_border)
-                                    .flex_shrink_0(),
-                            )
-                            .child(div().truncate().child(self.player_name))
-                            .when_some(dice_str, |this, dice| {
-                                this.child("·")
-                                    .child(div().tabular_nums().text_color(p.text).child(dice))
-                            }),
-                    ),
-            )
-            .child(match (self.assessment, severity_style) {
-                (Some(a), Some(style)) => {
-                    let loss_str = format_decimal(locale, a.equity_loss, 3, 3);
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .text_table()
-                                .tabular_nums()
-                                .text_color(if style.is_error() { style.fg } else { p.muted })
-                                .child(loss_str),
-                        )
-                        .when(style.is_error(), |this| {
-                            this.child(
-                                div()
-                                    .text_micro()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .px(px(6.0))
-                                    .py(px(2.0))
-                                    .rounded(px(4.0))
-                                    .bg(style.bg)
-                                    .text_color(style.fg)
-                                    .child(style.label(locale)),
-                            )
-                        })
-                        .into_any_element()
-                }
-                _ => div()
-                    .text_meta()
-                    .text_color(p.muted)
-                    .flex_shrink_0()
-                    .child("—")
-                    .into_any_element(),
-            })
+            .child(move_details)
+            .children(side_assessment)
     }
 }

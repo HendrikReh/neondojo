@@ -1918,6 +1918,15 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         assert!(window.find("analysis-move-history-pane").visible());
         assert!(window.find("analysis-board-pane").visible());
         assert!(window.find("analysis-game-plan-panel").visible());
+        assert!(
+            window.try_find("move-history-player-name").is_none(),
+            "checker rows show the player marker without repeating the name",
+        );
+        let move_row = window.find(format!("move-row-{pos1_id}"));
+        let description = move_row
+            .label()
+            .expect("checker row has an accessible name");
+        assert!(description.contains("Alice") && description.contains("3–1"));
         assert_eq!(
             window.find("analysis-candidate-table").role(),
             Some(gpui_kit::Role::Table)
