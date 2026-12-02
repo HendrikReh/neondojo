@@ -41,7 +41,14 @@ CI has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives
 
 The `Desktop (macOS GPUI)` and `Standalone SQLite (macOS)` jobs run on a self-hosted Apple Silicon runner with the labels `self-hosted`, `macOS`, and `ARM64`. GitHub-hosted macOS minutes count ten times against the private repository's quota. When the quota or spending limit is used up, GitHub fails the jobs before their first step. While no runner is online, both jobs wait in the queue.
 
-To register the Mac mini, open the repository's **Settings → Actions → Runners → New self-hosted runner**, choose macOS and ARM64, and follow the commands shown there. Put the runner directory on `/Volumes/OWC Envoy Ultra`, because its `_work` folder holds checkouts and Cargo build targets. Then install it as a login service with `./svc.sh install` and `./svc.sh start`. Run a single runner instance, so the jobs run one after another. The runner needs the Xcode Command Line Tools, `rustup`, `python3`, and Homebrew `postgresql@16`. The workflows install Rust 1.100.1 through `rustup` when it is missing.
+To register the Mac mini, open the repository's **Settings → Actions → Runners → New self-hosted runner**, choose macOS and ARM64, and follow the commands shown there. Put the runner directory on `/Volumes/OWC Envoy Ultra`, because its work folder holds checkouts and Cargo build targets. The work folder path must not contain spaces: the runner passes step scripts to `bash` without quotes, so a path under `/Volumes/OWC Envoy Ultra` fails with `/Volumes/OWC: No such file or directory`. Link a path without spaces to the folder on the external volume, and pass that link to `config.sh`:
+
+```sh
+ln -s "/Volumes/OWC Envoy Ultra/actions-runner/neondojo/_work" ~/actions-runner-neondojo-work
+./config.sh --url https://github.com/HendrikReh/neondojo --token <token> --work ~/actions-runner-neondojo-work
+```
+
+Start the runner with `./run.sh` in a terminal tab, which has access to the external volume. It takes jobs while the tab is open. Do not install it with `./svc.sh`: macOS denies a launch agent access to the external volume (`runsvc.sh: Operation not permitted`) unless that process has Full Disk Access, which would extend to every workflow step. Run a single runner instance, so the jobs run one after another. The runner needs the Xcode Command Line Tools, `rustup`, `python3`, and Homebrew `postgresql@16`. The workflows install Rust 1.100.1 through `rustup` when it is missing.
 
 The runner is the shared development machine. The desktop job therefore starts PostgreSQL on port 54339 instead of the Compose port 54329 and stops it at the end of the job. The standalone job's parity check uses a Unix socket and deletes its `/tmp` work folder. Use the runner only while the repository is private: on a public repository, pull requests from forks could run code on this machine.
 
