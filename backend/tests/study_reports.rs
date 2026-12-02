@@ -367,6 +367,7 @@ async fn assessment_start_is_versioned_deduplicated_and_language_scoped(pool: Pg
     let provider = neondojo::match_assessment::AssessmentProvider::from_settings(
         "https://example.invalid/v1",
         "test-model",
+        neondojo::match_assessment::ReasoningEffort::Max,
         "test-key".into(),
     )
     .unwrap();
@@ -418,17 +419,45 @@ async fn assessment_start_is_versioned_deduplicated_and_language_scoped(pool: Pg
         .unwrap();
     assert_eq!(count, 1);
     connected.set_desktop_assessment_provider(None);
-    let destination: (String, String) =
-        sqlx::query_as("SELECT provider_base_url,model FROM match_assessments")
+    // Compatible Chat Completions providers receive and record no reasoning effort.
+    let destination: (String, String, Option<String>) =
+        sqlx::query_as("SELECT provider_base_url,model,reasoning_effort FROM match_assessments")
             .fetch_one(&pool)
             .await
             .unwrap();
     assert_eq!(
         destination,
-        ("https://example.invalid/v1".into(), "test-model".into())
+        (
+            "https://example.invalid/v1".into(),
+            "test-model".into(),
+            None
+        )
     );
-    let (_, english) = get(&router, &uri.replace("language=de", "language=en")).await;
+    let english_uri = uri.replace("language=de", "language=en");
+    let (_, english) = get(&router, &english_uri).await;
     assert!(english["job"].is_null());
+    connected.set_desktop_assessment_provider(Some(
+        neondojo::match_assessment::AssessmentProvider::from_settings(
+            neondojo::match_assessment::OPENAI_BASE_URL,
+            "test-model",
+            neondojo::match_assessment::ReasoningEffort::Xhigh,
+            "test-key".into(),
+        )
+        .unwrap(),
+    ));
+    let request = Request::post(&english_uri)
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"report_version":3}).to_string()))
+        .unwrap();
+    assert_eq!(router.clone().oneshot(request).await.unwrap().status(), 200);
+    // The queued job keeps its effort after the setting changes.
+    connected.set_desktop_assessment_provider(None);
+    let (_, english) = get(&router, &english_uri).await;
+    assert_eq!(english["job"]["reasoning_effort"], "xhigh");
+    sqlx::query("DELETE FROM match_assessments WHERE language='en'")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE match_assessments SET status='completed',result=$1")
         .bind(
             json!({"summary":"Saved","next_match_focus":"Focus","topics":[],

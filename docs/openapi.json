@@ -13796,6 +13796,17 @@
           "model": {
             "type": "string"
           },
+          "reasoning_effort": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReasoningEffort",
+                "description": "The OpenAI effort recorded when the job was queued; none for compatible providers."
+              }
+            ]
+          },
           "result": {
             "oneOf": [
               {
@@ -23360,6 +23371,17 @@
             "format": "int64"
           }
         }
+      },
+      "ReasoningEffort": {
+        "type": "string",
+        "description": "Reasoning effort for the OpenAI Responses API. Compatible Chat Completions\nproviders receive no reasoning setting.",
+        "enum": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       "RemainingTimeBasis": {
         "type": "string",

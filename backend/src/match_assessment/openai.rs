@@ -1,15 +1,60 @@
 //! The browser never receives the API key or the upstream response body.
 use super::{Assessment, TopicName};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use utoipa::PartialSchema;
+use utoipa::{PartialSchema, ToSchema};
 
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-pub const DEFAULT_MODEL: &str = "gpt-6.1-terra";
+pub const DEFAULT_MODEL: &str = "gpt-6.2-sol";
+pub const DEFAULT_REASONING_EFFORT: ReasoningEffort = ReasoningEffort::High;
+/// Reasoning tokens count toward this limit. With gpt-6.2-sol on a 24-decision
+/// payload, reports used about 3,100 (high), 6,400 (xhigh) and 14,200 (max).
+const MAX_OUTPUT_TOKENS: u32 = 40_000;
+/// curl's transfer limit. The same reports took about 80 s (high), 145 s
+/// (xhigh) and 306 s (max).
+const TRANSFER_SECONDS: u64 = 600;
+/// The overall request deadline, which must end before the job lease expires.
+pub(super) const REQUEST_DEADLINE_SECONDS: u64 = TRANSFER_SECONDS + 5;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const HTTP_STATUS_BYTES: usize = 4;
+
+/// Reasoning effort for the OpenAI Responses API. Compatible Chat Completions
+/// providers receive no reasoning setting.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type,
+)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum ReasoningEffort {
+    Low,
+    Medium,
+    #[default]
+    High,
+    Xhigh,
+    Max,
+}
+
+impl ReasoningEffort {
+    pub const ALL: [Self; 5] = [Self::Low, Self::Medium, Self::High, Self::Xhigh, Self::Max];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|effort| effort.as_str().eq_ignore_ascii_case(value.trim()))
+    }
+}
 
 /// An immutable assessment destination and the credential associated with it.
 /// The key has no `Debug` output, so it cannot reach a log.
@@ -18,11 +63,17 @@ pub struct AssessmentProvider {
     base_url: String,
     key: Option<String>,
     model: String,
+    reasoning_effort: ReasoningEffort,
 }
 
 impl AssessmentProvider {
     /// Validates the complete credential before it is stored or used for requests.
-    pub fn from_settings(base_url: &str, model: &str, key: String) -> Option<Self> {
+    pub fn from_settings(
+        base_url: &str,
+        model: &str,
+        reasoning_effort: ReasoningEffort,
+        key: String,
+    ) -> Option<Self> {
         let base = url::Url::parse(base_url.trim()).ok()?;
         if base.scheme() != "https"
             || base.host_str().is_none()
@@ -43,6 +94,7 @@ impl AssessmentProvider {
             base_url: base.as_str().trim_end_matches('/').to_owned(),
             model: model.trim().into(),
             key: Some(key),
+            reasoning_effort,
         })
     }
 
@@ -51,7 +103,7 @@ impl AssessmentProvider {
     }
 
     pub fn unavailable() -> Self {
-        Self::new(None, None)
+        Self::new(None, None, None)
     }
 
     pub(crate) fn from_env(dotenv: &[u8]) -> Self {
@@ -62,22 +114,26 @@ impl AssessmentProvider {
         Self::from_env_values_layers(
             std::env::var("OPENAI_API_KEY").ok(),
             std::env::var("NEONDOJO_ASSESSMENT_MODEL").ok(),
+            std::env::var("NEONDOJO_ASSESSMENT_REASONING_EFFORT").ok(),
             dotenvs,
         )
     }
 
     #[cfg(test)]
     fn from_env_values(key: Option<String>, model: Option<String>, dotenv: &[u8]) -> Self {
-        Self::from_env_values_layers(key, model, &[dotenv])
+        Self::from_env_values_layers(key, model, None, &[dotenv])
     }
 
+    /// Process values win over dotenv layers; an unknown effort counts as unset.
     fn from_env_values_layers<B: AsRef<[u8]>>(
         key: Option<String>,
         model: Option<String>,
+        effort: Option<String>,
         dotenvs: &[B],
     ) -> Self {
         let mut key = key.filter(|value| !value.trim().is_empty());
         let mut model = model.filter(|value| !value.trim().is_empty());
+        let mut effort = effort.as_deref().and_then(ReasoningEffort::parse);
         for dotenv in dotenvs {
             for (name, value) in dotenvy::from_read_iter(dotenv.as_ref()).flatten() {
                 if value.trim().is_empty() {
@@ -86,14 +142,17 @@ impl AssessmentProvider {
                 match name.as_str() {
                     "OPENAI_API_KEY" if key.is_none() => key = Some(value),
                     "NEONDOJO_ASSESSMENT_MODEL" if model.is_none() => model = Some(value),
+                    "NEONDOJO_ASSESSMENT_REASONING_EFFORT" if effort.is_none() => {
+                        effort = ReasoningEffort::parse(&value);
+                    }
                     _ => {}
                 }
             }
         }
-        Self::new(key, model)
+        Self::new(key, model, effort)
     }
 
-    fn new(key: Option<String>, model: Option<String>) -> Self {
+    fn new(key: Option<String>, model: Option<String>, effort: Option<ReasoningEffort>) -> Self {
         Self {
             base_url: OPENAI_BASE_URL.into(),
             key: key.filter(|value| {
@@ -105,11 +164,12 @@ impl AssessmentProvider {
             model: model
                 .filter(|name| !name.trim().is_empty())
                 .unwrap_or_else(|| DEFAULT_MODEL.into()),
+            reasoning_effort: effort.unwrap_or(DEFAULT_REASONING_EFFORT),
         }
     }
 
     pub(crate) fn with_key(key: &str) -> Self {
-        Self::new(Some(key.into()), None)
+        Self::new(Some(key.into()), None, None)
     }
 
     pub fn configured(&self) -> bool {
@@ -120,13 +180,24 @@ impl AssessmentProvider {
         &self.model
     }
 
+    /// The configured effort, kept for every provider so Settings can show it.
+    pub fn configured_reasoning_effort(&self) -> ReasoningEffort {
+        self.reasoning_effort
+    }
+
+    /// The effort a new job records and sends. Only the OpenAI Responses API uses one.
+    pub fn reasoning_effort(&self) -> Option<ReasoningEffort> {
+        (self.base_url == OPENAI_BASE_URL).then_some(self.reasoning_effort)
+    }
+
     pub(super) async fn generate(
         &self,
         model: &str,
+        effort: Option<ReasoningEffort>,
         input: &Value,
     ) -> Result<Assessment, &'static str> {
         let secret = self.key.as_deref().ok_or("not_configured")?;
-        generate(secret, &self.base_url, model, input).await
+        generate(secret, &self.base_url, model, effort, input).await
     }
 }
 
@@ -155,12 +226,12 @@ fn report_schema() -> Value {
     }))
 }
 
-fn request(model: &str, input: &Value) -> Value {
+fn request(model: &str, effort: ReasoningEffort, input: &Value) -> Value {
     json!({
         "model": model,
-        "reasoning": {"effort":"low"},
+        "reasoning": {"effort": effort.as_str()},
         "store": false,
-        "max_output_tokens": 5000,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
         "instructions": include_str!("prompt.txt"),
         "input": input.to_string(),
         "text": {"format":{
@@ -174,6 +245,7 @@ async fn generate(
     secret: &str,
     base_url: &str,
     model: &str,
+    effort: Option<ReasoningEffort>,
     input: &Value,
 ) -> Result<Assessment, &'static str> {
     let responses = base_url == OPENAI_BASE_URL;
@@ -186,7 +258,8 @@ async fn generate(
         }
     );
     let payload = if responses {
-        request(model, input)
+        // Every OpenAI job records its effort; migration 0108 backfilled `low`.
+        request(model, effort.unwrap_or(ReasoningEffort::Low), input)
     } else {
         chat_request(model, input)
     };
@@ -199,12 +272,15 @@ async fn generate(
             .map_err(|_| "not_configured")?,
         serde_json::to_string(&body).map_err(|_| "invalid_report")?
     );
-    tokio::time::timeout(Duration::from_secs(88), send(config, &endpoint, responses))
-        .await
-        .map_err(|_| {
-            tracing::warn!("AI assessment exceeded the request deadline");
-            "provider"
-        })?
+    tokio::time::timeout(
+        Duration::from_secs(REQUEST_DEADLINE_SECONDS),
+        send(config, &endpoint, responses),
+    )
+    .await
+    .map_err(|_| {
+        tracing::warn!("AI assessment exceeded the request deadline");
+        "provider"
+    })?
 }
 
 fn chat_request(model: &str, input: &Value) -> Value {
@@ -240,14 +316,14 @@ fn parse_chat(body: &[u8]) -> Result<Assessment, &'static str> {
 
 async fn send(config: String, endpoint: &str, responses: bool) -> Result<Assessment, &'static str> {
     let mut child = tokio::process::Command::new("/usr/bin/curl")
+        .arg("-q")
+        .arg("--max-time")
+        .arg(TRANSFER_SECONDS.to_string())
         .args([
-            "-q",
             "--silent",
             "--fail-with-body",
             "--proto",
             "=https",
-            "--max-time",
-            "85",
             "--connect-timeout",
             "10",
             "--max-filesize",
@@ -411,6 +487,7 @@ mod tests {
         let fallback = AssessmentProvider::from_env_values_layers(
             Some("   ".into()),
             Some(String::new()),
+            None,
             &[
                 b"NEONDOJO_ASSESSMENT_MODEL=first-layer-model\nOPENAI_API_KEY=\n".as_slice(),
                 b"OPENAI_API_KEY=sk-second-layer\nNEONDOJO_ASSESSMENT_MODEL=second-layer-model\n"
@@ -422,18 +499,68 @@ mod tests {
     }
 
     #[test]
+    fn environment_reasoning_effort_prefers_the_process_and_ignores_unknown_values() {
+        let effort = |process: Option<&str>, dotenv: &[u8]| {
+            AssessmentProvider::from_env_values_layers(
+                Some("sk-test".into()),
+                None,
+                process.map(Into::into),
+                &[dotenv],
+            )
+            .configured_reasoning_effort()
+        };
+        let file = b"NEONDOJO_ASSESSMENT_REASONING_EFFORT=XHigh\n";
+        assert_eq!(effort(None, file), ReasoningEffort::Xhigh);
+        assert_eq!(effort(Some(" medium "), file), ReasoningEffort::Medium);
+        assert_eq!(effort(Some("minimal"), file), ReasoningEffort::Xhigh);
+        assert_eq!(effort(None, b""), DEFAULT_REASONING_EFFORT);
+        for value in ReasoningEffort::ALL {
+            assert_eq!(ReasoningEffort::parse(value.as_str()), Some(value));
+            assert_eq!(
+                serde_json::to_value(value).unwrap(),
+                json!(value.as_str()),
+                "API and request spelling agree"
+            );
+        }
+    }
+
+    #[test]
+    fn only_openai_jobs_record_a_reasoning_effort() {
+        let openai = AssessmentProvider::from_settings(
+            OPENAI_BASE_URL,
+            "model",
+            ReasoningEffort::Max,
+            "token".into(),
+        )
+        .unwrap();
+        assert_eq!(openai.reasoning_effort(), Some(ReasoningEffort::Max));
+        let compatible = AssessmentProvider::from_settings(
+            "https://example.org/v1",
+            "model",
+            ReasoningEffort::Max,
+            "token".into(),
+        )
+        .unwrap();
+        assert_eq!(compatible.reasoning_effort(), None);
+        assert_eq!(
+            compatible.configured_reasoning_effort(),
+            ReasoningEffort::Max
+        );
+    }
+
+    #[test]
     fn only_a_plausible_key_counts_as_configured() {
         assert!(AssessmentProvider::with_key("sk-test_1").configured());
         for key in ["", "two words", "line\nbreak", "quote\"", "schlüssel"] {
             assert!(!AssessmentProvider::with_key(key).configured(), "{key:?}");
         }
-        assert!(!AssessmentProvider::new(None, None).configured());
+        assert!(!AssessmentProvider::new(None, None, None).configured());
         assert_eq!(
-            AssessmentProvider::new(None, Some(" ".into())).model(),
+            AssessmentProvider::new(None, Some(" ".into()), None).model(),
             DEFAULT_MODEL
         );
         assert_eq!(
-            AssessmentProvider::new(None, Some("other".into())).model(),
+            AssessmentProvider::new(None, Some("other".into()), None).model(),
             "other"
         );
     }
@@ -443,6 +570,7 @@ mod tests {
         let provider = AssessmentProvider::from_settings(
             "https://example.org/api/v1/",
             " custom-model ",
+            ReasoningEffort::Low,
             "test.token".into(),
         )
         .unwrap();
@@ -455,17 +583,31 @@ mod tests {
             "https://example.org/v1?key=secret",
             "https://example.org/#fragment",
         ] {
-            assert!(AssessmentProvider::from_settings(invalid, "model", "token".into()).is_none());
+            assert!(
+                AssessmentProvider::from_settings(
+                    invalid,
+                    "model",
+                    DEFAULT_REASONING_EFFORT,
+                    "token".into()
+                )
+                .is_none()
+            );
         }
         assert!(
-            AssessmentProvider::from_settings(OPENAI_BASE_URL, "model", "token\n".into()).is_none()
+            AssessmentProvider::from_settings(
+                OPENAI_BASE_URL,
+                "model",
+                DEFAULT_REASONING_EFFORT,
+                "token\n".into()
+            )
+            .is_none()
         );
     }
 
     #[test]
     fn compatible_chat_assessment_uses_the_report_schema_and_checks_completion() {
         let input = json!({"output_language":"de"});
-        let responses = request("model", &input);
+        let responses = request("model", ReasoningEffort::Low, &input);
         let chat = chat_request("model", &input);
         assert!(
             chat["messages"][0]["content"]
@@ -511,7 +653,14 @@ mod tests {
 
     #[test]
     fn requests_a_strict_schema_with_all_ten_topics_and_ignores_reasoning_items() {
-        let request = request(DEFAULT_MODEL, &json!({"target_player":"white"}));
+        let request = request(
+            DEFAULT_MODEL,
+            DEFAULT_REASONING_EFFORT,
+            &json!({"target_player":"white"}),
+        );
+        assert_eq!(request["model"], "gpt-6.2-sol");
+        assert_eq!(request["reasoning"]["effort"], "high");
+        assert_eq!(request["max_output_tokens"], MAX_OUTPUT_TOKENS);
         let topic = &request["text"]["format"]["schema"]["properties"]["topics"]["items"]["properties"]
             ["topic"];
         assert_eq!(topic["type"], "string");

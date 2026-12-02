@@ -115,7 +115,7 @@ The command-line backend reads its process environment and the `.env` in its wor
 | `GNUBG_BIN` | `gnubg` | GNUbg executable until a path is saved in Settings. The native app also checks standard macOS binary directories. |
 | `NEONDOJO_ANKI_PYTHON` | Anki Desktop’s Python on macOS when available, otherwise `python3` | Interpreter for third-party Anki deck imports |
 | `NEONDOJO_ANKI_CONNECT_KEY` | unset | Key for a local AnkiConnect add-on that requires one |
-| `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL` | unset, `gpt-6.1-terra` | Environment configuration for optional AI assessment |
+| `OPENAI_API_KEY`, `NEONDOJO_ASSESSMENT_MODEL`, `NEONDOJO_ASSESSMENT_REASONING_EFFORT` | unset, `gpt-6.2-sol`, `high` | Environment configuration for optional AI assessment. Effort: `low`, `medium`, `high`, `xhigh` or `max` |
 | `NEONDOJO_BIND` | `127.0.0.1:8787` | HTTP listen address of the command-line backend’s REST API. Requests must address `localhost`, `127.0.0.1`, or `[::1]`. [Local access](docs/development/api.md#local-access) |
 | `RUST_LOG` | `neondojo=info,tower_http=info` | Command-line backend log filter |
 

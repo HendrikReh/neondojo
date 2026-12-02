@@ -1,7 +1,9 @@
 //! Assessments own their queue because the source is a saved report, not a library match.
 mod evidence;
 mod openai;
-pub use openai::{AssessmentProvider, DEFAULT_MODEL, OPENAI_BASE_URL};
+pub use openai::{
+    AssessmentProvider, DEFAULT_MODEL, DEFAULT_REASONING_EFFORT, OPENAI_BASE_URL, ReasoningEffort,
+};
 
 use crate::domain_error::DomainError;
 use crate::json_errors::{Json, Path, Query};
@@ -17,6 +19,10 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
 const PROMPT_VERSION: i32 = 1;
+/// A running job's lease outlasts the provider request, so a slow but valid
+/// report is still saved and only a stopped worker's job is marked interrupted.
+const LEASE_SECONDS: i32 = 660;
+const _: () = assert!(LEASE_SECONDS as u64 > openai::REQUEST_DEADLINE_SECONDS + 30);
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -108,6 +114,8 @@ pub struct AssessmentState {
 pub struct AssessmentJob {
     pub status: AssessmentStatus,
     pub model: String,
+    /// The OpenAI effort recorded when the job was queued; none for compatible providers.
+    pub reasoning_effort: Option<ReasoningEffort>,
     pub error: Option<Failure>,
     pub result: Option<Assessment>,
 }
@@ -116,6 +124,7 @@ pub struct AssessmentJob {
 struct JobRow {
     status: String,
     model: String,
+    reasoning_effort: Option<ReasoningEffort>,
     error_code: Option<String>,
     result: Option<DbJson<Assessment>>,
 }
@@ -130,6 +139,7 @@ impl From<JobRow> for AssessmentJob {
                 _ => AssessmentStatus::Failed,
             },
             model: row.model,
+            reasoning_effort: row.reasoning_effort,
             error: row.error_code.as_deref().map(|code| match code {
                 "invalid_report" => Failure::InvalidReport,
                 "interrupted" => Failure::Interrupted,
@@ -241,10 +251,13 @@ pub(crate) async fn start_assessment_service(
     }
     sqlx::query(
         "INSERT INTO match_assessments
-            (id,report_id,report_version,language,prompt_version,model,provider_base_url,status)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'queued')
+            (id,report_id,report_version,language,prompt_version,model,provider_base_url,
+             reasoning_effort,status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'queued')
          ON CONFLICT (report_id,report_version,language,prompt_version) DO UPDATE
-            SET status='queued',error_code=NULL,model=EXCLUDED.model,provider_base_url=EXCLUDED.provider_base_url,created_at=now()
+            SET status='queued',error_code=NULL,model=EXCLUDED.model,
+                provider_base_url=EXCLUDED.provider_base_url,
+                reasoning_effort=EXCLUDED.reasoning_effort,created_at=now()
          WHERE match_assessments.status='failed'",
     )
     .bind(Uuid::new_v4())
@@ -254,6 +267,7 @@ pub(crate) async fn start_assessment_service(
     .bind(PROMPT_VERSION)
     .bind(provider.model())
     .bind(provider.base_url())
+    .bind(provider.reasoning_effort())
     .execute(&state.pool)
     .await
     .map_err(anyhow::Error::from)?;
@@ -285,7 +299,7 @@ async fn load(
     language: &str,
 ) -> ApiResult<AssessmentState> {
     let row = sqlx::query_as::<_, JobRow>(
-        "SELECT status,model,error_code,result FROM match_assessments
+        "SELECT status,model,reasoning_effort,error_code,result FROM match_assessments
          WHERE report_id=$1 AND report_version=$2 AND language=$3 AND prompt_version=$4",
     )
     .bind(id)
@@ -310,6 +324,7 @@ struct Claimed {
     language: String,
     model: String,
     provider_base_url: String,
+    reasoning_effort: Option<ReasoningEffort>,
 }
 
 pub async fn worker(state: AppState) {
@@ -345,12 +360,14 @@ async fn run_one(state: &AppState) -> anyhow::Result<bool> {
     let token = Uuid::new_v4();
     let job = sqlx::query_as::<_, Claimed>(
         "UPDATE match_assessments SET status='running',lease_token=$1,
-             lease_until=now()+interval '120 seconds' WHERE id=(
+             lease_until=now()+make_interval(secs=>$2) WHERE id=(
              SELECT id FROM match_assessments WHERE status='queued'
              ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
-         RETURNING id,report_id,report_version,language,model,provider_base_url",
+         RETURNING id,report_id,report_version,language,model,provider_base_url,
+             reasoning_effort",
     )
     .bind(token)
+    .bind(LEASE_SECONDS)
     .fetch_optional(&state.pool)
     .await?;
     let Some(job) = job else { return Ok(false) };
@@ -391,7 +408,9 @@ async fn execute(state: &AppState, job: &Claimed) -> Result<Assessment, &'static
         .await
         .map_err(|_| "source_unavailable")?
         .map_err(|_| "source_unavailable")?;
-    let output = provider.generate(&job.model, &input).await?;
+    let output = provider
+        .generate(&job.model, job.reasoning_effort, &input)
+        .await?;
     evidence::validate(&output, &input)
         .then_some(output)
         .ok_or("invalid_report")
@@ -406,6 +425,7 @@ async fn execute(state: &AppState, job: &Claimed) -> Result<Assessment, &'static
         Availability,
         AssessmentStatus,
         Failure,
+        ReasoningEffort,
         Assessment,
         Topic,
         TopicName,
