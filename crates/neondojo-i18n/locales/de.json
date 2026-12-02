@@ -1,5 +1,6 @@
 {
   "decisionReview": {
+    "allDecisions": "Alle Entscheidungen",
     "deleteMatch": "Match löschen …",
     "deleteMatchWarning": "„{name}“ aus der Bibliothek löschen? Gespeicherte Entscheidungen behalten ihre Notizen und importierten Analysen. Alle anderen Entscheidungen und deren Notizen werden gelöscht.",
     "sourceDeleted": "Quellmatch gelöscht",

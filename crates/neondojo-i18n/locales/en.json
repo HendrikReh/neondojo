@@ -1,5 +1,6 @@
 {
   "decisionReview": {
+    "allDecisions": "All decisions",
     "deleteMatch": "Delete match…",
     "deleteMatchWarning": "Delete “{name}” from the library? Saved decisions keep their notes and imported analysis. Other decisions and their notes will be deleted.",
     "sourceDeleted": "Source match deleted",

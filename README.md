@@ -63,6 +63,8 @@ Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg)
 
 **Next cube** and **Previous cube** step through played cube actions across games. From the first WC2014 position, **Next cube** opens Douglas Mayfield’s game 1 double. The next cube action is Akiko Yazawa’s drop. Each has its own note and imported analysis. Saving a cube note makes that action the one the reviewer reopens on launch. [Cube decision and restart comparison](docs/reviews/sqlite-gpui-cube-review.md)
 
+Choose **Decisions** in an open match to browse checker plays and cube decisions in game order. Filter by decision type or player, or choose **All errors** for graded mistakes. Select a row to open its board and imported analysis. A **No double** row opens the pre-roll board with the dice hidden. [WC2014 decision list comparison](docs/reviews/sqlite-gpui-decision-list.md)
+
 Choose **Import XG folder…** to import XG files from a folder and its subfolders. The importer skips hidden files and reports duplicates, failures, and unsupported files. Open **Match library** to browse the latest imports, or search for a filename or player using at least three characters. Clear the query and submit it to browse all matches again. Select a match to open its first checker decision. [Library workflow and timings](docs/reviews/sqlite-gpui-match-library.md)
 
 Open a match and choose **Edit match details** to change its display name, played date, and event. Enter dates as `YYYY-MM-DD`. Clear the match name to display the original filename in the library. Edits are included in standalone backups. [Match edit verification and timings](docs/reviews/sqlite-gpui-match-details.md)

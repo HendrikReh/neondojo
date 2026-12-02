@@ -23,6 +23,8 @@ mod recovery;
 #[path = "decision_review_smoke/restore_pause.rs"]
 mod restore_pause;
 
+#[path = "decision_review_smoke/decision_list.rs"]
+mod decision_list;
 #[path = "decision_review_smoke/deletion.rs"]
 mod deletion;
 #[path = "decision_review_smoke/metadata.rs"]
@@ -65,6 +67,28 @@ fn main() -> Result<()> {
         Storage::Sqlite(PathBuf::from(&args[1]))
     };
     match args[0].to_str() {
+        Some("decision-list-compare" | "decision-list-native") => {
+            let Storage::Sqlite(path) = storage else {
+                anyhow::bail!("Decision-list checks need a disposable SQLite path");
+            };
+            ensure!(
+                args.len() == 3,
+                "Usage: decision_review_smoke decision-list-compare|decision-list-native SQLITE_PATH PLAN"
+            );
+            let plan = PathBuf::from(&args[2]);
+            if args[0] == "decision-list-compare" {
+                return decision_list::compare(path, plan);
+            }
+            let plan: decision_list::Plan = serde_json::from_slice(&std::fs::read(plan)?)?;
+            return run_smoke(
+                Storage::Sqlite(path),
+                Some(metadata::fixture()),
+                0,
+                move |stage, window, cx| plan.advance(stage, window, cx),
+                launch,
+                "WC2014 decision list and row navigation",
+            );
+        }
         Some("delete-match" | "delete-reopen") => {
             ensure!(
                 args.len() == 2 && matches!(storage, Storage::Sqlite(_)),
