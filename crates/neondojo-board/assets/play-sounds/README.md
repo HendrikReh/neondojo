@@ -7,4 +7,4 @@ These PCM WAV files are decoded from the user-supplied project recordings in `/s
 - `cube-double.wav` ← `sounds/double.au` (`double`), used for a new bot cube offer
 - `checker-hit.wav` ← `sounds/hit22.wav` (`hitChecker`)
 
-Regenerate with `python3 tools/prepare_play_sounds.py` (FFmpeg required only for regeneration). Original recordings remain untouched. Sample rates, channels, duration and decoded samples are preserved; no synthesized sound, filtering, pitch change, normalization or time stretching is added. The frontend bundles these small assets, decodes them once per audio context and applies a fixed playback gain.
+Regenerate with `python3 tools/prepare_play_sounds.py` (FFmpeg required only for regeneration). Original recordings remain untouched. Sample rates, channels, duration and decoded samples are preserved; no synthesized sound, filtering, pitch change, normalization or time stretching is added. `src/audio.rs` embeds these files with `include_bytes!` and applies a fixed playback gain.

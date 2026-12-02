@@ -57,40 +57,14 @@ async fn matches(pool: &PgPool) -> i64 {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn frontend_and_api_share_the_local_access_guard(pool: PgPool) {
-    use neondojo::{api, engine::Engine};
+async fn paths_outside_the_api_share_the_local_access_guard(pool: PgPool) {
+    let app = support::app(&pool, "/missing/gnubg");
 
-    let dir = tempfile::tempdir().unwrap();
-    let index = "<html>NeonDojo</html>";
-    std::fs::write(dir.path().join("index.html"), index).unwrap();
-    std::fs::write(dir.path().join("app.js"), "boot()").unwrap();
-    let state = api::AppState::new(pool, Engine::new("/missing/gnubg".into()));
-    let app = api::router_with_web_dir(state, Some(dir.path()));
+    for uri in ["/", "/app.js", "/client-route", "/api/unknown-route"] {
+        let (status, body) = send(&app, "GET", uri, &[("host", "localhost")], Body::empty()).await;
+        assert_eq!(status, 404, "{uri}");
+        assert_eq!(body["error"], "Not found", "{uri}");
 
-    for (uri, expected) in [("/", index), ("/app.js", "boot()")] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::get(uri)
-                    .header("host", "localhost")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        assert_eq!(
-            response
-                .into_body()
-                .collect()
-                .await
-                .unwrap()
-                .to_bytes()
-                .as_ref(),
-            expected.as_bytes()
-        );
-    }
-    for uri in ["/", "/app.js", "/client-route"] {
         let (status, body) = send(
             &app,
             "GET",
@@ -99,19 +73,12 @@ async fn frontend_and_api_share_the_local_access_guard(pool: PgPool) {
             Body::empty(),
         )
         .await;
-        assert_eq!(status, 403);
-        assert!(body["error"].as_str().unwrap().contains("loopback"));
+        assert_eq!(status, 403, "{uri}");
+        assert!(
+            body["error"].as_str().unwrap().contains("loopback"),
+            "{uri}"
+        );
     }
-    let (status, body) = send(
-        &app,
-        "GET",
-        "/api/unknown-route",
-        &[("host", "localhost")],
-        Body::empty(),
-    )
-    .await;
-    assert_eq!(status, 404);
-    assert_eq!(body["error"], "Not found");
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -211,7 +178,7 @@ async fn local_and_headerless_clients_are_served(pool: PgPool) {
     let multipart_type = format!("multipart/form-data; boundary={BOUNDARY}");
     let cancel = format!("/api/jobs/{}/cancel", Uuid::new_v4());
     let allowed: [&[(&str, &str)]; 6] = [
-        // Playwright and Vite proxy from a loopback listener on any port.
+        // Local tools and proxies call from a loopback listener on any port.
         &[
             ("host", "127.0.0.1:61234"),
             ("origin", "http://127.0.0.1:61234"),

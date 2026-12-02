@@ -2,6 +2,8 @@
 
 **Decision on November 29, 2026. Keep GPUI as the sole actively maintained NeonDojo client for macOS. Freeze React as a browser reference.** Playing, Study, and Library completed the same core workflows. The final comparison also verified the native Anki chooser, two-way review sync, cross-client backup restore, and full NeonGammon games. Existing React users can open their local library in GPUI or restore their backup. [Final comparison](#final-comparison)
 
+**Removal on December 2, 2026.** GPUI is now the only NeonDojo user interface. The repository no longer contains the React client, its Playwright suite, the npm build, the browser CI workflow, or the theme preparation for the browser build, and the command-line backend no longer serves a web build. The backend keeps its REST API, server-sent events, and OpenAPI document. The last revision with the React client is [`861fe78f`](https://github.com/HendrikReh/neondojo/tree/861fe78f4d62c212c29fe562d4a252c84b8e8836/web).
+
 ## What the two clients did
 
 | Workflow | Input and result |
@@ -25,7 +27,7 @@ The comparison used an Apple M4 Pro Mac mini with 64 GiB, macOS 27.0.1, PostgreS
 
 The desktop suite passed 136 tests. Desktop Clippy with warnings denied, workspace formatting, and the diff whitespace check passed. The release macOS app bundle passed strict code-signature verification. The React reference used live workflow checks. Paired screenshots, before-and-after observations, and the temporary drivers are in the worktree under `local-data/reviews/gpui-client-retirement/`.
 
-For a Mac-only product, the desktop release builds with Cargo and the macOS toolchain. Retiring React removes the need to maintain React, Vite, TypeScript and Node.js for the client. PostgreSQL, the engine installations, and the scoped WebKit renderer for third-party Anki cards still serve the native app. The port-8787 web build and web CI currently use npm. Removing those release targets is a separate repository change. [Desktop build](../../tools/build_local_desktop.sh) · [Web build](../../tools/build_local_restart.sh)
+For a Mac-only product, the desktop release builds with Cargo and the macOS toolchain. Retiring React removes the need to maintain React, Vite, TypeScript and Node.js for the client. PostgreSQL, the engine installations, and the scoped WebKit renderer for third-party Anki cards still serve the native app. At the time of the decision, the port-8787 web build and web CI still used npm. The removal on December 2, 2026 dropped them. [Desktop build](../../tools/build_local_desktop.sh) · [Server build](../../tools/build_local_restart.sh)
 
 Earlier work covers long-match Analysis navigation, native Library analysis-job updates, and other workspace checks. [Earlier parity review](gpui-browser-parity.md)
 
@@ -44,6 +46,6 @@ Both clients ran on the same M4 Pro Mac mini. The release GPUI test shell used t
 
 **Backup compatibility.** After each cross-client restore and reopening the match, a fresh export was compared with the source across all 55 archive tables, ignoring row order. GPUI reproduced every row of the React export exactly. React reproduced every row of the GPUI export and initialized three previously empty settings tables with one default row each (`opening_book_settings`, `configuration_profiles`, and `configuration_state`). The original match, position, and study rows were identical in both directions.
 
-Paired screenshots, final match histories, Anki schedule readbacks, both fixture backups, and the table audit are under `local-data/reviews/gpui-retirement-final/` in this worktree. The Rust macOS client can ship without a React, Vite, TypeScript, or Node.js build. PostgreSQL, the selected engine, and Anki for its integration remain runtime dependencies. The repository still contains the browser build and its CI job.
+Paired screenshots, final match histories, Anki schedule readbacks, both fixture backups, and the table audit are under `local-data/reviews/gpui-retirement-final/` in this worktree. The Rust macOS client can ship without a React, Vite, TypeScript, or Node.js build. PostgreSQL, the selected engine, and Anki for its integration remain runtime dependencies. At the time, the repository still contained the browser build and its CI job.
 
 The final release-mode Rust workspace run passed 997 tests, including 136 desktop tests and the new Anki interpreter regression. The repository marked 179 opt-in tests ignored. Workspace Clippy passed for all targets with warnings denied. Formatting, the diff whitespace check, and strict code-signature verification of the rebuilt macOS app also passed.

@@ -6,21 +6,19 @@ These endpoints cover common library and analysis operations. The complete contr
 cargo run --locked --quiet -p neondojo --example openapi > docs/openapi.json
 ```
 
-For the archived browser client, `npm run api:types --prefix web` also regenerates its TypeScript declarations.
-
 ### Local access
 
-The API has no authentication and is meant to be reached from the same machine only. Besides binding to loopback (`NEONDOJO_BIND`), requests to the API and the built frontend (including static assets and client-side routes) pass one guard (`backend/src/local_origin.rs`) that answers HTTP 403 with the usual `{ "error": ... }` body when:
+The API has no authentication and is meant to be reached from the same machine only. Besides binding to loopback (`NEONDOJO_BIND`), every request, including paths outside `/api`, passes one guard (`backend/src/local_origin.rs`) that answers HTTP 403 with the usual `{ "error": ... }` body when:
 
 - `Host` (or the HTTP/2 authority) is not `localhost`, `127.0.0.1` or `[::1]`, with any port. This blocks DNS rebinding, so the API cannot be reached through another host name, including a LAN address.
 - A `POST`, `PUT`, `PATCH` or `DELETE` carries an `Origin` other than `http://localhost`, `http://127.0.0.1` or `http://[::1]` (any port), `tauri://localhost` or `http(s)://tauri.localhost`. `Origin: null` is refused.
 - Such a request has no `Origin` but `Sec-Fetch-Site: cross-site`.
 
-Clients that send neither `Origin` nor `Sec-Fetch-Site`, such as `curl` or scripts, are not affected. The Vite dev server and the Playwright harness forward the browser's loopback `Host` and `Origin` unchanged.
+Clients that send neither `Origin` nor `Sec-Fetch-Site`, such as `curl` or scripts, are not affected.
 
 ### Errors
 
-Every API error is a JSON `ErrorBody`: `error` holds a message. Configuration and profile errors, and the errors other endpoints pass on from them, add a stable `code` and the affected `issues` (`path`, `code`, `message`, and `engine` for an unavailable engine). The web client reads all of them through `web/src/shared/http/api.ts` (`HttpError`) and translates the codes in `web/src/settings/profiles/configuration-error-messages.ts`; a code it does not know is shown with the server's message. A malformed JSON body or query is HTTP 422. A malformed path, such as an invalid UUID, and a request that is not multipart where an upload is expected are HTTP 400; `/api/positions/{id}/bookmark` and `PUT`/`DELETE /api/decks/{id}` answer a malformed id with 422. An unknown path under `/api` is HTTP 404, and a method an endpoint does not have is HTTP 405 with an `Allow` header.
+Every API error is a JSON `ErrorBody`: `error` holds a message. Configuration and profile errors, and the errors other endpoints pass on from them, add a stable `code` and the affected `issues` (`path`, `code`, `message`, and `engine` for an unavailable engine). A malformed JSON body or query is HTTP 422. A malformed path, such as an invalid UUID, and a request that is not multipart where an upload is expected are HTTP 400; `/api/positions/{id}/bookmark` and `PUT`/`DELETE /api/decks/{id}` answer a malformed id with 422. An unknown path under `/api` is HTTP 404, and a method an endpoint does not have is HTTP 405 with an `Allow` header.
 
 Handlers take `Json`, `Query`, `Path` and `Multipart` from `backend/src/json_errors.rs`, because Axum's own extractors reject with plain text. `clippy.toml` bans Axum's, and `backend/tests/api_errors.rs` sends malformed requests to every endpoint of the OpenAPI document.
 

@@ -46,4 +46,4 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, SQLx, PostgreSQL
 - Convert GNUbg's native 0-ply numbering only at the GNUbg process boundary (`engine::gnubg_plies`); keep everything stored and exposed in NeonDojo's unified 1-ply convention.
 - Keep NeonGammon's internal identifier as `bgsage` across DB schemas, settings, and APIs, while presenting it as **NeonGammon** in user-facing output.
 - Enforce wheel/model integrity and real-position capability probes in [backend/src/engines/](src/engines/) (`worker.py` and `process.rs`), and never silently fall back to another engine on failure.
-- Run Python tests for the sidecar and helper scripts with `npm run test:themes --prefix web` (which runs `unittest discover -s tools -p 'test_*.py'`). [Verification](../docs/development/testing.md#verification)
+- Run Python tests for the sidecar and helper scripts with `python3 -m unittest discover -s tools -p 'test_*.py'`. [Verification](../docs/development/testing.md#verification)

@@ -310,11 +310,7 @@ impl IntoResponse for ApiError {
 pub(crate) type ApiResult<T> = Result<T, ApiError>;
 
 pub fn router(state: AppState) -> Router {
-    router_with_web_dir(state, None)
-}
-
-pub fn router_with_web_dir(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
-    let mut app = Router::new()
+    Router::new()
         .merge(crate::settings::routes())
         .merge(crate::configuration::routes())
         .merge(crate::profiles::routes())
@@ -377,7 +373,7 @@ pub fn router_with_web_dir(state: AppState, web_dir: Option<&std::path::Path>) -
             "/api/database-backup/target-counts",
             get(crate::database_backup::target_counts),
         )
-        // Not only the fallback: the web client's fallback replaces it.
+        // Unknown API paths answer with the structured JSON 404.
         .route("/api", any(not_found))
         .route("/api/", any(not_found))
         .route("/api/{*path}", any(not_found))
@@ -391,11 +387,7 @@ pub fn router_with_web_dir(state: AppState, web_dir: Option<&std::path::Path>) -
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(
             CorsLayer::new()
-                .allow_origin([
-                    "http://localhost:5173".parse().unwrap(),
-                    "http://127.0.0.1:5173".parse().unwrap(),
-                    "tauri://localhost".parse().unwrap(),
-                ])
+                .allow_origin(["tauri://localhost".parse().unwrap()])
                 .allow_methods([
                     axum::http::Method::GET,
                     axum::http::Method::POST,
@@ -407,15 +399,9 @@ pub fn router_with_web_dir(state: AppState, web_dir: Option<&std::path::Path>) -
                     header::CONTENT_TYPE,
                     header::HeaderName::from_static("last-event-id"),
                 ]),
-        );
-    if let Some(dir) = web_dir {
-        app = app.fallback_service(
-            tower_http::services::ServeDir::new(dir)
-                .not_found_service(tower_http::services::ServeFile::new(dir.join("index.html"))),
-        );
-    }
-    // Trace and guard every route, including the frontend and database backups.
-    app.layer(middleware::from_fn(crate::local_origin::guard))
+        )
+        // Trace and guard every route, including database backups.
+        .layer(middleware::from_fn(crate::local_origin::guard))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

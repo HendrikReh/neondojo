@@ -1,18 +1,14 @@
 /target/
 **/node_modules/
-/web/dist/
 .env
 *.log
 .DS_Store
-/web/test-results/
-/web/playwright-report/
 .worktrees/
-*.tsbuildinfo
 
-# Local third-party theme packages and reproducible build output.
+# Local third-party theme packages.
 /themes/*.zip
-/web/public/themes/
-/web/src/generated-themes.json
+# Untracked leftovers of the removed React client in older checkouts.
+/web/
 /tools/__pycache__/
 
 # Private test/demo matches and local data must never be committed.

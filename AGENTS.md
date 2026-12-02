@@ -1,11 +1,11 @@
 # NeonDojo repository guidance
 
-NeonDojo is a local backgammon study and play application for Apple Silicon macOS. Design for dense desktop use with a mouse and keyboard, especially on the Mac mini M4 Pro with 64 GB RAM. Mobile devices are outside the product scope. Put new macOS interface work in the native GPUI client. The React client is an archived browser reference. [Client maintenance decision](docs/reviews/gpui-client-retirement.md)
+NeonDojo is a local backgammon study and play application for Apple Silicon macOS. Design for dense desktop use with a mouse and keyboard, especially on the Mac mini M4 Pro with 64 GB RAM. Mobile devices are outside the product scope. The native GPUI client is the only user interface; the React browser client has been removed. [Client maintenance decision](docs/reviews/gpui-client-retirement.md)
 
 ## Before editing
 
 - Run `git status` and inspect staged and unstaged changes in the affected files. Preserve existing work. When several agents are active, give each task its own branch and worktree. Reserve the main checkout for reviews, merges, and running services. Keep Cargo build targets local to the worktree.
-- Read [backend/AGENTS.md](backend/AGENTS.md) for backend, migration, engine, or SQLx test changes. Read [web/AGENTS.md](web/AGENTS.md) for React, theme preparation, or Playwright changes.
+- Read [backend/AGENTS.md](backend/AGENTS.md) for backend, migration, engine, or SQLx test changes.
 - Use `rg` to find the module, callers, and tests that own the behavior. Check the current implementation and reference docs before following a dated plan. Make reversible decisions independently. Clarify ambiguities that would change backgammon rules, stored data, calculations, or user behavior. [README](README.md) · [Feature references](docs/reference/) · [Architecture](docs/development/architecture.md#repository-layout)
 - Get explicit authorization for destructive Git operations, database resets, or deletion of user data. Commit, push, and publish within the requested scope. For demo imports, use the app’s folder importer. The legacy `tools/rebuild_demo.py` activation can delete the internal saved-position collection on the current schema. [Private demo data](docs/development/architecture.md#private-demo-data)
 
@@ -16,7 +16,7 @@ NeonDojo is a local backgammon study and play application for Apple Silicon macO
 | Native windows, controls, and workspaces | Use the [desktop crate](crates/neondojo-desktop/src/). Reuse its GPUI Kit controls in [ui/](crates/neondojo-desktop/src/ui/) and decision views in [review/](crates/neondojo-desktop/src/review/). Call the typed [BackendFacade](backend/src/facade/) in-process through the desktop Tokio bridge. Keep the WebKit surface scoped to third-party Anki cards. |
 | Board, rules, and language | Put rendering, animation, themes, and sound in [neondojo-board](crates/neondojo-board/). Put pure rules, legal turns, notation, and GNUbg IDs in [neondojo-rules](crates/neondojo-rules/). Use [neondojo-i18n](crates/neondojo-i18n/) for native English and German strings and locale-aware formatting. |
 | Backend behavior | Put validation, persistence, and job or engine decisions in their owning [backend modules](docs/development/architecture.md#repository-layout). Both the facade and [Axum API](backend/src/api.rs) use the backend. Keep the rules shared across entry points. |
-| Shared configuration and browser reference | Change shared defaults in [configuration-options.json](shared/configuration-options.json) and check cross-language normalization with the [shared fixture](tests/fixtures/configuration-normalization.json). The [browser client](web/) uses REST, SSE, the existing npm scripts, and its lockfile. |
+| Shared configuration | Change shared defaults in [configuration-options.json](shared/configuration-options.json) and check normalization with the [shared fixture](tests/fixtures/configuration-normalization.json). |
 
 Keep refactors focused. Preserve observable behavior, file formats, and errors unless the task calls for a change.
 
@@ -31,7 +31,7 @@ Keep refactors focused. Preserve observable behavior, file formats, and errors u
 
 ## APIs, jobs, and engines
 
-- Rust handlers and schemas define OpenAPI. Preserve structured errors, HTTP status codes, revision conflicts, and stable pagination cursors. After a contract change, regenerate and review `docs/openapi.json` with `cargo run --locked --quiet -p neondojo --example openapi > docs/openapi.json`. Update affected callers. When updating the archived browser bindings, `npm run api:types --prefix web` generates both the contract and TypeScript types. [API reference](docs/development/api.md#api-reference)
+- Rust handlers and schemas define OpenAPI. Preserve structured errors, HTTP status codes, revision conflicts, and stable pagination cursors. After a contract change, regenerate and review `docs/openapi.json` with `cargo run --locked --quiet -p neondojo --example openapi > docs/openapi.json`. Update affected callers. [API reference](docs/development/api.md#api-reference)
 - Persist long analyses as background jobs. Preserve atomic claims, deduplication, checkpoints, lease recovery, and protection from stale workers. Keep each started job’s engine and profile snapshot immutable. Retain the source, depth, scope, and settings of results, including saved checker and cube rollouts. [Position rollouts](docs/reference/analysis.md#position-rollouts)
 - Store, display, and compare depths in XG/NeonGammon numbering. A raw neural-net evaluation is 1-ply. Convert only at the GNUbg boundary in `engine::gnubg_plies`. [Ply convention and supported depths](docs/reference/settings.md#ply-convention)
 - Start GNUbg with controlled process arguments. Bound runtime, concurrency, and output, and handle cancellation and cleanup. Verify its weights with a real position evaluation. GNUbg play also requires embedded Python.
@@ -56,7 +56,7 @@ DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo t
 
 - **Native UI.** Build with `./tools/build_local_desktop.sh --locked` and verify the changed workflow in the packaged app. Keep `strip = "none"` in the workspace profiles and build overrides. Enabling stripping through Cargo settings or `RUSTFLAGS` can break procedural-macro loading on macOS 27 with Rust 1.94.1. [Build profiles](Cargo.toml) · [Supported desktop resolutions](README.md#supported-desktop-resolutions)
 - **Python tools and sidecars.** Run `python3 -m unittest discover -s tools -p 'test_*.py'`. For engine, corpus, and rollout changes, select the relevant opt-in cases from the [testing guide](docs/development/testing.md#verification).
-- **Browser reference.** Run `npm test --prefix web`, `npm run typecheck:e2e --prefix web`, and `npm run build --prefix web` as applicable. In fresh worktrees, supply the local theme ZIPs or explicitly choose the built-in themes. For a live check, build before stopping the port-8787 service and reuse its database and engine settings. [Theme preparation](web/AGENTS.md#themes-and-build-scripts) · [Local restart](README.md#restart-neondojo-locally-on-port-8787)
+- **REST API service.** For a live check of the port-8787 backend, build before stopping the running service and reuse its database and engine settings. [Local restart](README.md#restart-neondojo-locally-on-port-8787)
 - **Documentation.** Verify commands, paths, links, and UI labels against the implementation. Update the relevant guide when behavior, configuration, APIs, or workflows change.
-- **CI.** The default workflow runs nightly on `main`, on pushes to `release/**`, and on manual dispatch. Run relevant checks locally before merging a PR. The browser reference has a separate manual workflow. [Default CI](.github/workflows/ci.yml) · [Browser CI](.github/workflows/web-reference.yml)
+- **CI.** The default workflow runs nightly on `main`, on pushes to `release/**`, and on manual dispatch. Run relevant checks locally before merging a PR. [Default CI](.github/workflows/ci.yml)
 - Review the final diff for unrelated edits, duplicate rules, and sensitive data. Report the result, checks actually run, existing failures, and remaining limitations in the user’s language (German when unspecified).
