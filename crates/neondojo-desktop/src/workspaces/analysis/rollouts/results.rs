@@ -55,6 +55,7 @@ pub(super) fn local(
     pos: Option<&Position>,
     preview: Option<ActionCb<String>>,
     p: NeonPalette,
+    cx: &gpui_kit::App,
 ) -> impl IntoElement + use<> {
     let number = |n| format_decimal(locale, n, 3, 5);
     let equity = |n| format_equity_digits(locale, n, 4);
@@ -137,7 +138,8 @@ pub(super) fn local(
             .max_by(|(_, a), (_, b)| a.equity.total_cmp(&b.equity))
             .map(|(idx, _)| idx);
 
-        let widths = [
+        let layout = table::Layout::new("local-rollout-comparison-grid", cx);
+        let widths = layout.widths([
             Fill(118.),
             Fixed(68.),
             Fixed(68.),
@@ -149,7 +151,7 @@ pub(super) fn local(
             Fixed(44.),
             Fixed(44.),
             Fixed(44.),
-        ];
+        ]);
         let headings: [(&str, Option<&str>); 11] = [
             (
                 if checker {
@@ -176,21 +178,31 @@ pub(super) fn local(
         let mut grid = table::sized("local-rollout-comparison-grid", p, widths, 4.).child(
             table::header("headings", p).gap(px(4.)).children(
                 headings.into_iter().enumerate().map(|(i, (heading, tip))| {
-                    let content = div()
-                        .id(SharedString::from(format!("local-rollout-head-{i}")))
-                        .when_some(tip, |el, tip_text| {
-                            el.tooltip(move |w, cx| Tooltip::new(tip_text).build(w, cx))
-                        })
-                        .child(heading);
                     widths[i]
-                        .apply(table::head(i + 1))
-                        .when(i > 0, |cell| cell.text_right())
-                        .child(content)
+                        .apply(layout.heading(i, heading, p))
+                        .when_some(tip, |head, text| {
+                            head.tooltip(move |w, cx| Tooltip::new(text).build(w, cx))
+                        })
                 }),
             ),
         );
 
-        for (i, line) in result.lines.iter().enumerate() {
+        let lines = layout.sorted(result.lines.iter().enumerate(), |(_, line), col| {
+            use table::SortKey as Key;
+            match col {
+                0 => Key::text(source_line(locale, &line.label)),
+                1 => Key::number(line.equity),
+                2 | 3 => Key::optional(line.standard_error),
+                4 => Key::number(line.trials),
+                5..=10 => Key::optional(
+                    line.probabilities
+                        .as_ref()
+                        .and_then(|p| p.get(col - 5).copied()),
+                ),
+                _ => Key::Missing,
+            }
+        });
+        for (row, (i, line)) in lines.into_iter().enumerate() {
             let is_leading = best_idx == Some(i);
             let mut caption = source_line(locale, &line.label);
             if checker && let Some(pos) = pos {
@@ -254,7 +266,7 @@ pub(super) fn local(
             grid = grid.child(
                 table::row(
                     SharedString::from(format!("rollout-line-{}", line.label)),
-                    i + 2,
+                    row + 2,
                     p,
                 )
                 .gap(px(4.))

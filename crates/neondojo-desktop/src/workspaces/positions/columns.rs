@@ -542,6 +542,25 @@ impl DecisionTableColumn {
         Self::Source,
     ];
 
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|column| column.id() == id)
+    }
+
+    pub const fn sort(self) -> neondojo::recurring_mistakes::DecisionSearchSort {
+        use neondojo::recurring_mistakes::DecisionSearchSort as Sort;
+        match self {
+            Self::Match => Sort::Match,
+            Self::Move => Sort::Move,
+            Self::Kind => Sort::Kind,
+            Self::Score => Sort::Score,
+            Self::Cube => Sort::Cube,
+            Self::Played => Sort::Played,
+            Self::Best => Sort::Best,
+            Self::Loss => Sort::Loss,
+            Self::Source => Sort::Source,
+        }
+    }
+
     pub const fn spec(self) -> ColumnSpec {
         match self {
             Self::Match => ColumnSpec {

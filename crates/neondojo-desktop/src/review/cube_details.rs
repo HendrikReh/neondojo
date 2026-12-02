@@ -337,16 +337,27 @@ impl RenderOnce for CubeDecisionDetailsView {
                 )
             );
 
-            let mut table = table::root("cube-outcomes", p).accessibility_label(caption.clone());
-
-            for (index, &outcome) in rows.iter().enumerate() {
+            let layout = table::Layout::new("cube-outcomes", cx);
+            let columns = layout.columns([
+                (Fill(100.), I18n::t(locale, "board-review", "cubeOption")),
+                (Fixed(90.), I18n::t(locale, "app", "common.equity")),
+            ]);
+            let cell = table::cells(&columns);
+            let mut table = table::sized("cube-outcomes", p, columns.map(|(width, _)| width), 6.)
+                .accessibility_label(caption.clone())
+                .child(layout.text_header("headings", p, &columns));
+            let rows = layout.sorted(rows.iter().copied(), |outcome, col| match col {
+                0 => table::SortKey::text(label_for(*outcome)),
+                _ => table::SortKey::number(eval.value(*outcome)),
+            });
+            for (index, outcome) in rows.into_iter().enumerate() {
                 let is_best = outcome == best;
                 table = table.child(
-                    table::row(("outcome", index), index + 1, p)
+                    table::row(("outcome", index), index + 2, p)
                         .justify_between()
                         .bg(if is_best { p.selected } else { p.surface })
                         .child(
-                            table::cell(1)
+                            cell(1)
                                 .h_flex()
                                 .items_center()
                                 .gap(px(6.0))
@@ -365,7 +376,7 @@ impl RenderOnce for CubeDecisionDetailsView {
                                 }),
                         )
                         .child(
-                            table::cell(2)
+                            cell(2)
                                 .text_table()
                                 .tabular_nums()
                                 .font_weight(if is_best {
@@ -380,7 +391,7 @@ impl RenderOnce for CubeDecisionDetailsView {
             }
             root = root
                 .child(div().text_meta().text_color(p.muted).child(caption))
-                .child(table);
+                .child(table::scroll("cube-outcomes-scroll", table));
 
             if !self.response && too_good_to_double(eval, false) {
                 root = root.child(
@@ -416,22 +427,33 @@ impl RenderOnce for CubeDecisionDetailsView {
                                     .tabular_nums()
                                     .child(format_percent(locale, probs[index], 1))
                             };
-                            [
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .truncate()
-                                    .child(self.players[side].clone()),
-                                prob(i * 3),
-                                prob(i * 3 + 1),
-                                prob(i * 3 + 2),
-                            ]
+                            (
+                                [
+                                    table::SortKey::text(&self.players[side]),
+                                    table::SortKey::number(probs[i * 3]),
+                                    table::SortKey::number(probs[i * 3 + 1]),
+                                    table::SortKey::number(probs[i * 3 + 2]),
+                                ],
+                                [
+                                    div()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .truncate()
+                                        .child(self.players[side].clone()),
+                                    prob(i * 3),
+                                    prob(i * 3 + 1),
+                                    prob(i * 3 + 2),
+                                ],
+                            )
                         });
-                root = root.child(
-                    div()
-                        .id("cube-chances-table")
-                        .test_support()
-                        .child(table::summary(name, p, columns, rows)),
-                );
+                root = root.child(div().id("cube-chances-table").test_support().child(
+                    table::summary(
+                        table::Layout::new("cube-chances", cx),
+                        name,
+                        p,
+                        columns,
+                        rows,
+                    ),
+                ));
             } else if let Some(handler) = self.on_calculate_chances {
                 root = root.child(if self.calculating_chances {
                     div()

@@ -82,6 +82,7 @@ pub(crate) fn sort_spec(sort: &str) -> Option<(&'static str, &'static str)> {
         "black" => ("lower(m.black)", "text"),
         "match_length" => ("m.match_length", "integer"),
         "tournament" => ("lower(nullif(m.tournament,''))", "text"),
+        "play_mode" => ("m.play_mode", "text"),
         "format" => ("lower(m.format)", "text"),
         "position_count" => ("m.position_count", "integer"),
         "analysis_status" => ("analysis.status", "text"),
@@ -98,6 +99,25 @@ pub(crate) fn sort_spec(sort: &str) -> Option<(&'static str, &'static str)> {
         ),
         "black_pr" => (
             "(prj.result #>> '{performance_rating,players,1,value}')::float8",
+            "float8",
+        ),
+        "opponent" => (
+            "CASE scoped_player.sides WHEN 1 THEN lower(m.black) WHEN 2 THEN lower(m.white) END",
+            "text",
+        ),
+        "player_score" => (
+            "CASE WHEN m.white_score IS NOT NULL AND m.black_score IS NOT NULL THEN
+                CASE scoped_player.sides WHEN 2 THEN ARRAY[m.black_score,m.white_score]
+                ELSE ARRAY[m.white_score,m.black_score] END END",
+            "integer[]",
+        ),
+        "player_pr" => (
+            "CASE scoped_player.sides
+                WHEN 1 THEN (prj.result #>> '{performance_rating,players,0,value}')::float8
+                WHEN 2 THEN (prj.result #>> '{performance_rating,players,1,value}')::float8
+                ELSE (SELECT avg(value::float8) FROM (VALUES
+                    (prj.result #>> '{performance_rating,players,0,value}'),
+                    (prj.result #>> '{performance_rating,players,1,value}')) AS ratings(value)) END",
             "float8",
         ),
         _ => return None,
@@ -300,6 +320,7 @@ struct BrowsePlan {
     occurrences: bool,
     compact: bool,
     sort_uses_analysis: bool,
+    sort_uses_player: bool,
 }
 
 impl BrowsePlan {
@@ -362,6 +383,12 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
             "Occurrence sorting requires a position filter",
         ));
     }
+    let sort_uses_player = ["opponent", "player_score", "player_pr"].contains(&sort.as_str());
+    if sort_uses_player && p.player_scope().is_none() {
+        return Err(ApiError::invalid(
+            "Player-relative sorting requires a player profile",
+        ));
+    }
     let (expr, cast) = sort_spec(&sort).ok_or_else(|| ApiError::invalid("Unknown sort field"))?;
     let direction = p.direction.clone().unwrap_or("desc".into());
     if !["asc", "desc"].contains(&direction.as_str()) {
@@ -402,7 +429,8 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
     );
     let occurrences = p.position_id.is_some();
     let compact = ["tags", "comment"].contains(&sort.as_str());
-    let sort_uses_analysis = ["white_pr", "black_pr", "analysis_status"].contains(&sort.as_str());
+    let sort_uses_analysis =
+        ["white_pr", "black_pr", "analysis_status", "player_pr"].contains(&sort.as_str());
     Ok((
         BrowsePlan {
             sort,
@@ -416,6 +444,7 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
             occurrences,
             compact,
             sort_uses_analysis,
+            sort_uses_player,
         },
         after,
     ))
@@ -492,6 +521,10 @@ async fn resolve_browse_cursor(
             "tags",
             "comment",
             "score",
+            "play_mode",
+            "opponent",
+            "player_score",
+            "player_pr",
         ]
         .contains(&plan.sort.as_str()),
         Some(key) => match plan.cast {
@@ -545,6 +578,14 @@ fn push_browse_query<'a>(
     }
     if plan.sort_uses_analysis {
         q.push(MATCH_ANALYSIS_JOINS);
+    }
+    if plan.sort_uses_player
+        && let Some((id, virtual_profile)) = p.player_scope()
+    {
+        q.push(" CROSS JOIN LATERAL (SELECT bit_or(1 << mp.side) AS sides ")
+            .push(crate::player_scope::match_sides_from(virtual_profile))
+            .push_bind(id)
+            .push(") scoped_player");
     }
     q.push(occurrence_join).push(" WHERE NOT m.collection_only");
     library_filters(q, p, &plan.date_field)?;

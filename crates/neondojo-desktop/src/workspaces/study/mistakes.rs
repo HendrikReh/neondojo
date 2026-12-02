@@ -428,7 +428,8 @@ pub fn render_recurring_mistakes(
     }
 
     // Mistake Groups Table
-    let columns = [
+    let layout = table::Layout::new("study-mistakes-table", cx);
+    let columns = layout.columns([
         (Fill(80.), I18n::t(locale, "game-plan", "title")),
         (Fixed(140.), I18n::t(locale, "recurring-mistakes", "kind")),
         (
@@ -446,7 +447,7 @@ pub fn render_recurring_mistakes(
         ),
         (Fixed(110.), I18n::t(locale, "recurring-mistakes", "trend")),
         (Fixed(92.), I18n::t(locale, "library", "actions")),
-    ];
+    ]);
     let table = table::sized(
         "study-mistakes-table",
         palette,
@@ -459,10 +460,11 @@ pub fn render_recurring_mistakes(
     .child(
         table::header("mistakes-head", palette).children(columns.iter().enumerate().map(
             |(idx, (width, label))| {
-                width
-                    .apply(table::head(idx + 1))
-                    .when((2..=6).contains(&idx), |head| head.text_right())
-                    .child(*label)
+                width.apply(if idx < 7 {
+                    layout.heading(idx, label, palette)
+                } else {
+                    layout.head(idx, palette).child(*label)
+                })
             },
         )),
     );
@@ -476,9 +478,30 @@ pub fn render_recurring_mistakes(
         loss100_txt: String,
         trend_txt: String,
     }
-    let groups: Vec<PreparedMistakeGroup> = data
-        .groups
-        .iter()
+    let groups: Vec<PreparedMistakeGroup> = layout
+        .sorted(&data.groups, |group, col| {
+            use table::SortKey as Key;
+            let rates = group.rates.as_ref();
+            match col {
+                0 => Key::text(game_plan_label(locale, group.game_plan)),
+                1 => Key::text(mistake_kind_label(locale, group.mistake_kind)),
+                2 => Key::number(group.count as f64),
+                3 => Key::number(group.match_count as f64),
+                4 => Key::optional(rates.map(|rates| rates.error_rate)),
+                5 => Key::optional(
+                    rates
+                        .filter(|rates| !rates.small_sample)
+                        .map(|rates| rates.loss_per_100),
+                ),
+                6 => Key::optional(
+                    rates
+                        .and_then(|rates| rates.trend.as_ref())
+                        .map(|trend| trend.recent_error_rate - trend.earlier_error_rate),
+                ),
+                _ => Key::Missing,
+            }
+        })
+        .into_iter()
         .map(|group| {
             let (rate_txt, loss100_txt, trend_txt) = match &group.rates {
                 Some(r) => (

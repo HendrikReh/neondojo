@@ -84,6 +84,17 @@ pub enum BenchmarkHistorySort {
     Status,
 }
 
+impl BenchmarkHistorySort {
+    const ALL: [Self; 6] = [
+        Self::Date,
+        Self::Engine,
+        Self::Plies,
+        Self::Total,
+        Self::Average,
+        Self::Status,
+    ];
+}
+
 /// Sort direction for the benchmark history table.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum SortDirection {
@@ -431,6 +442,21 @@ impl BenchmarkWorkspace {
             .and_then(|ctx| ctx.facade())
             .map(|f| f.benchmark_reference());
 
+        let order =
+            table::Layout::new("benchmark-history", cx)
+                .sort()
+                .and_then(|(index, descending)| {
+                    BenchmarkHistorySort::ALL
+                        .get(index)
+                        .map(|&sort| BenchmarkHistoryOrder {
+                            sort,
+                            direction: if descending {
+                                SortDirection::Desc
+                            } else {
+                                SortDirection::Asc
+                            },
+                        })
+                });
         let mut ws = Self {
             visible: false,
             mode: BenchmarkMode::Analysis,
@@ -454,7 +480,7 @@ impl BenchmarkWorkspace {
             expanded_details: HashSet::new(),
             expanded_comparison: HashSet::new(),
             methodology_open: false,
-            history_order: DEFAULT_BENCHMARK_HISTORY_ORDER,
+            history_order: order.unwrap_or(DEFAULT_BENCHMARK_HISTORY_ORDER),
             history_list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
             error_message: None,
             _load_task: None,
@@ -1286,21 +1312,38 @@ impl BenchmarkWorkspace {
             .border_color(p.border)
             .bg(p.surface)
             .child(div().text_panel().text_color(p.text).child(heading));
-        let columns = [
+        let layout = table::Layout::new("benchmark-comparison", cx);
+        let columns = layout.columns([
             (Fixed(200.), I18n::t(locale, "benchmark", "engineColumn")),
             (Fixed(70.), I18n::t(locale, "benchmark", "depth")),
             (Fixed(120.), col_median),
             (Fixed(180.), col_range),
             (Fill(90.), I18n::t(locale, "benchmark", "details")),
-        ];
+        ]);
         let cell = table::cells(&columns);
-        let mut table = table::sized(
-            "benchmark-comparison",
-            p,
-            columns.map(|(width, _)| width),
-            6.,
-        )
-        .child(table::text_header("headings", p, &columns));
+        let mut table =
+            table::sized(
+                "benchmark-comparison",
+                p,
+                columns.map(|(width, _)| width),
+                6.,
+            )
+            .child(table::header("headings", p).children(
+                columns.iter().enumerate().map(|(i, (width, label))| {
+                    width.apply(if i < 4 {
+                        layout.heading(i, label, p)
+                    } else {
+                        layout.head(i, p).child(*label)
+                    })
+                }),
+            ));
+        let groups = layout.sorted(groups, |row, col| match col {
+            0 => table::SortKey::text(&row.run.engine_name),
+            1 => table::SortKey::number(row.run.plies),
+            2 => table::SortKey::number(row.median),
+            3 => table::SortKey::number(row.minimum),
+            _ => table::SortKey::Missing,
+        });
         for (index, row) in groups.into_iter().enumerate() {
             let run = &row.run;
             let run_id = run.id;
@@ -1411,8 +1454,10 @@ impl BenchmarkWorkspace {
         let sorted = sort_benchmark_runs(mode_runs, self.history_order, play, locale);
         let entity = cx.entity().clone();
 
+        let layout = table::Layout::new("benchmark-history", cx);
+        let details_width = layout.width(6, Fill(100.));
         use BenchmarkHistorySort::{Average, Date, Engine, Plies, Status, Total};
-        let columns = [
+        let defaults = [
             (Date, "date", Fixed(145.)),
             (Engine, "engineColumn", Fixed(130.)),
             (Plies, "depth", Fixed(65.)),
@@ -1424,38 +1469,41 @@ impl BenchmarkWorkspace {
             ),
             (Status, "status", Fixed(130.)),
         ];
+        let columns = std::array::from_fn::<_, 6, _>(|index| {
+            let (sort, label, width) = defaults[index];
+            (sort, label, layout.width(index, width))
+        });
         // Total time only exists in Analysis. Columns after it move left in Play.
         let index = move |i: usize| i + 1 - usize::from(play && i > 3);
         let cell = move |i: usize| columns[i].2.apply(table::cell(index(i)));
-        let sort_header =
-            |i: usize, (sort, key, width): (BenchmarkHistorySort, &str, table::ColumnWidth)| {
-                let label = I18n::t(locale, "benchmark", key);
-                let active = self.history_order.sort == sort;
-                let arrow = if active {
-                    match self.history_order.direction {
-                        SortDirection::Asc => " ↑",
-                        SortDirection::Desc => " ↓",
-                    }
-                } else {
-                    ""
-                };
-                let ent = entity.clone();
-                width
-                    .apply(gpui_kit::base::TableHead::new(
-                        SharedString::from(format!("bench-sort-{sort:?}")),
-                        index(i),
-                    ))
-                    .cursor_pointer()
-                    .text_table_heading()
-                    .text_color(if active { p.accent } else { p.muted })
-                    .on_click(move |_, _, cx| {
-                        ent.update(cx, |ws, cx| {
-                            ws.history_order = next_benchmark_history_order(ws.history_order, sort);
-                            cx.notify();
-                        });
-                    })
-                    .child(format!("{label}{arrow}"))
-            };
+        let sort_header = |i: usize,
+                           (sort, key, width): (
+            BenchmarkHistorySort,
+            &'static str,
+            table::ColumnWidth,
+        )| {
+            let label = I18n::t(locale, "benchmark", key);
+            let descending = (self.history_order.sort == sort)
+                .then_some(self.history_order.direction == SortDirection::Desc);
+            let ent = entity.clone();
+            let head = gpui_kit::base::TableHead::new(
+                SharedString::from(format!("bench-sort-{sort:?}")),
+                index(i),
+            )
+            .child(table::sort_button(i, label, descending, p, move |_, cx| {
+                ent.update(cx, |ws, cx| {
+                    ws.history_order = next_benchmark_history_order(ws.history_order, sort);
+                    table::update_preferences("benchmark-history", cx, |prefs| {
+                        prefs.sort = Some(crate::local_state::TableSort::new(
+                            i.to_string(),
+                            ws.history_order.direction == SortDirection::Desc,
+                        ));
+                    });
+                    cx.notify();
+                });
+            }));
+            width.apply(layout.resize_head(head, i, p))
+        };
 
         let container = div()
             .v_flex()
@@ -1517,11 +1565,11 @@ impl BenchmarkWorkspace {
                     .filter(|(_, (sort, _, _))| !play || *sort != Total)
                     .map(|(i, column)| sort_header(i, column)),
             )
-            .child(Fill(100.).apply(table::head(index(6))).child(I18n::t(
-                locale,
-                "benchmark",
-                "details",
-            )));
+            .child(
+                details_width
+                    .apply(layout.resize_head(table::head(index(6)), 6, p))
+                    .child(I18n::t(locale, "benchmark", "details")),
+            );
         let list_height = px((row_count as f32 * 44.0).clamp(160.0, 520.0));
         let virtual_rows = list(self.history_list_state.clone(), move |row_index, _, _| {
             let Some(run) = sorted.get(row_index) else {
@@ -1602,7 +1650,7 @@ impl BenchmarkWorkspace {
                         }),
                 )
                 .child(
-                    Fill(100.)
+                    details_width
                         .apply(table::cell(index(6)))
                         .h_flex()
                         .items_center()
@@ -1808,7 +1856,7 @@ impl BenchmarkWorkspace {
                 .into_iter()
                 .filter(|(sort, _, _)| !play || *sort != Total)
                 .map(|(_, _, width)| width)
-                .chain([Fill(100.)]),
+                .chain([details_width]),
             6.,
         )
         .child(header_row)

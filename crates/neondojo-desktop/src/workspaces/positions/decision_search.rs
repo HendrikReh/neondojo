@@ -262,6 +262,7 @@ pub struct DecisionSearchView {
     // Applied query & results
     applied_query: Option<DecisionFilterDraft>,
     pub(super) direction: LossDirection,
+    pub(super) sort_column: DecisionTableColumn,
     page: usize,
     total: usize,
     items: Vec<DecisionHitRow>,
@@ -378,13 +379,30 @@ impl DecisionSearchView {
             )
             .col_resizable(true)
             .col_movable(false)
-            .sortable(true)
+            .sortable(false)
         });
         let table_host = cx.new(|cx| DecisionSearchTableHost::new(table_state.clone(), cx));
         subscriptions.push(cx.subscribe(&table_state, Self::on_table_event));
         subscriptions.push(cx.observe_global::<crate::i18n::LocaleGlobal>(|this, cx| {
             this.sync_table(cx);
         }));
+
+        let saved = cx
+            .try_global::<crate::local_state::LocalUiState>()
+            .and_then(|state| state.tables.get("decision-search"));
+        let mut table_layout = DecisionTableLayout::default();
+        if let Some(saved) = saved {
+            table_layout.column_widths.clone_from(&saved.widths);
+        }
+        let sort = saved.and_then(|prefs| prefs.sort.as_ref());
+        let sort_column = sort
+            .and_then(|sort| DecisionTableColumn::from_id(&sort.column))
+            .unwrap_or(DecisionTableColumn::Loss);
+        let direction = if sort.is_some_and(|sort| !sort.descending) {
+            LossDirection::Asc
+        } else {
+            LossDirection::Desc
+        };
 
         let view = Self {
             facade,
@@ -409,7 +427,8 @@ impl DecisionSearchView {
             opponent_away_input,
             more_filters_open: false,
             applied_query: None,
-            direction: LossDirection::Desc,
+            direction,
+            sort_column,
             page: 1,
             total: 0,
             items: Vec::new(),
@@ -420,7 +439,7 @@ impl DecisionSearchView {
             preview_bookmarked: None,
             bookmark_busy: false,
             bookmark_read: None,
-            table_layout: DecisionTableLayout::default(),
+            table_layout,
             table_state,
             table_host,
             column_picker_open: false,
@@ -715,17 +734,35 @@ impl DecisionSearchView {
         cx.notify();
     }
 
-    pub fn toggle_loss_sort(&mut self, cx: &mut Context<Self>) {
-        self.direction = match self.direction {
-            LossDirection::Desc => LossDirection::Asc,
-            LossDirection::Asc => LossDirection::Desc,
+    pub fn toggle_sort(&mut self, column: DecisionTableColumn, cx: &mut Context<Self>) {
+        self.direction = if column == self.sort_column {
+            match self.direction {
+                LossDirection::Desc => LossDirection::Asc,
+                LossDirection::Asc => LossDirection::Desc,
+            }
+        } else if column == DecisionTableColumn::Loss {
+            LossDirection::Desc
+        } else {
+            LossDirection::Asc
         };
+        self.sort_column = column;
+        self.persist_table_preferences(cx);
         self.page = 1;
         self.sync_table(cx);
         if self.applied_query.is_some() {
             self.execute_search(cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn persist_table_preferences(&self, cx: &mut App) {
+        crate::ui::table::update_preferences("decision-search", cx, |prefs| {
+            prefs.sort = Some(crate::local_state::TableSort::new(
+                self.sort_column.id(),
+                self.direction == LossDirection::Desc,
+            ));
+            prefs.widths.clone_from(&self.table_layout.column_widths);
+        });
     }
 
     pub fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
@@ -747,13 +784,11 @@ impl DecisionSearchView {
         else {
             return;
         };
+        let sort = self.sort_column.sort();
         let generation = self.begin_search();
-        let Some(task) =
-            spawn_facade_read(
-                cx,
-                move || async move { facade.search_decisions(query).await },
-            )
-        else {
+        let Some(task) = spawn_facade_read(cx, move || async move {
+            facade.search_decisions_sorted(query, sort).await
+        }) else {
             self.loading = false;
             return;
         };
@@ -1330,6 +1365,7 @@ impl DecisionSearchView {
                             .on_click(move |_, _, cx| {
                                 ent_rw.update(cx, |v, cx| {
                                     v.table_layout.reset_widths();
+                                    v.persist_table_preferences(cx);
                                     v.sync_table(cx);
                                     cx.notify();
                                 });

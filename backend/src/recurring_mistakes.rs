@@ -29,10 +29,10 @@ pub use index::{backfill_batch, refresh_match};
 #[doc(hidden)]
 pub mod query_plans;
 mod search;
-pub(crate) use search::search_decisions_service;
+pub(crate) use search::search_decisions_sorted_service;
 pub use search::{
     CubeOwnerFilter, DecisionHit, DecisionKind, DecisionSearchPage, DecisionSearchQuery,
-    LossDirection,
+    DecisionSearchSort, LossDirection,
 };
 pub(crate) mod source;
 use source::{SourceDecision, load, players};

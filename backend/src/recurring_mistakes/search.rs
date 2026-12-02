@@ -94,6 +94,41 @@ impl LossDirection {
     }
 }
 
+/// Native decision-table columns. The HTTP search retains loss ordering.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DecisionSearchSort {
+    Match,
+    Move,
+    Kind,
+    Score,
+    Cube,
+    Played,
+    Best,
+    #[default]
+    Loss,
+    Source,
+}
+
+impl DecisionSearchSort {
+    fn keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Match => &["lower(d.hit->'players'->>0)", "lower(d.hit->'players'->>1)"],
+            Self::Move => &["d.game_no", "d.decision_no"],
+            Self::Kind => &["COALESCE(NULLIF(d.mistake_kind, ''), d.question_kind)"],
+            Self::Score => &["d.away_own", "d.away_opponent", "d.hit->>'crawford'"],
+            Self::Cube => &["d.cube_value"],
+            Self::Played => &["lower(d.hit->>'played')"],
+            Self::Best => &["lower(d.hit->>'best')"],
+            Self::Loss => &["d.equity_loss"],
+            Self::Source => &[
+                "lower(d.hit->>'engine')",
+                "(d.hit->>'plies')::int",
+                "d.hit->>'depth'",
+            ],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CubeOwnerFilter {
@@ -225,6 +260,7 @@ pub(super) struct Search {
     cube_value: Option<i32>,
     owner: Option<&'static str>,
     direction: LossDirection,
+    sort: DecisionSearchSort,
     page: usize,
     limit: usize,
 }
@@ -280,6 +316,7 @@ impl Search {
             cube_value: q.cube_value,
             owner: q.cube_owner.map(CubeOwnerFilter::name),
             direction: q.direction.unwrap_or_default(),
+            sort: DecisionSearchSort::Loss,
             page,
             limit,
         })
@@ -320,6 +357,24 @@ impl Search {
     /// only the hits of the chosen page are read from the table.
     pub(super) fn page_sql(&self) -> String {
         let (join, scope) = self.scope();
+        if self.sort != DecisionSearchSort::Loss {
+            let direction = match self.direction {
+                LossDirection::Asc => "ASC",
+                LossDirection::Desc => "DESC",
+            };
+            let order = self
+                .sort
+                .keys()
+                .iter()
+                .map(|key| format!("{key} {direction} NULLS LAST"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return format!(
+                "SELECT d.hit FROM decision_index d {join}
+                 WHERE d.player_name=ANY($1) AND {scope} AND {FILTER}
+                 ORDER BY {order}, d.match_id, d.seq LIMIT $12 OFFSET $13"
+            );
+        }
         let order = self.direction.order_by();
         format!(
             "WITH page AS MATERIALIZED (
@@ -391,7 +446,16 @@ pub(crate) async fn search_decisions_service(
     s: &AppState,
     q: DecisionSearchQuery,
 ) -> Result<DecisionSearchPage, crate::domain_error::DomainError> {
-    let search = Search::new(&s.pool, q).await?;
+    search_decisions_sorted_service(s, q, DecisionSearchSort::Loss).await
+}
+
+pub(crate) async fn search_decisions_sorted_service(
+    s: &AppState,
+    q: DecisionSearchQuery,
+    sort: DecisionSearchSort,
+) -> Result<DecisionSearchPage, crate::domain_error::DomainError> {
+    let mut search = Search::new(&s.pool, q).await?;
+    search.sort = sort;
     let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
     super::index::require_current(s, &mut tx, search.database(), search.player(), false).await?;
     let (items, total) = search.read(&mut tx).await?;
@@ -440,6 +504,7 @@ mod tests {
             cube_value: None,
             owner: None,
             direction: LossDirection::Desc,
+            sort: DecisionSearchSort::Loss,
             page: 1,
             limit,
         }

@@ -736,6 +736,7 @@ impl Render for LocalDialog {
                             self.pos.as_ref(),
                             preview,
                             p,
+                            cx,
                         ));
                     }
                     Err(_) => body = body.child(label(locale, "unreadable")),

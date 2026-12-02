@@ -680,13 +680,14 @@ impl SimilarPositionsView {
         } else {
             section = section.child(self.chart.clone());
 
-            let columns = [
+            let layout = table::Layout::new("similar-history-table", cx);
+            let columns = layout.columns([
                 (Fixed(180.), pb("practiceCompletedAt")),
                 (Fixed(90.), "Type"),
                 (Fixed(110.), pb("practiceScoredMoves")),
                 (Fixed(90.), "Missed"),
                 (Fill(85.), pb("practiceAverageLoss")),
-            ];
+            ]);
             let cell = table::cells(&columns);
             let mut hist_table = table::sized(
                 "similar-history-table",
@@ -697,15 +698,23 @@ impl SimilarPositionsView {
             .accessibility_label(pb("practiceHistory"))
             .row_count(self.history.len() + 1)
             .column_count(columns.len())
-            .child(table::header("similar-history-head", p).children(
-                columns.iter().enumerate().map(|(i, (width, label))| {
-                    width
-                        .apply(table::head(i + 1))
-                        .when(i == 4, |head| head.text_right())
-                        .child(*label)
-                }),
-            ));
-            for (row_index, round) in self.history.iter().enumerate() {
+            .child(
+                table::header("similar-history-head", p).children(
+                    columns
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (width, label))| width.apply(layout.heading(i, label, p))),
+                ),
+            );
+            let rounds = layout.sorted(&self.history, |round, col| match col {
+                0 => table::SortKey::number(round.completed_at.timestamp_millis() as f64),
+                1 => table::SortKey::number(i32::from(round.is_retry)),
+                2 => table::SortKey::number(round.scored_moves),
+                3 => table::SortKey::number(round.missed_moves),
+                4 => table::SortKey::number(round.average_equity_loss),
+                _ => table::SortKey::Missing,
+            });
+            for (row_index, round) in rounds.into_iter().enumerate() {
                 let kind_lbl = pb(if round.is_retry {
                     "practiceRoundRetry"
                 } else {
@@ -963,10 +972,10 @@ impl Render for SimilarPositionsView {
             let last_page = self.hits.len().div_ceil(SIMILAR_PAGE_SIZE).max(1);
             let page = self.page.clamp(1, last_page);
             let start = (page - 1) * SIMILAR_PAGE_SIZE;
-            let page_rows = &self.hits[start..(start + SIMILAR_PAGE_SIZE).min(self.hits.len())];
             let active_id = self.active_preview().map(|h| h.position.id);
 
-            let columns = [
+            let layout = table::Layout::new("similar-results-table", cx);
+            let columns = layout.columns([
                 (Fill(170.), pb("groupMatch")),
                 (Fixed(110.), pb("player")),
                 (Fixed(56.), pb("gameNumber")),
@@ -976,14 +985,43 @@ impl Render for SimilarPositionsView {
                 (Fixed(100.), ds("played")),
                 (Fixed(76.), ds("loss")),
                 (Fixed(80.), pb("checkerDistance")),
-            ];
+            ]);
+            let sorted = layout.sorted(&self.hits, |hit, col| {
+                use table::SortKey as Key;
+                match col {
+                    0 => Key::text(&hit.match_name),
+                    1 => Key::text(if hit.position.player == 0 {
+                        &hit.white
+                    } else {
+                        &hit.black
+                    }),
+                    2 => Key::number(hit.position.game_no),
+                    3 => Key::number(hit.position.ply),
+                    4 => {
+                        let context = decode_match_context(&hit.position.gnubg_match_id);
+                        let own = usize::from(hit.position.player != 0);
+                        if context.length > 0 {
+                            Key::Pair(
+                                context.length - context.scores[own],
+                                context.length - context.scores[1 - own],
+                            )
+                        } else {
+                            Key::Missing
+                        }
+                    }
+                    5 => Key::number(decode_match_context(&hit.position.gnubg_match_id).cube),
+                    6 => Key::text(&hit.position.notation),
+                    7 => Key::optional(hit.equity_loss),
+                    8 => Key::number(hit.distance),
+                    _ => Key::Missing,
+                }
+            });
+            let page_rows = &sorted[start..(start + SIMILAR_PAGE_SIZE).min(sorted.len())];
             let header = table::header("similar-results-head", p).gap_0().children(
-                columns.iter().enumerate().map(|(i, (width, label))| {
-                    width
-                        .apply(table::head(i + 1))
-                        .when(i + 1 == columns.len(), |head| head.text_right())
-                        .child(*label)
-                }),
+                columns
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (width, label))| width.apply(layout.heading(i, label, p))),
             );
             let results =
                 table::sized(

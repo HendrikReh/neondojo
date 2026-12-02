@@ -797,32 +797,31 @@ fn render_player_stats_card(
         .child(
             // Grade matrix: Severity | Total | Checker | Cube
             {
-                let widths = [Fixed(52.), Fill(0.), Fill(0.), Fill(0.)];
-                table::root(("stats-grades", player_idx as usize), p)
-                    .child(
-                        table::header("headings", p)
-                            .child(widths[0].apply(table::head(1)).child(I18n::t(
-                                locale,
-                                "review-statistics",
-                                "errors",
-                            )))
-                            .child(widths[1].apply(table::head(2)).text_right().child(I18n::t(
-                                locale,
-                                "review-statistics",
-                                "total",
-                            )))
-                            .child(widths[2].apply(table::head(3)).text_right().child(I18n::t(
-                                locale,
-                                "review-statistics",
-                                "checker",
-                            )))
-                            .child(widths[3].apply(table::head(4)).text_right().child(I18n::t(
-                                locale,
-                                "review-statistics",
-                                "cube",
-                            ))),
-                    )
-                    .children(sev_rows.into_iter().enumerate().map(
+                let id = if player_idx == 0 {
+                    "analysis-stats-grades-white"
+                } else {
+                    "analysis-stats-grades-black"
+                };
+                let layout = table::Layout::new(id, cx);
+                let columns = layout.columns([
+                    (Fixed(52.), I18n::t(locale, "review-statistics", "errors")),
+                    (Fill(0.), I18n::t(locale, "review-statistics", "total")),
+                    (Fill(0.), I18n::t(locale, "review-statistics", "checker")),
+                    (Fill(0.), I18n::t(locale, "review-statistics", "cube")),
+                ]);
+                let widths = columns.map(|(width, _)| width);
+                let sev_rows =
+                    layout.sorted(sev_rows.into_iter().enumerate(), |(severity, row), col| {
+                        table::SortKey::number(match col {
+                            0 => *severity as i32,
+                            1 => row.2,
+                            2 => row.3,
+                            _ => row.4,
+                        })
+                    });
+                let grid = table::sized(("stats-grades", player_idx as usize), p, widths, 6.)
+                    .child(layout.text_header("headings", p, &columns))
+                    .children(sev_rows.into_iter().map(|(_, row)| row).enumerate().map(
                         |(i, (sev, glyph, tot, chk, cub))| {
                             let st = SeverityStyle::resolve(sev, &p);
                             let target = StatsDrilldownTarget {
@@ -878,7 +877,8 @@ fn render_player_stats_card(
                                     .child(format!("{cub}")),
                             )
                         },
-                    ))
+                    ));
+                table::scroll("stats-grades-scroll", grid)
             },
         )
 }
@@ -902,32 +902,34 @@ fn render_per_game_table(
         return div().into_any_element();
     }
 
-    let widths = [Fixed(95.), Fixed(60.), Fill(0.), Fill(0.)];
-    let mut table = table::root("analysis-stats-games-table", p).child(
-        table::header("headings", p)
-            .child(widths[0].apply(table::head(1)).child(I18n::t(
-                locale,
-                "review-statistics",
-                "games",
-            )))
-            .child(
-                widths[1]
-                    .apply(table::head(2))
-                    .child(I18n::t(locale, "library", "score")),
-            )
-            .child(widths[2].apply(table::head(3)).text_right().child(I18n::t(
-                locale,
-                "analysis-match-header",
-                "whitePr",
-            )))
-            .child(widths[3].apply(table::head(4)).text_right().child(I18n::t(
-                locale,
-                "analysis-match-header",
-                "blackPr",
-            ))),
-    );
-
-    for (index, g) in games.iter().enumerate() {
+    let layout = table::Layout::new("analysis-stats-games-table", cx);
+    let columns = layout.columns([
+        (Fixed(95.), I18n::t(locale, "review-statistics", "games")),
+        (Fixed(60.), I18n::t(locale, "library", "score")),
+        (
+            Fill(0.),
+            I18n::t(locale, "analysis-match-header", "whitePr"),
+        ),
+        (
+            Fill(0.),
+            I18n::t(locale, "analysis-match-header", "blackPr"),
+        ),
+    ]);
+    let widths = columns.map(|(width, _)| width);
+    let mut table = table::sized("analysis-stats-games-table", p, widths, 6.)
+        .child(layout.text_header("headings", p, &columns));
+    let games = layout.sorted(games, |game, col| match col {
+        0 => table::SortKey::number(game.game_no),
+        1 => table::SortKey::Pair(game.white_score, game.black_score),
+        2..=3 => table::SortKey::optional(
+            game.summary
+                .as_ref()
+                .and_then(|summary| summary.performance_rating.as_ref())
+                .and_then(|rating| rating.players[col - 2].value),
+        ),
+        _ => table::SortKey::Missing,
+    });
+    for (index, g) in games.into_iter().enumerate() {
         let gno = g.game_no;
         let (game_label, open_label) = statistics_game_labels(locale, gno);
         let on_open = callbacks.on_open_game.clone();
@@ -998,7 +1000,7 @@ fn render_per_game_table(
         );
     }
 
-    table.into_any_element()
+    table::scroll("analysis-stats-games-scroll", table).into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1081,9 +1083,14 @@ fn render_match_analysis_comparison(
         let chk_label = I18n::t(locale, "review-statistics", "checker");
         let cube_label = I18n::t(locale, "review-statistics", "cube");
         let table = table::summary(
+            table::Layout::new("analysis-statistics-comparison", cx),
             I18n::t(locale, "analysis-catalog", "compare"),
             p,
-            [(Fill(0.), ""), (Fill(0.), "A"), (Fill(0.), "B")],
+            [
+                (Fill(0.), I18n::t(locale, "learning", "player")),
+                (Fill(0.), "A"),
+                (Fill(0.), "B"),
+            ],
             (0..2).map(|idx| {
                 let pa = &sa.players[idx];
                 let pb = &sb.players[idx];
@@ -1099,19 +1106,34 @@ fn render_match_analysis_comparison(
                     .and_then(|r| r.players[idx].value)
                     .map(|v| format_pr(locale, v))
                     .unwrap_or_else(|| "—".to_string());
-                [
-                    div().child(players[idx].clone()),
-                    div().tabular_nums().child(format!(
-                        "A: PR {pra} ({chk_label} -{}, {cube_label} -{})",
-                        format_decimal(locale, pa.checker_equity_loss, 3, 3),
-                        format_decimal(locale, pa.cube_equity_loss, 3, 3)
-                    )),
-                    div().tabular_nums().child(format!(
-                        "B: PR {prb} ({chk_label} -{}, {cube_label} -{})",
-                        format_decimal(locale, pb.checker_equity_loss, 3, 3),
-                        format_decimal(locale, pb.cube_equity_loss, 3, 3)
-                    )),
-                ]
+                (
+                    [
+                        table::SortKey::text(&players[idx]),
+                        table::SortKey::optional(
+                            sa.performance_rating
+                                .as_ref()
+                                .and_then(|r| r.players[idx].value),
+                        ),
+                        table::SortKey::optional(
+                            sb.performance_rating
+                                .as_ref()
+                                .and_then(|r| r.players[idx].value),
+                        ),
+                    ],
+                    [
+                        div().child(players[idx].clone()),
+                        div().tabular_nums().child(format!(
+                            "A: PR {pra} ({chk_label} -{}, {cube_label} -{})",
+                            format_decimal(locale, pa.checker_equity_loss, 3, 3),
+                            format_decimal(locale, pa.cube_equity_loss, 3, 3)
+                        )),
+                        div().tabular_nums().child(format!(
+                            "B: PR {prb} ({chk_label} -{}, {cube_label} -{})",
+                            format_decimal(locale, pb.checker_equity_loss, 3, 3),
+                            format_decimal(locale, pb.cube_equity_loss, 3, 3)
+                        )),
+                    ],
+                )
             }),
         );
         card = card.child(table);
