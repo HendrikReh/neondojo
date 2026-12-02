@@ -818,7 +818,13 @@ pub fn render_coach_toolbar(
     let p = palette;
     let choice = format_decision_choice(locale, session);
     let is_pass = decision.action.as_deref() == Some("pass");
-    let is_checker = matches!(decision.action.as_deref(), Some("move") | Some("pass"));
+    let help_key = match decision.action.as_deref() {
+        Some("pass") => Some(("play", "passReady")),
+        Some("move") => Some(("play-mode", "coachMoveHelp")),
+        Some("roll") => Some(("play-mode", "coachRollHelp")),
+        Some("double" | "take" | "drop") => Some(("play-mode", "coachCubeHelp")),
+        _ => None,
+    };
     let sev = if decision.revealed && decision.loss.is_some() {
         parse_play_severity(decision.severity.as_deref())
     } else {
@@ -904,12 +910,8 @@ pub fn render_coach_toolbar(
                         .palette(p)
                         .on_click(move |_: &ClickEvent, window, cx| on_open_details(window, cx)),
                 )
-                .when(is_checker, |this| {
-                    let help = if is_pass {
-                        I18n::t(locale, "play", "passReady")
-                    } else {
-                        I18n::t(locale, "play-mode", "coachMoveHelp")
-                    };
+                .when_some(help_key, |this, (namespace, key)| {
+                    let help = I18n::t(locale, namespace, key);
                     this.child(div().text_meta().text_color(p.muted).child(help))
                 }),
         )
