@@ -161,6 +161,12 @@ pub(super) fn compare(sqlite_path: PathBuf, plan: PathBuf) -> Result<()> {
         let (pg_id, _) = pg.import_file(fixture()).await?;
         let (expected, events) = expected_rows(&facade, pg_id).await?;
         let all = sqlite_rows(&sqlite, sqlite_id, ReviewFilter::default()).await?;
+        ensure!(
+            all.len() == 738 && expected.len() == 738,
+            "Expected 738 WC2014 decisions, found {} in SQLite and {} in PostgreSQL",
+            all.len(),
+            expected.len()
+        );
         ensure!(all.iter().map(key).eq(expected.keys().copied()), "All decision rows must match native PostgreSQL source order");
         for row in &all {
             let native = &expected[&key(row)];
