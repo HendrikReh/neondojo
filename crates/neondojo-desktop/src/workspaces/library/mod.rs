@@ -325,6 +325,10 @@ impl LibraryWorkspace {
             },
         ));
 
+        let saved_sort = local_state
+            .tables
+            .get("library-matches")
+            .and_then(|prefs| prefs.sort.as_ref());
         let mut workspace = Self {
             visible: true,
             facade,
@@ -334,8 +338,12 @@ impl LibraryWorkspace {
             matches: Rc::default(),
             total_matches: None,
             page: 1,
-            sort: "created_at".to_string(),
-            direction: SortDirection::Desc,
+            sort: saved_sort.map_or_else(|| "created_at".to_owned(), |sort| sort.column.clone()),
+            direction: if saved_sort.is_some_and(|sort| !sort.descending) {
+                SortDirection::Asc
+            } else {
+                SortDirection::Desc
+            },
             loading_matches: false,
             load_error: None,
             columns,
@@ -708,6 +716,12 @@ impl LibraryWorkspace {
             self.sort = sort_key.to_string();
             self.direction = SortDirection::Desc;
         }
+        crate::ui::table::update_preferences("library-matches", cx, |prefs| {
+            prefs.sort = Some(crate::local_state::TableSort::new(
+                self.sort.clone(),
+                self.direction == SortDirection::Desc,
+            ));
+        });
         self.page = 1;
         self.sync_match_table(current_locale(cx), cx);
         self.load_matches(cx);

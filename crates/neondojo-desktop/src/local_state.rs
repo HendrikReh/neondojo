@@ -22,7 +22,7 @@ const DEFAULT_LOCALE: &str = "en";
 const DEFAULT_BOARD_THEME: &str = "forest";
 const DEFAULT_EXTRAS_TOOL: &str = "benchmark";
 const ALL_CARDS_DECK: &str = "__all__";
-const MAX_COLUMN_WIDTH: u32 = 2400;
+pub(crate) const MAX_COLUMN_WIDTH: u32 = 2400;
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(150);
 
 /// Persisted top-level desktop window frame in logical pixels.
@@ -199,6 +199,31 @@ pub struct BootstrapPrefs {
     pub custom_themes_dir: Option<PathBuf>,
 }
 
+/// Column preferences for native tables, keyed by stable table identity.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TablePreferences {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub widths: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<TableSort>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableSort {
+    pub column: String,
+    pub descending: bool,
+}
+
+impl TableSort {
+    pub fn new(column: impl Into<String>, descending: bool) -> Self {
+        Self {
+            column: column.into(),
+            descending,
+        }
+    }
+}
+
 /// Authoritative local desktop UI state covering all 15 web local/session keys.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalUiState {
@@ -222,6 +247,8 @@ pub struct LocalUiState {
     pub library: LibraryUiPrefs,
     #[serde(default)]
     pub positions: PositionsUiPrefs,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tables: BTreeMap<String, TablePreferences>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_preview_width: Option<u32>,
     #[serde(default = "default_extras_tool")]
@@ -253,6 +280,7 @@ impl Default for LocalUiState {
             analysis_board_widths: AnalysisBoardWidths::default(),
             library: LibraryUiPrefs::default(),
             positions: PositionsUiPrefs::default(),
+            tables: BTreeMap::new(),
             card_preview_width: None,
             extras_tool: default_extras_tool(),
             play_session_id: None,
@@ -315,6 +343,13 @@ impl LocalUiState {
             *width = (*width).clamp(24, MAX_COLUMN_WIDTH);
         }
         for width in self.positions.column_widths.values_mut() {
+            *width = (*width).clamp(24, MAX_COLUMN_WIDTH);
+        }
+        for width in self
+            .tables
+            .values_mut()
+            .flat_map(|table| table.widths.values_mut())
+        {
             *width = (*width).clamp(24, MAX_COLUMN_WIDTH);
         }
         if let Some(width) = &mut self.card_preview_width {
@@ -497,6 +532,28 @@ fn default_true() -> bool {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn table_preferences_survive_loading_and_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ui-state.json");
+        let tables = serde_json::json!({
+            "analysis-candidate-table": {
+                "widths": {"1": 192},
+                "sort": {"column": "3", "descending": true}
+            },
+            "player-matches-table": {
+                "widths": {"0": 148},
+                "sort": {"column": "1", "descending": false}
+            }
+        });
+        fs::write(&path, serde_json::json!({"tables": tables}).to_string()).unwrap();
+        LocalUiState::load_or_default(&path)
+            .save_atomic(&path)
+            .unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved["tables"], tables);
+    }
 
     #[test]
     fn round_trip_atomic_persistence_and_sanitization() {

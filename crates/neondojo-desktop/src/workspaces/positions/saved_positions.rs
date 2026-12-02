@@ -558,6 +558,22 @@ impl SavedPositionsView {
         let facade = app_ctx.as_ref().and_then(|c| c.facade());
         let local_state = cx.try_global::<LocalUiState>().cloned().unwrap_or_default();
         let table_layout = SavedTableLayout::from_prefs(&local_state.positions);
+        let mut definition = PositionFilterDefinition::default();
+        if let Some(sort) = local_state
+            .tables
+            .get("saved-positions")
+            .and_then(|prefs| prefs.sort.as_ref())
+            && let Ok(column) =
+                serde_json::from_value(serde_json::Value::String(sort.column.clone()))
+        {
+            definition.sort = column;
+            definition.direction = Some(if sort.descending {
+                PositionBrowserDirection::Desc
+            } else {
+                PositionBrowserDirection::Asc
+            });
+        }
+        let draft = SavedFilterDraft::from_definition(&definition);
 
         let preview_board = cx.new(|cx| themed_board("saved-positions-preview-board", cx));
 
@@ -700,8 +716,8 @@ impl SavedPositionsView {
             visible: false,
             loaded_once: false,
             table_focus: cx.focus_handle(),
-            definition: PositionFilterDefinition::default(),
-            draft: SavedFilterDraft::default(),
+            definition,
+            draft,
             inputs,
             filters_expanded: false,
             invalid_filter: false,
@@ -978,6 +994,7 @@ impl SavedPositionsView {
             Some(def) => {
                 self.invalid_filter = false;
                 self.definition = def;
+                self.persist_sort(cx);
                 self.selected_ids.clear();
                 self.selected_cache.clear();
                 self.preview_id = None;
@@ -991,7 +1008,11 @@ impl SavedPositionsView {
     }
 
     pub fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.draft = SavedFilterDraft::default();
+        self.draft = SavedFilterDraft {
+            sort: self.definition.sort,
+            direction: self.definition.direction,
+            ..SavedFilterDraft::default()
+        };
         self.sync_inputs_from_draft(window, cx);
         self.apply_draft(cx);
     }
@@ -1013,9 +1034,21 @@ impl SavedPositionsView {
         self.draft.direction = Some(next_dir);
         self.definition.sort = clicked;
         self.definition.direction = Some(next_dir);
+        self.persist_sort(cx);
         self.sync_table(cx);
         self.load_page(1, cx);
         cx.notify();
+    }
+
+    fn persist_sort(&self, cx: &mut Context<Self>) {
+        if let Ok(serde_json::Value::String(column)) = serde_json::to_value(self.definition.sort) {
+            let descending =
+                effective_sort_direction(self.definition.sort, self.definition.direction)
+                    == PositionBrowserDirection::Desc;
+            crate::ui::table::update_preferences("saved-positions", cx, |prefs| {
+                prefs.sort = Some(crate::local_state::TableSort::new(column, descending));
+            });
+        }
     }
 
     pub fn choose_saved_search(

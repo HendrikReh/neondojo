@@ -31,7 +31,8 @@ use crate::keybindings::{
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
 use crate::settings::{
-    AppliedSettingsEvent, SavedPlayDefaults, SettingsDialogView, open_settings_dialog,
+    AppliedSettingsEvent, GnubgInstallationVerified, SavedPlayDefaults, SettingsDialogView,
+    open_settings_dialog,
 };
 use crate::theme::{
     NeonPalette, NeonPaletteId, NeonTheme, NeonTypographyExt, ResolvedMode, ThemeMode,
@@ -72,8 +73,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// External documentation links surfaced in the Help menu.
-pub const USER_GUIDE_URL: &str = "https://neondojo.org/docs/user-guide";
-pub const NEONGAMMON_MANUAL_URL: &str = "https://neondojo.org/docs/neongammon-manual";
+pub const USER_GUIDE_URL: &str = "https://hendrikreh.github.io/neondojo/user-guide/";
+pub const NEONGAMMON_MANUAL_URL: &str = "https://hendrikreh.github.io/neongammon/";
 
 type BootSnapshot = (
     Arc<CoreRuntime>,
@@ -635,16 +636,19 @@ impl AppShell {
             local.appearance.mode,
             &local,
         );
-        let credentials = cx.read_credentials(crate::settings::provider::KEYCHAIN_SERVICE);
+        let credentials = cx.background_executor().spawn(async {
+            use crate::settings::provider::{credentials_path, load_credentials};
+            match credentials_path() {
+                Some(path) => load_credentials(&path),
+                None => Ok(None),
+            }
+        });
         let task = TokioBridge::spawn_write(cx, async move {
             let mut core_config = core_config;
-            core_config.desktop_provider = match credentials
-                .await
-                .and_then(crate::settings::provider::decode_credentials)
-            {
+            core_config.desktop_provider = match credentials.await {
                 Ok(provider) => provider,
                 Err(_) => {
-                    tracing::warn!("AI assessment Keychain item could not be read");
+                    tracing::warn!("AI assessment credentials file could not be read");
                     Some(neondojo::match_assessment::AssessmentProvider::unavailable())
                 }
             };
@@ -809,7 +813,12 @@ impl AppShell {
                 };
                 shell.set_engine_status(
                     FooterEngineStatus {
-                        gnubg_health: health("gnubg"),
+                        // Settings can verify GNUbg while the startup probe is running.
+                        gnubg_health: if shell.engine_status.gnubg_health == EngineHealth::Busy {
+                            health("gnubg")
+                        } else {
+                            shell.engine_status.gnubg_health
+                        },
                         neongammon_health: health("bgsage"),
                     },
                     cx,
@@ -1455,6 +1464,12 @@ impl AppShell {
                 });
             })),
         );
+        cx.subscribe(&view, |shell, _, _: &GnubgInstallationVerified, cx| {
+            let mut status = shell.engine_status.clone();
+            status.gnubg_health = EngineHealth::Ready;
+            shell.set_engine_status(status, cx);
+        })
+        .detach();
         self.active_settings_view = Some(view);
         cx.notify();
     }
@@ -3043,6 +3058,40 @@ mod tests {
     use super::*;
     use neondojo::configuration::{ConfigurationLocale, UpdateConfiguration};
     use neondojo::runtime::CoreConfig;
+
+    #[gpui_kit::test]
+    fn help_opens_the_published_manuals(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        for (button, url) in [
+            (
+                "help-user-guide",
+                "https://hendrikreh.github.io/neondojo/user-guide/",
+            ),
+            (
+                "help-neongammon-manual",
+                "https://hendrikreh.github.io/neongammon/",
+            ),
+        ] {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click("header-help-button", cx);
+                window.render_frame(cx);
+                window.click(button, cx);
+            })
+            .unwrap();
+
+            assert_eq!(cx.opened_url().as_deref(), Some(url), "{button}");
+        }
+    }
 
     #[gpui_kit::test]
     fn retention_hidden_analysis_ticks_reuse_shell_in_play(cx: &mut gpui_kit::TestAppContext) {

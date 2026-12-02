@@ -6,7 +6,7 @@ use crate::{
     ui::action_button::ActionButton,
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, IntoElement, ParentElement, Styled, Task, Window,
+    AppContext, Context, Entity, IntoElement, ParentElement, Styled, Window,
     base::StyledExt,
     component::input::{Input, InputState},
     div, px,
@@ -17,73 +17,105 @@ use neondojo::{
 };
 use neondojo_i18n::I18n;
 
-pub(crate) const KEYCHAIN_SERVICE: &str = "NeonDojo AI match assessment";
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+};
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct ProviderAccount {
+struct ProviderCredentials {
     base_url: String,
     model: String,
+    key: String,
 }
 
-pub(crate) fn decode_credentials(
-    item: Option<(String, Vec<u8>)>,
-) -> anyhow::Result<Option<AssessmentProvider>> {
-    let Some((account, password)) = item else {
-        return Ok(None);
+pub(crate) fn credentials_path() -> Option<PathBuf> {
+    dirs::data_local_dir()
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join("NeonDojo/assessment-provider.json"))
+}
+
+fn read_saved_credentials(path: &Path) -> anyhow::Result<Option<ProviderCredentials>> {
+    let open = fs::symlink_metadata(path).and_then(|metadata| {
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "assessment credentials must be a regular file",
+            ));
+        }
+        File::open(path)
+    });
+    let file = match open {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
     };
-    let account: ProviderAccount = serde_json::from_str(&account)?;
-    String::from_utf8(password)
-        .ok()
-        .and_then(|key| AssessmentProvider::from_settings(&account.base_url, &account.model, key))
-        .map(Some)
-        .ok_or_else(|| anyhow::anyhow!("Invalid assessment credential"))
+    Ok(Some(serde_json::from_reader(io::BufReader::new(file))?))
 }
 
-/// Retain a saved secret only for its original provider, including the base path.
-fn retained_key(item: Option<(String, Vec<u8>)>, base_url: &str) -> Result<String, &'static str> {
-    let (account, password) = item.ok_or("providerInvalid")?;
-    let saved: ProviderAccount =
-        serde_json::from_str(&account).map_err(|_| "providerKeychainError")?;
-    if saved.base_url != base_url.trim().trim_end_matches('/') {
-        return Err("providerNeedsKey");
-    }
-    String::from_utf8(password).map_err(|_| "providerKeychainError")
+pub(crate) fn load_credentials(path: &Path) -> anyhow::Result<Option<AssessmentProvider>> {
+    read_saved_credentials(path)?
+        .map(|saved| {
+            AssessmentProvider::from_settings(&saved.base_url, &saved.model, saved.key)
+                .ok_or_else(|| anyhow::anyhow!("Invalid saved assessment provider"))
+        })
+        .transpose()
+}
+
+fn write_credentials_file(path: &Path, credentials: &ProviderCredentials) -> anyhow::Result<()> {
+    let directory = path.parent().expect("credentials path has a parent");
+    fs::create_dir_all(directory)?;
+    // The sibling temporary file is owner-only from creation and is cleaned up on error.
+    let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer(temp.as_file_mut(), credentials)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path)?;
+    Ok(())
 }
 
 fn save_provider(
-    base_url: String,
-    model: String,
+    path: &Path,
+    base_url: &str,
+    model: &str,
     entered_key: String,
-    cx: &App,
-) -> Task<Result<Option<AssessmentProvider>, &'static str>> {
-    let saved = entered_key
-        .is_empty()
-        .then(|| cx.read_credentials(KEYCHAIN_SERVICE));
-    cx.spawn(async move |cx| {
-        let key = match saved {
-            Some(read) => {
-                retained_key(read.await.map_err(|_| "providerKeychainError")?, &base_url)?
-            }
-            None => entered_key,
-        };
-        let provider = AssessmentProvider::from_settings(&base_url, &model, key.clone())
+) -> Result<Option<AssessmentProvider>, &'static str> {
+    let key = if entered_key.is_empty() {
+        let saved = read_saved_credentials(path)
+            .map_err(|_| "providerStorageError")?
             .ok_or("providerInvalid")?;
-        let account = ProviderAccount {
-            base_url: provider.base_url().into(),
-            model: provider.model().into(),
-        };
-        let metadata = serde_json::to_string(&account).expect("serialize provider account strings");
-        cx.update(|cx| cx.write_credentials(KEYCHAIN_SERVICE, &metadata, key.as_bytes()))
-            .await
-            .map_err(|_| "providerKeychainError")?;
-        Ok(Some(provider))
-    })
+        // Reuse a key only for its original provider, including the base path.
+        if saved.base_url != base_url.trim().trim_end_matches('/') {
+            return Err("providerNeedsKey");
+        }
+        saved.key
+    } else {
+        entered_key
+    };
+    let provider =
+        AssessmentProvider::from_settings(base_url, model, key.clone()).ok_or("providerInvalid")?;
+    let credentials = ProviderCredentials {
+        base_url: provider.base_url().into(),
+        model: provider.model().into(),
+        key,
+    };
+    write_credentials_file(path, &credentials).map_err(|_| "providerStorageError")?;
+    Ok(Some(provider))
+}
+
+fn remove_provider(path: &Path) -> Result<Option<AssessmentProvider>, &'static str> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("providerStorageError"),
+    }
 }
 
 pub(super) struct ProviderInputs {
     endpoint: Entity<InputState>,
     model: Entity<InputState>,
     secret: Entity<InputState>,
+    pub(super) credentials_path: Option<PathBuf>,
     pub(super) busy: bool,
     message: Option<&'static str>,
 }
@@ -111,6 +143,7 @@ impl ProviderInputs {
                 ))
             }),
             secret: cx.new(|cx| InputState::new(window, cx).masked(true)),
+            credentials_path: credentials_path(),
             busy: false,
             message: None,
         }
@@ -132,7 +165,7 @@ impl SettingsDialogView {
             .and_then(|f| f.state().desktop_assessment_provider());
         let status = self.provider.message.unwrap_or(match saved.as_deref() {
             Some(provider) if provider.configured() => "providerSaved",
-            Some(_) => "providerKeychainError",
+            Some(_) => "providerStorageError",
             None => "providerDefault",
         });
         let field = |label, input, id: &'static str| {
@@ -208,21 +241,19 @@ impl SettingsDialogView {
         if self.provider.busy {
             return;
         }
+        let Some(path) = self.provider.credentials_path.clone() else {
+            self.provider.message = Some("providerStorageError");
+            cx.notify();
+            return;
+        };
+        let executor = cx.background_executor();
         let task = if remove {
-            let delete = cx.delete_credentials(KEYCHAIN_SERVICE);
-            cx.background_executor().spawn(async move {
-                delete
-                    .await
-                    .map(|()| None)
-                    .map_err(|_| "providerKeychainError")
-            })
+            executor.spawn(async move { remove_provider(&path) })
         } else {
-            save_provider(
-                self.provider.endpoint.read(cx).value().into(),
-                self.provider.model.read(cx).value().into(),
-                self.provider.secret.read(cx).value().into(),
-                cx,
-            )
+            let base_url = self.provider.endpoint.read(cx).value().to_string();
+            let model = self.provider.model.read(cx).value().to_string();
+            let key = self.provider.secret.read(cx).value().to_string();
+            executor.spawn(async move { save_provider(&path, &base_url, &model, key) })
         };
         self.provider
             .secret
@@ -271,31 +302,59 @@ impl SettingsDialogView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn model_changes_keep_the_key_only_on_the_saved_base_url() {
-        let saved = Some((
-            r#"{"base_url":"https://example.org/team/v1","model":"old-model"}"#.into(),
-            b"test.value".to_vec(),
-        ));
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("assessment-provider.json");
         let base = "https://example.org/team/v1/";
-        let key = retained_key(saved.clone(), base).unwrap();
-        let provider = AssessmentProvider::from_settings(base, "new-model", key).unwrap();
-        assert_eq!(provider.model(), "new-model");
-        assert!(retained_key(saved.clone(), "https://other.example/v1").is_err());
-        assert!(retained_key(saved, "https://example.org/other/v1").is_err());
+        save_provider(&path, base, "old-model", "test.value".into()).unwrap();
+        save_provider(&path, base, "new-model", String::new()).unwrap();
+        let saved = read_saved_credentials(&path).unwrap().unwrap();
+        assert_eq!(saved.key, "test.value");
+        assert_eq!(saved.model, "new-model");
+        for other in ["https://other.example/v1", "https://example.org/other/v1"] {
+            assert_eq!(
+                save_provider(&path, other, "new-model", String::new()).err(),
+                Some("providerNeedsKey"),
+            );
+        }
+        assert_eq!(
+            load_credentials(&path).unwrap().unwrap().base_url(),
+            "https://example.org/team/v1",
+        );
     }
 
     #[test]
-    fn keychain_item_restores_its_model_and_destination_together() {
-        let account = r#"{"base_url":"https://example.org/v1","model":"other-model"}"#;
-        assert!(decode_credentials(None).unwrap().is_none());
-        let provider = decode_credentials(Some((account.into(), b"test.value".to_vec())))
-            .unwrap()
-            .unwrap();
-        assert!(provider.configured());
-        assert_eq!(provider.base_url(), "https://example.org/v1");
-        assert_eq!(provider.model(), "other-model");
-        assert!(decode_credentials(Some((account.into(), vec![0xff]))).is_err());
-        assert!(decode_credentials(Some(("{}".into(), b"test".to_vec()))).is_err());
+    fn invalid_file_can_be_replaced_or_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("assessment-provider.json");
+        for invalid in [
+            &b"{}"[..],
+            br#"{"base_url":"http://example.org/v1","model":"old-model","key":"test.value"}"#,
+        ] {
+            fs::write(&path, invalid).unwrap();
+            assert!(load_credentials(&path).is_err());
+            let restored = save_provider(&path, OPENAI_BASE_URL, "new-model", "new.key".into())
+                .unwrap()
+                .unwrap();
+            assert!(restored.configured());
+            assert!(load_credentials(&path).unwrap().unwrap().configured());
+        }
+        fs::write(&path, b"{}").unwrap();
+        assert!(remove_provider(&path).unwrap().is_none());
+        assert!(remove_provider(&path).unwrap().is_none());
+        assert!(load_credentials(&path).unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn credential_loading_rejects_symbolic_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("assessment-provider.json");
+        save_provider(&path, OPENAI_BASE_URL, "new-model", "new.key".into()).unwrap();
+        let link = tmp.path().join("link.json");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(load_credentials(&link).is_err());
     }
 }

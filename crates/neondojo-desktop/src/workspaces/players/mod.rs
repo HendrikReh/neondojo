@@ -131,14 +131,30 @@ impl PlayersWorkspace {
             }
         });
 
+        let (sort, direction) = table::Layout::new("player-directory", cx).sort().map_or(
+            (PlayerSort::Matches, PlayerSortDirection::Desc),
+            |(column, descending)| {
+                let sort = match column {
+                    0 => PlayerSort::Name,
+                    2 => PlayerSort::Games,
+                    _ => PlayerSort::Matches,
+                };
+                let direction = if descending {
+                    PlayerSortDirection::Desc
+                } else {
+                    PlayerSortDirection::Asc
+                };
+                (sort, direction)
+            },
+        );
         let mut ws = Self {
             visible: true,
             initialized: false,
             virtuals: Vec::new(),
             virtuals_loading: false,
             search_input,
-            sort: PlayerSort::Matches,
-            direction: PlayerSortDirection::Desc,
+            sort,
+            direction,
             players_page: 1,
             players_total: 0,
             players: Vec::new(),
@@ -391,6 +407,17 @@ impl PlayersWorkspace {
                 PlayerSort::Matches | PlayerSort::Games => PlayerSortDirection::Desc,
             };
         }
+        let column = match self.sort {
+            PlayerSort::Name => "0",
+            PlayerSort::Matches => "1",
+            PlayerSort::Games => "2",
+        };
+        table::update_preferences("player-directory", cx, |prefs| {
+            prefs.sort = Some(crate::local_state::TableSort::new(
+                column,
+                self.direction == PlayerSortDirection::Desc,
+            ));
+        });
         self.players_page = 1;
         self.load_players(cx);
         cx.notify();
@@ -474,10 +501,23 @@ impl PlayersWorkspace {
             self.matches_total = 0;
             return;
         };
+        let (sort, descending) = table::Layout::new("player-matches-table", cx)
+            .sort()
+            .unwrap_or((0, true));
+        let sort = [
+            "played_at",
+            "opponent",
+            "match_length",
+            "player_score",
+            "player_pr",
+        ]
+        .get(sort)
+        .copied()
+        .unwrap_or("played_at");
         let mut query = LibraryQuery {
             database_id: self.selected_database_id,
-            sort: Some("played_at".to_string()),
-            direction: Some("desc".to_string()),
+            sort: Some(sort.to_owned()),
+            direction: Some(if descending { "desc" } else { "asc" }.to_owned()),
             page: Some(self.matches_page as i64),
             limit: Some(MATCHES_PAGE_SIZE),
             ..Default::default()
@@ -1516,19 +1556,27 @@ impl PlayersWorkspace {
                         }),
                 );
 
-            let columns = [
+            let layout = table::Layout::new("opponents-table", cx);
+            let columns = layout.columns([
                 (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
                 (Fixed(72.), I18n::t(locale, "player-directory", "matches")),
                 (Fixed(90.), I18n::t(locale, "library", "result")),
                 (Fixed(76.), I18n::t(locale, "player-directory", "prColumn")),
-            ];
+            ]);
             let cell = table::cells(&columns);
             let mut tbl = table::sized("opponents-table", p, columns.map(|(width, _)| width), 6.)
                 .accessibility_label(I18n::t(locale, "player-directory", "opponentsOnMatchPage"))
                 .column_count(columns.len())
                 .row_count(opponents.len() + 1)
-                .child(table::text_header("opponents-header", p, &columns));
+                .child(layout.text_header("opponents-header", p, &columns));
 
+            let opponents = layout.sorted(opponents, |opponent, col| match col {
+                0 => table::SortKey::text(&opponent.name),
+                1 => table::SortKey::number(opponent.matches as f64),
+                2 => table::SortKey::Pair(opponent.wins as i32, opponent.losses as i32),
+                3 => table::SortKey::optional(opponent.avg_pr),
+                _ => table::SortKey::Missing,
+            });
             for (idx, opp) in opponents.into_iter().enumerate() {
                 let opp_id = opp.opponent_id;
                 let row_id = match opp_id {
@@ -1617,7 +1665,8 @@ impl PlayersWorkspace {
                     .child(db_bar),
             );
 
-        let columns = [
+        let layout = table::Layout::new("player-matches-table", cx);
+        let columns = layout.columns([
             (Fixed(96.), I18n::t(locale, "player-directory", "date")),
             (Fill(80.), I18n::t(locale, "position-browser", "opponent")),
             (
@@ -1627,18 +1676,48 @@ impl PlayersWorkspace {
             (Fixed(80.), I18n::t(locale, "library", "result")),
             (Fixed(64.), I18n::t(locale, "player-directory", "prColumn")),
             (Fixed(90.), I18n::t(locale, "library", "actions")),
-        ];
+        ]);
         let cell = table::cells(&columns);
-        let mut match_table = table::sized(
-            "player-matches-table",
-            p,
-            columns.map(|(width, _)| width),
-            6.,
-        )
-        .accessibility_label(I18n::t(locale, "player-directory", "matches"))
-        .column_count(columns.len())
-        .row_count(self.matches.len() + 1)
-        .child(table::text_header("player-matches-header", p, &columns));
+        let mut match_table =
+            table::sized(
+                "player-matches-table",
+                p,
+                columns.map(|(width, _)| width),
+                6.,
+            )
+            .accessibility_label(I18n::t(locale, "player-directory", "matches"))
+            .column_count(columns.len())
+            .row_count(self.matches.len() + 1)
+            .child(table::header("player-matches-header", p).children(
+                columns.iter().enumerate().map(|(index, (width, label))| {
+                    width.apply(if index < 5 {
+                        let order = layout.sort().unwrap_or((0, true));
+                        let descending = (order.0 == index).then_some(order.1);
+                        let owner = entity.clone();
+                        let head = table::head(index + 1).child(table::sort_button(
+                            index,
+                            label,
+                            descending,
+                            p,
+                            move |_, cx| {
+                                table::update_preferences("player-matches-table", cx, |prefs| {
+                                    prefs.sort = Some(crate::local_state::TableSort::new(
+                                        index.to_string(),
+                                        descending == Some(false),
+                                    ));
+                                });
+                                owner.update(cx, |workspace, cx| {
+                                    workspace.matches_page = 1;
+                                    workspace.load_selected_matches(cx);
+                                });
+                            },
+                        ));
+                        layout.resize_head(head, index, p)
+                    } else {
+                        layout.head(index, p).child(*label)
+                    })
+                }),
+            ));
 
         if self.matches_loading && self.matches.is_empty() {
             match_section = match_section

@@ -6,7 +6,7 @@
     "license": {
       "name": ""
     },
-    "version": "1.6.0"
+    "version": "1.6.1"
   },
   "paths": {
     "/api/anki-media/{package}/{name}": {
@@ -5475,7 +5475,7 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "Sort field: id (or match_no), created_at, played_at, name, white, black,\nwhite_pr, black_pr, match_length, score, result, tournament, format,\nposition_count, analysis_status, tags, or comment. With position_id, also\noccurrence_database (case-insensitive name), occurrence_game, occurrence_move.\nscore compares the\nvisible numeric white/black score pair; result retains result-state order.",
+            "description": "Sort field: id (or match_no), created_at, played_at, name, white, black,\nwhite_pr, black_pr, match_length, score, result, tournament, format,\nposition_count, analysis_status, tags, comment, or play_mode. With position_id, also\noccurrence_database (case-insensitive name), occurrence_game, occurrence_move.\nWith a player profile, opponent, player_score and player_pr use that profile's perspective.\nscore compares the\nvisible numeric white/black score pair; result retains result-state order.",
             "required": false,
             "schema": {
               "type": [

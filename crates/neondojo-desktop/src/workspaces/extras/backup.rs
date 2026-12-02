@@ -318,7 +318,7 @@ impl Render for RestoreReviewDialog {
             TargetCountsState::Ready(target) => {
                 let rows = compute_backup_diff(&self.contents, target);
                 let columns = [
-                    (Fill(0.), ""),
+                    (Fill(0.), I18n::t(locale, "database-backup", "contents")),
                     (
                         Fixed(90.),
                         I18n::t(locale, "database-backup", "backupColumn"),
@@ -333,6 +333,7 @@ impl Render for RestoreReviewDialog {
                     ),
                 ];
                 table::summary(
+                    table::Layout::new("backup-difference", cx),
                     I18n::t(locale, "database-backup", "differenceColumn"),
                     p,
                     columns,
@@ -342,22 +343,27 @@ impl Render for RestoreReviewDialog {
                             CountDiffDirection::Decrease => p.danger_text,
                             CountDiffDirection::Unchanged => p.muted,
                         };
-                        [
-                            div().font_weight(FontWeight::MEDIUM).child(I18n::t(
-                                locale,
-                                "database-backup",
-                                row.label_key,
-                            )),
-                            div()
-                                .tabular_nums()
-                                .child(format_int(locale, row.backup as i64)),
-                            div().tabular_nums().child(format_int(locale, row.target)),
-                            div()
-                                .tabular_nums()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(color)
-                                .child(format_signed_diff(locale, row.diff)),
-                        ]
+                        let name = I18n::t(locale, "database-backup", row.label_key);
+                        (
+                            [
+                                table::SortKey::text(name),
+                                table::SortKey::number(row.backup as f64),
+                                table::SortKey::number(row.target as f64),
+                                table::SortKey::number(row.diff as f64),
+                            ],
+                            [
+                                div().font_weight(FontWeight::MEDIUM).child(name),
+                                div()
+                                    .tabular_nums()
+                                    .child(format_int(locale, row.backup as i64)),
+                                div().tabular_nums().child(format_int(locale, row.target)),
+                                div()
+                                    .tabular_nums()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color)
+                                    .child(format_signed_diff(locale, row.diff)),
+                            ],
+                        )
                     }),
                 )
                 .into_any_element()

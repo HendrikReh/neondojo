@@ -191,6 +191,14 @@ pub(crate) async fn lookup_position_book(
         .await?
         .ok_or_else(DomainError::missing)?;
     let config = load(&state.pool).await?;
+    if config.provider == "off"
+        || crate::backgammon::ids::MatchId::decode(&position.gnubg_match_id).is_none()
+    {
+        return Ok(state
+            .opening_books
+            .lookup(&config, &position, None, None)
+            .await?);
+    }
     let rule = crate::store::evaluation_cube_rule(&state.pool, &position).await?;
     if rule != crate::import::EvaluationCubeRule::Standard {
         let mut result = BookLookup::miss("The opening book does not cover this game's cube rules");

@@ -216,8 +216,9 @@ pub struct LibraryQuery {
     pub match_points_max: Option<i32>,
     /// Sort field: id (or match_no), created_at, played_at, name, white, black,
     /// white_pr, black_pr, match_length, score, result, tournament, format,
-    /// position_count, analysis_status, tags, or comment. With position_id, also
+    /// position_count, analysis_status, tags, comment, or play_mode. With position_id, also
     /// occurrence_database (case-insensitive name), occurrence_game, occurrence_move.
+    /// With a player profile, opponent, player_score and player_pr use that profile's perspective.
     /// score compares the
     /// visible numeric white/black score pair; result retains result-state order.
     pub sort: Option<String>,

@@ -269,13 +269,44 @@ async fn off_missing_wrong_score_and_wrong_engine_return_misses() {
             .hit
     );
     let wrong_score = position("(;GM[6]MI[length:7][ws:3][bs:4];W[31hefe])");
-    assert!(!lookup(&config, &wrong_score, None).await.unwrap().hit);
+    assert_eq!(
+        lookup(&config, &wrong_score, None).await.unwrap().status(),
+        BookLookupStatus::NoEntry
+    );
     config.provider = "off".into();
-    assert!(!lookup(&config, &p, None).await.unwrap().hit);
+    assert_eq!(
+        lookup(&config, &p, None).await.unwrap().status(),
+        BookLookupStatus::Off
+    );
     config.provider = "automatic".into();
     config.path.push_str(".missing");
-    assert!(!lookup(&config, &p, None).await.unwrap().hit);
+    config.xg_path.push_str(".missing");
+    assert_eq!(
+        lookup(&config, &p, None).await.unwrap().status(),
+        BookLookupStatus::Unavailable
+    );
     assert!(!status(&config).await.available);
+}
+
+#[tokio::test]
+async fn automatic_reports_unavailable_when_the_only_applicable_book_cannot_open() {
+    let (dir, mut config) = book(false);
+    config.provider = "automatic".into();
+    config.xg_path = dir.path().join("missing.ob").display().to_string();
+
+    let p = position("(;GM[6]RU[Jacoby];W[31hefe])");
+    let result = lookup_with_rules(&config, &p, None, Some(true))
+        .await
+        .unwrap();
+    assert_eq!(result.status(), BookLookupStatus::Unavailable);
+    assert!(
+        result
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with("XG opening book unavailable")),
+        "{:?}",
+        result.reason
+    );
 }
 
 #[tokio::test]
@@ -433,10 +464,12 @@ async fn settings_routes_preserve_cas_and_position_lookup(pool: sqlx::PgPool) {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap())
     }
-    let app = routes().with_state(AppState::new(
+    let state = AppState::new(
         pool.clone(),
         crate::engine::Engine::new("/missing/gnubg".into()),
-    ));
+    );
+    let facade = crate::facade::BackendFacade::new(state.clone());
+    let app = routes().with_state(state);
     let (_, settings) = request(app.clone(), "GET", "/api/opening-book", Value::Null).await;
     assert_eq!(settings["config"]["provider"], "automatic");
     let (_dir, fixture) = book(true);
@@ -502,6 +535,36 @@ async fn settings_routes_preserve_cas_and_position_lookup(pool: sqlx::PgPool) {
     assert_eq!(status, 200, "{result}");
     assert_eq!(result["checker"]["candidates"][0]["notation"], "8/5 6/5");
     assert_eq!(result["provenance"]["engine"], "GNU Backgammon 1.08.003");
+    let position_id = positions.items[0].id;
+    sqlx::query("UPDATE positions SET gnubg_match_id='legacy' WHERE id=$1")
+        .bind(position_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let miss = facade
+        .lookup_opening_book_position(position_id)
+        .await
+        .unwrap();
+    assert_eq!(miss.status(), BookLookupStatus::NoEntry);
+    assert!(
+        miss.reason
+            .unwrap()
+            .starts_with("Unsupported position context")
+    );
+
+    let (code, _) = request(
+        app.clone(),
+        "PUT",
+        "/api/opening-book",
+        json!({"version":2,"provider":"off","path":fixture.path}),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let off = facade
+        .lookup_opening_book_position(position_id)
+        .await
+        .unwrap();
+    assert_eq!(off.status(), BookLookupStatus::Off);
     assert_eq!(
         request(
             app,

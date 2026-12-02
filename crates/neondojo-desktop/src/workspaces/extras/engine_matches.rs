@@ -1871,7 +1871,8 @@ impl EngineMatchWorkspace {
                     "noMatches",
                 )));
             } else {
-                let columns = [
+                let layout = table::Layout::new("engine-match-results", cx);
+                let columns = layout.columns([
                     (
                         Fixed(120.),
                         I18n::t(locale, "engine-match", series_unit_key(money_duel, paired)),
@@ -1888,12 +1889,29 @@ impl EngineMatchWorkspace {
                     (Fixed(65.), I18n::t(locale, "engine-match", "games")),
                     (Fill(110.), I18n::t(locale, "engine-match", "seed")),
                     (Fixed(180.), I18n::t(locale, "engine-match", "actions")),
-                ];
+                ]);
                 let cell = table::cells(&columns);
                 let mut table =
-                    table::sized("engine-match-results", p, columns.map(|(w, _)| w), 6.)
-                        .child(table::text_header("headings", p, &columns));
-                for (row_index, m) in det.matches.iter().enumerate() {
+                    table::sized("engine-match-results", p, columns.map(|(w, _)| w), 6.).child(
+                        table::header("headings", p).children(columns.iter().enumerate().map(
+                            |(i, (width, label))| {
+                                width.apply(if i < 5 {
+                                    layout.heading(i, label, p)
+                                } else {
+                                    layout.head(i, p).child(*label)
+                                })
+                            },
+                        )),
+                    );
+                let matches = layout.sorted(&det.matches, |m, col| match col {
+                    0 => table::SortKey::number(m.match_index),
+                    1 => table::SortKey::number(if paired { m.match_index % 2 } else { 0 }),
+                    2 => table::SortKey::Pair(m.score_a, m.score_b),
+                    3 => table::SortKey::number(m.games),
+                    4 => table::SortKey::text(m.seed.to_string()),
+                    _ => table::SortKey::Missing,
+                });
+                for (row_index, m) in matches.into_iter().enumerate() {
                     let idx = m.match_index;
                     let is_return = paired && idx % 2 == 1;
                     let incomplete = paired && !is_return && idx + 1 == series.completed_matches;

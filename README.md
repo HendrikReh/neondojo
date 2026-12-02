@@ -3,7 +3,7 @@
 # NeonDojo
 
 <!-- The repository is private. Update the release badge and its tag link when publishing a release. -->
-[![NeonDojo 1.6.0 release notes](https://img.shields.io/badge/release-1.6.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v1.6.0)
+[![NeonDojo 1.6.1 release notes](https://img.shields.io/badge/release-1.6.1-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v1.6.1)
 [![Requirements: macOS 14+ on Apple Silicon](https://img.shields.io/badge/macOS_14%2B-Apple_Silicon-24292F?logo=apple&logoColor=white)](#requirements)
 [![View CI runs on main](https://img.shields.io/badge/CI-workflow_runs-0969DA?logo=githubactions&logoColor=white)](https://github.com/HendrikReh/neondojo/actions/workflows/ci.yml?query=branch%3Amain)
 [![NeonDojo Noncommercial License 1.0](https://img.shields.io/badge/license-Noncommercial-6E5494)](LICENSE)
@@ -37,7 +37,7 @@ For the bundled database, start PostgreSQL and wait for its health check. Compos
 docker compose up -d --wait db
 ```
 
-If you already have a library on another server or port, set `database_url` in `~/Library/Application Support/NeonDojo/bootstrap.json` before launch. If the app reports a connection failure, choose **Retry** to edit the connection URI and reconnect. [Desktop connection settings](crates/neondojo-desktop/src/app_context.rs)
+If you already have a library on another server or port, set `database_url` in `~/Library/Application Support/NeonDojo/bootstrap.json` before launch. If the app reports a connection failure, choose **Try again**, enter the connection URI for your library, and choose **Try again** to reconnect. [Connection troubleshooting](docs/user-guide/README.md#12-troubleshooting)
 
 ### Native macOS desktop app (GPUI)
 
@@ -56,12 +56,13 @@ In **Settings → Engines**, choose **Check installation**. It evaluates a real 
 2. In the header, open the numbered game between the arrows (for example, **Game 1/10 (0–0)**), or use the arrows to step through the games. Select a checker play in the move history to see the board before the play. Open **Checker → Candidate moves** to inspect the available analysis.
 3. To analyze just that game, open **Analysis options** (the gear beside **Analyze**). Choose GNUbg, a depth, and the numbered game under **Analysis scope**, then click **Start**. The header shows the job’s progress. Choose **Entire match** when you want every game.
 4. Once the job finishes, open the analysis selector in the header (initially **Automatic**). Under **Displayed analysis**, choose the saved GNUbg result. Select a move to compare the played line with the engine’s candidates, or open **Cube** to review cube decisions. [Analysis reference](docs/reference/analysis.md#analysis-workspace)
+5. To practice that decision later, open **Study cards**, choose a deck (or enter a name and click **Create deck**), and select **Add current position**. In **Study → Flashcards & Anki**, select that deck and click **Review due cards**. Check your answer and rate the card to schedule the next review. [Studying a card](docs/user-guide/README.md#studying-a-card)
 
 ## Features
 
 - **Match library.** Import MAT (including plain-text `.txt` transcripts), XG, SGF, BGF, and OGXM files individually or by folder. Review import notes, find duplicate matches, and export the original file, SGF, or XG. [Match library](docs/reference/library.md#match-databases)
 - **Positions.** Search for an exact GNUbg Position ID to find each occurrence in its game and match context. Search analyzed decisions, save positions and searches, and practice similar positions. [Saved positions](docs/reference/library.md#saved-positions-and-searches)
-- **Analysis.** Evaluate positions, games, and matches with GNUbg up to 5-ply or NeonGammon up to 4-ply. Review dice equity, error statistics, and opening books. Inspect imported XG rollouts or use a verified NeonGammon 4.0.0 installation to roll out two checker plays or a cube decision. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
+- **Analysis.** Evaluate positions, games, and matches with GNUbg up to 5-ply or NeonGammon up to 4-ply. Review dice equity, error statistics, and opening books. Inspect imported XG rollouts or use a verified NeonGammon 4.0.1 installation to roll out two checker plays or a cube decision. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
 - **Playing.** Play in Competition, Training, Coach, or Tutor mode. NeonGammon offers difficulty presets and a 2-ply + Top-2 option for close checker decisions. [Playing](docs/reference/playing.md#playing-against-an-engine)
 - **Study.** Review reports, optional AI assessments, and recurring mistakes. Practice with FSRS-scheduled flashcards and exchange decks and reviews with Anki. [Study](docs/reference/study.md#study)
 - **Players and extras.** Merge player aliases, group profiles, run engine benchmarks and duels, or back up your library. [Player database](docs/reference/library.md#player-database) · [Extras](docs/reference/extras.md)
@@ -70,7 +71,7 @@ In **Settings → Engines**, choose **Check installation**. It evaluates a real 
 
 The native app includes nine built-in boards. To add your own BGBlitz archives, use **Settings → Board → Import BGBlitz ZIPs…**. [Board artwork](docs/reference/settings.md#board-artwork)
 
-For optional AI assessments, open **Settings → AI provider**. Keep the default URL for OpenAI or enter an HTTPS base URL for a provider that implements Chat Completions. Choose a model, enter the API key, and select **Save to Keychain**. Newly queued assessments use the saved settings immediately. [AI assessment](docs/reference/study.md#ai-assessment)
+For optional AI assessments, open **Settings → AI provider**. Keep the default URL for OpenAI or enter an HTTPS base URL for a provider that implements Chat Completions. Choose a model, enter the API key, and select **Save provider**. Newly queued assessments use the saved settings immediately. [AI assessment](docs/reference/study.md#ai-assessment)
 
 If you use the environment fallback, put `OPENAI_API_KEY` and optionally `NEONDOJO_ASSESSMENT_MODEL` in `~/Library/Application Support/NeonDojo/.env`. When upgrading from a bundle that read the packaging checkout’s `.env`, copy those entries into the per-user file, preserving any existing settings. Quit and reopen the app. This location works after moving or rebuilding the bundle. Values set in the app process’s environment take precedence over the file.
 
@@ -139,7 +140,7 @@ Read the [NeonDojo documentation on GitHub Pages](https://hendrikreh.github.io/n
 | | [Verification and tests](docs/development/testing.md) | Quality checks, PostgreSQL and GNUbg integration tests, import corpus, browser tests and native play tests |
 | | [Architecture and data](docs/development/architecture.md) | Repository layout, schema baseline, storage of matches and positions, private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md) and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens and Lucide action icons for interface changes |
-| | [Local NeonGammon setup](docs/open-sage-local.md) | Installing and checking NeonGammon 4.0.0, measurements and limits |
+| | [Local NeonGammon setup](docs/open-sage-local.md) | Installing and verifying the pinned NeonGammon release, measurements and limits |
 | | [Engine duel CPU budget](docs/engine-duel-cpu-budget.md) | Concept for comparing engines with the same computing budget |
 | | [Import corpus results](docs/import-corpus-results.md) | Results of importing the local match corpus |
 | | [Repository guidance](AGENTS.md) | Rules for changes to this repository |

@@ -508,12 +508,9 @@ impl LibraryDataColumn {
         }
     }
 
-    /// Server-side `LibraryQuery::sort` key, or `None` if unsortable (`play_mode`).
+    /// Server-side `LibraryQuery::sort` key.
     pub const fn sort_key(self) -> Option<&'static str> {
-        match self {
-            Self::PlayMode => None,
-            _ => Some(self.id()),
-        }
+        Some(self.id())
     }
 
     /// Compact header label shown in table column headers.
@@ -726,6 +723,14 @@ impl ColumnLayoutState {
 
     pub fn has_custom_widths(&self) -> bool {
         !self.widths.is_empty()
+    }
+
+    pub fn selection_width(&self) -> u32 {
+        self.widths
+            .get("select")
+            .copied()
+            .unwrap_or(34)
+            .clamp(34, MAX_COLUMN_WIDTH)
     }
 
     pub fn width_of(&self, col: LibraryDataColumn) -> u32 {

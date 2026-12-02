@@ -2,13 +2,13 @@
 
 ## Verification
 
-Run the checks relevant to the change from the repository root. `cargo test --workspace` includes the backend SQLx tests that need only PostgreSQL, so export `DATABASE_URL` as described under [PostgreSQL test server](#postgresql-test-server) first. Use `cargo test --workspace --lib` to run the Rust library tests without the SQLx integration tests.
+Run the checks for the changed surface from the repository root. For a documentation change, use the [documentation site checks](#documentation-site). For Rust changes, start the [PostgreSQL test server](#postgresql-test-server) before running the full suite. The examples below use the default Compose port. Use `cargo test --workspace --lib` for Rust library tests without SQLx integration tests.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-./tools/build_local_desktop.sh        # release macOS GPUI NeonDojo.app bundle
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo test --workspace
+./tools/build_local_desktop.sh --locked  # release macOS GPUI NeonDojo.app bundle
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 
@@ -28,7 +28,8 @@ The `test:themes` script discovers the Python tests under `tools/`, including te
 All integration tests in [`backend/tests/`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests) link into one test binary, `integration`. Each file is a module of [`backend/tests/integration.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/integration.rs), and Cargo's automatic test discovery is off, so add a `mod` line there for a new test file; the test `every_test_file_is_a_module` fails until you do. Select a file's tests by its module path:
 
 ```sh
-cargo test -p neondojo --test integration position_browser::
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
+  cargo test -p neondojo --test integration position_browser::
 ```
 
 The filter matches substrings, so `play::` also selects `open_sage_play::` and `settings::` also selects `open_sage_settings::`. Exclude those with `--skip open_sage_play::` or `--skip open_sage_settings::` after `--`. Tests of all modules share one process. Use `--test-threads=1` for tests that need exclusive use of a process-wide resource, such as the NeonGammon worker described in [Local NeonGammon setup](../open-sage-local.md).
@@ -60,7 +61,20 @@ CI has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives
 
 ### Documentation site
 
-The [documentation workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/docs.yml) publishes the current manual to [GitHub Pages](https://hendrikreh.github.io/neondojo/) when its sources change on `main`. To preview it locally, install the workflow’s pinned version of `zensical` in a Python virtual environment and run `zensical serve` from the repository root. Before publishing, run `zensical build --clean --strict` and `python tools/check_docs_site.py` to verify the rendered links and logo. Use relative links between published pages and GitHub URLs for files outside the handbook.
+From the repository root, build the manual with the same Zensical version as the publication workflow. The virtual environment can be reused for later edits.
+
+```sh
+python3.12 -m venv local-data/docs-venv
+local-data/docs-venv/bin/python -m pip install zensical==0.1.4
+local-data/docs-venv/bin/zensical build --clean --strict
+local-data/docs-venv/bin/python tools/check_docs_site.py
+```
+
+The checker reads `target/docs-site/` and verifies page links, anchors, images, the logo and favicon, and links to files in the repository. To preview changes as you edit, run `local-data/docs-venv/bin/zensical serve`. Use relative links between handbook pages and GitHub URLs for source files outside the handbook. Changes to the documentation on `main` trigger publication. [Documentation workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/docs.yml) · [Published manual](https://hendrikreh.github.io/neondojo/)
+
+After GitHub Pages deploys, the workflow fetches the published user guide and its 35 screenshots. It checks that each screenshot appears once, returns HTTP 200 as WebP, and matches the file from the deployed revision byte for byte. It retries briefly to allow the new files to reach the Pages cache. To run the same check against a deployed revision from its checkout, use `python3 tools/check_docs_site.py --published-url https://hendrikreh.github.io/neondojo/`.
+
+The documentation build runs screenshot checker regression tests against a local HTTP server. Pull requests that change the checker, its tests, or the documentation workflow also run this build. Run the tests locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
 
 ### Which Rust tests run by default
 
@@ -74,20 +88,21 @@ Mark a test `#[ignore]` only for a resource beyond PostgreSQL and name that reso
 
 ### PostgreSQL test server
 
-Start PostgreSQL with `docker compose up -d --wait db` or use a dedicated test server. Export `DATABASE_URL` for a maintenance database on that server using a role with `CREATEDB`. For the default local Compose instance, use the connection settings from [.env.example](https://github.com/HendrikReh/neondojo/blob/main/.env.example) with `/postgres` as the database name:
+Start PostgreSQL with `docker compose up -d --wait db` or use a dedicated test server. Give the test process a maintenance database URL and a role with `CREATEDB`. This example uses the Compose role and port. The assignment applies only to the Cargo command, so the next app launch uses its usual library connection.
 
 ```sh
-export DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo test --workspace
 ```
 
-SQLx creates and drops a separate database for each test and keeps its bookkeeping in a `_sqlx_test` schema of the database that `DATABASE_URL` names. Without an exported value, the tests read `DATABASE_URL` from `.env`, which names the local library, so export the maintenance URL before running them. A failed test leaves its `_sqlx_test_*` database behind for inspection. SQLx derives the database name from the test's path, so two processes that run the same test against the same server at the same time, for example two checkouts, fail with a duplicate key in `_sqlx_test.databases`; rerun one of them afterwards.
+SQLx creates a database for each test and keeps its bookkeeping in the maintenance database’s `_sqlx_test` schema. Without an explicit URL, a test can load the library URL from the checkout’s `.env`. A failed test leaves its database for inspection. Tests with the same Rust module and function name use the same database name. Run those tests sequentially on one server or give concurrent runs separate PostgreSQL servers.
 
 ### PostgreSQL and GNUbg integration tests
 
 The ignored tests need a native engine or other local resources in addition to the [PostgreSQL test server](#postgresql-test-server). Set `GNUBG_BIN` if GNUbg is outside `PATH`. Native analysis needs the neural-network weights, and native play tests also need GNUbg's embedded Python support. `--ignored` runs only the ignored tests; `--include-ignored` runs them together with the default suite.
 
 ```sh
-cargo test --workspace -- --ignored --nocapture --skip all_local_game_files_import_atomically_and_deduplicate
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
+  cargo test --workspace -- --ignored --nocapture --skip all_local_game_files_import_atomically_and_deduplicate
 ```
 
 Use `cargo test -p neondojo --test integration <module>:: -- --ignored --nocapture` for the tests of an affected file. Integration coverage includes import and deduplication, game catalogs and older matches, scope-bound cursors, SSE replay, worker claims and lease recovery, Dice Distribution, and native checker and cube analysis. The reference match exercises 10 games and 460 moves. Native depth tests check actual 4- and 5-ply GNUbg engine output (`settings::`) and 3- and 5-ply opening candidates (`match_analysis::`), plus game and match exports. Parser tests compare XG positions with the same match imported from MAT through GNUbg.
@@ -121,10 +136,11 @@ In the default PostgreSQL suite, `review_decisions::review_query_plans_use_the_c
 
 ### NeonGammon checker rollout reference
 
-Export the maintenance `DATABASE_URL` and set `NEONDOJO_SAGE_PYTHON` to the verified 4.0.0 interpreter. This test runs both checker comparisons through the local job worker. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
+Set `NEONDOJO_SAGE_PYTHON` to the verified 4.0.0 interpreter. This test runs both checker comparisons through the local job worker. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
 
 ```sh
-cargo test -p neondojo --test integration position_rollouts::checker_comparison_issue_54 -- --ignored --nocapture
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
+  cargo test -p neondojo --test integration position_rollouts::checker_comparison_issue_54 -- --ignored --nocapture
 ```
 
 The [SGF fixture](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/rollout-54.sgf) reproduces `xs7BgCGY88gDQA:cAmvAAAAAAAE`. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.
@@ -157,6 +173,7 @@ The pinned path launches the executable it verified and resolves the configured 
 The corpus test reads `games/xg`, `games/mat`, and `games/bgf` by default. Set `NEONDOJO_GAMES_DIR` to use a different parent directory. It sends the files through the multipart API in its own SQLx test database and skips when the local files are absent.
 
 ```sh
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
 NEONDOJO_CORPUS_REPORT=/tmp/neondojo-import-results.json \
   cargo test -p neondojo --test integration import_corpus:: -- --ignored --nocapture
 ```
@@ -225,7 +242,7 @@ These specs skip unless their environment variable is set. Each still uses the d
 | `e2e/settings/profile-native.spec.ts` | `NEONDOJO_PROFILE_NATIVE=1` | GNUbg with embedded Python for play sessions |
 | `e2e/analysis/position-rollouts.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | Local simulations require the locked NeonGammon wheel. The English/German imported rollout and unrated-decision tests run without it. |
 | `e2e/analysis/open-sage-native.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | NeonGammon and GNUbg, see [Local NeonGammon setup](../open-sage-local.md) |
-| `e2e/play/play-sage-difficulty.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | NeonGammon 3.1.0 and GNUbg with embedded Python, see [Local NeonGammon setup](../open-sage-local.md) |
+| `e2e/play/play-sage-difficulty.spec.ts` | `NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python` | A verified NeonGammon release with difficulty presets and GNUbg with embedded Python, see [Local NeonGammon setup](../open-sage-local.md) |
 | `e2e/study/anki-import.spec.ts` | `NEONDOJO_ANKI_PYTHON=/path/to/python` | Python with the Anki package |
 | `e2e/extras/user-guide-screenshots.spec.ts` | `NEONDOJO_GUIDE_SCREENSHOTS=1` and `NEONDOJO_SAGE_PYTHON` | GNUbg with embedded Python, NeonGammon and `cwebp`, see [User guide screenshots](#user-guide-screenshots) |
 
@@ -233,7 +250,11 @@ Individual archive-dependent checks in `e2e/settings/themes-languages.spec.ts`, 
 
 ### User guide screenshots
 
-The screenshots in [`docs/user-guide/images/`](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) are generated by an opt-in browser spec. It runs against Playwright's disposable database and backend, never against a personal library. It seeds the database with the public fixtures from [`backend/tests/fixtures/`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures), analyzes them with GNUbg and NeonGammon, plays three short bot matches through the play API, creates decks and saved positions, runs benchmarks and a short engine duel, and answers a few practice questions. It then captures all 35 images at 1800 × 1169 with the player name "Sam", by default in light mode with the default interface theme and board, and adds the numbered markers used by the guide's legends. `cwebp` converts the PNG screenshots to WebP.
+The [user guide images](https://github.com/HendrikReh/neondojo/tree/main/docs/user-guide/images) come from the packaged macOS app with **Graphite**, **Dark** and **BGBlitz X22**. Use a disposable PostgreSQL library and the public [match fixtures](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures). Import the BGBlitz archive through **Settings → Board** and keep the checker set, cube and dice on **Match board**.
+
+Capture the native window at a consistent size. Crop to the relevant controls, convert the captures to WebP and update the numbered legends and image descriptions when the controls move. Use the existing filenames so guide links stay valid. Run the [documentation site checks](#documentation-site) after replacing images.
+
+The opt-in Playwright spec captures the archived browser reference. Its default output is `local-data/browser-guide-screenshots/`.
 
 ```sh
 NEONDOJO_GUIDE_SCREENSHOTS=1 \
@@ -241,35 +262,16 @@ NEONDOJO_SAGE_PYTHON=/path/to/neongammon-venv/bin/python \
   npm run test:e2e --prefix web -- e2e/extras/user-guide-screenshots.spec.ts
 ```
 
-The captures use the default appearance unless you choose another one. The values are saved into the test profile before the seed starts, and the backend rejects invalid ones:
-
-| Variable | Values |
-| --- | --- |
-| `NEONDOJO_GUIDE_INTERFACE_THEME` | `graphite`, `club` or `paper` (**Settings → Appearance → Interface theme**) |
-| `NEONDOJO_GUIDE_DISPLAY_MODE` | `light`, `dark` or `system`; the browser runs in dark mode only for `dark`, so `system` renders light |
-| `NEONDOJO_GUIDE_BOARD_THEME` | A board theme ID from `board_themes` in `shared/configuration-options.json`, such as `forest` or `bgblitz:bg-moon`; BGBlitz themes also accept the archive name without the prefix, such as `bg-moon` |
-
-```sh
-NEONDOJO_GUIDE_SCREENSHOTS=1 \
-NEONDOJO_SAGE_PYTHON=/path/to/neongammon-venv/bin/python \
-NEONDOJO_GUIDE_INTERFACE_THEME=graphite \
-NEONDOJO_GUIDE_DISPLAY_MODE=light \
-NEONDOJO_GUIDE_BOARD_THEME=bg-moon \
-NEONDOJO_GUIDE_SCREENSHOTS_DIR=/tmp/neondojo-guide-moon \
-  npm run test:e2e --prefix web -- e2e/extras/user-guide-screenshots.spec.ts
-```
-
-The user guide describes the default appearance, so write other variants to a separate directory.
-
-The frontend build needs the local BGBlitz archives listed in `shared/configuration-options.json`; in a fresh checkout or worktree, copy `themes/*.zip` first, as described under [Board artwork](../reference/settings.md#board-artwork). They also fill the board gallery in **Settings → Board**. A run takes about ten minutes because the engine work is real. It overwrites the files in `docs/user-guide/images/`; set `NEONDOJO_GUIDE_SCREENSHOTS_DIR` to write them elsewhere. Review every changed image before committing it, and update the user guide text and the marker legends when the interface changes. When a view gains or loses elements, adjust the spec's selectors, crops or markers.
+Set `NEONDOJO_GUIDE_SCREENSHOTS_DIR` to choose another output directory. Set `NEONDOJO_GUIDE_INTERFACE_THEME`, `NEONDOJO_GUIDE_DISPLAY_MODE` and `NEONDOJO_GUIDE_BOARD_THEME` to preview a different appearance. The browser build needs the local archives described under [Board artwork](../reference/settings.md#board-artwork).
 
 ### Native play tests
 
 With PostgreSQL running and `DATABASE_URL` set as described under [Verification](#verification), run the native integration suite. SQLx creates isolated test databases. The tests cover complete matches, both colors, saved engine settings, forced passes including rolls on which both players dance, cube offers and responses, gammons and backgammons, Crawford and post-Crawford games, SGF replay, concurrent actions, and failure recovery.
 
 ```sh
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
 GNUBG_BIN=/absolute/path/to/gnubg \
-cargo test -p neondojo --test integration play:: -- --ignored --skip open_sage_play::
+  cargo test -p neondojo --test integration play:: -- --ignored --skip open_sage_play::
 ```
 
 The opt-in browser suite uses Playwright's test backend, native GNUbg with seeded randomness, and browser clicks for play actions. Its two full three-point matches use white/bear off right and black/bear off left. They check the hover destination and move for each die, swap dice, use the roll and cube controls, and reload the saved match. Three additional scenarios verify opening rolls and ties across reloads. Three cube scenarios verify real bot offers, taking or passing, and starting the next game. Native SGF evaluations verify 1-, 2-, and 3-ply play (GNUbg's native `0C`, `1C`, and `2C` markers in SGF) after resuming and changing games.

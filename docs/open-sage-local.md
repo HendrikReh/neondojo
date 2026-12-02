@@ -1,52 +1,66 @@
 # Local NeonGammon installation and compatibility evidence
 
-NeonGammon ([HendrikReh/neongammon](https://github.com/HendrikReh/neongammon)) is the project's own fork of Open Sage (`markbgsage/bgsage`). Since version 3.0.0, the Python package is called `neongammon`. The recommended installation uses `neongammon==4.0.0` (3.2.2, 3.2.1, 3.2.0 and 3.1.0 through 3.1.2 also support named opponent presets; 3.0.0 remains supported for analysis and ordinary play using existing snapshots). In NeonDojo the engine is called "NeonGammon"; its internal identifier remains `bgsage`. The original Open Sage wheel is not a prerequisite for any installation or test.
+For a new NeonDojo installation, use the locked **NeonGammon 4.0.1** wheel. This Open Sage fork includes the Stage 11 models and bearoff database. NeonDojo calls the engine `bgsage` in saved records and API requests. For standalone Python and command-line use, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
 
-This page is divided into the current state and the history:
+| Verified installation | Analysis and ply-based play | Named opponent presets | [Local checker and cube rollouts](reference/analysis.md#position-rollouts) |
+| --- | --- | --- | --- |
+| 4.0.0 and 4.0.1 | Yes | Yes | Yes |
+| 3.1.0–3.1.2 and 3.2.0–3.2.2 | Yes | Yes | — |
+| 3.0.0 | Yes | — | — |
 
-- **Current:** [Installation](#reproducible-installation), [Verified scope](#verified-scope-and-source-identity), [Use in NeonDojo](#use-in-neondojo), [Tests with a real installation](#tests-with-a-real-installation), [NeonGammon 4.0.0 – November 27, 2026](#neongammon-400--november-27-2026) and [Engine contract and adapter](#engine-contract-and-adapter).
-- **History:** [NeonGammon 3.2.2 – November 27, 2026](#neongammon-322--november-27-2026), [NeonGammon 3.2.1 – November 26, 2026](#neongammon-321--november-26-2026), [NeonGammon 3.2.0 – November 25, 2026](#neongammon-320--november-25-2026), [NeonGammon 3.1.2 – November 25, 2026](#neongammon-312--november-25-2026), [NeonGammon 3.1.1 – November 23, 2026](#neongammon-311--november-23-2026), [NeonGammon 3.1.0 – November 21, 2026](#neongammon-310--november-21-2026), [NeonGammon 3.0.0 – November 20, 2026](#neongammon-300--november-20-2026), and the dated sections under [Earlier Open Sage builds](#earlier-open-sage-builds) document earlier builds with their measurements and are kept unchanged as a record.
-
-This is local evidence for these builds and reference positions, not a statement about playing strength or general GNUbg equivalence.
+The [release manifest](https://github.com/HendrikReh/neondojo/blob/main/shared/neongammon-releases.json) identifies supported builds and their capabilities. For results from a particular build, see the [4.0.1 compatibility checks](#neongammon-401--december-1-2026) or the dated release sections below. Each report records results for the tested hardware and reference positions.
 
 ## Reproducible installation
 
-Prerequisites: a native ARM64 Python 3.12 interpreter, macOS 14 or later (NumPy wheel), and enough local storage. No Rosetta interpreter and no source build. NeonGammon is published only as a GitHub release asset, not on PyPI. The lock [`tools/open-sage/requirements-macos-arm64.lock`](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/requirements-macos-arm64.lock) therefore selects the wheel from the GitHub release and contains the SHA256 hashes of the two ARM64 wheels (`neongammon` 4.0.0 and NumPy 2.5.4). Models and bear-off data are included in the NeonGammon wheel.
+Use native ARM64 CPython 3.12 on macOS 14 or later. Run the commands from the NeonDojo repository root. Create a version-specific environment and keep previous ones at their original paths. Saved matches and queued jobs retain the interpreter path and fingerprint they started with.
 
-**1. Install the environment.** Use a fresh version-specific directory. Saved matches and jobs store the interpreter path and runtime fingerprint, so keep older environments at their original paths. Run these commands from the repository root.
+### Download the two wheels
 
-```sh
-python3.12 -m venv "$HOME/Library/Application Support/NeonDojo/neongammon-4.0.0/venv"
-"$HOME/Library/Application Support/NeonDojo/neongammon-4.0.0/venv/bin/python" -m pip install \
-  --only-binary=:all: --require-hashes \
-  -r tools/open-sage/requirements-macos-arm64.lock
-```
-
-Offline: download both wheels unchanged beforehand (`gh release download v4.0.0 --repo HendrikReh/neongammon --pattern '*cp312*'` and NumPy 2.5.4) and copy the checked-in lock, omitting its online `--find-links` line. Both installation paths use the same package requirements and hashes. For a repository-local offline install, place both wheels in `local-data/neongammon-4.0.0/wheels/` and run the following commands.
+On a connected ARM64 Mac, download the CPython 3.12 wheel with a GitHub account that has access to the NeonGammon repository. The command uses the authenticated GitHub CLI. If you already have the release wheel, place it in the same `wheels/` directory and skip the `gh` command.
 
 ```sh
-sed '/^--find-links /d' tools/open-sage/requirements-macos-arm64.lock > local-data/neongammon-4.0.0/requirements.lock
-python3.12 -m venv /path/to/new-venv
-/path/to/new-venv/bin/python -m pip install --no-index --only-binary=:all: --require-hashes \
-  --find-links local-data/neongammon-4.0.0/wheels \
-  -r local-data/neongammon-4.0.0/requirements.lock
+engine_dir=local-data/neongammon-4.0.1
+mkdir -p "$engine_dir/wheels"
+gh release download v4.0.1 --repo HendrikReh/neongammon \
+  --pattern '*-cp312-cp312-*_arm64.whl' --dir "$engine_dir/wheels" --skip-existing
 ```
 
-**2. Verify the installation.** The probe's Python tests do not need a NeonGammon installation; the probe itself runs with the new environment's interpreter:
+Create a copy of the installation lock that uses the local release wheel. Pip then downloads the pinned NumPy wheel and verifies both SHA-256 hashes. The `sed` command removes only the online release listing. [Checked-in lock](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/requirements-macos-arm64.lock)
 
 ```sh
-python3 -m unittest discover -s tools -p test_probe_open_sage.py
-"$HOME/Library/Application Support/NeonDojo/neongammon-4.0.0/venv/bin/python" \
-  tools/probe_open_sage.py --levels 1ply 2ply --output /tmp/neongammon-1ply-2ply.json
+sed '/^--find-links /d' tools/open-sage/requirements-macos-arm64.lock > "$engine_dir/requirements.lock"
+python3.12 -m pip download --only-binary=:all: --require-hashes \
+  --find-links "$engine_dir/wheels" -r "$engine_dir/requirements.lock" \
+  --dest "$engine_dir/wheels"
 ```
 
-Exit code 0 means that **all requested** checks passed. Missing dependencies, a wrong architecture or Python version, an unsupported package version, missing, empty or modified assets, native crashes, timeouts and failed reference cases produce an error report and exit code 1. `--levels` accepts `1ply` and `2ply`. The time limit defaults to 300 seconds and can be changed with `--timeout`; when it is exceeded, the started worker is terminated. The probe installs nothing and downloads nothing.
+### Install from the verified wheels
 
-**3. Register it in NeonDojo:** see [Use in NeonDojo](#use-in-neondojo).
+The rest of the setup works offline. For another Mac, copy the two wheels and `requirements.lock` into the same checkout-relative paths. For a checkout-local environment, set `venv_dir="$PWD/$engine_dir/venv"` in the following block.
+
+```sh
+engine_dir=local-data/neongammon-4.0.1
+venv_dir="$HOME/Library/Application Support/NeonDojo/neongammon-4.0.1/venv"
+python3.12 -m venv "$venv_dir"
+"$venv_dir/bin/python" -m pip install --no-index --only-binary=:all: --require-hashes \
+  --find-links "$engine_dir/wheels" -r "$engine_dir/requirements.lock"
+```
+
+### Verify the installation
+
+In the same shell, run the NeonDojo probe with the interpreter you just installed. The last command prints the absolute path to enter in Settings.
+
+```sh
+"$venv_dir/bin/python" tools/probe_open_sage.py --levels 1ply 2ply \
+  --output /tmp/neongammon-1ply-2ply.json
+printf '%s\n' "$venv_dir/bin/python"
+```
+
+The probe runs locally and exits with status 0 when all requested checks pass. If it exits with status 1, check the JSON report for the failing package, asset, or reference position. The default levels are 1-ply and 2-ply. Use `--levels 1ply 2ply 3ply 4ply` to check all four depths. The default timeout is 300 seconds (`--timeout`). Once the probe passes, [register the interpreter in NeonDojo](#use-in-neondojo).
 
 ## Verified scope and source identity
 
-The report for the current build is [probe-neongammon-4.0.0-macos-arm64.json](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-4.0.0-macos-arm64.json). It contains the platform, package versions, production model `stage11`, strategy `backgame_pair_phased`, 24 model slots, and the SHA256 of every Python module, the native library and all assets. Files are checked against the SHA256 entries of the installed wheel's RECORD. The installation lock protects the original wheels; a RECORD that was tampered with together with the files cannot be detected by this local integrity check alone. Earlier reports remain under `tools/open-sage/` (`probe-neongammon-3.2.2-macos-arm64.json`, `probe-neongammon-3.2.1-macos-arm64.json`, `probe-neongammon-3.2.0-macos-arm64.json`, `probe-neongammon-3.1.2-macos-arm64.json`, `probe-neongammon-3.1.1-macos-arm64.json`, `probe-neongammon-3.1.0-macos-arm64.json`, `probe-neongammon-3.0.0-macos-arm64.json`, [probe-macos-arm64-2ply.json](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-macos-arm64-2ply.json) and [probe-macos-arm64.json](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-macos-arm64.json)).
+The report for the current build is [probe-neongammon-4.0.1-macos-arm64.json](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-4.0.1-macos-arm64.json). It contains the platform, package versions, production model `stage11`, strategy `backgame_pair_phased`, 24 model slots, and the SHA256 of every Python module, the native library and all assets. Files are checked against the SHA256 entries of the installed wheel's RECORD. The installation lock protects the original wheels; a RECORD that was tampered with together with the files cannot be detected by this local integrity check alone. Earlier reports remain under `tools/open-sage/` (`probe-neongammon-3.2.2-macos-arm64.json`, `probe-neongammon-3.2.1-macos-arm64.json`, `probe-neongammon-3.2.0-macos-arm64.json`, `probe-neongammon-3.1.2-macos-arm64.json`, `probe-neongammon-3.1.1-macos-arm64.json`, `probe-neongammon-3.1.0-macos-arm64.json`, `probe-neongammon-3.0.0-macos-arm64.json`, [probe-macos-arm64-2ply.json](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-macos-arm64-2ply.json) and [probe-macos-arm64.json](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-macos-arm64.json)).
 
 For each requested level, the functional check covers:
 
@@ -65,9 +79,9 @@ The regular Python tests need neither NumPy nor NeonGammon and check in particul
 
 ## Use in NeonDojo
 
-1. Install the NeonGammon environment as described above. For a repository-local installation, use `local-data/neongammon-4.0.0/venv`; `local-data/` is excluded from Git. Packages and weights are not copied into the source code.
-2. Build and start the backend and frontend as described in the [README](https://github.com/HendrikReh/neondojo/blob/main/README.md#restart-neondojo-locally-on-port-8787). No separate migration is needed: the `engine_installations` table with its `bgsage` record is part of the [schema baseline](development/architecture.md#database-schema) `0001_schema.sql` (formerly migration 0041). Database and browser tests use their own test databases.
-3. Under **Settings → Engines → NeonGammon**, enter the absolute path to the venv interpreter as **Python path** and choose **Verify and save**. The backend checks package and model integrity and runs a real evaluation before the engine becomes selectable. Then choose the analysis engine and the engine for future games separately and apply the draft.
+1. Launch the native NeonDojo desktop app. For a first launch from source, follow the [native macOS quick start](https://github.com/HendrikReh/neondojo/blob/main/README.md#native-macos-desktop-app-gpui).
+2. Open **Settings → Engines → NeonGammon**. Enter the absolute path to the environment’s `bin/python` in **Python path** and choose **Verify and save**. NeonDojo checks the installation and runs a real evaluation before making the engine selectable. It also checks rollout support on releases that provide it.
+3. Choose NeonGammon under **Settings → Analysis** for new analyses or **Settings → Playing** for future games, then choose **Apply**. These defaults are independent. Playing also requires GNUbg with embedded Python for dice, legal moves and scoring. [Playing against an engine](reference/playing.md#playing-against-an-engine)
 4. Under **Settings → Engines**, **NeonGammon threads for analysis** and **NeonGammon threads for playing** can each be set from 2 up to the number of logical CPUs. **Default (4)** uses 4 threads for analyses and engine duels, and **Default (2)** uses 2 threads for playing. New sessions, jobs and duel series store the value in effect. GNUbg and NeonGammon reserve those threads from one host budget for each native evaluation or batch. When both requests exceed the budget together, a waiting move can run between analysis evaluations. A saved profile from a larger machine keeps its thread count and runs on its own. Installation probes use two threads. When a session starts a worker for play or analysis, that worker checks its saved thread count with a real position evaluation. The serial cubeful 1-ply checker path stays serial.
 5. Under **Extras → Benchmark**, set the engine and depth independently. The NeonGammon reference protocols always use 4 threads for analysis and 2 for playing decisions, regardless of these settings.
 
@@ -139,7 +153,7 @@ come from 4,000 bootstrap resamples of whole matches.
 
 ## Tests with a real installation
 
-`NEONDOJO_SAGE_PYTHON` and `OPEN_SAGE_TEST_PYTHON` expect the interpreter of the NeonGammon environment (locally `local-data/neongammon-4.0.0/venv/bin/python`). The regular Python and Rust unit tests need no installation. Tests with a database run only against an isolated PostgreSQL test server, see [PostgreSQL and GNUbg integration tests](development/testing.md#postgresql-and-gnubg-integration-tests); SQLx creates its own test databases there.
+`NEONDOJO_SAGE_PYTHON` and `OPEN_SAGE_TEST_PYTHON` expect the interpreter of the NeonGammon environment (locally `local-data/neongammon-4.0.1/venv/bin/python`). The regular Python and Rust unit tests need no installation. Tests with a database run only against an isolated PostgreSQL test server, see [PostgreSQL and GNUbg integration tests](development/testing.md#postgresql-and-gnubg-integration-tests); SQLx creates its own test databases there.
 
 ```sh
 python3 -m unittest discover -s tools -p 'test_*open_sage*.py'
@@ -151,7 +165,7 @@ OPEN_SAGE_TEST_PYTHON=/path/to/venv/bin/python cargo test -p neondojo --test int
 NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python npm run test:e2e --prefix web -- e2e/analysis/open-sage-native.spec.ts e2e/play/play-sage-difficulty.spec.ts
 ```
 
-Run these groups one at a time and with `--test-threads=1`. A combined run of `cargo test --workspace -- --include-ignored` with the Sage variables set makes the process tests in `engines::process` fail, because they share the global worker with the real engine tests. The browser specs skip themselves without `NEONDOJO_SAGE_PYTHON` and use the Playwright harness's own database and backend ([Browser tests](development/testing.md#browser-tests)); `e2e/play/play-sage-difficulty.spec.ts` checks the 3.1.0 opponent presets.
+Run these groups one at a time and with `--test-threads=1`. A combined run of `cargo test --workspace -- --include-ignored` with the Sage variables set makes the process tests in `engines::process` fail, because they share the global worker with the real engine tests. The browser specs skip themselves without `NEONDOJO_SAGE_PYTHON` and use the Playwright harness's own database and backend ([Browser tests](development/testing.md#browser-tests)); `e2e/play/play-sage-difficulty.spec.ts` checks opponent presets on a verified release that supports them.
 
 To test a switch from 3.2.2, provide both locked interpreters. The test completes
 a queued 3.2.2 job and resumes a paused 3.2.2 session after the verified
@@ -164,6 +178,10 @@ OPEN_SAGE_TEST_PYTHON=/path/to/neongammon-4.0.0/venv/bin/python \
 ```
 
 The probe and the worker reject earlier `bgsage` builds already at the version check; no test needs the original wheel or an earlier fork.
+
+## NeonGammon 4.0.1 – December 1, 2026
+
+The patch corrects the win probability for rare bearoff outcomes in cubeless duels. Keep the 4.0.0 interpreter for existing snapshots. For a failed series, install and verify 4.0.1, then use **Repeat series** with the original seed to start a new comparison.
 
 ## NeonGammon 4.0.0 – November 27, 2026
 

@@ -987,8 +987,17 @@ impl StudyWorkspace {
             .to_query(&deck_sel, self.flashcards.read(cx).page);
         let deck_uuid = self.flashcards.read(cx).selected_deck_uuid();
 
+        let order = crate::ui::table::Layout::new("study-card-browser-table", cx).sort();
+        let sort = order.and_then(|(column, descending)| {
+            use neondojo::learning::CardTableSort;
+            match column {
+                1 => Some((CardTableSort::Question, descending)),
+                2 => Some((CardTableSort::Tags, descending)),
+                _ => None,
+            }
+        });
         let read = TokioBridge::read(cx, move || async move {
-            facade.search_cards(deck_uuid, query).await
+            facade.search_cards_sorted(deck_uuid, query, sort).await
         });
         self.cards_load_task = Some(cx.spawn(async move |this, cx| {
             let Ok(res) = read.await else {

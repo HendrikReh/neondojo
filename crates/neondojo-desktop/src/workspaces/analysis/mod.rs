@@ -59,6 +59,7 @@ use crate::keybindings::{
 };
 use crate::local_state::{LocalUiState, WorkspaceSelection};
 use crate::review::preview_controls::step_preview_mode;
+use crate::settings::analysis::OpeningBookSettingsRevision;
 use crate::shell::AppNotice;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::TokioBridge;
@@ -329,6 +330,8 @@ impl AnalysisWorkspace {
 
         let job_controller = cx.new(MatchAnalysisJobEntity::new);
         let job_subscription = cx.subscribe_in(&job_controller, window, Self::on_job_event);
+        cx.observe_global::<OpeningBookSettingsRevision>(Self::refresh_opening_book)
+            .detach();
 
         let notes_drafts = cx.new(|_| NotesDraftCache::default());
         cx.observe_in(&notes_drafts, window, |ws, drafts, window, cx| {
@@ -355,6 +358,16 @@ impl AnalysisWorkspace {
                 cx.notify();
             }
         });
+
+        let compare_sort_delta = cx
+            .try_global::<LocalUiState>()
+            .and_then(|state| state.tables.get("analysis-compare-matrix"))
+            .and_then(|prefs| prefs.sort.as_ref())
+            .and_then(|sort| match sort.column.as_str() {
+                "delta:gnubg" => Some(CompareEngineSlot::Gnubg),
+                "delta:neongammon" => Some(CompareEngineSlot::NeonGammon),
+                _ => None,
+            });
 
         let mut ws = Self {
             visible: true,
@@ -415,7 +428,7 @@ impl AnalysisWorkspace {
             opening_book_loading: false,
             compare_slots: [Vec::new(), Vec::new(), Vec::new()],
             compare_slot_ids: [None, None, None],
-            compare_sort_delta: None,
+            compare_sort_delta,
             dice_state: DiceTabState::Idle,
             selected_dice_cell: None,
             observed_rolls: None,
@@ -1477,6 +1490,7 @@ impl AnalysisWorkspace {
                 .get_position_analysis_result(position_id, requested_analysis.as_deref())
                 .await
         });
+        let book_revision = cx.try_global::<OpeningBookSettingsRevision>().copied();
         let details = TokioBridge::read(cx, move || async move {
             let (bookmark, book, jobs) = tokio::join!(
                 facade.get_position_bookmark(position_id),
@@ -1505,13 +1519,19 @@ impl AnalysisWorkspace {
                 if !ws.accepts_position_result(epoch, position_id, analysis_id.as_deref()) {
                     return;
                 }
-                ws.opening_book_loading = false;
+                let book_is_current =
+                    cx.try_global::<OpeningBookSettingsRevision>().copied() == book_revision;
+                if book_is_current {
+                    ws.opening_book_loading = false;
+                }
                 let Ok((bookmarked, book, pos_jobs)) = details else {
                     cx.notify();
                     return;
                 };
                 ws.bookmarked = bookmarked;
-                ws.opening_book = book;
+                if book_is_current {
+                    ws.opening_book = book;
+                }
 
                 let pos_jobs = match pos_jobs {
                     Ok(jobs) => jobs,
@@ -1557,6 +1577,41 @@ impl AnalysisWorkspace {
                 cx.notify();
             });
         }));
+    }
+
+    fn refresh_opening_book(&mut self, cx: &mut Context<Self>) {
+        let Some(position_id) = self.active_position().map(|position| position.id) else {
+            return;
+        };
+        let Some(facade) = cx
+            .try_global::<DesktopAppContext>()
+            .and_then(|app| app.facade())
+        else {
+            return;
+        };
+        let epoch = self.position_epoch;
+        let book_revision = cx.try_global::<OpeningBookSettingsRevision>().copied();
+        self.opening_book = None;
+        self.opening_book_loading = true;
+        cx.notify();
+
+        let task = TokioBridge::read(cx, move || async move {
+            facade.lookup_opening_book_position(position_id).await
+        });
+        cx.spawn(async move |entity, cx| {
+            let book = task.await.ok().and_then(Result::ok);
+            let _ = entity.update(cx, |ws, cx| {
+                if ws.position_epoch == epoch
+                    && ws.active_checker_position_id() == Some(position_id)
+                    && cx.try_global::<OpeningBookSettingsRevision>().copied() == book_revision
+                {
+                    ws.opening_book = book;
+                    ws.opening_book_loading = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn accepts_position_result(
@@ -3685,8 +3740,26 @@ impl Render for AnalysisWorkspace {
                         let e = ent.clone();
                         Rc::new(move |slot, _, cx| {
                             e.update(cx, |ws, cx| {
-                                ws.compare_sort_delta =
-                                    (ws.compare_sort_delta != Some(slot)).then_some(slot);
+                                let table_sort =
+                                    crate::ui::table::Layout::new("analysis-compare-matrix", cx)
+                                        .sort();
+                                let already_active =
+                                    ws.compare_sort_delta == Some(slot) && table_sort.is_none();
+                                ws.compare_sort_delta = (!already_active).then_some(slot);
+                                let key = match ws.compare_sort_delta {
+                                    Some(CompareEngineSlot::Gnubg) => Some("delta:gnubg"),
+                                    Some(CompareEngineSlot::NeonGammon) => Some("delta:neongammon"),
+                                    _ => None,
+                                };
+                                crate::ui::table::update_preferences(
+                                    "analysis-compare-matrix",
+                                    cx,
+                                    |prefs| {
+                                        prefs.sort = key.map(|key| {
+                                            crate::local_state::TableSort::new(key, true)
+                                        });
+                                    },
+                                );
                                 cx.notify();
                             })
                         })
