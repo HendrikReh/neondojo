@@ -1078,14 +1078,19 @@ pub fn render_resign_dialog_body(
     let cube = decode_match_context(&session.position.gnubg_match_id)
         .cube
         .max(1);
+    let resigning_player = if session.is_human_vs_human() {
+        session.position.player
+    } else {
+        session.human_player
+    };
     let proj = project_resignation(
         selected_level,
         cube,
         session.scores,
-        session.human_player,
+        resigning_player,
         session.match_length,
     );
-    let opponent = if session.human_player == 0 {
+    let opponent = if resigning_player == 0 {
         black_name
     } else {
         white_name

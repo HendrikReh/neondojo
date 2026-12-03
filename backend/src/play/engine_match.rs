@@ -259,6 +259,9 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
             let request = NativeRequest {
                 new: saved.is_none(),
                 external_bot: true,
+                human_vs_human: false,
+                manual_dice_mode: false,
+                manual_dice: None,
                 accept_resignation: None,
                 human_player: 0,
                 match_length: length,

@@ -29,12 +29,16 @@ pub(super) async fn transition(
         return Err(DomainError::conflict("This match is not paused"));
     }
     let paused_db = library::PAUSED_MATCHES_DATABASE_ID;
-    let bot_db = library::BOT_DATABASE_ID;
+    let default_origin = library::archive_database_id(&state.pool, &session).await?;
     let destinations = if let Some(origin) = saved.paused_from_database_id {
         let unsorted = crate::databases::default_database_id(&state.pool)
             .await
             .map_err(anyhow::Error::from)?;
-        vec![origin, bot_db, unsorted]
+        if session.is_human_vs_human() {
+            vec![origin, unsorted]
+        } else {
+            vec![origin, library::BOT_DATABASE_ID, unsorted]
+        }
     } else {
         Vec::new()
     };
@@ -50,7 +54,7 @@ pub(super) async fn transition(
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let linked = library::lock_match(&mut tx, session.id, &databases).await?;
     let (destination, origin) = if pausing {
-        (paused_db, Some(linked.map_or(bot_db, |(_, db)| db)))
+        (paused_db, Some(linked.map_or(default_origin, |(_, db)| db)))
     } else {
         let (id, _) =
             linked.ok_or_else(|| DomainError::conflict("The paused library match is missing"))?;

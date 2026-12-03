@@ -45,6 +45,8 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayStageEvent {
     Roll,
+    SetManualDie(usize, u8),
+    SubmitManualDice,
     Double,
     Confirm(usize),
     Pass,
@@ -83,6 +85,7 @@ pub struct PlayStageSnapshot {
     /// in place of the turn toolbar.
     pub coach_feedback: bool,
     pub opening_phase: bool,
+    pub manual_dice_draft: [Option<u8>; 2],
     pub white_name: String,
     pub black_name: String,
 }
@@ -108,14 +111,15 @@ impl Default for PlayStageSnapshot {
             can_continue_coach_cube: false,
             coach_feedback: false,
             opening_phase: false,
+            manual_dice_draft: [None, None],
             white_name: "White".to_string(),
             black_name: "Black".to_string(),
         }
     }
 }
 
-/// Returns the bot's most recent dice roll in the current game so it stays
-/// dimmed on the bot's half of the board until the human rolls (`PlayBoardStage.tsx:71`).
+/// Returns the opponent's most recent dice roll in the current game so it stays
+/// dimmed on their half of the board until the active player rolls (`PlayBoardStage.tsx:71`).
 pub fn last_bot_roll(session: &PlaySession) -> Option<(u8, [u8; 2])> {
     if !matches!(session.phase, PlayPhase::Roll) {
         return None;
@@ -131,7 +135,7 @@ pub fn last_bot_roll(session: &PlaySession) -> Option<(u8, [u8; 2])> {
     }
     let first = last_result.map_or(0, |r| r.history_index + 1);
     for turn in session.history.get(first..).unwrap_or(&[]).iter().rev() {
-        if turn.player != session.human_player && turn.dice.len() == 2 {
+        if turn.player != session.position.player && turn.dice.len() == 2 {
             let d0 = u8::try_from(turn.dice[0]).ok()?;
             let d1 = u8::try_from(turn.dice[1]).ok()?;
             if (1..=6).contains(&d0) && (1..=6).contains(&d1) {
@@ -356,9 +360,9 @@ impl PlayBoardStage {
                     return;
                 }
                 let base_board = board_array(&session.position.board);
-                let human = u8::try_from(session.human_player).unwrap_or(0).min(1);
+                let mover = u8::try_from(session.position.player).unwrap_or(0).min(1);
                 let frame = self.turn.update(cx, |t, cx| {
-                    t.click_point(pt, &base_board, human, self.snapshot.can_move, false, cx)
+                    t.click_point(pt, &base_board, mover, self.snapshot.can_move, false, cx)
                 });
                 if let Some(checker) = frame {
                     self.animation.update(cx, |anim, cx| {
@@ -372,7 +376,11 @@ impl PlayBoardStage {
                     return;
                 }
                 let fb = play_feedback_state(Some(session));
-                if self.snapshot.roll_ready && session.can_double && fb.routine_roll.is_none() {
+                if self.snapshot.roll_ready
+                    && session.is_human_turn()
+                    && session.can_double
+                    && fb.routine_roll.is_none()
+                {
                     cx.emit(PlayStageEvent::Double);
                 }
             }
@@ -381,7 +389,7 @@ impl PlayBoardStage {
                     return;
                 }
                 let prev_roll = last_bot_roll(session);
-                if self.snapshot.roll_ready && prev_roll.is_some() {
+                if self.snapshot.roll_ready && !session.manual_dice && prev_roll.is_some() {
                     cx.emit(PlayStageEvent::Roll);
                     return;
                 }
@@ -436,6 +444,7 @@ impl PlayBoardStage {
             self.board_view.update(cx, |bv, cx| {
                 bv.set_theme_config(theme_cfg, cx);
                 bv.set_play_orientation(Some(orientation), cx);
+                bv.set_play_number_player(None, cx);
                 bv.set_players(white, black, cx);
                 bv.set_position(idle_pos, cx);
                 bv.set_preview(None, BoardViewMode::Before, cx);
@@ -462,6 +471,7 @@ impl PlayBoardStage {
         let turn_ref = self.turn.read(cx);
         let checker = turn_ref.checker();
         let human_u8 = u8::try_from(session.human_player).unwrap_or(0).min(1);
+        let active_u8 = u8::try_from(session.position.player).unwrap_or(0).min(1);
         let selected_steps: Vec<(i32, i32)> = if !self.snapshot.paused
             && fb.pending.and_then(|d| d.action.as_deref()) == Some("move")
             && let Some(idx) = fb.pending.and_then(|d| d.move_index)
@@ -476,7 +486,7 @@ impl PlayBoardStage {
         let completed = turn_ref.completed_move_index(self.snapshot.can_move);
 
         let base_board = board_array(&session.position.board);
-        let live_board = apply_absolute_steps(&base_board, &selected_steps, human_u8);
+        let live_board = apply_absolute_steps(&base_board, &selected_steps, active_u8);
 
         let (position, preview, view_mode) = if let Some(snap) = historical {
             let pos = if snap.kind == "checker" || history_view == BoardViewMode::Before {
@@ -549,7 +559,7 @@ impl PlayBoardStage {
                 || self.snapshot.can_continue_coach_move
                 || self.snapshot.can_continue_coach_roll
                 || self.snapshot.can_continue_coach_cube;
-        let may_double = session.can_double && fb.routine_roll.is_none();
+        let may_double = session.is_human_turn() && session.can_double && fb.routine_roll.is_none();
 
         let interaction = if review_active {
             None
@@ -557,11 +567,9 @@ impl PlayBoardStage {
             let mut interaction = checker.interaction_state_at(can_move, self.hovered_source);
             let dice = interaction.dice.get_or_insert_default();
             dice.can_confirm = can_confirm;
-            dice.can_roll = self.snapshot.roll_ready && prev_roll.is_some();
+            dice.can_roll = self.snapshot.roll_ready && !session.manual_dice && prev_roll.is_some();
             dice.can_pass = self.snapshot.can_pass || self.snapshot.can_continue_coach_pass;
-            if matches!(session.phase, PlayPhase::Move)
-                && session.position.player == session.human_player
-            {
+            if matches!(session.phase, PlayPhase::Move) && session.is_human_turn() {
                 // Grey out dice that no legal move can still play.
                 dice.used = checker.dice_usage_with_blocked();
             }
@@ -579,8 +587,8 @@ impl PlayBoardStage {
                 );
             interaction.can_double =
                 (self.snapshot.roll_ready && may_double) || self.snapshot.can_continue_coach_cube;
-            interaction.cube_interactive =
-                self.snapshot.roll_ready || self.snapshot.can_continue_coach_cube;
+            interaction.cube_interactive = (self.snapshot.roll_ready && session.is_human_turn())
+                || self.snapshot.can_continue_coach_cube;
             Some(interaction)
         };
 
@@ -593,6 +601,13 @@ impl PlayBoardStage {
             human: human_u8,
             direction,
         };
+        // In Human vs Human matches the board stays fixed (never flips), while
+        // point numbers follow the active player on roll (or historical mover).
+        let number_player_override = session.is_human_vs_human().then(|| {
+            historical.map_or(active_u8, |snap| {
+                u8::try_from(snap.before.player).unwrap_or(0).min(1)
+            })
+        });
         let show_pips = !fb.competition
             || matches!(session.phase, PlayPhase::MatchOver)
             || is_money_game_finished(Some(session));
@@ -610,6 +625,7 @@ impl PlayBoardStage {
         self.board_view.update(cx, |bv, cx| {
             bv.set_theme_config(theme_cfg, cx);
             bv.set_play_orientation(Some(orientation), cx);
+            bv.set_play_number_player(number_player_override, cx);
             bv.set_players(white, black, cx);
             bv.set_position(position, cx);
             bv.set_preview(preview, view_mode, cx);
@@ -623,6 +639,56 @@ impl PlayBoardStage {
         self.side_counts = Some(counts);
     }
 
+    fn render_manual_die_row(
+        &self,
+        slot: usize,
+        label: String,
+        selected: Option<u8>,
+        disabled: bool,
+        p: NeonPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut row = div().h_flex().w_full().items_center().gap(px(4.0));
+        for die in 1u8..=6 {
+            let active = selected == Some(die);
+            let id = format!("play-manual-die-{slot}-{die}");
+            let mut btn = gpui_kit::base::Button::new(gpui_kit::SharedString::from(id))
+                .flex_1()
+                .h(px(28.0))
+                .h_flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(if active { p.accent } else { p.border })
+                .bg(if active { p.accent } else { p.surface_alt })
+                .text_label()
+                .tabular_nums()
+                .font_weight(if active {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(if active { p.bg } else { p.text })
+                .aria_label(format!("{label}: {die}"))
+                .disabled(disabled)
+                .child(die.to_string());
+            if !disabled {
+                btn = btn.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    cx.emit(PlayStageEvent::SetManualDie(slot, die));
+                }));
+            }
+            row = row.child(btn);
+        }
+        div()
+            .v_flex()
+            .w_full()
+            .gap(px(4.0))
+            .child(div().text_meta().text_color(p.muted).child(label))
+            .child(row)
+            .into_any_element()
+    }
+
     fn render_turn_toolbar(&self, p: NeonPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let session = self.snapshot.session.as_ref()?;
         if !self.snapshot.show_board_actions {
@@ -632,30 +698,70 @@ impl PlayBoardStage {
         let anim_busy = self.animation.read(cx).is_animating();
         let ui_busy = self.snapshot.busy || anim_busy;
         let fb = play_feedback_state(Some(session));
+        let manual_opening = session.manual_dice && matches!(session.phase, PlayPhase::OpeningRoll);
         let before_roll = matches!(session.phase, PlayPhase::Roll);
+        let manual_entry = session.manual_dice && (manual_opening || before_roll);
         let turn = self.turn.read(cx);
         let forced_pass = turn.forced_pass(self.snapshot.can_move);
         let steps_len = turn.checker().steps().len();
         let completed_idx = turn.completed_move_index(self.snapshot.can_move);
         let missing_paths = turn.missing_checker_paths(self.snapshot.can_move);
-        let human_u8 = u8::try_from(session.human_player).unwrap_or(0).min(1);
-        let notation = turn.notation_summary(locale, human_u8);
-
-        let heading_key = if before_roll {
-            "yourTurn"
-        } else if forced_pass {
-            "pass"
+        let active_u8 = u8::try_from(session.position.player).unwrap_or(0).min(1);
+        let notation = turn.notation_summary(locale, active_u8);
+        let active_name = if active_u8 == 0 {
+            self.snapshot.white_name.as_str()
         } else {
-            "move"
+            self.snapshot.black_name.as_str()
         };
+
+        let heading = if manual_opening {
+            I18n::t(locale, "play", "opening_roll").to_string()
+        } else if before_roll && !session.is_human_turn() {
+            I18n::format(
+                locale,
+                "play",
+                "manualBotRoll",
+                &[("player", Param::from(active_name))],
+            )
+        } else if session.is_human_vs_human() {
+            active_name.to_string()
+        } else if before_roll {
+            I18n::t(locale, "play", "yourTurn").to_string()
+        } else if forced_pass {
+            I18n::t(locale, "play", "pass").to_string()
+        } else {
+            I18n::t(locale, "play", "move").to_string()
+        };
+
         let can_confirm = self.snapshot.can_move && !ui_busy && completed_idx.is_some();
         let only_move = (self.snapshot.can_move
             && !before_roll
+            && !manual_opening
             && !forced_pass
             && session.legal_moves.len() == 1)
             .then(|| session.legal_moves[0].notation.clone());
 
-        let main_btn = if before_roll {
+        let [draft_0, draft_1] = self.snapshot.manual_dice_draft;
+        let equal_opening =
+            manual_opening && matches!((draft_0, draft_1), (Some(a), Some(b)) if a == b);
+        let manual_ready = draft_0.is_some()
+            && draft_1.is_some()
+            && !equal_opening
+            && !ui_busy
+            && (manual_opening || self.snapshot.roll_ready);
+
+        let main_btn = if manual_entry {
+            ActionButton::new("play-action-manual-roll")
+                .icon(ActionIconName::Roll)
+                .label(I18n::t(locale, "play", "setDice"))
+                .shortcut("Enter")
+                .primary()
+                .disabled(!manual_ready)
+                .palette(p)
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                    cx.emit(PlayStageEvent::SubmitManualDice);
+                }))
+        } else if before_roll {
             let disabled = !self.snapshot.roll_ready || ui_busy;
             ActionButton::new("play-action-roll")
                 .icon(ActionIconName::Roll)
@@ -691,14 +797,23 @@ impl PlayBoardStage {
                 }))
         };
 
-        let show_hint = !fb.competition
+        let show_double = before_roll && session.is_human_turn() && fb.routine_roll.is_none();
+        let show_hint = !manual_opening
+            && session.is_human_turn()
+            && !fb.competition
             && fb.routine_roll.is_none()
             && !forced_pass
             && (!before_roll || session.can_double);
 
         let double_reason = I18n::t(locale, "play", double_unavailable_reason_key(Some(session)));
 
-        let help_text = if !before_roll {
+        let help_text = if manual_entry {
+            if equal_opening {
+                Some(I18n::t(locale, "play", "openingDiceMustDiffer").to_string())
+            } else {
+                Some(I18n::t(locale, "play", "manualDiceKeysHelp").to_string())
+            }
+        } else if !before_roll {
             if forced_pass {
                 Some(I18n::t(locale, "play", "passReady").to_string())
             } else if completed_idx.is_some() {
@@ -718,9 +833,31 @@ impl PlayBoardStage {
         };
 
         // Keyboard and VoiceOver alternative to clicking the points.
-        let move_chooser = (!before_roll && !forced_pass)
+        let move_chooser = (!before_roll && !manual_opening && !forced_pass)
             .then(|| BoardView::move_chooser_for(&self.board_view, cx))
             .flatten();
+
+        let manual_picker = manual_entry.then(|| {
+            let (slot0_label, slot1_label) = if manual_opening {
+                (
+                    self.snapshot.white_name.clone(),
+                    self.snapshot.black_name.clone(),
+                )
+            } else {
+                (
+                    I18n::t(locale, "play", "die1").to_string(),
+                    I18n::t(locale, "play", "die2").to_string(),
+                )
+            };
+            div()
+                .id("play-manual-dice-picker")
+                .test_support()
+                .v_flex()
+                .gap(px(6.0))
+                .child(self.render_manual_die_row(0, slot0_label, draft_0, ui_busy, p, cx))
+                .child(self.render_manual_die_row(1, slot1_label, draft_1, ui_busy, p, cx))
+                .into_any_element()
+        });
 
         Some(
             div()
@@ -739,13 +876,10 @@ impl PlayBoardStage {
                     div()
                         .v_flex()
                         .gap(px(8.0))
-                        .child(div().text_panel().text_color(p.text).child(I18n::t(
-                            locale,
-                            "play",
-                            heading_key,
-                        )))
+                        .child(div().text_panel().text_color(p.text).child(heading))
+                        .when_some(manual_picker, |this, picker| this.child(picker))
                         .child(main_btn)
-                        .when(before_roll && fb.routine_roll.is_none(), |this| {
+                        .when(show_double, |this| {
                             this.child(
                                 ActionButton::new("play-action-double")
                                     .icon(ActionIconName::Double)
@@ -773,7 +907,7 @@ impl PlayBoardStage {
                                     })),
                             )
                         })
-                        .when(!before_roll && !forced_pass, |this| {
+                        .when(!before_roll && !manual_opening && !forced_pass, |this| {
                             let undo_label = if steps_len > 0 {
                                 format!(
                                     "{} ({})",
@@ -814,7 +948,7 @@ impl PlayBoardStage {
                         }),
                 )
                 .when_some(move_chooser, |this, chooser| this.child(chooser))
-                .when(before_roll && !session.can_double, |this| {
+                .when(show_double && !session.can_double, |this| {
                     this.child(div().text_meta().text_color(p.muted).child(double_reason))
                 })
                 .when(missing_paths, |this| {
@@ -845,7 +979,16 @@ impl PlayBoardStage {
                     )
                 })
                 .when_some(help_text, |this, text| {
-                    this.child(div().text_meta().text_color(p.muted).child(text))
+                    this.child(
+                        div()
+                            .text_meta()
+                            .text_color(if equal_opening {
+                                p.danger_text
+                            } else {
+                                p.muted
+                            })
+                            .child(text),
+                    )
                 })
                 .into_any_element(),
         )
@@ -888,7 +1031,15 @@ impl PlayBoardStage {
                 I18n::t(locale, "app", "board.off"),
             )
         });
-        let engine_line = (!is_human).then(|| bot_engine_label(locale, session));
+        let engine_line =
+            (!session.is_human_vs_human() && !is_human).then(|| bot_engine_label(locale, session));
+        let active_card = session.is_human_vs_human()
+            && !self.snapshot.paused
+            && matches!(
+                session.phase,
+                PlayPhase::Roll | PlayPhase::Move | PlayPhase::DoubleResponse
+            )
+            && usize::try_from(session.position.player).ok() == Some(player);
         let id = if is_human {
             "play-player-card-human"
         } else {
@@ -917,7 +1068,11 @@ impl PlayBoardStage {
             .py(px(10.0))
             .rounded(px(8.0))
             .border_1()
-            .border_color(p.border_strong)
+            .border_color(if active_card {
+                p.accent
+            } else {
+                p.border_strong
+            })
             .bg(p.surface)
             .child(
                 div()

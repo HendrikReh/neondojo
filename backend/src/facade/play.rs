@@ -55,6 +55,7 @@ impl BackendFacade {
                     action: PlayAction::Resume,
                     move_index: None,
                     resign_level: None,
+                    dice: None,
                 },
             )
             .await
@@ -73,6 +74,7 @@ impl BackendFacade {
                     action: PlayAction::Pause,
                     move_index: None,
                     resign_level: None,
+                    dice: None,
                 },
             )
             .await

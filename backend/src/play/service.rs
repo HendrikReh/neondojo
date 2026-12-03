@@ -144,8 +144,9 @@ pub(crate) async fn update_feedback_service(
             "Feedback is available after a competition match",
         ));
     }
-    if !(matches!(session.phase, PlayPhase::Move | PlayPhase::DoubleResponse)
-        || matches!(session.phase, PlayPhase::Roll) && session.can_double)
+    if !session.is_human_turn()
+        || !(matches!(session.phase, PlayPhase::Move | PlayPhase::DoubleResponse)
+            || matches!(session.phase, PlayPhase::Roll) && session.can_double)
     {
         return Err(DomainError::invalid(
             "No human decision available for feedback",
@@ -270,7 +271,7 @@ pub(crate) async fn export_session_sgf_service(
             },
             &row.state.human_name,
             row.state.human_player,
-            row.state.bot_name(),
+            row.state.player_name(1 - row.state.human_player),
         ),
     ))
 }
@@ -338,10 +339,11 @@ pub(super) async fn start_session(
     let rules = crate::settings::EngineSnapshot {
         engine_id: EngineId::Gnubg.id().into(),
         gnubg_path: pinned_path.clone(),
-        engine_version: Some(rules_version),
+        engine_version: Some(rules_version.clone()),
         // The rules process plays the bot's turns itself when the bot is GNUbg.
         gnubg_threads: settings.gnubg_play_threads.filter(|_| {
-            EngineId::parse(&settings.play_engine).is_some_and(EngineId::is_rules_engine)
+            request.opponent == PlayOpponent::Bot
+                && EngineId::parse(&settings.play_engine).is_some_and(EngineId::is_rules_engine)
         }),
         gnubg_move_filter: None,
         open_sage: None,
@@ -361,23 +363,49 @@ pub(super) async fn start_session(
             .await
             .map_err(native_error)
     };
-    let bot = play_snapshot(
-        &settings.play_engine,
-        settings.gnubg_play_threads,
-        settings.sage_play_threads(),
-        settings.play_plies,
-    )
-    .await?;
-    if request.play_difficulty.is_some()
-        && !bot
-            .open_sage
-            .as_ref()
-            .is_some_and(crate::engines::SageSnapshot::supports_difficulty_presets)
-    {
-        return Err(DomainError::invalid(
-            "NeonGammon difficulty presets require NeonGammon 3.1.0 or newer",
-        ));
-    }
+    let (bot, engine_info) = if request.opponent == PlayOpponent::Human {
+        (
+            rules.clone(),
+            PlayEngine {
+                id: "human".into(),
+                version: rules_version,
+                plies: 1,
+                top_two: false,
+                difficulty: None,
+            },
+        )
+    } else {
+        let bot = play_snapshot(
+            &settings.play_engine,
+            settings.gnubg_play_threads,
+            settings.sage_play_threads(),
+            settings.play_plies,
+        )
+        .await?;
+        if request.play_difficulty.is_some()
+            && !bot
+                .open_sage
+                .as_ref()
+                .is_some_and(crate::engines::SageSnapshot::supports_difficulty_presets)
+        {
+            return Err(DomainError::invalid(
+                "NeonGammon difficulty presets require NeonGammon 3.1.0 or newer",
+            ));
+        }
+        let version = bot
+            .engine_version
+            .clone()
+            .context("Playing engine has no verified version")
+            .map_err(native_error)?;
+        let engine_info = PlayEngine {
+            id: settings.play_engine.clone(),
+            version,
+            plies: settings.play_plies,
+            top_two: settings.play_top_two,
+            difficulty: request.play_difficulty,
+        };
+        (bot, engine_info)
+    };
     let analysis = if let Some(profile) = &bot.open_sage
         && settings.analysis_engine == settings.play_engine
         && settings.analysis_plies == profile.plies
@@ -393,15 +421,45 @@ pub(super) async fn start_session(
         )
         .await?
     };
-    let version = bot
-        .engine_version
-        .clone()
-        .context("Playing engine has no verified version")
-        .map_err(native_error)?;
-    let play_mode = request.play_mode.unwrap_or(settings.default_play_mode);
+    let play_mode = request.play_mode.unwrap_or(match request.opponent {
+        PlayOpponent::Human => PlayMode::Competition,
+        PlayOpponent::Bot => settings.default_play_mode,
+    });
     let learning_used = play_mode != PlayMode::Competition;
+    let human_name = if settings.player_name.is_empty() {
+        match request.opponent {
+            PlayOpponent::Human => {
+                if request.human_player == 0 {
+                    "White".into()
+                } else {
+                    "Black".into()
+                }
+            }
+            PlayOpponent::Bot => "Human".into(),
+        }
+    } else {
+        settings.player_name
+    };
+    let opponent_name = (request.opponent == PlayOpponent::Human).then(|| {
+        request
+            .opponent_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if request.human_player == 0 {
+                    "Black".into()
+                } else {
+                    "White".into()
+                }
+            })
+    });
     let id = Uuid::new_v4();
     let mut session = PlaySession {
+        opponent: request.opponent,
+        opponent_name,
+        manual_dice: request.manual_dice,
         paused: false,
         engine_snapshots: Some(PlayEngineSnapshots {
             rules,
@@ -430,20 +488,10 @@ pub(super) async fn start_session(
         id,
         version: 0,
         human_player: request.human_player,
-        human_name: if settings.player_name.is_empty() {
-            "Human".into()
-        } else {
-            settings.player_name
-        },
+        human_name,
         match_length: request.match_length,
         bearoff_direction: settings.bearoff_direction,
-        engine: PlayEngine {
-            id: settings.play_engine,
-            version,
-            plies: settings.play_plies,
-            top_two: settings.play_top_two,
-            difficulty: request.play_difficulty,
-        },
+        engine: engine_info,
         position: Position {
             cube_enabled: None,
             id,
@@ -492,6 +540,7 @@ pub(super) async fn perform_action(
         if request.move_index.is_some()
             || request.resign_level.is_some()
             || request.decision_id.is_some()
+            || request.dice.is_some()
         {
             return Err(DomainError::invalid(
                 "Pausing and resuming only require a session version",
@@ -527,14 +576,15 @@ pub(super) async fn perform_action(
         .await;
     }
     validate_pending_decision(&working, &request, action)?;
-    let is_decision = matches!(
-        request.action,
-        PlayAction::Move
-            | PlayAction::Pass
-            | PlayAction::Double
-            | PlayAction::Take
-            | PlayAction::Drop
-    ) || (matches!(request.action, PlayAction::Roll) && working.can_double);
+    let is_decision = working.is_human_turn()
+        && (matches!(
+            request.action,
+            PlayAction::Move
+                | PlayAction::Pass
+                | PlayAction::Double
+                | PlayAction::Take
+                | PlayAction::Drop
+        ) || (matches!(request.action, PlayAction::Roll) && working.can_double));
     if is_decision
         && request.decision_id.is_none()
         && (working.play_mode != PlayMode::Competition || working.pending_decision.is_some())
@@ -593,6 +643,7 @@ pub(super) async fn perform_action(
             action,
             notation,
             request.resign_level,
+            request.dice,
         )
         .await
         .map_err(native_error)?;
@@ -996,6 +1047,43 @@ pub(super) fn validate_action<'a>(
     if session.money_session_ended {
         return Err(DomainError::invalid("This money session has ended"));
     }
+    let expects_dice =
+        session.manual_dice && matches!(request.action, PlayAction::OpeningRoll | PlayAction::Roll);
+    if expects_dice {
+        let Some([d1, d2]) = request.dice else {
+            return Err(DomainError::invalid(
+                "Enter both dice (1 to 6) for manual dice mode",
+            ));
+        };
+        if !(1..=6).contains(&d1) || !(1..=6).contains(&d2) {
+            return Err(DomainError::invalid("Each die must be between 1 and 6"));
+        }
+        if matches!(request.action, PlayAction::OpeningRoll) && d1 == d2 {
+            return Err(DomainError::invalid(
+                "Opening roll dice must be different so one player starts",
+            ));
+        }
+    } else if request.dice.is_some() {
+        return Err(DomainError::invalid(
+            "Manual dice are only valid for roll actions when manual dice mode is enabled",
+        ));
+    }
+    if !session.is_human_turn()
+        && !matches!(
+            (&session.phase, &request.action),
+            (PlayPhase::OpeningRoll, PlayAction::OpeningRoll)
+                | (PlayPhase::OpeningResult, PlayAction::StartOpeningMove)
+                | (PlayPhase::Roll, PlayAction::Roll)
+                | (
+                    PlayPhase::GameOver | PlayPhase::MatchOver,
+                    PlayAction::NextGame | PlayAction::EndSession
+                )
+        )
+    {
+        return Err(DomainError::invalid(
+            "Action is not available during the bot's roll",
+        ));
+    }
     let action = match (&session.phase, &request.action) {
         (PlayPhase::OpeningRoll, PlayAction::OpeningRoll) => "opening_roll",
         (PlayPhase::OpeningResult, PlayAction::StartOpeningMove) => "start_opening_move",
@@ -1081,5 +1169,149 @@ mod tests {
         assert_eq!(results[0].history_index, 1);
         assert_eq!(results[0].result.winner, 0);
         assert_eq!(results[0].result.points, 1);
+    }
+
+    #[test]
+    fn manual_dice_validation_enforces_mode_range_and_distinct_opening() {
+        let id = Uuid::new_v4();
+        let make = |manual_dice: bool, opponent: PlayOpponent, phase: PlayPhase, player: i32| {
+            let mut session: PlaySession = serde_json::from_value(serde_json::json!({
+                "id": id,
+                "version": 1,
+                "opponent": opponent,
+                "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
+                "manual_dice": manual_dice,
+                "human_player": 0,
+                "human_name": "Alice",
+                "match_length": 5,
+                "bearoff_direction": "right",
+                "engine": {"id": "gnubg", "version": "test", "plies": 1},
+                "position": {
+                    "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
+                    "player": player, "dice": [], "board": vec![0; 26],
+                    "position_id": "", "gnubg_match_id": "", "notation": ""
+                },
+                "phase": phase,
+                "can_double": true,
+                "legal_moves": [],
+                "history": [],
+                "scores": [0, 0],
+                "game_no": 1,
+                "winner": null
+            }))
+            .unwrap();
+            session.can_double = matches!(phase, PlayPhase::Roll) && session.is_human_turn();
+            session
+        };
+        let req = |action: PlayAction, dice: Option<[i32; 2]>| PlayActionRequest {
+            decision_id: None,
+            version: 1,
+            action,
+            move_index: None,
+            resign_level: None,
+            dice,
+        };
+
+        // Automatic dice rejects supplied dice.
+        let auto = make(false, PlayOpponent::Bot, PlayPhase::Roll, 0);
+        assert!(validate_action(&auto, &req(PlayAction::Roll, Some([3, 1]))).is_err());
+        assert!(validate_action(&auto, &req(PlayAction::Roll, None)).is_ok());
+
+        // Manual opening roll requires two distinct dice in 1..=6.
+        let manual_open = make(true, PlayOpponent::Human, PlayPhase::OpeningRoll, 0);
+        assert!(validate_action(&manual_open, &req(PlayAction::OpeningRoll, None)).is_err());
+        assert!(
+            validate_action(&manual_open, &req(PlayAction::OpeningRoll, Some([4, 4]))).is_err()
+        );
+        assert!(
+            validate_action(&manual_open, &req(PlayAction::OpeningRoll, Some([0, 5]))).is_err()
+        );
+        assert!(
+            validate_action(&manual_open, &req(PlayAction::OpeningRoll, Some([7, 2]))).is_err()
+        );
+        assert!(validate_action(&manual_open, &req(PlayAction::OpeningRoll, Some([5, 3]))).is_ok());
+
+        // Manual turn roll allows doubles and rejects dice on Double.
+        let manual_roll = make(true, PlayOpponent::Human, PlayPhase::Roll, 1);
+        assert!(validate_action(&manual_roll, &req(PlayAction::Roll, None)).is_err());
+        assert!(validate_action(&manual_roll, &req(PlayAction::Roll, Some([6, 6]))).is_ok());
+        assert!(validate_action(&manual_roll, &req(PlayAction::Double, Some([6, 6]))).is_err());
+        assert!(validate_action(&manual_roll, &req(PlayAction::Double, None)).is_ok());
+
+        // Manual bot roll allows Roll with dice, but rejects Double / Resign on bot's turn.
+        let bot_roll = make(true, PlayOpponent::Bot, PlayPhase::Roll, 1);
+        assert!(validate_action(&bot_roll, &req(PlayAction::Roll, Some([4, 2]))).is_ok());
+        assert!(validate_action(&bot_roll, &req(PlayAction::Double, None)).is_err());
+        assert!(
+            validate_action(
+                &bot_roll,
+                &PlayActionRequest {
+                    decision_id: None,
+                    version: 1,
+                    action: PlayAction::Resign,
+                    move_index: None,
+                    resign_level: Some(1),
+                    dice: None,
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn create_session_rejects_mismatched_opponent_options() {
+        let mut settings: crate::settings::AppSettings =
+            serde_json::from_value(serde_json::json!({
+                "version": 1,
+                "player_name": "Saved",
+                "analysis_engine": "gnubg",
+                "analysis_plies": 3,
+                "play_engine": "gnubg",
+                "play_plies": 1,
+                "gnubg_path": "gnubg",
+                "gnubg_threads": null,
+                "gnubg_play_threads": null,
+                "open_sage_threads": null,
+                "open_sage_play_threads": null,
+                "parallel_analysis_jobs": null
+            }))
+            .unwrap();
+        let hvh_with_bot_engine: CreatePlaySession = serde_json::from_value(serde_json::json!({
+            "opponent": "human",
+            "human_player": 0,
+            "match_length": 5,
+            "play_engine": "gnubg"
+        }))
+        .unwrap();
+        assert!(
+            hvh_with_bot_engine
+                .apply_match_choices(&mut settings)
+                .is_err()
+        );
+
+        let bot_with_opponent_name: CreatePlaySession = serde_json::from_value(serde_json::json!({
+            "opponent": "bot",
+            "human_player": 0,
+            "match_length": 5,
+            "opponent_name": "Bob"
+        }))
+        .unwrap();
+        assert!(
+            bot_with_opponent_name
+                .apply_match_choices(&mut settings)
+                .is_err()
+        );
+
+        let valid_hvh: CreatePlaySession = serde_json::from_value(serde_json::json!({
+            "opponent": "human",
+            "manual_dice": true,
+            "human_player": 0,
+            "match_length": 5,
+            "human_name": "Alice",
+            "opponent_name": "Bob"
+        }))
+        .unwrap();
+        assert!(valid_hvh.apply_match_choices(&mut settings).is_ok());
+        assert_eq!(settings.player_name, "Alice");
     }
 }
