@@ -4859,6 +4859,7 @@ dependencies = [
  "fsrs",
  "futures-util",
  "http-body-util",
+ "libc",
  "neondojo-rules",
  "regex",
  "rusqlite",

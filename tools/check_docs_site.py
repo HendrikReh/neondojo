@@ -6,8 +6,11 @@ import tomllib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
+from functools import partial
 from http.client import HTTPException
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
@@ -42,7 +45,7 @@ def check():
     with (ROOT / "zensical.toml").open("rb") as config:
         project = tomllib.load(config)["project"]
     site = ROOT / project["site_dir"]
-    base = project["site_url"]
+    base = "http://localhost/"
     repo = project["repo_url"] + "/"
     logo = project["theme"]["logo"]
     if (site / logo).read_bytes() != (ROOT / "crates/neondojo-desktop/assets/neondojo-logo.svg").read_bytes():
@@ -88,6 +91,7 @@ def check():
     if errors:
         sys.exit("\n".join(sorted(set(errors))))
     print(f"Checked links, logo and favicon on {len(pages)} HTML pages.")
+    check_built_guide(site)
 
 
 def fetch(url, content_type):
@@ -148,14 +152,33 @@ def check_published_guide(base_url):
     print(f"Verified all {SCREENSHOT_COUNT} published user guide screenshots at {guide_url}")
 
 
+def check_built_guide(site):
+    class Handler(SimpleHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+    class HandbookServer(ThreadingHTTPServer):
+        request_queue_size = 16
+
+    handler = partial(Handler, directory=site)
+    with HandbookServer(("127.0.0.1", 0), handler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        thread.start()
+        try:
+            check_published_guide(f"http://127.0.0.1:{server.server_port}/")
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--published-url", help="Base URL of the deployed documentation site")
     args = parser.parse_args()
-    if args.published_url is not None:
-        try:
+    try:
+        if args.published_url is not None:
             check_published_guide(args.published_url)
-        except ValueError as error:
-            sys.exit(str(error))
-    else:
-        check()
+        else:
+            check()
+    except ValueError as error:
+        sys.exit(str(error))
