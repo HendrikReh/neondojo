@@ -14,7 +14,9 @@ The migration moves the main application onto SQLite behind `BackendFacade`, whi
 
 - Endpoints keep their contracts, structured errors, status codes, revision conflicts and pagination cursors, and `docs/openapi.json` is regenerated after every contract change.
 - New features reach the native app through `BackendFacade`. An endpoint added before cutover is removed with the API.
-- When an area is ported, its router-driven integration tests are rewritten to call `BackendFacade` and run against both stores. [SQLite tests](testing.md#sqlite-tests)
+- The router-driven integration tests keep testing these endpoints on PostgreSQL. A ported area proves parity with scenarios over `BackendFacade` that run against both stores. [SQLite tests](testing.md#sqlite-tests)
+
+The native app can already start on a SQLite library with `--main-library <path>`. There, an operation whose area has not been ported fails with HTTP 503 (`ServiceUnavailable` through `BackendFacade`) and "The PostgreSQL store is closed. A SQLite library does not provide this operation yet."
 
 ### Local access
 
