@@ -27,35 +27,63 @@ The filter matches substrings, so `play::` also selects `open_sage_play::` and `
 
 ### Local verification
 
-`tools/verify_local.sh` runs the default tier on this Mac. It replaces the GitHub Actions test workflows, which are disabled: NeonDojo has a single developer and a single target machine. Run it before merging.
+Run verification on the Apple Silicon Mac used to build and run NeonDojo. Use a PostgreSQL maintenance database with a role that has `CREATEDB`. The default is the local Compose service on port 54329. Set `NEONDOJO_TEST_DATABASE_URL` to use a separate test server.
 
 ```sh
-tools/verify_local.sh                # committed HEAD in a clean worktree
-tools/verify_local.sh --standalone   # also the standalone SQLite checks
-tools/verify_local.sh --in-place     # this checkout, uncommitted changes included
+tools/verify_local.sh
+tools/verify_local.sh --standalone --docs
+tools/verify_local.sh --in-place
 ```
 
-By default the script checks out the commit in `target/worktrees/verify-local` under the main checkout. It removes every file that is not in the commit except `target/`, so a check cannot pass because of an untracked file and later runs build incrementally. A lock folder next to the worktree keeps two runs from sharing it. A note warns when the current checkout has uncommitted changes, because those are not part of the run. `--commit <rev>` checks another commit.
+By default, the script tests the committed `HEAD` in the reusable `target/worktrees/verify-local` checkout under the main checkout. Pass `--commit <revision>` to verify another commit. The verification directory keeps its build cache under `target/` and refuses to switch revisions while other files in it are dirty. A lock keeps simultaneous runs apart. Use `--in-place` when testing uncommitted changes.
 
-The script stops at the first failure and prints the time of each step:
+The default checks cover formatting, workspace Clippy with warnings denied, workspace Rust tests against PostgreSQL, the checked-in OpenAPI document, and Python tool tests. The script prints the tested commit, Rust toolchain, and elapsed time. Run the opt-in engine and corpus tests that apply to the change separately.
 
-1. It checks that the PostgreSQL test server is reachable. The default is the Compose maintenance database on port 54329. `NEONDOJO_TEST_DATABASE_URL` selects another server whose role has `CREATEDB`. Use a separate server when another agent runs the same SQLx tests at the same time.
-2. `cargo fmt --all --check` and Clippy for the whole workspace with `-D warnings`.
-3. `cargo test --locked --workspace` with the test URL and `RUST_MIN_STACK=16777216`, which debug match-analysis futures need. This includes the headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` and the native first-run test, which switches from English to German and back across a restart using a fresh SQLx database.
-4. It compares the generated OpenAPI document with `docs/openapi.json`.
-5. `python3 -m unittest discover -s tools -p 'test_*.py'`.
+`--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration tests. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
 
-The checks use the active `rustup` toolchain, which the script prints first. Nothing pins it any more, so new Clippy lints arrive with a toolchain update.
+### Pull requests and merges
 
-`--standalone` adds three checks. They package the standalone app with pinned SQLite 3.51.3 and compare all 738 WC2014 decision rows and their open targets against a disposable native PostgreSQL 16 library, which uses a Unix socket and its own temporary folder. They also verify that saved checker and cube decisions reopen with their original notes and analysis after match deletion and again after restoring a backup. The checks run without opening a GPUI window. Homebrew `postgresql@16` must be installed.
+Push the PR branch after bringing it up to date with `main`. After reviewing the diff, run the local merge command from a checkout containing the PR head.
 
-The standalone checks leave the tested bundle at `target/local-desktop/NeonDojo Standalone.app` in the worktree they ran in. For a disposable launch test, copy it outside the checkout and start the app's executable with `--sqlite-library /path/to/test.sqlite3`. Pass the path to `WC2014.xg` as the next argument to import it on launch. For an upgrade test, use a copy of the older library and omit the XG argument so the app opens its saved decision.
+```sh
+tools/merge_local_pr.sh <number>
+tools/merge_local_pr.sh <number> --standalone --docs
+```
 
-The default tier has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives. The board tests that load every local archive from `themes/` therefore skip that part when the archives are missing; the clean worktree never has them. Run the ignored Rust tests that a change affects separately, and run all of them before a release.
+Pass `--standalone` for changes to the SQLite edition and `--docs` for handbook changes. The command verifies the exact PR head on this Mac, confirms `main` is still at the tested base, and asks GitHub to merge that head only if verification succeeds. Rerun against the updated PR if either revision advances. GitHub hosts the code and PR, and this Mac runs the checks.
+
+### Release packaging and publication
+
+Prepare the approved version, changelog, and notes in a PR. After merging, update the local `main` checkout and verify the release commit.
+
+```sh
+git switch main
+git pull --ff-only
+tools/verify_local.sh --release
+```
+
+A successful run builds the PostgreSQL app and standalone SQLite app, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/<commit>` directory and verify the checksums in it.
+
+```sh
+cd "/path/to/printed-release-directory"
+shasum -a 256 -c SHA256SUMS
+```
+
+Launch the app bundles on the target Mac and exercise the workflows affected by the release. Publish from a repository checkout. Set the tag to the version shown in the app bundle.
+
+```sh
+assets="/path/to/printed-release-directory"
+tag=v2.0.1
+git tag -a "$tag" "$(cat "$assets/COMMIT")" -m "NeonDojo $tag"
+git push origin "refs/tags/$tag"
+gh release create "$tag" "$assets"/*.zip "$assets/COMMIT" "$assets/SHA256SUMS" --verify-tag --generate-notes
+```
 
 ### Documentation site
 
-From the repository root, build the manual with the same Zensical version as the publication workflow. The virtual environment can be reused for later edits.
+The [user guide](../user-guide/README.md) in this repository is the current handbook. Each local release build includes a checked static handbook ZIP. To view it after extraction, run `python3 -m http.server --directory /path/to/extracted-handbook` and open `http://localhost:8000`.
+
+For documentation-only work, build with Zensical 0.1.4 in a Python 3.12 virtual environment.
 
 ```sh
 python3.12 -m venv local-data/docs-venv
@@ -64,11 +92,7 @@ local-data/docs-venv/bin/zensical build --clean --strict
 local-data/docs-venv/bin/python tools/check_docs_site.py
 ```
 
-The checker reads `target/docs-site/` and verifies page links, anchors, images, the logo and favicon, and links to files in the repository. To preview changes as you edit, run `local-data/docs-venv/bin/zensical serve`. Use relative links between handbook pages and GitHub URLs for source files outside the handbook. Changes to the documentation on `main` trigger publication. [Documentation workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/docs.yml) · [Published manual](https://hendrikreh.github.io/neondojo/)
-
-After GitHub Pages deploys, the workflow fetches the published user guide and its 35 screenshots. It checks that each screenshot appears once, returns HTTP 200 as WebP, and matches the file from the deployed revision byte for byte. It retries briefly to allow the new files to reach the Pages cache. To run the same check against a deployed revision from its checkout, use `python3 tools/check_docs_site.py --published-url https://hendrikreh.github.io/neondojo/`.
-
-The documentation build runs screenshot checker regression tests against a local HTTP server. Pull requests that change the checker, its tests, or the documentation workflow also run this build. Run the tests locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
+The checker verifies links, anchors, images, logo, favicon, and links to repository files in `target/docs-site/`. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
 
 ### Which Rust tests run by default
 

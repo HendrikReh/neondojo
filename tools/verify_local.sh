@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Runs the default verification tier on this Mac: the checks the retired
-# GitHub Actions workflows ran. See docs/development/testing.md#local-verification.
+# Verify NeonDojo on the target Mac. See docs/development/testing.md#local-verification.
 #
 #   tools/verify_local.sh                 verify the committed HEAD in a clean worktree
 #   tools/verify_local.sh --in-place      verify this checkout, uncommitted changes included
 #   tools/verify_local.sh --standalone    also run the standalone SQLite checks
 #   tools/verify_local.sh --commit <rev>  verify another commit in the clean worktree
+#   tools/verify_local.sh --docs          build and check the handbook
+#   tools/verify_local.sh --release       verify, build and archive both editions and the handbook
 #
 # NEONDOJO_TEST_DATABASE_URL overrides the PostgreSQL maintenance database
 # (default: the Compose server on port 54329). It applies only to the test
@@ -16,11 +17,19 @@ usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
 
 in_place=0
 standalone=0
+documentation=0
+release=0
 rev=HEAD
 while [ $# -gt 0 ]; do
   case "$1" in
     --in-place) in_place=1 ;;
     --standalone) standalone=1 ;;
+    --docs) documentation=1 ;;
+    --release)
+      release=1
+      standalone=1
+      documentation=1
+      ;;
     --commit) rev="${2:?--commit needs a revision}"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'Unknown option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -29,6 +38,11 @@ while [ $# -gt 0 ]; do
 done
 if [ "$in_place" = 1 ] && [ "$rev" != HEAD ]; then
   echo "--commit verifies a clean worktree and cannot be combined with --in-place" >&2
+  exit 2
+fi
+
+if [ "$in_place" = 1 ] && [ "$release" = 1 ]; then
+  echo "Release assets require a committed revision. Use --release without --in-place." >&2
   exit 2
 fi
 
@@ -43,8 +57,7 @@ else
   if [ "$rev" = HEAD ] && [ -n "$(git -C "$checkout" status --porcelain)" ]; then
     echo "Note: uncommitted changes in $checkout are not part of this run. Commit them, or use --in-place."
   fi
-  # One reusable worktree under the main checkout. Its target/ stays between
-  # runs for incremental builds; everything else is reset to the commit.
+  # The verification worktree keeps its build cache between runs.
   main="$(dirname "$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)")"
   root="$main/target/worktrees/verify-local"
   lock="$main/target/worktrees/verify-local.lock"
@@ -57,12 +70,26 @@ else
   if [ ! -e "$root/.git" ]; then
     git -C "$main" worktree add --detach "$root" "$commit" >/dev/null
   fi
-  git -C "$root" checkout --quiet --detach --force "$commit"
-  git -C "$root" clean --quiet -ffdx -e /target/
+  changes="$(git -C "$root" status --porcelain --untracked-files=all --ignored=matching)"
+  if [ -n "$(printf '%s\n' "$changes" | sed '/^!! target\/$/d')" ]; then
+    echo "The verification worktree contains changes outside target/: $root" >&2
+    exit 1
+  fi
+  git -C "$root" checkout --quiet --detach --no-overwrite-ignore "$commit"
   label="$(git -C "$root" rev-parse --short HEAD) in a clean worktree"
 fi
 
 cd "$root"
+export CARGO_TARGET_DIR="$root/target/local-desktop"
+export PYTHONDONTWRITEBYTECODE=1
+if [ "$(uname -s)" = Darwin ] && [ -z "${DEVELOPER_DIR:-}" ] && ! xcrun -f metal >/dev/null 2>&1; then
+  for candidate in "/Volumes/OWC Envoy Ultra/Applications/Xcode.app/Contents/Developer" "/Applications/Xcode.app/Contents/Developer"; do
+    if DEVELOPER_DIR="$candidate" xcrun -f metal >/dev/null 2>&1; then
+      export DEVELOPER_DIR="$candidate"
+      break
+    fi
+  done
+fi
 started=$SECONDS
 step() {
   local name="$1"; shift
@@ -84,10 +111,9 @@ check_database() {
 
 check_openapi() {
   local generated
-  generated="$(mktemp)"
-  cargo run --locked --quiet -p neondojo --example openapi > "$generated"
+  generated="$root/target/local-desktop/verified-openapi.json"
+  cargo run --release --locked --quiet -p neondojo --example openapi > "$generated"
   diff -u docs/openapi.json "$generated"
-  rm -f "$generated"
 }
 
 standalone_parity() {
@@ -111,23 +137,71 @@ standalone_parity() {
 
 standalone_restore() {
   ./tools/with_standalone_sqlite.sh cargo test --locked --release \
-    --target-dir target/local-desktop -p neondojo --lib \
-    decision_library::sqlite::tests::deleted_match_reopens_its_bookmarked_checker_and_cube_after_restart \
-    -- --exact
+    --target-dir target/local-desktop -p neondojo --lib decision_library::sqlite \
+    -- --test-threads=1
 }
+
+check_documentation() {
+  local docs_python="${NEONDOJO_DOCS_PYTHON:-$root/target/docs-venv/bin/python}"
+  if [ ! -x "$docs_python" ] && [ -z "${NEONDOJO_DOCS_PYTHON:-}" ]; then
+    python3.12 -m venv "$root/target/docs-venv"
+  fi
+  if ! "$docs_python" -c 'from importlib.metadata import version; assert version("zensical") == "0.1.4"' 2>/dev/null; then
+    if [ -n "${NEONDOJO_DOCS_PYTHON:-}" ]; then
+      echo "NEONDOJO_DOCS_PYTHON must point to an environment with Zensical 0.1.4." >&2
+      return 1
+    fi
+    "$docs_python" -m pip install zensical==0.1.4
+  fi
+  "$docs_python" -m zensical build --clean --strict
+  "$docs_python" tools/check_docs_site.py
+}
+
+archive_release() (
+  local standard="$CARGO_TARGET_DIR/NeonDojo.app"
+  local standalone_app="$CARGO_TARGET_DIR/NeonDojo Standalone.app"
+  local version standalone_version short output scratch
+  version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$standard/Contents/Info.plist")
+  standalone_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$standalone_app/Contents/Info.plist")
+  test "$version" = "$standalone_version"
+  short=$(git rev-parse --short=12 "$commit")
+  output="$root/target/local-release/$commit"
+  mkdir -p "$root/target/local-release"
+  scratch=$(mktemp -d "$root/target/local-release/staging.XXXXXX")
+  trap 'rm -rf -- "$scratch"' EXIT
+  codesign --verify --strict "$standard"
+  codesign --verify --strict "$standalone_app"
+  lipo -verify_arch arm64 "$standard/Contents/MacOS/neondojo-desktop"
+  lipo -verify_arch arm64 "$standalone_app/Contents/MacOS/neondojo-desktop"
+  test "$("$standalone_app/Contents/MacOS/neondojo-desktop" --sqlite-version)" = 3.51.3
+  ditto -c -k --sequesterRsrc --keepParent "$standard" "$scratch/NeonDojo-$version-$short-arm64.zip"
+  ditto -c -k --sequesterRsrc --keepParent "$standalone_app" "$scratch/NeonDojo-Standalone-$version-$short-arm64.zip"
+  ditto -c -k "$root/target/docs-site" "$scratch/NeonDojo-Handbook-$version-$short.zip"
+  printf '%s\n' "$commit" > "$scratch/COMMIT"
+  (cd "$scratch" && shasum -a 256 ./*.zip > SHA256SUMS)
+  mkdir -p "$output"
+  mv -f "$scratch"/* "$output/"
+  printf 'Release assets: %s\n' "$output"
+)
 
 echo "Verifying $label ($(rustc --version))"
 step "PostgreSQL test server" check_database
 step "cargo fmt" cargo fmt --all --check
-step "Clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
-# Debug match-analysis futures need additional test-thread stack space.
+step "Clippy" cargo clippy --locked --release --workspace --all-targets -- -D warnings
 step "cargo test" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
-  cargo test --locked --workspace
+  cargo test --locked --release --workspace
 step "OpenAPI document" check_openapi
 step "Python tools" python3 -m unittest discover -s tools -p 'test_*.py'
 if [ "$standalone" = 1 ]; then
   step "Standalone bundle" ./tools/build_local_desktop.sh --standalone-sqlite --locked
   step "Standalone WC2014 parity" standalone_parity
-  step "Standalone delete, backup and restore" standalone_restore
+  step "Standalone SQLite integration" standalone_restore
+fi
+if [ "$documentation" = 1 ]; then
+  step "Handbook" check_documentation
+fi
+if [ "$release" = 1 ]; then
+  step "PostgreSQL desktop bundle" ./tools/build_local_desktop.sh --locked
+  step "Release ZIPs and checksums" archive_release
 fi
 printf '\nAll checks passed for %s in %ss.\n' "$label" "$((SECONDS - started))"

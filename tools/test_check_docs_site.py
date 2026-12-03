@@ -53,7 +53,11 @@ class PublishedGuideTests(unittest.TestCase):
             def log_message(self, fmt, *args):
                 pass
 
-        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        class ScreenshotServer(ThreadingHTTPServer):
+            # The checker opens eight connections in parallel.
+            request_queue_size = 16
+
+        with ScreenshotServer(("127.0.0.1", 0), Handler) as server:
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
             thread.start()
             try:

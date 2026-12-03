@@ -6,7 +6,7 @@
 [![NeonDojo 2.0.0 release notes](https://img.shields.io/badge/release-2.0.0-2E7D32)](https://github.com/HendrikReh/neondojo/releases/tag/v2.0.0)
 [![Requirements: macOS 14+ on Apple Silicon](https://img.shields.io/badge/macOS_14%2B-Apple_Silicon-24292F?logo=apple&logoColor=white)](#requirements)
 [![NeonDojo Noncommercial License 1.0](https://img.shields.io/badge/license-Noncommercial-6E5494)](LICENSE)
-[![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](https://hendrikreh.github.io/neondojo/)
+[![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](docs/user-guide/README.md)
 [![NeonGammon manual](https://img.shields.io/badge/manual-NeonGammon-0969DA)](https://hendrikreh.github.io/neongammon/)
 
 NeonDojo is a local backgammon study app for Apple Silicon Macs. Import a match, compare the checker plays and cube decisions you made with engine analysis, and turn missed decisions into practice cards. You can also play point matches and money games against GNU Backgammon (GNUbg) or the optional [NeonGammon](https://github.com/HendrikReh/neongammon) engine. The interface is available in English and German.
@@ -23,7 +23,7 @@ Run the following commands from the repository root on your Mac.
 
 ### Requirements
 
-- An Apple Silicon Mac running macOS 14 or later, Rust (CI uses 1.100.1), and Xcode with the Metal toolchain for the release app bundle.
+- An Apple Silicon Mac running macOS 14 or later, Rust (tested with 1.100.1), and Xcode with the Metal toolchain for the release app bundle.
 - Docker Compose for the bundled PostgreSQL 17 database, or an existing PostgreSQL database for your library.
 - GNUbg with its neural-network weights for analysis. Playing with GNUbg also requires its embedded Python module. Analysis and play have been tested with GNUbg 1.08.003.
 - Optional NeonGammon engine. Install the locked ARM64 Python 3.12 environment. After launching the native app, enter the full path to that environment’s Python interpreter in **Settings → Engines → NeonGammon** and choose **Verify and save**. [Local NeonGammon installation](docs/open-sage-local.md#reproducible-installation)
@@ -143,7 +143,7 @@ The native app is NeonDojo’s only user interface. The command-line backend `ne
 
 ## Documentation
 
-Read the [NeonDojo documentation on GitHub Pages](https://hendrikreh.github.io/neondojo/).
+Read the [NeonDojo user guide](docs/user-guide/README.md) in this repository. [Local verification and releases](docs/development/testing.md#local-verification)
 
 | Audience | Document | Contents |
 | --- | --- | --- |
