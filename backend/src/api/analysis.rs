@@ -103,6 +103,7 @@ async fn submit_match_analysis_checked(
         Some(&snapshot),
     )
     .await?;
+    state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
 }

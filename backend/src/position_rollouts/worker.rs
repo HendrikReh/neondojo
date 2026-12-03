@@ -102,7 +102,7 @@ pub(crate) async fn execute(
                     next_rollout_progress_percent(&mut last_percent, index, operations, trials, n);
                 async move {
                     if let Some(percent) = next {
-                        crate::jobs::progress(&state.pool, job.id, token, percent).await
+                        crate::jobs::progress(state, job.id, token, percent).await
                     } else {
                         Ok(())
                     }
@@ -163,6 +163,7 @@ pub(crate) async fn execute(
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        state.notify_job_progress(job.id);
         last_percent = Some(percent);
     }
     Ok(serde_json::to_value(saved)?)

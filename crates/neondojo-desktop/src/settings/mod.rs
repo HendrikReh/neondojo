@@ -709,16 +709,46 @@ impl SettingsDialogView {
             (cfg, settings, engines, sage, profiles, virtuals, my_profile)
         });
 
+        self.observe_load_from_backend(generation, task, window, cx);
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn observe_load_from_backend(
+        &mut self,
+        generation: u64,
+        task: crate::tokio_bridge::ReadTask<(
+            Result<
+                neondojo::configuration::ConfigurationState,
+                neondojo::domain_error::DomainError,
+            >,
+            Result<neondojo::settings::AppSettings, neondojo::domain_error::DomainError>,
+            Result<Vec<EngineInfo>, neondojo::domain_error::DomainError>,
+            Result<OpenSageInstallation, neondojo::domain_error::DomainError>,
+            Result<Vec<ConfigurationProfile>, neondojo::domain_error::DomainError>,
+            Result<
+                neondojo::player_directory::VirtualPlayerList,
+                neondojo::domain_error::DomainError,
+            >,
+            Result<
+                neondojo::player_directory::MyPlayerProfile,
+                neondojo::domain_error::DomainError,
+            >,
+        )>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self._load_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok((cfg_res, host_res, eng_res, sage_res, prof_res, vp_res, my_res)) = task.await
-            else {
-                return;
-            };
+            let result = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
                 if view.load_generation != generation {
                     return;
                 }
                 view.loading = false;
+                let Ok((cfg_res, host_res, eng_res, sage_res, prof_res, vp_res, my_res)) = result
+                else {
+                    cx.notify();
+                    return;
+                };
                 if let Ok(engines) = eng_res {
                     view.engines = engines;
                 }
@@ -1076,15 +1106,31 @@ impl SettingsDialogView {
                 cx,
                 async move { facade.check_gnubg(probe_path, threads).await },
             );
+        self.observe_check_gnubg(generation, path, threads, task, window, cx);
+    }
+
+    fn observe_check_gnubg(
+        &mut self,
+        generation: u64,
+        path: String,
+        threads: Option<i32>,
+        task: crate::tokio_bridge::ReadTask<
+            Result<neondojo::settings::EngineCheckResponse, neondojo::domain_error::DomainError>,
+        >,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self._gnubg_check_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = this.update_in(cx, |view, _, cx| {
                 if view.gnubg_check_generation != generation {
                     return;
                 }
                 view.checking_gnubg = false;
+                let Ok(res) = result else {
+                    cx.notify();
+                    return;
+                };
                 if view.draft.draft_host.gnubg_path != path
                     || view.draft.draft_host.gnubg_threads != threads
                 {
@@ -1133,16 +1179,33 @@ impl SettingsDialogView {
                 cx,
                 async move { facade.verify_open_sage(version, path).await },
             );
+        self.observe_verify_sage(generation, task, window, cx);
+    }
+
+    fn observe_verify_sage(
+        &mut self,
+        generation: u64,
+        task: Task<
+            Result<
+                Result<OpenSageInstallation, neondojo::domain_error::DomainError>,
+                tokio::task::JoinError,
+            >,
+        >,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self._verify_sage_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = this.update_in(cx, |view, _, cx| {
                 if view.verify_sage_generation != generation {
                     return;
                 }
                 view.verifying_sage = false;
                 view.busy.set_busy_cx(false, cx);
+                let Ok(res) = result else {
+                    cx.notify();
+                    return;
+                };
                 match res {
                     Ok(inst) => {
                         view.draft.saved_sage_path = inst.python_path.clone();
@@ -1431,12 +1494,14 @@ impl SettingsDialogView {
         });
 
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = this.update_in(cx, |view, window, cx| {
                 view.saving = false;
                 view.busy.set_busy_cx(false, cx);
+                let Ok(res) = result else {
+                    cx.notify();
+                    return;
+                };
                 match res {
                     Ok((cfg_state, maybe_list)) => {
                         view.active_profile_id = Some(cfg_state.active_profile.id);

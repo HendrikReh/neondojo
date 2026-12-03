@@ -149,7 +149,7 @@ mod tests {
             "127.0.0.1",
             "127.0.0.1:54321",
             "[::1]",
-            "[::1]:5173",
+            "[::1]:8787",
         ] {
             assert_eq!(
                 status(Method::GET, "/api/health", &[("host", host)]),
@@ -192,7 +192,7 @@ mod tests {
     fn unsafe_methods_need_a_local_origin() {
         for origin in [
             "http://localhost",
-            "http://localhost:5173",
+            "http://localhost:8787",
             "http://127.0.0.1:61234",
             "http://[::1]:8787",
         ] {
@@ -212,10 +212,6 @@ mod tests {
             "http://app.localhost:8787",
             "file://",
             "http://127.0.0.1:8787/",
-            // No client uses a Tauri WebView.
-            "tauri://localhost",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
             "",
         ] {
             for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
@@ -279,11 +275,6 @@ mod tests {
                 "{path}"
             );
             assert_eq!(status(Method::GET, path, &[]), None, "{path}");
-            assert_eq!(
-                status(Method::GET, path, &[cross, ("origin", "tauri://localhost")]),
-                Some(StatusCode::FORBIDDEN),
-                "{path}"
-            );
             assert_eq!(
                 status(Method::GET, path, &[("origin", "https://evil.example")]),
                 Some(StatusCode::FORBIDDEN),

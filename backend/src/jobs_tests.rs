@@ -627,7 +627,7 @@ async fn finishing_a_job_prunes_only_its_progress_events(pool: PgPool) {
     assert_eq!((first.job.id, second.job.id), (cancelled, expiring));
     for claimed in [&first, &second] {
         for percent in [25, 50] {
-            progress(&pool, claimed.job.id, claimed.token, percent)
+            progress(&state, claimed.job.id, claimed.token, percent)
                 .await
                 .unwrap();
         }

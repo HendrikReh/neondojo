@@ -13,6 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 GUIDE_PATH = "/manual/user-guide/"
 
 
+class _DocsTestHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    request_queue_size = 64
+
+
 class PublishedGuideTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -53,7 +58,7 @@ class PublishedGuideTests(unittest.TestCase):
             def log_message(self, fmt, *args):
                 pass
 
-        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        with _DocsTestHTTPServer(("127.0.0.1", 0), Handler) as server:
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
             thread.start()
             try:

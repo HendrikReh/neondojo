@@ -423,11 +423,6 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
     }
     preserve_host_settings(&mut tx, state.engine.binary()).await?;
     retire_source_work(&mut tx).await?;
-    sqlx::query("SELECT pg_notify($1, '')")
-        .bind(crate::job_events::RESTORE_CHANNEL)
-        .execute(&mut *tx)
-        .await
-        .context("Signalling restored database")?;
     tx.commit().await.context("Committing restored database")?;
 
     // Replay legacy game cube rules and retained checker labels immediately
@@ -447,6 +442,7 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
         .commit()
         .await
         .context("Committing post-restore legacy cube-rule backfill")?;
+    state.notify_database_restored();
     Ok(())
 }
 
