@@ -13,6 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 GUIDE_PATH = "/manual/user-guide/"
 
 
+class _DocsTestHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    request_queue_size = 64
+
+
 class PublishedGuideTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -53,11 +58,7 @@ class PublishedGuideTests(unittest.TestCase):
             def log_message(self, fmt, *args):
                 pass
 
-        class ScreenshotServer(ThreadingHTTPServer):
-            # The checker opens eight connections in parallel.
-            request_queue_size = 16
-
-        with ScreenshotServer(("127.0.0.1", 0), Handler) as server:
+        with _DocsTestHTTPServer(("127.0.0.1", 0), Handler) as server:
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
             thread.start()
             try:

@@ -112,6 +112,14 @@ impl DecisionLibrary {
             "Standalone review requires SQLite 3.51.3 or later. Build with --standalone-sqlite (linked SQLite {})",
             sqlite_version()
         );
+        Self::sqlite_unchecked(path).await
+    }
+
+    /// Opens an on-disk SQLite library without requiring the packaged 3.51.3+
+    /// standalone SQLite build (used by in-repo GPUI tests against Cargo's
+    /// linked SQLite).
+    #[doc(hidden)]
+    pub async fn sqlite_unchecked(path: PathBuf) -> Result<Self> {
         Ok(Self::Sqlite(sqlite::Library::open(path).await?))
     }
 

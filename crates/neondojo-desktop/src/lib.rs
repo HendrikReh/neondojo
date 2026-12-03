@@ -1438,10 +1438,10 @@ mod tests {
         let (alive, finished) = mpsc::channel::<()>();
         let read = cx.update(|cx| {
             TokioBridge::read(cx, move || async move {
-                let local = std::rc::Rc::new(alive);
+                let guard = alive;
                 started.send(()).unwrap();
                 std::future::pending::<()>().await;
-                drop(local);
+                drop(guard);
             })
         });
         start.recv_timeout(deadline).unwrap();
@@ -1455,9 +1455,8 @@ mod tests {
         let (committed, completion) = mpsc::channel();
         let write = cx.update(|cx| {
             TokioBridge::write(cx, move || async move {
-                let local = std::rc::Rc::new(committed);
                 released.await.unwrap();
-                local.send(()).unwrap();
+                committed.send(()).unwrap();
             })
         });
         drop(write);

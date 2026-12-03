@@ -253,6 +253,7 @@ pub(crate) async fn submit(
     crate::play::require_review_available_on(&mut *tx, result.match_uuid).await?;
     let job = enqueue_rollout(&mut tx, &result, &snapshot).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
+    state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
 }

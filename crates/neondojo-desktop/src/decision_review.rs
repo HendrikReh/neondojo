@@ -45,6 +45,8 @@ gpui_kit::actions!(decision_review, [SaveDecisionNote]);
 
 pub enum Storage {
     Sqlite(PathBuf),
+    #[cfg(test)]
+    SqliteUnchecked(PathBuf),
     Postgres,
 }
 
@@ -79,6 +81,8 @@ pub fn open_window(
 ) -> Result<gpui_kit::AnyWindowHandle> {
     let name = match storage {
         Storage::Sqlite(_) => "SQLite",
+        #[cfg(test)]
+        Storage::SqliteUnchecked(_) => "SQLite",
         Storage::Postgres => "PostgreSQL",
     };
     let options = WindowOptions {
@@ -213,6 +217,8 @@ impl Review {
         let open = TokioBridge::write(cx, move || async move {
             match storage {
                 Storage::Sqlite(path) => DecisionLibrary::sqlite(path).await,
+                #[cfg(test)]
+                Storage::SqliteUnchecked(path) => DecisionLibrary::sqlite_unchecked(path).await,
                 Storage::Postgres => {
                     DecisionLibrary::postgres(
                         &std::env::var("DATABASE_URL")
@@ -958,5 +964,193 @@ impl Render for Review {
             layout = layout.child(error.clone());
         }
         layout
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{TestAppContext, test::TestWindowExt};
+    use std::time::Duration;
+
+    fn fixture_xg_path() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../backend/tests/fixtures/xg-rollout.xg")
+    }
+
+    fn wait_idle(cx: &mut TestAppContext, view: &Entity<Review>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            cx.run_until_parked();
+            let (busy, has_db, error) =
+                view.read_with(cx, |v, _| (v.busy, v.db.is_some(), v.error.clone()));
+            if !busy {
+                assert!(error.is_none(), "decision review failed: {error:?}");
+                assert!(has_db, "decision review became idle without opening SQLite");
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for live SQLite decision review operation (has_db={has_db}, error={error:?})"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn live_sqlite_decision_review_imports_navigates_saves_and_reopens(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("review-smoke.sqlite");
+        let xg_path = fixture_xg_path();
+        assert!(
+            xg_path.is_file(),
+            "missing XG fixture at {}",
+            xg_path.display()
+        );
+
+        cx.update(|cx| {
+            cx.background_executor().allow_parking();
+            initialize(cx, LocalUiState::default());
+        });
+
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    Review::new(
+                        Storage::SqliteUnchecked(db_path.clone()),
+                        Some(xg_path.clone()),
+                        "SQLite",
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .unwrap()
+        });
+
+        wait_idle(cx, &view);
+
+        let (first_pos_id, total_decisions) = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let v = view.read(cx);
+                assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+                let d = v.decision.as_ref().expect("imported decision loaded");
+                assert!(
+                    d.count >= 2,
+                    "expected multi-decision XG match, got {}",
+                    d.count
+                );
+                assert_eq!(d.checker.as_ref().unwrap().ordinal, 0);
+                assert!(
+                    window
+                        .find("review-decision")
+                        .label()
+                        .unwrap_or_default()
+                        .contains(&format!("1/{}", d.count))
+                );
+                assert!(
+                    window
+                        .find("review-gnubg")
+                        .label()
+                        .unwrap_or_default()
+                        .contains(&d.played.position_id)
+                );
+                let first_id = d.played.position_id.clone();
+                let count = d.count;
+                window.click("next", cx);
+                (first_id, count)
+            })
+            .unwrap();
+
+        wait_idle(cx, &view);
+
+        let note = "Revisit second checker decision.";
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let v = view.read(cx);
+            assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+            let d = v.decision.as_ref().expect("second decision loaded");
+            assert_eq!(d.checker.as_ref().unwrap().ordinal, 1);
+            assert_ne!(d.played.position_id, first_pos_id);
+            view.update(cx, |v, cx| {
+                v.perform(Operation::Save(note.into()), window, cx);
+            });
+        })
+        .unwrap();
+
+        wait_idle(cx, &view);
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let v = view.read(cx);
+            assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+            let d = v.decision.as_ref().unwrap();
+            assert_eq!(d.comment, note);
+            assert_eq!(d.version, 1);
+            assert!(!d.saved);
+            window.click("review-save-position", cx);
+        })
+        .unwrap();
+
+        wait_idle(cx, &view);
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let v = view.read(cx);
+            assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+            assert!(v.decision.as_ref().unwrap().saved);
+            window.click("review-decisions", cx);
+        })
+        .unwrap();
+
+        wait_idle(cx, &view);
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let v = view.read(cx);
+            assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+            assert!(v.decisions.visible);
+        })
+        .unwrap();
+
+        // Release the exclusive SQLite library lock before reopening in a fresh view.
+        cx.update(|cx| {
+            view.update(cx, |v, _| {
+                v.db = None;
+            });
+        });
+
+        // Reopen the same on-disk SQLite library in a fresh Review view without re-importing.
+        let (reopen_window, reopened) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| {
+                    Review::new(
+                        Storage::SqliteUnchecked(db_path.clone()),
+                        None,
+                        "SQLite",
+                        window,
+                        cx,
+                    )
+                })
+            })
+            .unwrap()
+        });
+
+        wait_idle(cx, &reopened);
+
+        cx.update_window(reopen_window, |_, window, cx| {
+            window.render_frame(cx);
+            let v = reopened.read(cx);
+            assert!(v.error.is_none(), "unexpected reopen error: {:?}", v.error);
+            let d = v.decision.as_ref().expect("reopened decision from disk");
+            assert_eq!(d.count, total_decisions);
+            assert_eq!(d.checker.as_ref().unwrap().ordinal, 1);
+            assert_eq!(d.comment, note);
+            assert_eq!(d.version, 1);
+            assert!(d.saved);
+        })
+        .unwrap();
     }
 }

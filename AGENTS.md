@@ -7,7 +7,7 @@ NeonDojo is a local backgammon study and play application for Apple Silicon macO
 - Run `git status` and inspect staged and unstaged changes in the affected files. Preserve existing work. When several agents are active, give each task its own branch and worktree. Reserve the main checkout for reviews, merges, and running services. Keep Cargo build targets local to the worktree.
 - Read [backend/AGENTS.md](backend/AGENTS.md) for backend, storage, migration, engine, or database test changes.
 - Use `rg` to find the module, callers, and tests that own the behavior. Check the current implementation and reference docs before following a dated plan. Make reversible decisions independently. Clarify ambiguities that would change backgammon rules, stored data, calculations, or user behavior. [README](README.md) · [Feature references](docs/reference/) · [Architecture](docs/development/architecture.md#repository-layout)
-- Get explicit authorization for destructive Git operations, database resets, or deletion of user data. Commit, push, and publish within the requested scope. For demo imports, use the app’s folder importer. The legacy `tools/rebuild_demo.py` activation can delete the internal saved-position collection on the current schema. [Private demo data](docs/development/architecture.md#private-demo-data)
+- Get explicit authorization for destructive Git operations, database resets, or deletion of user data. Commit, push, and publish within the requested scope. For demo imports, use the app’s folder importer. [Private demo data](docs/development/architecture.md#private-demo-data)
 
 ## Where changes belong
 

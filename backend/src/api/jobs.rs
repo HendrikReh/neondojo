@@ -68,6 +68,7 @@ pub(crate) async fn submit_position_job(
         Some(&snapshot),
     )
     .await?;
+    state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
 }
@@ -177,7 +178,7 @@ pub(super) async fn job_status_batch(
 
 impl AppState {
     /// Streams durable persisted [`JobEvent`]s for `id` strictly after `after`,
-    /// woken by PostgreSQL `LISTEN neondojo_job_events` until a terminal event,
+    /// woken by in-process job-event notifications until a terminal event,
     /// job deletion, or runtime shutdown.
     pub fn watch_job_events(
         &self,

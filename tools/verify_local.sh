@@ -6,6 +6,7 @@
 #   tools/verify_local.sh --standalone    also run the standalone SQLite checks
 #   tools/verify_local.sh --commit <rev>  verify another commit in the clean worktree
 #   tools/verify_local.sh --docs          build and check the handbook
+#   tools/verify_local.sh --neongammon    probe the pinned wheel and run the live engine test
 #   tools/verify_local.sh --release       verify, build and archive both editions and the handbook
 #
 # NEONDOJO_TEST_DATABASE_URL overrides the PostgreSQL maintenance database
@@ -13,11 +14,12 @@
 # commands, so later app launches keep their library connection.
 set -euo pipefail
 
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
 
 in_place=0
 standalone=0
 documentation=0
+neongammon=0
 release=0
 rev=HEAD
 while [ $# -gt 0 ]; do
@@ -25,10 +27,12 @@ while [ $# -gt 0 ]; do
     --in-place) in_place=1 ;;
     --standalone) standalone=1 ;;
     --docs) documentation=1 ;;
+    --neongammon) neongammon=1 ;;
     --release)
       release=1
       standalone=1
       documentation=1
+      neongammon=1
       ;;
     --commit) rev="${2:?--commit needs a revision}"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -142,6 +146,35 @@ standalone_restore() {
     -- --test-threads=1
 }
 
+standalone_gpui() {
+  ./tools/with_standalone_sqlite.sh cargo test --locked --release \
+    --features standalone-sqlite --target-dir target/local-desktop -p neondojo-desktop --lib \
+    decision_review::tests:: -- --test-threads=1
+}
+
+check_neongammon() {
+  local requirements=tools/open-sage/requirements-macos-arm64.lock
+  local sage_python="${NEONDOJO_SAGE_PYTHON:-}"
+  local key venv pin
+  pin=$(sed -n 's/^neongammon==\([^ ]*\).*/\1/p' "$requirements")
+  if [ -z "$sage_python" ]; then
+    key=$(shasum -a 256 "$requirements" | cut -c 1-12)
+    venv="$root/target/neongammon-$key"
+    sage_python="$venv/bin/python"
+    if [ ! -f "$venv/verified-requirements" ]; then
+      python3.12 -m venv "$venv"
+      "$sage_python" -m pip install --only-binary=:all: --require-hashes -r "$requirements"
+      cp "$requirements" "$venv/verified-requirements"
+    fi
+  fi
+  "$sage_python" -c 'from importlib.metadata import version; import sys; assert version("neongammon") == sys.argv[1]' "$pin"
+  "$sage_python" -B tools/probe_open_sage.py --levels 1ply 2ply \
+    --output "$CARGO_TARGET_DIR/verified-neongammon.json"
+  env DATABASE_URL="$database_url" NEONDOJO_SAGE_PYTHON="$sage_python" \
+    cargo test --locked --release -p neondojo --test integration -- \
+    open_sage::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1
+}
+
 check_documentation() {
   local docs_python="${NEONDOJO_DOCS_PYTHON:-$root/target/docs-venv/bin/python}"
   if [ ! -x "$docs_python" ] && [ -z "${NEONDOJO_DOCS_PYTHON:-}" ]; then
@@ -200,6 +233,10 @@ if [ "$standalone" = 1 ]; then
   step "Standalone bundle" ./tools/build_local_desktop.sh --standalone-sqlite --locked
   step "Standalone WC2014 parity" standalone_parity
   step "Standalone SQLite integration" standalone_restore
+  step "Standalone GPUI reviewer" standalone_gpui
+fi
+if [ "$neongammon" = 1 ]; then
+  step "Pinned NeonGammon wheel and live analysis" check_neongammon
 fi
 if [ "$documentation" = 1 ]; then
   step "Handbook" check_documentation

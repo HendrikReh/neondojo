@@ -167,7 +167,7 @@ async fn job_events_end_for_a_terminal_job_without_history(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn job_events_replay_committed_rows_after_listener_disconnect(pool: PgPool) {
+async fn job_events_replay_committed_rows_across_pages_and_rechecks(pool: PgPool) {
     let job = queued_job(&pool).await;
     let request_pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
@@ -194,6 +194,7 @@ async fn job_events_replay_committed_rows_after_listener_disconnect(pool: PgPool
             .is_err()
     );
     tx.commit().await.unwrap();
+    state.notify_job_status(job.id);
     assert_eq!(event_ids(&event_frame(&mut body).await), [running]);
     // Let the stream discard any remaining wake hint for the running event.
     assert!(
@@ -202,11 +203,6 @@ async fn job_events_replay_committed_rows_after_listener_disconnect(pool: PgPool
             .is_err()
     );
     let mut tx = pool.begin().await.unwrap();
-    // Exercise durable replay even if reconnect is fast enough to see the commit.
-    sqlx::query("ALTER TABLE job_events DISABLE TRIGGER job_events_notify")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
     let progress: Vec<i64> = sqlx::query_scalar(
         "INSERT INTO job_events(job_id,event,data)
          SELECT $1,'progress',jsonb_build_object('status','running','progress',n*100/105)
@@ -216,16 +212,9 @@ async fn job_events_replay_committed_rows_after_listener_disconnect(pool: PgPool
     .fetch_all(&mut *tx)
     .await
     .unwrap();
-    let stopped: Vec<bool> = sqlx::query_scalar(
-        "SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity
-         WHERE datname=current_database() AND application_name='neondojo-job-events'",
-    )
-    .fetch_all(&mut *tx)
-    .await
-    .unwrap();
-    assert_eq!(stopped, [true]);
     tx.commit().await.unwrap();
-    // The reconnected listener replays all 105 rows, across the 100-row page.
+    // A recheck hint reconciles all 105 durable rows across the 100-row page.
+    state.notify_job_events_recheck();
     let mut replayed = Vec::new();
     while replayed.len() < progress.len() {
         replayed.extend(event_ids(&event_frame(&mut body).await));
@@ -234,10 +223,6 @@ async fn job_events_replay_committed_rows_after_listener_disconnect(pool: PgPool
 
     // Finishing the job removes its progress rows in the same transaction.
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query("ALTER TABLE job_events ENABLE TRIGGER job_events_notify")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
     sqlx::query("UPDATE jobs SET status='completed',progress=100 WHERE id=$1")
         .bind(job.id)
         .execute(&mut *tx)
@@ -252,6 +237,7 @@ async fn job_events_replay_committed_rows_after_listener_disconnect(pool: PgPool
     .await
     .unwrap();
     tx.commit().await.unwrap();
+    state.notify_job_status(job.id);
     let collect = async |body: Body| {
         let bytes = tokio::time::timeout(Duration::from_secs(5), body.collect())
             .await

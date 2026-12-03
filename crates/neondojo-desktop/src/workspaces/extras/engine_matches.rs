@@ -1099,7 +1099,7 @@ impl EngineMatchWorkspace {
         update: impl FnOnce(BackendFacade) -> Fut + Send + 'static,
         cx: &mut Context<Self>,
     ) where
-        Fut: Future<Output = Result<Series, DomainError>> + 'static,
+        Fut: Future<Output = Result<Series, DomainError>> + Send + 'static,
     {
         if self.action_busy {
             return;

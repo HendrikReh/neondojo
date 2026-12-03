@@ -146,6 +146,7 @@ async fn persist_session_with_prepared(
             state
                 .running_jobs
                 .cancel_with_reason(job_id, library::MATCH_ADVANCED_JOB_ERROR);
+            state.notify_job_status(job_id);
         }
         state.wake.notify_one();
     }

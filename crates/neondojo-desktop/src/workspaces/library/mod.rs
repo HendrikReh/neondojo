@@ -830,23 +830,23 @@ impl LibraryWorkspace {
         let epoch = self.db_epoch;
         let locale = current_locale(cx);
 
-        let read = TokioBridge::read(cx, move || async move { facade.list_databases().await });
-
-        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
-        let wrapper = TokioBridge::read(cx, move || async move {
-            let _ = done_tx.send(());
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let read_task = TokioBridge::read(cx, move || async move {
+            let res = facade.list_databases().await;
+            let _ = tx.send(res);
         });
-        drop(done_rx);
-        self._databases_task = Some(wrapper);
+        self._databases_task = Some(read_task);
 
         cx.spawn(async move |this, cx| {
-            let result = read.await;
+            let Ok(result) = rx.await else {
+                return;
+            };
             let _ = this.update(cx, |ws, cx| {
                 if ws.db_epoch != epoch {
                     return;
                 }
                 match result {
-                    Ok(Ok(dbs)) => {
+                    Ok(dbs) => {
                         if let Some(sel) = ws.selected_database_id
                             && !dbs.iter().any(|d| d.id == sel)
                         {
@@ -859,11 +859,10 @@ impl LibraryWorkspace {
                         ws.sync_match_rows(cx);
                         cx.notify();
                     }
-                    Ok(Err(err)) => {
+                    Err(err) => {
                         ws.load_error = Some(SharedString::from(format_domain_error(locale, &err)));
                         cx.notify();
                     }
-                    Err(_) => {}
                 }
             });
         })
@@ -1196,7 +1195,7 @@ impl LibraryWorkspace {
                 dest_name,
             );
             run.finish(false);
-            run.error = Some("Database connection is not ready.".to_string());
+            run.error = Some(I18n::t(locale, "library", "importDatabaseNotReady").to_string());
             self.import_run = Some(run);
             cx.notify();
             return;

@@ -31,7 +31,7 @@ Run verification on the Apple Silicon Mac used to build and run NeonDojo. Use a 
 
 ```sh
 tools/verify_local.sh
-tools/verify_local.sh --standalone --docs
+tools/verify_local.sh --standalone --docs --neongammon
 tools/verify_local.sh --in-place
 ```
 
@@ -39,7 +39,9 @@ By default, the script tests the committed `HEAD` in the reusable `target/worktr
 
 The default checks cover formatting, workspace Clippy with warnings denied, workspace Rust tests against PostgreSQL, the checked-in OpenAPI document, and Python tool tests. The script prints the tested commit, Rust toolchain, and elapsed time. Run the opt-in engine and corpus tests that apply to the change separately.
 
-`--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration tests. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
+`--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration suite and the live GPUI reviewer test. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
+
+`--neongammon` probes the pinned 1-ply and 2-ply wheel and runs live checker, cube, and match analysis. Python 3.12 creates a reusable environment under `target/` using the hash-locked wheel. Set `NEONDOJO_SAGE_PYTHON` to reuse an installed interpreter with the pinned build.
 
 ### Pull requests and merges
 
@@ -49,7 +51,7 @@ Push the PR branch after bringing it up to date with `main`. After reviewing the
 tools/merge_local_pr.sh <number>
 ```
 
-The command verifies the exact PR head on this Mac, including SQLite and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
+The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
 
 ### Release packaging and publication
 

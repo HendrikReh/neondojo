@@ -105,7 +105,7 @@ pub(crate) fn mistake_kind_label(locale: Locale, kind: MistakeKind) -> &'static 
 pub(crate) fn spawn_facade_read<F, Fut, R>(cx: &App, f: F) -> Option<ReadTask<R>>
 where
     F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R> + 'static,
+    Fut: Future<Output = R> + Send + 'static,
     R: Send + 'static,
 {
     cx.try_global::<TokioBridge>()?;
@@ -115,7 +115,7 @@ where
 pub(crate) fn spawn_facade_write<F, Fut, R>(cx: &App, f: F) -> Option<Task<Result<R, JoinError>>>
 where
     F: FnOnce() -> Fut + Send + 'static,
-    Fut: Future<Output = R> + 'static,
+    Fut: Future<Output = R> + Send + 'static,
     R: Send + 'static,
 {
     cx.try_global::<TokioBridge>()?;

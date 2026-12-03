@@ -1463,6 +1463,7 @@
     "importCounts": "Imported: {imported} · Duplicates: {duplicates} · Failed: {failed}",
     "importSkipped": "{count, plural, one {# file} other {# files}} without a supported match format skipped, including hidden files.",
     "importFolderEmpty": "The folder contains no supported match files.",
+    "importDatabaseNotReady": "Database connection is not ready.",
     "importStop": "Stop import",
     "importStopping": "Stopping after the current file …",
     "importedFile": "Imported",
