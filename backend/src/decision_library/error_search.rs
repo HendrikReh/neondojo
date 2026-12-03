@@ -72,7 +72,7 @@ impl DecisionLibrary {
         let kind = kind.map(kind_key);
         let rows = match self {
             Self::Sqlite(db) => {
-                db.read(move |db| sqlite_page(&db, &player, kind, after))
+                db.read(move |db| sqlite_page(db, &player, kind, after))
                     .await?
             }
             Self::Postgres(core) => postgres_page(&core.state().pool, &player, kind, after).await?,

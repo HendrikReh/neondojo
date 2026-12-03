@@ -7,8 +7,13 @@
 //! - Copy diagnostics to clipboard (`cx.write_to_clipboard`)
 //! - GitHub source link via `cx.open_url`
 
-use crate::app_context::DesktopAppContext;
+use crate::app_context::{BackendConnectionState, DesktopAppContext};
+use crate::diagnostics::{
+    DiagnosticsSnapshot, EngineDiagnostics, StorageDiagnostics, default_log_file_path,
+    last_domain_error, redact_postgres_uri,
+};
 use crate::i18n::{current_locale, format_domain_error};
+use crate::local_state::LocalUiState;
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
@@ -87,27 +92,30 @@ pub fn format_diagnostics_clipboard(
             "GNU Backgammon: {}",
             gnubg_details
                 .filter(|d| !d.trim().is_empty())
-                .unwrap_or(if gnubg_available {
-                    available
+                .map(redact_postgres_uri)
+                .unwrap_or_else(|| if gnubg_available {
+                    available.to_string()
                 } else {
-                    unavailable
+                    unavailable.to_string()
                 })
         ),
         format!(
             "NeonGammon: {}",
             sage_details
                 .filter(|d| !d.trim().is_empty())
-                .unwrap_or(if sage_available {
-                    available
+                .map(redact_postgres_uri)
+                .unwrap_or_else(|| if sage_available {
+                    available.to_string()
                 } else {
-                    unavailable
+                    unavailable.to_string()
                 })
         ),
     ];
     if let Some(url) = fork_url {
         lines.push(format!(
-            "{}: {url}",
-            I18n::t(locale, "app", "versions.openSageFork")
+            "{}: {}",
+            I18n::t(locale, "app", "versions.openSageFork"),
+            redact_postgres_uri(url)
         ));
     }
     lines.join("\n")
@@ -307,17 +315,81 @@ impl VersionInfoView {
         let fork_url = fork
             .as_ref()
             .map(|(repo, rev)| format!("https://github.com/{repo}/commit/{rev}"));
-        let commit = (!self.app_version.commit.is_empty()).then_some(self.app_version.commit);
-        let text = format_diagnostics_clipboard(
-            locale,
-            self.app_version.release,
-            commit,
-            gnubg_details.as_deref(),
-            gnubg_avail,
-            sage_details.as_deref(),
-            sage_avail,
-            fork_url.as_deref(),
-        );
+        let commit =
+            (!self.app_version.commit.is_empty()).then(|| self.app_version.commit.to_string());
+        let storage = match cx.try_global::<DesktopAppContext>() {
+            Some(ctx) => match &ctx.connection {
+                BackendConnectionState::Idle => StorageDiagnostics {
+                    mode: "PostgreSQL".into(),
+                    health: "Idle".into(),
+                    target_redacted: Some(ctx.bootstrap.redacted_database_url()),
+                    error_redacted: None,
+                },
+                BackendConnectionState::Connecting => StorageDiagnostics {
+                    mode: "PostgreSQL".into(),
+                    health: "Connecting".into(),
+                    target_redacted: Some(ctx.bootstrap.redacted_database_url()),
+                    error_redacted: None,
+                },
+                BackendConnectionState::Connected { .. } => StorageDiagnostics {
+                    mode: "PostgreSQL".into(),
+                    health: "Connected".into(),
+                    target_redacted: Some(ctx.bootstrap.redacted_database_url()),
+                    error_redacted: None,
+                },
+                BackendConnectionState::Failed {
+                    database_url_redacted,
+                    message,
+                } => StorageDiagnostics {
+                    mode: "PostgreSQL".into(),
+                    health: "Failed".into(),
+                    target_redacted: Some(redact_postgres_uri(database_url_redacted)),
+                    error_redacted: Some(redact_postgres_uri(message)),
+                },
+            },
+            None => StorageDiagnostics {
+                mode: "PostgreSQL".into(),
+                health: "Unavailable".into(),
+                target_redacted: None,
+                error_redacted: None,
+            },
+        };
+        let local = cx.try_global::<LocalUiState>();
+        let tracked_bulk_job_ids = local
+            .map(|s| s.library.bulk_analysis_jobs.keys().copied().collect())
+            .unwrap_or_default();
+        let active_play_session_id = local.and_then(|s| s.play_session_id);
+        let snapshot = DiagnosticsSnapshot {
+            app_release: self.app_version.release.to_string(),
+            app_commit: commit,
+            storage,
+            gnubg: EngineDiagnostics {
+                available: gnubg_avail,
+                status: if gnubg_avail {
+                    "Ready".into()
+                } else {
+                    "Unavailable".into()
+                },
+                version: gnubg_details,
+                fork_url: None,
+            },
+            neongammon: EngineDiagnostics {
+                available: sage_avail,
+                status: if sage_avail {
+                    "Ready".into()
+                } else {
+                    "Unavailable".into()
+                },
+                version: sage_details,
+                fork_url,
+            },
+            active_analysis_jobs: 0,
+            tracked_bulk_job_ids,
+            active_play_session_id,
+            last_domain_error: last_domain_error(),
+            log_file_path: default_log_file_path(),
+        };
+        let text = snapshot.format_report(locale);
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.copied_notice = true;
         cx.notify();

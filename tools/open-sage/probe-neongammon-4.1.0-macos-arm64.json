@@ -1,0 +1,1576 @@
+{
+  "benchmarks": [
+    {
+      "init_seconds": 0.016613625004538335,
+      "level": "1ply",
+      "requested_threads": 2,
+      "scope": "opening 31 checker_play; one warmup, three sequential calls; default move filter",
+      "warm_seconds": [
+        4.3624997488223016e-05,
+        4.183300188742578e-05,
+        3.920799645129591e-05
+      ]
+    },
+    {
+      "init_seconds": 0.016022707990487106,
+      "level": "2ply",
+      "requested_threads": 2,
+      "scope": "opening 31 checker_play; one warmup, three sequential calls; default move filter",
+      "warm_seconds": [
+        0.0017765000084182248,
+        0.0018062090093735605,
+        0.0017759999900590628
+      ]
+    },
+    {
+      "init_seconds": 0.01626145800400991,
+      "level": "3ply",
+      "requested_threads": 2,
+      "scope": "opening 31 checker_play; one warmup, three sequential calls; default move filter",
+      "warm_seconds": [
+        0.08691587499924935,
+        0.0873708339931909,
+        0.08568837500934023
+      ]
+    },
+    {
+      "init_seconds": 0.016815041992231272,
+      "level": "4ply",
+      "requested_threads": 2,
+      "scope": "opening 31 checker_play; one warmup, three sequential calls; default move filter",
+      "warm_seconds": [
+        1.7478990829986287,
+        1.7454480840096949,
+        1.7535914999898523
+      ]
+    },
+    {
+      "init_seconds": 0.017338916994049214,
+      "level": "1ply",
+      "requested_threads": 4,
+      "scope": "opening 31 checker_play; one warmup, three sequential calls; default move filter",
+      "warm_seconds": [
+        4.8417001380585134e-05,
+        4.237500252202153e-05,
+        3.920799645129591e-05
+      ]
+    },
+    {
+      "init_seconds": 0.01612333299999591,
+      "level": "2ply",
+      "requested_threads": 4,
+      "scope": "opening 31 checker_play; one warmup, three sequential calls; default move filter",
+      "warm_seconds": [
+        0.0012516249989857897,
+        0.0009639589989092201,
+        0.0010752090020105243
+      ]
+    },
+    {
+      "init_seconds": 0.016615041997283697,
+      "level": "3ply",
+      "requested_threads": 4,
+      "scope": "opening 31 checker_play; one warmup, three sequential calls; default move filter",
+      "warm_seconds": [
+        0.04957670799922198,
+        0.04974029200093355,
+        0.05004870799893979
+      ]
+    },
+    {
+      "init_seconds": 0.0165809580066707,
+      "level": "4ply",
+      "requested_threads": 4,
+      "scope": "opening 31 checker_play; one warmup, three sequential calls; default move filter",
+      "warm_seconds": [
+        0.9651592920126859,
+        0.961854332999792,
+        0.9624330000078771
+      ]
+    }
+  ],
+  "capabilities": [
+    "checker_play",
+    "cube_action",
+    "cube_decision",
+    "post_move_analytics",
+    "force_boards"
+  ],
+  "checks": [
+    {
+      "detail": {
+        "best_board": [
+          0,
+          -2,
+          0,
+          0,
+          0,
+          2,
+          4,
+          0,
+          2,
+          0,
+          0,
+          0,
+          -5,
+          5,
+          0,
+          0,
+          0,
+          -3,
+          0,
+          -5,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0
+        ],
+        "best_equity": 0.23592612147331238,
+        "candidates": 16,
+        "level": "1-ply"
+      },
+      "name": "opening_31_five_point",
+      "seconds": 0.0010258330003125593,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "bar_hit": "bar/24* 24/22",
+        "bearoff": "1/off(2)",
+        "opening": "8/5 6/5",
+        "pass": ""
+      },
+      "name": "public_move_notation",
+      "seconds": 0.0002624999906402081,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "both_bars_nonnegative": true,
+        "opponent_bar_index": 0,
+        "own_bar_index": 25
+      },
+      "name": "both_perspectives_and_bars",
+      "seconds": 0.00010000000474974513,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "double_pass": 1.0,
+          "double_take": 0.31021228432655334,
+          "jacoby": false,
+          "no_double": 0.4595079720020294,
+          "owner": "centered"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.31021228432655334,
+          "jacoby": false,
+          "no_double": 0.5632312297821045,
+          "owner": "player"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.31021228432655334,
+          "jacoby": false,
+          "no_double": 0.15510614216327667,
+          "owner": "opponent"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.31021228432655334,
+          "jacoby": true,
+          "no_double": 0.43980610370635986,
+          "owner": "centered"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.31021228432655334,
+          "jacoby": true,
+          "no_double": 0.5632312297821045,
+          "owner": "player"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.31021228432655334,
+          "jacoby": true,
+          "no_double": 0.15510614216327667,
+          "owner": "opponent"
+        }
+      ],
+      "name": "money_jacoby_cube_owners_beaver_disabled",
+      "seconds": 0.0002072909992421046,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "action": "Double/Take",
+          "away1": 5,
+          "away2": 3,
+          "crawford": false,
+          "double_pass": 1.0,
+          "double_take": 0.5703186988830566,
+          "no_double": 0.5265830755233765
+        },
+        {
+          "action": "No Double",
+          "away1": 1,
+          "away2": 3,
+          "crawford": true,
+          "double_pass": 1.0,
+          "double_take": -0.01836198940873146,
+          "no_double": 0.19442403316497803
+        },
+        {
+          "action": "No Double",
+          "away1": 3,
+          "away2": 1,
+          "crawford": true,
+          "double_pass": 1.0,
+          "double_take": 0.6530798077583313,
+          "no_double": 0.24274753034114838
+        },
+        {
+          "action": "No Double",
+          "away1": 1,
+          "away2": 3,
+          "crawford": false,
+          "double_pass": 1.0,
+          "double_take": -0.6202938556671143,
+          "no_double": -0.01836198940873146
+        }
+      ],
+      "name": "match_and_crawford",
+      "seconds": 0.0004539170040516183,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "pass_post_move_equity": -0.9940102696418762,
+        "probs": [
+          0.009300789795815945,
+          5.505849912879057e-05,
+          2.007565854000859e-06,
+          0.10184645652770996,
+          0.0002875027130357921
+        ]
+      },
+      "name": "forced_pass_post_move",
+      "seconds": 5.6124990805983543e-05,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "equity": 1.0,
+        "probs": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "name": "bearoff_terminal_and_post_move",
+      "seconds": 4.40419971710071e-05,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "context": {
+            "jacoby": false
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "jacoby": false
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 5,
+            "away2": 3
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 5,
+            "away2": 3
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 1,
+            "away2": 3,
+            "is_crawford": true
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 1,
+            "away2": 3,
+            "is_crawford": true
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "name": "match_equity_units",
+      "seconds": 9.804099681787193e-05,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "match": [
+          {
+            "cube": 1,
+            "double_pass": 1.0,
+            "double_take": 1.0,
+            "no_double": 1.0
+          },
+          {
+            "cube": 2,
+            "double_pass": 1.0,
+            "double_take": 1.0,
+            "no_double": 1.0
+          }
+        ],
+        "money": {
+          "double_pass": 1.0,
+          "double_take": 2.0,
+          "no_double": 1.0
+        },
+        "response_perspective": "Negate original offer equity_dt/equity_dp; do not flip board and recompute"
+      },
+      "name": "cube_equity_units_and_response_perspective",
+      "seconds": 6.0834005125798285e-05,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "after_level": "2-ply",
+        "before_level": "1-ply",
+        "cubeful_all_candidates_full_depth": false,
+        "cubeful_full_depth_candidates": 5,
+        "equity": -0.2480657105334103,
+        "played_board": [
+          0,
+          -2,
+          0,
+          0,
+          0,
+          1,
+          5,
+          1,
+          1,
+          0,
+          0,
+          0,
+          -5,
+          5,
+          0,
+          0,
+          0,
+          -3,
+          0,
+          -5,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0
+        ]
+      },
+      "name": "forced_played_move_2ply",
+      "seconds": 0.04036879100021906,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "best_board": [
+          0,
+          -2,
+          0,
+          0,
+          0,
+          2,
+          4,
+          0,
+          2,
+          0,
+          0,
+          0,
+          -5,
+          5,
+          0,
+          0,
+          0,
+          -3,
+          0,
+          -5,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0
+        ],
+        "best_equity": 0.23391157388687134,
+        "candidates": 16,
+        "level": "2-ply"
+      },
+      "name": "opening_31_five_point_2ply",
+      "seconds": 0.002164957986678928,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "both_bars_nonnegative": true,
+        "opponent_bar_index": 0,
+        "own_bar_index": 25
+      },
+      "name": "both_perspectives_and_bars_2ply",
+      "seconds": 0.0007244169974001125,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "double_pass": 1.0,
+          "double_take": 0.2898367941379547,
+          "jacoby": false,
+          "no_double": 0.4453428089618683,
+          "owner": "centered"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.2898367941379547,
+          "jacoby": false,
+          "no_double": 0.5517413020133972,
+          "owner": "player"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.2898367941379547,
+          "jacoby": false,
+          "no_double": 0.14491839706897736,
+          "owner": "opponent"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.2898367941379547,
+          "jacoby": true,
+          "no_double": 0.42642509937286377,
+          "owner": "centered"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.2898367941379547,
+          "jacoby": true,
+          "no_double": 0.5517413020133972,
+          "owner": "player"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.2898367941379547,
+          "jacoby": true,
+          "no_double": 0.14491839706897736,
+          "owner": "opponent"
+        }
+      ],
+      "name": "money_jacoby_cube_owners_beaver_disabled_2ply",
+      "seconds": 0.0014665839989902452,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "action": "Double/Take",
+          "away1": 5,
+          "away2": 3,
+          "crawford": false,
+          "double_pass": 1.0,
+          "double_take": 0.5391139984130859,
+          "no_double": 0.5073949098587036
+        },
+        {
+          "action": "No Double",
+          "away1": 1,
+          "away2": 3,
+          "crawford": true,
+          "double_pass": 1.0,
+          "double_take": -0.014663063921034336,
+          "no_double": 0.19105730950832367
+        },
+        {
+          "action": "No Double",
+          "away1": 3,
+          "away2": 1,
+          "crawford": true,
+          "double_pass": 1.0,
+          "double_take": 0.6304841637611389,
+          "no_double": 0.2379249781370163
+        },
+        {
+          "action": "No Double",
+          "away1": 1,
+          "away2": 3,
+          "crawford": false,
+          "double_pass": 1.0,
+          "double_take": -0.6318517923355103,
+          "no_double": -0.012455140240490437
+        }
+      ],
+      "name": "match_and_crawford_2ply",
+      "seconds": 0.009430958001757972,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "pass_post_move_equity": -0.9942916631698608,
+        "probs": [
+          0.008863866329193115,
+          1.8146782167605124e-05,
+          3.8114308154035825e-06,
+          0.04889576509594917,
+          4.5364326069829985e-05
+        ]
+      },
+      "name": "forced_pass_post_move_2ply",
+      "seconds": 0.0005334579909685999,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "equity": 1.0,
+        "probs": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "name": "bearoff_terminal_and_post_move_2ply",
+      "seconds": 4.587500006891787e-05,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "context": {
+            "jacoby": false
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "jacoby": false
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 5,
+            "away2": 3
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 5,
+            "away2": 3
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 1,
+            "away2": 3,
+            "is_crawford": true
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 1,
+            "away2": 3,
+            "is_crawford": true
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "name": "match_equity_units_2ply",
+      "seconds": 9.704100375529379e-05,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "match": [
+          {
+            "cube": 1,
+            "double_pass": 1.0,
+            "double_take": 1.0,
+            "no_double": 1.0
+          },
+          {
+            "cube": 2,
+            "double_pass": 1.0,
+            "double_take": 1.0,
+            "no_double": 1.0
+          }
+        ],
+        "money": {
+          "double_pass": 1.0,
+          "double_take": 2.0,
+          "no_double": 1.0
+        },
+        "response_perspective": "Negate original offer equity_dt/equity_dp; do not flip board and recompute"
+      },
+      "name": "cube_equity_units_and_response_perspective_2ply",
+      "seconds": 7.566600106656551e-05,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "best_board": [
+          0,
+          -2,
+          0,
+          0,
+          0,
+          2,
+          4,
+          0,
+          2,
+          0,
+          0,
+          0,
+          -5,
+          5,
+          0,
+          0,
+          0,
+          -3,
+          0,
+          -5,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0
+        ],
+        "best_equity": 0.20224927365779877,
+        "candidates": 16,
+        "level": "3-ply"
+      },
+      "name": "opening_31_five_point_3ply",
+      "seconds": 0.08775287499884143,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "both_bars_nonnegative": true,
+        "opponent_bar_index": 0,
+        "own_bar_index": 25
+      },
+      "name": "both_perspectives_and_bars_3ply",
+      "seconds": 0.004741832992294803,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "double_pass": 1.0,
+          "double_take": 0.34825366735458374,
+          "jacoby": false,
+          "no_double": 0.44001349806785583,
+          "owner": "centered"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.34825366735458374,
+          "jacoby": false,
+          "no_double": 0.5233678817749023,
+          "owner": "player"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.34825366735458374,
+          "jacoby": false,
+          "no_double": 0.17412683367729187,
+          "owner": "opponent"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.34904903173446655,
+          "jacoby": true,
+          "no_double": 0.4215102791786194,
+          "owner": "centered"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.34825366735458374,
+          "jacoby": true,
+          "no_double": 0.5233678817749023,
+          "owner": "player"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.34825366735458374,
+          "jacoby": true,
+          "no_double": 0.17412683367729187,
+          "owner": "opponent"
+        }
+      ],
+      "name": "money_jacoby_cube_owners_beaver_disabled_3ply",
+      "seconds": 0.025209582992829382,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "action": "No Double",
+          "away1": 5,
+          "away2": 3,
+          "crawford": false,
+          "double_pass": 1.0,
+          "double_take": 0.5452043414115906,
+          "no_double": 0.5696051716804504
+        },
+        {
+          "action": "No Double",
+          "away1": 1,
+          "away2": 3,
+          "crawford": true,
+          "double_pass": 1.0,
+          "double_take": -0.01685950718820095,
+          "no_double": 0.18897469341754913
+        },
+        {
+          "action": "No Double",
+          "away1": 3,
+          "away2": 1,
+          "crawford": true,
+          "double_pass": 1.0,
+          "double_take": 0.6410004496574402,
+          "no_double": 0.23546497523784637
+        },
+        {
+          "action": "No Double",
+          "away1": 1,
+          "away2": 3,
+          "crawford": false,
+          "double_pass": 1.0,
+          "double_take": -0.630100429058075,
+          "no_double": -0.01519532036036253
+        }
+      ],
+      "name": "match_and_crawford_3ply",
+      "seconds": 0.3857598749891622,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "pass_post_move_equity": -0.9958436489105225,
+        "probs": [
+          0.006453990936279297,
+          2.101471363857854e-05,
+          1.324786012446566e-06,
+          0.11449930816888809,
+          0.00027451073401607573
+        ]
+      },
+      "name": "forced_pass_post_move_3ply",
+      "seconds": 0.0010813749977387488,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "equity": 1.0,
+        "probs": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "name": "bearoff_terminal_and_post_move_3ply",
+      "seconds": 4.787500074598938e-05,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "context": {
+            "jacoby": false
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "jacoby": false
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 5,
+            "away2": 3
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 5,
+            "away2": 3
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 1,
+            "away2": 3,
+            "is_crawford": true
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 1,
+            "away2": 3,
+            "is_crawford": true
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "name": "match_equity_units_3ply",
+      "seconds": 9.775000216905028e-05,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "match": [
+          {
+            "cube": 1,
+            "double_pass": 1.0,
+            "double_take": 1.0,
+            "no_double": 1.0
+          },
+          {
+            "cube": 2,
+            "double_pass": 1.0,
+            "double_take": 1.0,
+            "no_double": 1.0
+          }
+        ],
+        "money": {
+          "double_pass": 1.0,
+          "double_take": 2.0,
+          "no_double": 1.0
+        },
+        "response_perspective": "Negate original offer equity_dt/equity_dp; do not flip board and recompute"
+      },
+      "name": "cube_equity_units_and_response_perspective_3ply",
+      "seconds": 9.687499550636858e-05,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "best_board": [
+          0,
+          -2,
+          0,
+          0,
+          0,
+          2,
+          4,
+          0,
+          2,
+          0,
+          0,
+          0,
+          -5,
+          5,
+          0,
+          0,
+          0,
+          -3,
+          0,
+          -5,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0
+        ],
+        "best_equity": 0.22237399220466614,
+        "candidates": 16,
+        "level": "4-ply"
+      },
+      "name": "opening_31_five_point_4ply",
+      "seconds": 1.7611733340017963,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "both_bars_nonnegative": true,
+        "opponent_bar_index": 0,
+        "own_bar_index": 25
+      },
+      "name": "both_perspectives_and_bars_4ply",
+      "seconds": 0.057593584002461284,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "double_pass": 1.0,
+          "double_take": 0.34593233466148376,
+          "jacoby": false,
+          "no_double": 0.43898263573646545,
+          "owner": "centered"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.3459325134754181,
+          "jacoby": false,
+          "no_double": 0.5224443674087524,
+          "owner": "player"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.3459455668926239,
+          "jacoby": false,
+          "no_double": 0.17297278344631195,
+          "owner": "opponent"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.3474927842617035,
+          "jacoby": true,
+          "no_double": 0.4205194413661957,
+          "owner": "centered"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.3459325134754181,
+          "jacoby": true,
+          "no_double": 0.5224443674087524,
+          "owner": "player"
+        },
+        {
+          "double_pass": 1.0,
+          "double_take": 0.3459455668926239,
+          "jacoby": true,
+          "no_double": 0.17297278344631195,
+          "owner": "opponent"
+        }
+      ],
+      "name": "money_jacoby_cube_owners_beaver_disabled_4ply",
+      "seconds": 0.5222217080008704,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "action": "No Double",
+          "away1": 5,
+          "away2": 3,
+          "crawford": false,
+          "double_pass": 1.0,
+          "double_take": 0.5418245792388916,
+          "no_double": 0.567220151424408
+        },
+        {
+          "action": "No Double",
+          "away1": 1,
+          "away2": 3,
+          "crawford": true,
+          "double_pass": 1.0,
+          "double_take": -0.011766553856432438,
+          "no_double": 0.19207541644573212
+        },
+        {
+          "action": "No Double",
+          "away1": 3,
+          "away2": 1,
+          "crawford": true,
+          "double_pass": 1.0,
+          "double_take": 0.631662130355835,
+          "no_double": 0.2364724576473236
+        },
+        {
+          "action": "No Double",
+          "away1": 1,
+          "away2": 3,
+          "crawford": false,
+          "double_pass": 1.0,
+          "double_take": -0.6293619871139526,
+          "no_double": -0.01020178385078907
+        }
+      ],
+      "name": "match_and_crawford_4ply",
+      "seconds": 7.695615542004816,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "pass_post_move_equity": -0.994284451007843,
+        "probs": [
+          0.008875072002410889,
+          2.34913059102837e-05,
+          3.2579830531176412e-06,
+          0.04162194952368736,
+          3.894296969519928e-05
+        ]
+      },
+      "name": "forced_pass_post_move_4ply",
+      "seconds": 0.009739666013047099,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "equity": 1.0,
+        "probs": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "name": "bearoff_terminal_and_post_move_4ply",
+      "seconds": 5.787500413134694e-05,
+      "status": "passed"
+    },
+    {
+      "detail": [
+        {
+          "context": {
+            "jacoby": false
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "jacoby": false
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 5,
+            "away2": 3
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 5,
+            "away2": 3
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 1,
+            "away2": 3,
+            "is_crawford": true
+          },
+          "cubeful_equity": 1.0,
+          "probs": [
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "context": {
+            "away1": 1,
+            "away2": 3,
+            "is_crawford": true
+          },
+          "cubeful_equity": -1.0,
+          "probs": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "name": "match_equity_units_4ply",
+      "seconds": 9.85000078799203e-05,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "match": [
+          {
+            "cube": 1,
+            "double_pass": 1.0,
+            "double_take": 1.0,
+            "no_double": 1.0
+          },
+          {
+            "cube": 2,
+            "double_pass": 1.0,
+            "double_take": 1.0,
+            "no_double": 1.0
+          }
+        ],
+        "money": {
+          "double_pass": 1.0,
+          "double_take": 2.0,
+          "no_double": 1.0
+        },
+        "response_perspective": "Negate original offer equity_dt/equity_dp; do not flip board and recompute"
+      },
+      "name": "cube_equity_units_and_response_perspective_4ply",
+      "seconds": 9.362499986309558e-05,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "level": "1ply",
+        "observed_thread_budgets": [],
+        "requested_threads": 2,
+        "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+        "serial_checker": true
+      },
+      "name": "thread_budget_1ply_2",
+      "seconds": 0.017682583988062106,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "level": "2ply",
+        "observed_thread_budgets": [
+          2
+        ],
+        "requested_threads": 2,
+        "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+        "serial_checker": false
+      },
+      "name": "thread_budget_2ply_2",
+      "seconds": 0.01841687499836553,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "level": "3ply",
+        "observed_thread_budgets": [
+          2
+        ],
+        "requested_threads": 2,
+        "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+        "serial_checker": false
+      },
+      "name": "thread_budget_3ply_2",
+      "seconds": 0.10291041599703021,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "level": "4ply",
+        "observed_thread_budgets": [
+          2
+        ],
+        "requested_threads": 2,
+        "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+        "serial_checker": false
+      },
+      "name": "thread_budget_4ply_2",
+      "seconds": 1.7605647500022314,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "level": "1ply",
+        "observed_thread_budgets": [],
+        "requested_threads": 4,
+        "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+        "serial_checker": true
+      },
+      "name": "thread_budget_1ply_4",
+      "seconds": 0.01733849999436643,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "level": "2ply",
+        "observed_thread_budgets": [
+          4
+        ],
+        "requested_threads": 4,
+        "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+        "serial_checker": false
+      },
+      "name": "thread_budget_2ply_4",
+      "seconds": 0.017727875005220994,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "level": "3ply",
+        "observed_thread_budgets": [
+          4
+        ],
+        "requested_threads": 4,
+        "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+        "serial_checker": false
+      },
+      "name": "thread_budget_3ply_4",
+      "seconds": 0.06567841600917745,
+      "status": "passed"
+    },
+    {
+      "detail": {
+        "level": "4ply",
+        "observed_thread_budgets": [
+          4
+        ],
+        "requested_threads": 4,
+        "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+        "serial_checker": false
+      },
+      "name": "thread_budget_4ply_4",
+      "seconds": 0.9782836660015164,
+      "status": "passed"
+    }
+  ],
+  "cold_process_seconds": 25.56373908300884,
+  "cold_scope": "Fresh Python worker including imports, asset hashes, all checks and warm benchmarks; OS file caches not cleared",
+  "excluded_profiles": {},
+  "first_analyzer_init_seconds": 0.023238416004460305,
+  "identity": {
+    "files_sha256": {
+      "__init__.py": "2f407d39d353ad4dd768e90ad57c7cf8751698d7cf6d8894e307228e8f0d883f",
+      "__main__.py": "edffa55b854f046329a4efb3ac45d3fbeb52aa1a1c1bbc6e595d6b1ea75a60a4",
+      "_assets/data/bearoff_1sided.db": "907bbe0042dadfa14840a9f470b6b5adac213d5b2c17dc0e41aec27b087e3fe6",
+      "_assets/models/sl_s11r_bg_containment.weights.best": "4b7acf206e74986c1995424360f2bb937833c5bb5dec62e11f20223c2702a0e5",
+      "_assets/models/sl_s11r_bg_deep.weights.best": "6d0d7d62bbaf64fffdc4beb30cc2491285b3f290725426b0fc9e59eb63d0c05e",
+      "_assets/models/sl_s11r_bg_double.weights.best": "b854f23bd39f95d0ca1b93240b018d56ee092f2d971ba8678cc8ce9690f3a50b",
+      "_assets/models/sl_s11r_bg_massive.weights.best": "1dc49300b8f1ed421b40e2645791fddf6aaff9a957f9dfe49fe61f1fc581c60d",
+      "_assets/models/sl_s11r_bg_middle.weights.best": "821397c84bb96c9532304bbddb92948b62a3056d36090d5a11ab8f9023e9d551",
+      "_assets/models/sl_s11r_bg_p3.weights.best": "09f9b98096af8f1fa8ae7b69bd54b33856cf651198662cdf73824970c61497d4",
+      "_assets/models/sl_s11r_bg_snake.weights.best": "2a2c0c60c3c5230bba5e3d5a21b1c43795b0e6183e261924dcefe3f0b798dd95",
+      "_assets/models/sl_s5_purerace.weights.best": "4f3bedb89abe0fc0fa9550eea2a3dafb263ef124c0cb10f7dd6bdef415505d3d",
+      "_assets/models/sl_s9_anch_att.weights.best": "94345949736aed37fad339d56f7c3c5a386da3303e4c975bc20fe31de4b3c3b1",
+      "_assets/models/sl_s9_anch_race.weights.best": "522e1de2d65d7d8c0b2f571b9cfab8b5f3113c68d194b0ad3414025a86d065bf",
+      "_assets/models/sl_s9_att_anch.weights.best": "58bdecf6930f4c1897a47c85a4f9863e533641b0029a5593bc0b6ac498dfd801",
+      "_assets/models/sl_s9_att_att.weights.best": "239447eb28eb48ce0800c395a0f066568cf863eb15241552264a751f2150b243",
+      "_assets/models/sl_s9_att_prim.weights.best": "fb112487b9ff4f4cc810f8f88f3ffab357c9f7ce8a900dd0aa45374189c2ae05",
+      "_assets/models/sl_s9_att_race.weights.best": "cd40466951c3a78b4f7b22d98664aab66258857c6e7ff6f15d51f2222543ecb9",
+      "_assets/models/sl_s9_opponent_bg.weights.best": "26fed902a4d4380059e9bb1676252de276c9dc638ac87e3577d01cf61a2ea2c6",
+      "_assets/models/sl_s9_player_bg.weights.best": "c39a3eeefe0a5dbda3309515faa422c47995b2f8bc3443465b7f4e3ea56bc6cd",
+      "_assets/models/sl_s9_prim_anch.weights.best": "453fa330381d33480b6720e14ed189f08a156394d6e4ad965b283e8fd45b7b04",
+      "_assets/models/sl_s9_prim_att.weights.best": "002d3486dc279ca0da611de325400deed58c9162ff147e710b6ddbe4b26d53f6",
+      "_assets/models/sl_s9_prim_race.weights.best": "6a466f82c474175a5a3f04e11568426c0b86538a08c99e2990c49af49c6d7ae4",
+      "_assets/models/sl_s9_purerace.weights.best": "9c5e64afa4b2d826b4af54ce3eb5c87e13de75f7a43e27ef812231451ce85545",
+      "_assets/models/sl_s9_race_anch.weights.best": "137d9da64e17898ba954a677d58bfed62d144d5de99431c5462ea0a55d7e90e0",
+      "_assets/models/sl_s9_race_att.weights.best": "aa13ecc8dcfb7c2a46e00bff83947bfbacbc6832b625515dcea6a0582300e1e7",
+      "_assets/models/sl_s9_race_prim.weights.best": "ea4252b68134a5eea8fbdc5149a9b2e197a7d9f4025fea0432b7a296dc4e3754",
+      "_assets/models/sl_s9_race_race.weights.best": "e1bd7faa62adc6a87012357f3773fae89eec15f387200062e717af07506354f9",
+      "_native.py": "e58238b2564907565f2b31824fe45b651a892604564c2e64d52ab6925b3146a7",
+      "_primitives.py": "5569e25762722f54c87e7bafae135f4b39c820aa40933fcc1d4b4ddbdfbad28b",
+      "analyzer.py": "1b5392b8d1693f4ee3b2c615a78ad6f949038a99df8718b05a39473dcd8cc680",
+      "batch.py": "2d55b0763eef3073840aec1389ad63c5592e7667e4bef8efa93ca1cd64927d58",
+      "bgbot_cpp.cpython-312-darwin.so": "2630ea15b85acf12917333ebc531bcf13feb095e285cb73724327aa853d7086b",
+      "board.py": "9cb26edeb123a7d4c9597b3ea2f4bf3e4152f884b250cd0472930c3f36510118",
+      "cli.py": "0bcdecf204bd6480a3cd6a86d07bda58b27a52f01b1c3ea717f8931b3935c0ee",
+      "cube_points.py": "26f48f9e106d32f7fb8628c02d2f8a61f340dde86de8da6bf52b4123a74247f3",
+      "cubeful.py": "3f1c6b9bf88ed8374477a9ecce75ed726f026a218b9a8ca7b30ac999072ec416",
+      "data.py": "3f4fccc04778a3e36b65750a2a764812d8b1c4ace5d445f7288eb1047c72e389",
+      "difficulty.py": "2734e382b171229cbaa3c79ae318754a2c290330dd7d463532bf75c9b790e3ce",
+      "facade.py": "5f047ca89f0e25dcbd6b052cb7655344849df2c2f8047a91390a6d2d69e085d1",
+      "gnubg.py": "35a4d056ac5db49f173c2126821f61b3192774512a7d3985bff4ba9a3d08e304",
+      "luck.py": "b87cbb926c88dad5f46ea41d624099b3f0a89a7ada5944158ea83ef35b3496e3",
+      "matchinfo.py": "93c2d523c4610c60512b8eb3b398744d0b00b228fb3d2d57a67ce43ccdb0c111",
+      "move_arrays.py": "5b8f28339466df9b2a863273fd8ce1a47740dd0be566f7a025bdb2c29b9671ab",
+      "puretd.py": "2782aa2c7252bd0fa8c658a1c5865031cc1241023506a52f70ecbdd80d796b87",
+      "rollout.py": "3e12d36224a2b802e7f30f9519057ee0c410f7da47a891d01f4f021789fa6065",
+      "runtime.py": "eb0dc85c14358ec2a5f203ec9f877887dbd041fb49f45330f8a8d66af1824311",
+      "settings.py": "000a50c954494639895773314a06872e7040ba2602faec192a2b7567f603a356",
+      "simulation.py": "aedf46bc93f36ab1f48e4204bc384931ee33d64703198e58213bf0790dc5f2ea",
+      "sl_train.py": "f5e31a21ea902ec5911daf86c702b0128a7e962260d69aa1747bce77f819b7ee",
+      "strategies.py": "b933ca5468d44ef60d5f36cc80a4ad19dd6ad88ac64654a977840b4c3fbc6c55",
+      "text_export.py": "96a375c1017dd16df7e718a0dae6737f11f67bdc0acc6d6566bff3978b843839",
+      "types.py": "48ad73f65b4f132d055967fbec75f3c28c8bfc2f05bb46a685593fcc0845d76c",
+      "weights.py": "37d6899b1e5c3c08829cb57a898ffada99e82fcad4c2a10adc5e665e2c397e57",
+      "xg_compare.py": "77f9b0174497e0f7ff4f59726d3ea57a833f3dc2e0c6e86913df065ee0da51da",
+      "xg_file.py": "d40c64687688bc94acb954007971c1e36c9eff467f5d21f669aafe2121748ac6"
+    },
+    "identity_sha256": "547b915674b5a4f37df61ffe67902f1854e94e52de4a37375629328a3949006b",
+    "neongammon": "4.1.0",
+    "numpy": "2.5.4",
+    "production_model": "stage11r",
+    "strategy": "backgame_pair_phased",
+    "weight_slots": 24,
+    "wheel_record_verified": true
+  },
+  "import_seconds": 0.2977966250036843,
+  "measured_at_utc": "2026-12-02T22:54:38.254385+00:00",
+  "offline": {
+    "python_network_audit": true,
+    "scope": "Python sockets and DNS denied before engine imports; native networking is not intercepted"
+  },
+  "peak_rss_bytes": 258113536,
+  "platform": {
+    "architecture": "arm64",
+    "macos": "27.0.1",
+    "python": "3.12.13",
+    "system": "Darwin"
+  },
+  "primary_functional_level": "1ply",
+  "requested_levels": [
+    "1ply",
+    "2ply",
+    "3ply",
+    "4ply"
+  ],
+  "rss_scope": "Whole worker process high-water RSS, imports, hashing, all sequential analyzers and cases; not per-request memory",
+  "schema_version": 1,
+  "status": "passed",
+  "thread_budgets": [
+    {
+      "level": "1ply",
+      "observed_thread_budgets": [],
+      "requested_threads": 2,
+      "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+      "serial_checker": true
+    },
+    {
+      "level": "2ply",
+      "observed_thread_budgets": [
+        2
+      ],
+      "requested_threads": 2,
+      "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+      "serial_checker": false
+    },
+    {
+      "level": "3ply",
+      "observed_thread_budgets": [
+        2
+      ],
+      "requested_threads": 2,
+      "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+      "serial_checker": false
+    },
+    {
+      "level": "4ply",
+      "observed_thread_budgets": [
+        2
+      ],
+      "requested_threads": 2,
+      "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+      "serial_checker": false
+    },
+    {
+      "level": "1ply",
+      "observed_thread_budgets": [],
+      "requested_threads": 4,
+      "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+      "serial_checker": true
+    },
+    {
+      "level": "2ply",
+      "observed_thread_budgets": [
+        4
+      ],
+      "requested_threads": 4,
+      "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+      "serial_checker": false
+    },
+    {
+      "level": "3ply",
+      "observed_thread_budgets": [
+        4
+      ],
+      "requested_threads": 4,
+      "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+      "serial_checker": false
+    },
+    {
+      "level": "4ply",
+      "observed_thread_budgets": [
+        4
+      ],
+      "requested_threads": 4,
+      "scope": "Python ThreadPoolExecutor limits and native checker_play_nply n_threads as requested; not a census of simultaneous native threads",
+      "serial_checker": false
+    }
+  ],
+  "worker_seconds": 25.519186541001545
+}

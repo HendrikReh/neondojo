@@ -1,11 +1,5 @@
-use tracing_subscriber::EnvFilter;
-
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| "neondojo=info".into()),
-        )
-        .init();
+    neondojo_desktop::diagnostics::init_desktop_logging("neondojo=info");
 
     use neondojo_desktop::decision_review::{self, Storage};
     let mut args = std::env::args_os()

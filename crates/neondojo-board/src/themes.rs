@@ -709,6 +709,43 @@ pub struct BgBlitzThemeEntry {
     pub thumbnail_black_checker: Arc<RenderImage>,
 }
 
+/// Reason a BGBlitz `.zip` archive was skipped during directory discovery.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BgBlitzThemeScanWarningKind {
+    /// Another archive in the same directory shares this case-insensitive stem.
+    DuplicateStem { existing_filename: String },
+    /// Archive could not be opened, validated, or decoded.
+    InvalidArchive { reason: String },
+}
+
+/// Non-fatal warning recorded when a single BGBlitz `.zip` file is skipped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BgBlitzThemeScanWarning {
+    pub filename: String,
+    pub kind: BgBlitzThemeScanWarningKind,
+}
+
+impl BgBlitzThemeScanWarning {
+    pub fn summary(&self) -> String {
+        match &self.kind {
+            BgBlitzThemeScanWarningKind::DuplicateStem { existing_filename } => {
+                format!("{} (duplicate of {existing_filename})", self.filename)
+            }
+            BgBlitzThemeScanWarningKind::InvalidArchive { reason } => {
+                format!("{} ({reason})", self.filename)
+            }
+        }
+    }
+}
+
+/// Outcome of scanning a BGBlitz themes directory: valid discovered themes plus
+/// non-fatal warnings for any skipped corrupt or colliding `.zip` files.
+#[derive(Clone, Default)]
+pub struct BgBlitzThemeDiscovery {
+    pub entries: Vec<BgBlitzThemeEntry>,
+    pub warnings: Vec<BgBlitzThemeScanWarning>,
+}
+
 /// Fully decoded BGBlitz theme held in CPU RGBA memory before/during GPU upload.
 #[derive(Clone)]
 pub struct DecodedBgBlitzTheme {
@@ -1251,11 +1288,12 @@ pub fn import_bgblitz_theme(source: &Path, directory: &Path) -> Result<BgBlitzTh
     Ok(theme.build_gallery_entry(destination))
 }
 
-/// Scans `dir` for `*.zip` BGBlitz themes (rejecting case-insensitive stem
-/// collisions) and returns lightweight gallery entries sorted by slug.
-pub fn discover_bgblitz_themes(dir: &Path) -> Result<Vec<BgBlitzThemeEntry>> {
+/// Scans `dir` for `*.zip` BGBlitz themes and returns valid gallery entries
+/// sorted by filename alongside non-fatal warnings for any corrupt archives or
+/// case-insensitive stem collisions.
+pub fn discover_bgblitz_themes(dir: &Path) -> Result<BgBlitzThemeDiscovery> {
     if !dir.exists() {
-        return Ok(Vec::new());
+        return Ok(BgBlitzThemeDiscovery::default());
     }
     let mut zips: Vec<PathBuf> = std::fs::read_dir(dir)
         .with_context(|| format!("read themes directory {}", dir.display()))?
@@ -1269,26 +1307,63 @@ pub fn discover_bgblitz_themes(dir: &Path) -> Result<Vec<BgBlitzThemeEntry>> {
         .collect();
     zips.sort();
 
-    let mut seen_stems = HashMap::<String, PathBuf>::new();
-    for z in &zips {
-        let stem = z
+    Ok(discover_bgblitz_zip_paths(zips))
+}
+
+fn discover_bgblitz_zip_paths(zips: Vec<PathBuf>) -> BgBlitzThemeDiscovery {
+    let mut seen_stems = HashMap::<String, String>::new();
+    let mut entries = Vec::with_capacity(zips.len());
+    let mut warnings = Vec::new();
+
+    for zip_path in zips {
+        let filename = zip_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let stem = zip_path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        ensure!(
-            seen_stems.insert(stem, z.clone()).is_none(),
-            "Theme ZIP names must be distinct ignoring letter case"
-        );
+
+        if let Some(existing_filename) = seen_stems.get(&stem) {
+            tracing::warn!(
+                filename = %filename,
+                existing = %existing_filename,
+                "skipping BGBlitz theme ZIP with case-insensitive stem collision"
+            );
+            warnings.push(BgBlitzThemeScanWarning {
+                filename,
+                kind: BgBlitzThemeScanWarningKind::DuplicateStem {
+                    existing_filename: existing_filename.clone(),
+                },
+            });
+            continue;
+        }
+
+        match load_bgblitz_zip(&zip_path) {
+            Ok(decoded) => {
+                seen_stems.insert(stem, filename);
+                entries.push(decoded.build_gallery_entry(zip_path));
+            }
+            Err(err) => {
+                tracing::warn!(
+                    filename = %filename,
+                    error = %err,
+                    "skipping unreadable or invalid BGBlitz theme ZIP"
+                );
+                warnings.push(BgBlitzThemeScanWarning {
+                    filename,
+                    kind: BgBlitzThemeScanWarningKind::InvalidArchive {
+                        reason: err.to_string(),
+                    },
+                });
+            }
+        }
     }
 
-    let mut entries = Vec::with_capacity(zips.len());
-    for zip_path in zips {
-        let decoded = load_bgblitz_zip(&zip_path)
-            .with_context(|| format!("load theme archive {}", zip_path.display()))?;
-        entries.push(decoded.build_gallery_entry(zip_path));
-    }
-    Ok(entries)
+    BgBlitzThemeDiscovery { entries, warnings }
 }
 
 fn validate_archive_rel_path(path: &str) -> Result<()> {
@@ -1603,6 +1678,8 @@ pub struct ThemeAtlasCache {
     /// Discovered BGBlitz ZIP index (thumbnails + paths).
     bgblitz_catalog: HashMap<String, BgBlitzThemeEntry>,
     bgblitz_catalog_order: Vec<String>,
+    /// Non-fatal warnings from the most recent BGBlitz theme directory scan.
+    bgblitz_scan_warnings: Vec<BgBlitzThemeScanWarning>,
     // Disk scans started before a local install or removal can finish afterward.
     locally_managed: HashSet<String>,
     /// Full-resolution GPU-resident BGBlitz themes + LRU queue.
@@ -1632,6 +1709,7 @@ impl ThemeAtlasCache {
             surface_in_flight: HashSet::new(),
             bgblitz_catalog: HashMap::new(),
             bgblitz_catalog_order: Vec::new(),
+            bgblitz_scan_warnings: Vec::new(),
             locally_managed: HashSet::new(),
             bgblitz_gpu: HashMap::new(),
             bgblitz_lru: VecDeque::new(),
@@ -1646,9 +1724,18 @@ impl ThemeAtlasCache {
         let Some(dir) = self.themes_dir.clone() else {
             return Ok(0);
         };
-        let entries = discover_bgblitz_themes(&dir)?;
-        self.set_bgblitz_entries(entries);
+        let discovery = discover_bgblitz_themes(&dir)?;
+        self.set_bgblitz_entries(discovery.entries);
+        self.bgblitz_scan_warnings = discovery.warnings;
         Ok(self.bgblitz_catalog_order.len())
+    }
+
+    pub fn set_bgblitz_scan_warnings(&mut self, warnings: Vec<BgBlitzThemeScanWarning>) {
+        self.bgblitz_scan_warnings = warnings;
+    }
+
+    pub fn bgblitz_scan_warnings(&self) -> &[BgBlitzThemeScanWarning] {
+        &self.bgblitz_scan_warnings
     }
 
     /// Replaces the discovered BGBlitz gallery catalog (e.g. from a background scan).
@@ -2251,6 +2338,57 @@ mod tests {
         for orientation in NumberOrientation::ALL {
             assert_eq!(gpu.numbers[&orientation].len(), 1);
         }
+    }
+
+    #[test]
+    fn discover_bgblitz_themes_keeps_valid_zip_on_corrupt_archive_and_stem_collision() {
+        let fixture = include_bytes!("../../../tests/fixtures/synthetic-board.zip");
+        let dir = tempfile::tempdir().unwrap();
+
+        // Corrupt ZIP sorts alphabetically before the valid ZIP to ensure early
+        // errors do not abort the rest of the directory scan.
+        let corrupt = dir.path().join("aaa_corrupt.zip");
+        std::fs::write(&corrupt, b"not a valid zip archive").unwrap();
+        let valid = dir.path().join("synthetic-board.zip");
+        std::fs::write(&valid, fixture).unwrap();
+
+        let discovery = discover_bgblitz_themes(dir.path()).unwrap();
+        assert_eq!(discovery.entries.len(), 1);
+        assert_eq!(discovery.entries[0].id, "bgblitz:synthetic-board");
+        assert_eq!(discovery.warnings.len(), 1);
+        assert_eq!(discovery.warnings[0].filename, "aaa_corrupt.zip");
+        assert!(matches!(
+            discovery.warnings[0].kind,
+            BgBlitzThemeScanWarningKind::InvalidArchive { .. }
+        ));
+
+        // Verify case-insensitive stem collision skips only the colliding entry
+        // without aborting discovery of other valid ZIPs (works on both
+        // case-sensitive and case-insensitive filesystems such as macOS APFS).
+        let dir_upper = tempfile::tempdir().unwrap();
+        let dir_lower = tempfile::tempdir().unwrap();
+        let first = dir_upper.path().join("Alpha.zip");
+        let colliding = dir_lower.path().join("alpha.zip");
+        let other = dir_upper.path().join("beta.zip");
+        std::fs::write(&first, fixture).unwrap();
+        std::fs::write(&colliding, fixture).unwrap();
+        std::fs::write(&other, fixture).unwrap();
+
+        let collision_result = discover_bgblitz_zip_paths(vec![first, colliding, other]);
+        let ids: Vec<&str> = collision_result
+            .entries
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["bgblitz:alpha", "bgblitz:beta"]);
+        assert_eq!(collision_result.warnings.len(), 1);
+        assert_eq!(collision_result.warnings[0].filename, "alpha.zip");
+        assert_eq!(
+            collision_result.warnings[0].kind,
+            BgBlitzThemeScanWarningKind::DuplicateStem {
+                existing_filename: "Alpha.zip".to_string(),
+            }
+        );
     }
 
     #[test]

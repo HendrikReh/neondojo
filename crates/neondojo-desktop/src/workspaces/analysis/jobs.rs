@@ -7,7 +7,7 @@
 
 use super::state::{MonotonicRemainingTimer, TimerPhase, format_eta_ms};
 use crate::app_context::DesktopAppContext;
-use crate::i18n::current_locale;
+use crate::i18n::{current_locale, format_domain_error};
 use crate::tokio_bridge::TokioBridge;
 use crate::ui::engine_choices::{EnginePurpose, depth_radios, engine_id, engine_radios};
 use futures_util::StreamExt;
@@ -15,14 +15,43 @@ use gpui_kit::{App, Context, EventEmitter, Task, Window};
 use neondojo::{
     api::{JobRequest, MatchAnalysisEngine, MatchAnalysisRequest, PositionJobKind},
     benchmarks::estimate::{AnalysisTimeEstimate, EstimateQuery},
-    domain_error::DomainError,
+    domain_error::{DomainError, ErrorKind},
+    facade::{BackendFacade, FacadeFuture, JobEventStream},
     model::{Job, JobEvent},
     settings::EngineInfo,
 };
 use neondojo_i18n::{I18n, Locale};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
+
+const WATCH_RECONNECT_BASE_MS: u64 = 250;
+const WATCH_RECONNECT_MAX_MS: u64 = 5_000;
+const MAX_TRANSIENT_RECONCILE_RETRIES: u32 = 5;
+
+pub(super) trait JobWatchBackend: Send + Sync + 'static {
+    fn get_job(&self, id: Uuid) -> FacadeFuture<'_, Job>;
+    fn watch_job_events(&self, id: Uuid, after: i64) -> FacadeFuture<'_, JobEventStream>;
+}
+
+impl JobWatchBackend for BackendFacade {
+    fn get_job(&self, id: Uuid) -> FacadeFuture<'_, Job> {
+        BackendFacade::get_job(self, id)
+    }
+
+    fn watch_job_events(&self, id: Uuid, after: i64) -> FacadeFuture<'_, JobEventStream> {
+        BackendFacade::watch_job_events(self, id, after)
+    }
+}
+
+pub(super) fn watch_reconnect_backoff(attempt: u32) -> Duration {
+    let shift = attempt.saturating_sub(1).min(5);
+    let ms = WATCH_RECONNECT_BASE_MS
+        .saturating_mul(1u64 << shift)
+        .min(WATCH_RECONNECT_MAX_MS);
+    Duration::from_millis(ms)
+}
 
 /// Events emitted by [`MatchAnalysisJobEntity`] to [`super::AnalysisWorkspace`].
 #[derive(Debug, Clone)]
@@ -106,7 +135,12 @@ pub struct MatchAnalysisJobEntity {
     pub cancelling_jobs: HashMap<Uuid, bool>,
     pub last_error: Option<String>,
     watch_tasks: HashMap<Uuid, Task<()>>,
+    reconcile_tasks: HashMap<Uuid, Task<()>>,
+    watch_last_event_ids: HashMap<Uuid, i64>,
+    watch_reconnect_attempts: HashMap<Uuid, u32>,
     countdown_task: Option<Task<()>>,
+    #[cfg(test)]
+    pub(super) test_watch_backend: Option<Arc<dyn JobWatchBackend>>,
 }
 
 impl EventEmitter<AnalysisJobEvent> for MatchAnalysisJobEntity {}
@@ -128,10 +162,35 @@ impl MatchAnalysisJobEntity {
             cancelling_jobs: HashMap::new(),
             last_error: None,
             watch_tasks: HashMap::new(),
+            reconcile_tasks: HashMap::new(),
+            watch_last_event_ids: HashMap::new(),
+            watch_reconnect_attempts: HashMap::new(),
             countdown_task: None,
+            #[cfg(test)]
+            test_watch_backend: None,
         };
         entity.refresh_engines(cx);
         entity
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_watch_task(&self, job_id: Uuid) -> bool {
+        self.watch_tasks.contains_key(&job_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_reconcile_task(&self, job_id: Uuid) -> bool {
+        self.reconcile_tasks.contains_key(&job_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_countdown_task(&self) -> bool {
+        self.countdown_task.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn ensure_countdown_ticker_for_test(&mut self, cx: &mut Context<Self>) {
+        self.ensure_countdown_ticker(cx);
     }
 
     fn ensure_countdown_ticker(&mut self, cx: &mut Context<Self>) {
@@ -391,7 +450,7 @@ impl MatchAnalysisJobEntity {
                         cx.emit(AnalysisJobEvent::MatchJobUpdated { match_id, job });
                     }
                     Ok(Err(err)) => {
-                        let msg = err.to_string();
+                        let msg = format_job_error(current_locale(cx), &err);
                         state.last_error = Some(msg.clone());
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }
@@ -471,7 +530,7 @@ impl MatchAnalysisJobEntity {
                         }
                     },
                     Ok(Err(err)) => {
-                        let msg = err.to_string();
+                        let msg = format_job_error(current_locale(cx), &err);
                         state.last_error = Some(msg.clone());
                         cx.emit(submission_error(msg));
                     }
@@ -512,7 +571,7 @@ impl MatchAnalysisJobEntity {
                         state.apply_job_snapshot(job, cx);
                     }
                     Ok(Err(err)) => {
-                        let msg = err.to_string();
+                        let msg = format_job_error(current_locale(cx), &err);
                         state.last_error = Some(msg.clone());
                         cx.emit(AnalysisJobEvent::Error(msg));
                     }
@@ -625,9 +684,12 @@ impl MatchAnalysisJobEntity {
 
     pub(super) fn apply_job_snapshot(&mut self, job: Job, cx: &mut Context<Self>) {
         let job_id = job.id;
-        let terminal = matches!(job.status.as_str(), "completed" | "failed");
+        let terminal = job_terminal(&job);
         if terminal {
             self.watch_tasks.remove(&job_id);
+            self.reconcile_tasks.remove(&job_id);
+            self.watch_last_event_ids.remove(&job_id);
+            self.watch_reconnect_attempts.remove(&job_id);
             self.remaining.remove(&job_id);
             if self.remaining.is_empty() {
                 self.countdown_task = None;
@@ -664,6 +726,45 @@ impl MatchAnalysisJobEntity {
         }
     }
 
+    fn is_job_tracked_active(&self, job_id: Uuid) -> bool {
+        let is_active = |j: &Job| matches!(j.status.as_str(), "queued" | "running");
+        self.active_match_jobs.get(&job_id).is_some_and(is_active)
+            || self
+                .active_position_jobs
+                .get(&job_id)
+                .is_some_and(is_active)
+            || self
+                .active_dice_jobs
+                .get(&job_id)
+                .is_some_and(|(_, j)| is_active(j))
+    }
+
+    fn clear_missing_job(&mut self, job_id: Uuid, cx: &mut Context<Self>) {
+        self.watch_tasks.remove(&job_id);
+        self.reconcile_tasks.remove(&job_id);
+        self.watch_last_event_ids.remove(&job_id);
+        self.watch_reconnect_attempts.remove(&job_id);
+        self.cancelling_jobs.remove(&job_id);
+        self.active_match_jobs.remove(&job_id);
+        self.active_position_jobs.remove(&job_id);
+        self.active_dice_jobs.remove(&job_id);
+        self.remaining.remove(&job_id);
+        if self.remaining.is_empty() {
+            self.countdown_task = None;
+        }
+        cx.notify();
+    }
+
+    fn watch_backend(&self, cx: &App) -> Option<Arc<dyn JobWatchBackend>> {
+        #[cfg(test)]
+        if let Some(backend) = &self.test_watch_backend {
+            return Some(Arc::clone(backend));
+        }
+        cx.try_global::<DesktopAppContext>()
+            .and_then(|ctx| ctx.facade())
+            .map(|facade| Arc::new(facade) as Arc<dyn JobWatchBackend>)
+    }
+
     fn poll_remaining_time(&self, job_id: Uuid, cx: &mut Context<Self>) {
         let Some(facade) = cx
             .try_global::<DesktopAppContext>()
@@ -695,10 +796,7 @@ impl MatchAnalysisJobEntity {
         if self.watch_tasks.contains_key(&job_id) {
             return;
         }
-        let Some(facade) = cx
-            .try_global::<DesktopAppContext>()
-            .and_then(|ctx| ctx.facade())
-        else {
+        let Some(backend) = self.watch_backend(cx) else {
             return;
         };
 
@@ -710,22 +808,23 @@ impl MatchAnalysisJobEntity {
         let Some(mut job) = initial.cloned() else {
             return;
         };
+        self.reconcile_tasks.remove(&job_id);
+        let start_after = self.watch_last_event_ids.get(&job_id).copied().unwrap_or(0);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let reader = TokioBridge::read(cx, move || async move {
-            if let Ok(latest) = facade.get_job(job_id).await {
+            if let Ok(latest) = backend.get_job(job_id).await {
                 job = latest;
                 if tx.send((job.clone(), true)).is_err() || job_terminal(&job) {
-                    return;
+                    return start_after;
                 }
             }
-            let Ok(stream) = facade.watch_job_events(job_id, 0).await else {
-                return;
+            let Ok(stream) = backend.watch_job_events(job_id, start_after).await else {
+                return start_after;
             };
-            forward_job_events(job, stream, tx, || facade.get_job(job_id)).await;
+            forward_job_events(job, start_after, stream, tx, || backend.get_job(job_id)).await
         });
 
         let gpui_task = cx.spawn(async move |this, cx| {
-            let _reader = reader;
             while let Some((job, poll_eta)) = rx.recv().await {
                 let terminal = job_terminal(&job);
                 let result = this.update(cx, |state, cx| {
@@ -736,12 +835,96 @@ impl MatchAnalysisJobEntity {
                     cx.notify();
                 });
                 if result.is_err() || terminal {
-                    break;
+                    return;
                 }
             }
+            let final_event_id = reader.await.ok();
+            let _ = this.update(cx, |state, cx| {
+                state.on_watcher_exited(job_id, target, final_event_id, cx);
+            });
         });
 
         self.watch_tasks.insert(job_id, gpui_task);
+    }
+
+    fn on_watcher_exited(
+        &mut self,
+        job_id: Uuid,
+        target: JobWatchTarget,
+        final_event_id: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
+        self.watch_tasks.remove(&job_id);
+        if let Some(last_id) = final_event_id {
+            let prev = self.watch_last_event_ids.get(&job_id).copied().unwrap_or(0);
+            if last_id > prev {
+                self.watch_last_event_ids.insert(job_id, last_id);
+                self.watch_reconnect_attempts.remove(&job_id);
+            }
+        }
+        if !self.is_job_tracked_active(job_id) {
+            self.watch_last_event_ids.remove(&job_id);
+            self.watch_reconnect_attempts.remove(&job_id);
+            cx.notify();
+            return;
+        }
+        let Some(backend) = self.watch_backend(cx) else {
+            cx.notify();
+            return;
+        };
+        let reconcile = TokioBridge::read(cx, move || async move { backend.get_job(job_id).await });
+        let task = cx.spawn(async move |this, cx| {
+            let res = reconcile.await;
+            let delay = this
+                .update(cx, |state, cx| match res {
+                    Ok(Ok(job)) => {
+                        let terminal = job_terminal(&job);
+                        state.apply_job_snapshot(job, cx);
+                        if terminal {
+                            None
+                        } else {
+                            if matches!(target, JobWatchTarget::Match) {
+                                state.poll_remaining_time(job_id, cx);
+                            }
+                            let attempt = state.watch_reconnect_attempts.entry(job_id).or_insert(0);
+                            *attempt = attempt.saturating_add(1);
+                            cx.notify();
+                            Some(watch_reconnect_backoff(*attempt))
+                        }
+                    }
+                    Ok(Err(err)) if err.kind == ErrorKind::NotFound => {
+                        state.clear_missing_job(job_id, cx);
+                        None
+                    }
+                    Ok(Err(_)) | Err(_) => {
+                        let attempt = state.watch_reconnect_attempts.entry(job_id).or_insert(0);
+                        if *attempt >= MAX_TRANSIENT_RECONCILE_RETRIES {
+                            state.reconcile_tasks.remove(&job_id);
+                            cx.notify();
+                            None
+                        } else {
+                            *attempt = attempt.saturating_add(1);
+                            Some(watch_reconnect_backoff(*attempt))
+                        }
+                    }
+                })
+                .ok()
+                .flatten();
+
+            let Some(delay) = delay else {
+                return;
+            };
+
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |state, cx| {
+                state.reconcile_tasks.remove(&job_id);
+                if state.is_job_tracked_active(job_id) {
+                    state.ensure_watcher(job_id, target, cx);
+                }
+            });
+        });
+        self.reconcile_tasks.insert(job_id, task);
+        cx.notify();
     }
 
     /// Helper to open the Recalculate Position or Recalculate Dice modal dialog.
@@ -917,14 +1100,25 @@ fn job_terminal(job: &Job) -> bool {
     matches!(job.status.as_str(), "completed" | "failed")
 }
 
+fn event_is_terminal(event: &JobEvent) -> bool {
+    matches!(event.event.as_str(), "completed" | "failed")
+        || event
+            .data
+            .get("status")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| matches!(s, "completed" | "failed"))
+}
+
 /// Accumulate all progress fields off the UI thread. A quiet stream still publishes its
 /// last partial update when the gate opens. Durable transitions refresh immediately.
 pub(super) async fn forward_job_events<F, Fut>(
     mut job: Job,
+    mut last_event_id: i64,
     mut stream: neondojo::facade::JobEventStream,
     tx: tokio::sync::mpsc::UnboundedSender<(Job, bool)>,
     mut refresh: F,
-) where
+) -> i64
+where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<Job, DomainError>>,
 {
@@ -944,13 +1138,16 @@ pub(super) async fn forward_job_events<F, Fut>(
                     }
                     break;
                 };
-                if event.created_at < job.updated_at { continue; }
-                let transition = matches!(event.event.as_str(), "completed" | "failed")
+                let is_terminal_event = event_is_terminal(&event);
+                if !is_terminal_event && event.id <= last_event_id {
+                    continue;
+                }
+                let transition = is_terminal_event
                     || event.event.contains("checkpoint")
                     || event.data.get("checkpoint").is_some()
                     || event.data.get("status").and_then(|v| v.as_str()).is_some_and(|s| s != job.status)
                     || event.data.get("completed_games").and_then(|v| v.as_i64()).is_some_and(|n| n != i64::from(job.completed_games));
-                pending |= apply_job_event_progress(&mut job, &event);
+                pending |= apply_job_event_progress(&mut job, &event, &mut last_event_id);
                 if transition {
                     if let Ok(latest) = refresh().await { job = latest; }
                     true
@@ -965,16 +1162,31 @@ pub(super) async fn forward_job_events<F, Fut>(
         pending = false;
         deadline = tokio::time::Instant::now() + PERIOD;
     }
+    last_event_id
 }
 
 /// Patches a tracked [`Job`] in place from a live `JobEvent` without hitting
-/// PostgreSQL (`get_job`). Returns `true` if any visible field changed.
-pub(super) fn apply_job_event_progress(job: &mut Job, event: &JobEvent) -> bool {
-    if event.created_at < job.updated_at {
+/// PostgreSQL (`get_job`). Uses monotonic `last_event_id` filtering and never
+/// drops terminal events by timestamp. Returns `true` if any visible field changed.
+pub(super) fn apply_job_event_progress(
+    job: &mut Job,
+    event: &JobEvent,
+    last_event_id: &mut i64,
+) -> bool {
+    let is_terminal_event = event_is_terminal(event);
+    if !is_terminal_event && event.id <= *last_event_id {
         return false;
     }
+    *last_event_id = (*last_event_id).max(event.id);
     let mut changed = false;
-    if let Some(status) = event.data.get("status").and_then(|v| v.as_str())
+    let event_status = event
+        .data
+        .get("status")
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            matches!(event.event.as_str(), "completed" | "failed").then_some(event.event.as_str())
+        });
+    if let Some(status) = event_status
         && job.status != status
     {
         job.status = status.to_string();
@@ -1016,7 +1228,7 @@ pub(super) fn apply_job_event_progress(job: &mut Job, event: &JobEvent) -> bool 
         job.error = Some(err.to_string());
         changed = true;
     }
-    if changed {
+    if changed && event.created_at > job.updated_at {
         job.updated_at = event.created_at;
     }
     changed
@@ -1032,11 +1244,12 @@ enum JobWatchTarget {
 impl Drop for MatchAnalysisJobEntity {
     fn drop(&mut self) {
         self.watch_tasks.clear();
+        self.reconcile_tasks.clear();
         self.countdown_task = None;
     }
 }
 
-/// Formats a domain error into a compact user-facing message.
-pub fn format_job_error(err: &DomainError) -> String {
-    err.to_string()
+/// Formats a domain error into a localized user-facing message.
+pub fn format_job_error(locale: Locale, err: &DomainError) -> String {
+    format_domain_error(locale, err)
 }

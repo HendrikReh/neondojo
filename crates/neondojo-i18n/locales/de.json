@@ -1016,7 +1016,7 @@
     "cancel": "Abbrechen",
     "replace": "Datenbank ersetzen",
     "restoring": "Sicherung wird eingespielt …",
-    "done": "Die Sicherung wurde eingespielt. Lade NeonDojo neu, um den wiederhergestellten Bestand zu öffnen.",
+    "done": "Die Sicherung wurde eingespielt. Arbeitsbereiche und Einstellungen wurden aus der wiederhergestellten Datenbank neu geladen.",
     "reload": "NeonDojo neu laden"
   },
   "decision-search": {
@@ -2218,6 +2218,7 @@
     "title": "Analysestatistik",
     "coverage": "{completed} von {total, plural, one {# Spiel} other {# Spielen}} vollständig analysiert",
     "decisionsCoverage": "{analyzed} von {total, plural, one {# Checkerzug} other {# Checkerzügen}} analysiert",
+    "partialCoverage": "Teilweise Abdeckung",
     "noSummary": "Noch keine vollständige Spielstatistik.",
     "loading": "Statistik wird geladen …",
     "games": "Spielübersicht",
@@ -2349,6 +2350,7 @@
     "importThemes": "BGBlitz-ZIPs importieren…",
     "themesImported": "Importierte Designs:",
     "themePickerFailed": "Die Dateiauswahl konnte nicht geöffnet werden.",
+    "themeScanWarnings": "{count, plural, one {# benutzerdefiniertes Design-Archiv wurde übersprungen: {files}} other {# benutzerdefinierte Design-Archive wurden übersprungen: {files}}}",
     "aiProvider": "KI-Anbieter",
     "providerHeading": "KI-Matchbewertungen",
     "providerUrl": "Basis-URL des Anbieters (HTTPS, einschließlich API-Version)",
@@ -2479,7 +2481,16 @@
     "appCommit": "NeonDojo-Commit",
     "copy": "Versionsinformationen kopieren",
     "copied": "Versionsinformationen kopiert.",
-    "copyError": "Versionsinformationen konnten nicht kopiert werden."
+    "copyError": "Versionsinformationen konnten nicht kopiert werden.",
+    "diagnosticsSummary": "Die datenschutzfreundliche Diagnose enthält keine Matchdaten, Spielernamen oder persönlichen Notizen. Datenbank-Zugangsdaten werden unkenntlich gemacht.",
+    "storageMode": "Speicher",
+    "storageHealth": "Speicherstatus",
+    "activeJobs": "Laufende Aufträge",
+    "activeSession": "Aktive Spielsitzung",
+    "lastError": "Letzter Backend-Fehler",
+    "logFile": "Protokolldatei",
+    "none": "Keine",
+    "openVersions": "Versionsinfos öffnen"
   },
   "virtual-player": {
     "title": "Virtuelle Profile",

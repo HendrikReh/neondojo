@@ -755,8 +755,14 @@ impl PlayWorkspace {
             PlaySessionEvent::LibraryMutated => {
                 cx.emit(WorkspaceEvent::LibraryMutated);
             }
-            PlaySessionEvent::Error(_) => {
+            PlaySessionEvent::Error(err) => {
                 self.threshold_saving = false;
+                if err.session_version_conflict {
+                    self.turn_entity.update(cx, |turn, cx| turn.reset(cx));
+                    self.resign_open = false;
+                    self.forfeit_open = false;
+                    self.pause_warning_open = false;
+                }
                 self.animation_entity
                     .update(cx, |anim, cx| anim.set_pending_roll(None, Some(window), cx));
                 self.push_stage_snapshot(cx);
@@ -1677,7 +1683,9 @@ impl PlayWorkspace {
     }
 
     fn render_error_banner(&self, p: NeonPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let err = self.session_entity.read(cx).error()?;
+        let session_ref = self.session_entity.read(cx);
+        let err = session_ref.error()?;
+        let non_dismissible = session_ref.requires_reload();
         let locale = current_locale(cx);
         let msg = if self.hint_open {
             format!("{} {}", I18n::t(locale, "play", "hintError"), err.message)
@@ -1685,22 +1693,24 @@ impl PlayWorkspace {
             err.message.clone()
         };
         let retry_label = I18n::t(locale, "play", "retry");
-        Some(
-            StatusBanner::new("play-error-banner", BannerKind::Error, msg)
-                .palette(p)
-                .on_retry(
-                    retry_label,
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.session_entity.update(cx, |s, cx| {
-                            s.retry(window, cx);
-                        });
-                    }),
-                )
-                .on_dismiss(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.session_entity.update(cx, |s, cx| s.clear_error(cx));
-                }))
-                .into_any_element(),
-        )
+        let banner = StatusBanner::new("play-error-banner", BannerKind::Error, msg)
+            .palette(p)
+            .on_retry(
+                retry_label,
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.session_entity.update(cx, |s, cx| {
+                        s.retry(window, cx);
+                    });
+                }),
+            );
+        let banner = if non_dismissible {
+            banner
+        } else {
+            banner.on_dismiss(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.session_entity.update(cx, |s, cx| s.clear_error(cx));
+            }))
+        };
+        Some(banner.into_any_element())
     }
 
     fn render_match_header(
@@ -3208,5 +3218,151 @@ pub(crate) mod tests {
             assert!(window.try_find("play-feedback-dialog").is_none());
         })
         .expect("verify inline coach toolbar renders without modal interruption");
+    }
+
+    #[gpui_kit::test]
+    async fn play_session_version_conflict_clears_steps_and_disables_dismiss_unlike_benchmark_conflict(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Club, ThemeMode::Dark, true, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let (window, play) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play workspace window");
+
+        let session = make_session(PlayPhase::Move, PlayMode::Competition);
+        let base_board = board_array(&session.position.board);
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(session.clone(), false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, _window, cx| {
+            let turn_ent = play.read(cx).turn_entity().clone();
+            turn_ent.update(cx, |turn, cx| {
+                let frame = turn.click_point(8, &base_board, 0, true, false, cx);
+                assert!(
+                    frame.is_some(),
+                    "must stage a legal checker step from point 8"
+                );
+                assert_eq!(turn.checker().steps().len(), 1);
+            });
+        })
+        .expect("stage legal checker step");
+
+        // 1. Benchmark 409 conflict: must preserve staged steps and remain dismissible.
+        cx.update_window(window, |_, window, cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.inject_domain_error_for_test(
+                    DomainError::conflict(
+                        "A benchmark is using the engines; retry after it finishes",
+                    ),
+                    window,
+                    cx,
+                );
+            });
+        })
+        .expect("inject benchmark conflict");
+
+        let dismiss_id = gpui_kit::ElementId::NamedChild(
+            Arc::new(gpui_kit::ElementId::from("play-error-banner")),
+            "banner-dismiss".into(),
+        );
+        let retry_id = gpui_kit::ElementId::NamedChild(
+            Arc::new(gpui_kit::ElementId::from("play-error-banner")),
+            "banner-retry".into(),
+        );
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let turn_ent = play.read(cx).turn_entity().clone();
+            assert_eq!(
+                turn_ent.read(cx).checker().steps().len(),
+                1,
+                "benchmark conflict must preserve uncommitted checker steps"
+            );
+            let session_ent = play.read(cx).session_entity().clone();
+            assert!(!session_ent.read(cx).requires_reload());
+            assert!(window.find("play-error-banner").visible());
+            assert!(
+                window.find(dismiss_id.clone()).visible(),
+                "benchmark conflict banner must remain dismissible"
+            );
+            window.click(dismiss_id.clone(), cx);
+            assert!(
+                session_ent.read(cx).error().is_none(),
+                "benchmark conflict must be clearable via Dismiss"
+            );
+        })
+        .expect("verify benchmark conflict handling");
+
+        // 2. Play session-version 409 conflict: must clear uncommitted steps and
+        //    keep Reload non-dismissible so Dismiss cannot leave stale state.
+        cx.update_window(window, |_, window, cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.inject_domain_error_for_test(
+                    DomainError::conflict("Session changed; reload before playing"),
+                    window,
+                    cx,
+                );
+            });
+        })
+        .expect("inject session-version conflict");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let turn_ent = play.read(cx).turn_entity().clone();
+            assert!(
+                turn_ent.read(cx).checker().steps().is_empty(),
+                "session-version conflict must immediately clear uncommitted checker steps"
+            );
+            let session_ent = play.read(cx).session_entity().clone();
+            assert!(session_ent.read(cx).requires_reload());
+            assert!(window.find("play-error-banner").visible());
+            assert!(
+                window.find(retry_id.clone()).visible(),
+                "session-version conflict must expose Reload saved state action"
+            );
+            assert!(
+                window.try_find(dismiss_id.clone()).is_none(),
+                "session-version conflict banner must not expose a Dismiss button"
+            );
+            // Attempting to clear the error programmatically must not dismiss a stale session.
+            session_ent.update(cx, |se, cx| se.clear_error(cx));
+            assert!(
+                session_ent.read(cx).error().is_some(),
+                "clear_error must refuse to dismiss a session-version conflict"
+            );
+
+            // Accepting a freshly loaded session clears the reload requirement and banner.
+            let mut reloaded = session.clone();
+            reloaded.version += 1;
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(reloaded, false, cx);
+            });
+        })
+        .expect("verify session-version conflict handling");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let session_ent = play.read(cx).session_entity().clone();
+            assert!(!session_ent.read(cx).requires_reload());
+            assert!(session_ent.read(cx).error().is_none());
+            assert!(window.try_find("play-error-banner").is_none());
+        })
+        .expect("verify reload clears conflict banner");
     }
 }

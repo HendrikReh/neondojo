@@ -107,10 +107,14 @@ impl RunningJobs {
         }
     }
 
-    fn cancel(&self, id: Uuid) {
+    pub(crate) fn cancel(&self, id: Uuid) {
+        self.cancel_with_reason(id, CANCELLED_ERROR);
+    }
+
+    pub(crate) fn cancel_with_reason(&self, id: Uuid, reason: &'static str) {
         for ((job, _), stop) in &self.lock().jobs {
             if *job == id {
-                stop.stop(CANCELLED_ERROR);
+                stop.stop(reason);
             }
         }
     }
@@ -168,13 +172,23 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
 
 /// Runs queued benchmarks and up to the configured number of analysis jobs at
 /// the same time. Each job runs in its own task and keeps its own lease,
-/// heartbeat and checkpoints. Stopping the worker aborts running tasks; their
-/// leases expire and the jobs are recovered like after a restart.
+/// heartbeat and checkpoints. Stopping the worker aborts running tasks and
+/// proactively releases the leases this worker owns back to `'queued'` so the
+/// next runtime can resume them immediately without waiting for lease expiry.
 pub async fn worker(state: AppState, stop: CancellationToken) {
     let mut running = JoinSet::new();
     let mut benchmark = None;
+    let mut owned_claims = std::collections::HashMap::new();
     while !stop.is_cancelled() {
-        if let Err(error) = fill(&state, &stop, &mut running, &mut benchmark).await {
+        if let Err(error) = fill(
+            &state,
+            &stop,
+            &mut running,
+            &mut benchmark,
+            &mut owned_claims,
+        )
+        .await
+        {
             tracing::error!(%error, "Job worker error");
         }
         tokio::select! {
@@ -187,6 +201,7 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
                 if benchmark == Some(id) {
                     benchmark = None;
                 }
+                owned_claims.remove(&id);
                 match finished {
                     Ok((_, Ok(true))) => continue,
                     Ok((_, Ok(false))) => {},
@@ -200,6 +215,23 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
         }
     }
     running.shutdown().await;
+    let claims: Vec<(Uuid, Uuid)> = owned_claims.into_values().collect();
+    if !claims.is_empty() {
+        match tokio::time::timeout(Duration::from_secs(5), release_leases(&state.pool, &claims))
+            .await
+        {
+            Ok(Ok(released)) if released > 0 => {
+                tracing::info!(released, "Released running analysis job leases on shutdown");
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "Could not release running analysis job leases on shutdown");
+            }
+            Err(_) => {
+                tracing::warn!("Timed out releasing running analysis job leases on shutdown");
+            }
+        }
+    }
 }
 
 /// Starts work until all slots are busy. A benchmark takes one slot and has
@@ -209,6 +241,7 @@ async fn fill(
     stop: &CancellationToken,
     running: &mut JoinSet<Result<bool>>,
     benchmark: &mut Option<tokio::task::Id>,
+    owned_claims: &mut std::collections::HashMap<tokio::task::Id, (Uuid, Uuid)>,
 ) -> Result<()> {
     if benchmark.is_some() {
         return Ok(());
@@ -246,11 +279,13 @@ async fn fill(
         let Some(claimed) = claim(state).await? else {
             break;
         };
+        let claim_key = (claimed.job.id, claimed.token);
         let state = state.clone();
-        running.spawn(async move {
+        let task = running.spawn(async move {
             let _access = access;
             run_claimed(&state, claimed).await
         });
+        owned_claims.insert(task.id(), claim_key);
     }
     Ok(())
 }
@@ -295,6 +330,94 @@ pub async fn explain_claim(pool: &PgPool) -> Result<Vec<(&'static str, Value)>> 
     Ok(vec![("recover", recover), ("claim", claim)])
 }
 
+/// Recovers only already-expired job leases (`lease_until < now()`), safe for
+/// concurrent multi-process PostgreSQL deployments on runtime startup.
+pub(crate) async fn recover_expired(pool: &PgPool) -> Result<usize> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(crate::advisory_locks::ANALYSIS_JOB_CLAIM)
+        .execute(&mut *tx)
+        .await?;
+    let expired = recover_expired_in_tx(&mut tx).await?;
+    tx.commit().await?;
+    Ok(expired.len())
+}
+
+async fn recover_expired_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<Vec<Uuid>> {
+    let expired: Vec<Uuid> = sqlx::query_scalar(RECOVER_EXPIRED)
+        .fetch_all(&mut **tx)
+        .await?;
+    for &id in &expired {
+        sqlx::query("UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("INSERT INTO job_events(job_id,event,data) SELECT id,status,jsonb_build_object('status',status,'progress',progress,'error',error,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(expired)
+}
+
+/// Releases running leases owned by this worker back to `'queued'` during clean
+/// shutdown. Each release is fenced by `(id, lease_token)` so other processes'
+/// leases and finished/cancelled jobs are untouched, and decrements `attempts`
+/// so clean restarts do not count against the crash retry budget.
+pub(crate) async fn release_leases(pool: &PgPool, claims: &[(Uuid, Uuid)]) -> Result<usize> {
+    if claims.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = pool.begin().await?;
+    let mut released = 0;
+    for &(id, token) in claims {
+        let updated: Option<Uuid> = sqlx::query_scalar(
+            "UPDATE jobs
+             SET status='queued',
+                 error=NULL,
+                 attempts=GREATEST(attempts - 1, 0),
+                 lease_token=NULL,
+                 lease_until=NULL,
+                 progress=CASE
+                     WHEN kind='match' THEN progress
+                     WHEN kind='rollout' THEN CASE
+                         WHEN result->>'subject'='checker' THEN least(99,jsonb_array_length(result->'lines')*50)
+                         WHEN jsonb_array_length(result->'lines') IN (3,4) THEN 99
+                         ELSE 0
+                     END
+                     ELSE 0
+                 END,
+                 updated_at=now()
+             WHERE id=$1 AND lease_token=$2 AND status='running'
+             RETURNING id",
+        )
+        .bind(id)
+        .bind(token)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if updated.is_some() {
+            sqlx::query(
+                "UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1 AND lease_token=$2",
+            )
+            .bind(id)
+            .bind(token)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO job_events(job_id,event,data) SELECT id,status,jsonb_build_object('status',status,'progress',progress,'error',error,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            released += 1;
+        }
+    }
+    tx.commit().await?;
+    Ok(released)
+}
+
 async fn claim(state: &AppState) -> Result<Option<Claimed>> {
     let token = Uuid::new_v4();
     let mut tx = state.pool.begin().await?;
@@ -303,18 +426,8 @@ async fn claim(state: &AppState) -> Result<Option<Claimed>> {
         .bind(crate::advisory_locks::ANALYSIS_JOB_CLAIM)
         .execute(&mut *tx)
         .await?;
-    let expired: Vec<Uuid> = sqlx::query_scalar(RECOVER_EXPIRED)
-        .fetch_all(&mut *tx)
-        .await?;
+    let expired = recover_expired_in_tx(&mut tx).await?;
     let recovered = !expired.is_empty();
-    for id in expired {
-        sqlx::query("UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO job_events(job_id,event,data) SELECT id,status,jsonb_build_object('status',status,'progress',progress,'error',error,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1")
-            .bind(id).execute(&mut *tx).await?;
-    }
     // NeonGammon analyses share one sidecar process; run them one at a time
     // and let GNUbg jobs use the remaining slots.
     let job = sqlx::query_as::<_, Job>(CLAIM_NEXT)
@@ -338,6 +451,13 @@ async fn claim(state: &AppState) -> Result<Option<Claimed>> {
         state.wake_browse_full();
     }
     Ok(job.map(|job| Claimed { job, token }))
+}
+
+#[cfg(test)]
+pub(crate) async fn claim_for_test(state: &AppState) -> Result<Option<(Job, Uuid)>> {
+    Ok(claim(state)
+        .await?
+        .map(|claimed| (claimed.job, claimed.token)))
 }
 
 async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {

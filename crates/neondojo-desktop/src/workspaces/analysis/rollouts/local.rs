@@ -268,6 +268,7 @@ impl LocalDialog {
             Ok::<_, neondojo::domain_error::DomainError>(())
         });
         let watcher = cx.spawn(async move |this, cx| {
+            let mut last_event_id = 0i64;
             while let Some(msg) = rx.recv().await {
                 if this
                     .update(cx, |s, cx| {
@@ -280,7 +281,7 @@ impl LocalDialog {
                                     }
                                 }
                                 RolloutWatchMsg::Progress(ev) => {
-                                    if apply_job_event_progress(current, &ev) {
+                                    if apply_job_event_progress(current, &ev, &mut last_event_id) {
                                         cx.notify();
                                     }
                                 }

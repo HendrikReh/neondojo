@@ -161,6 +161,7 @@ pub fn format_error(cx: &App, error: &AppError) -> String {
 /// Formats a backend [`DomainError`] using NeonDojo's `configuration-error`
 /// and `configuration-issue` catalogs when structured codes are present.
 pub fn format_domain_error(locale: Locale, error: &DomainError) -> String {
+    crate::diagnostics::record_domain_error(error);
     let base = error
         .body
         .code

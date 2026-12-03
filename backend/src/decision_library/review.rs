@@ -75,7 +75,7 @@ impl DecisionLibrary {
             matches!(filter.player, None | Some(0 | 1)),
             "Invalid player"
         );
-        db.read(move |db| read_page(&db, match_id, filter, after))
+        db.read(move |db| read_page(db, match_id, filter, after))
             .await
     }
 
