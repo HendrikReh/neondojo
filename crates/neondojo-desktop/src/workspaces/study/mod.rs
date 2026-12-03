@@ -5386,6 +5386,9 @@ mod tests {
                     reports.detail_tab = ReportDetailTab::Assessment;
                 }
                 ws.reports.as_mut(cx).open_session = Some(PlaySession {
+                    opponent: neondojo::play::PlayOpponent::Bot,
+                    opponent_name: None,
+                    manual_dice: false,
                     paused: false,
                     engine_snapshots: None,
                     game_results: None,

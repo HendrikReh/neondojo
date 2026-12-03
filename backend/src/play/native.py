@@ -32,6 +32,9 @@ plies = request['plies']
 action = request['action']
 resignation_declined = False
 external_bot = request.get('external_bot', False)
+human_vs_human = request.get('human_vs_human', False)
+manual_dice_mode = request.get('manual_dice_mode', False)
+manual_dice = request.get('manual_dice')
 match_bots = request.get('match_bots')
 # Cubeless money duels: no cube, no Jacoby rule, cubeless bot evaluation.
 cubeless = request.get('cubeless', False)
@@ -42,8 +45,33 @@ if cubeless:
     # and is restored again for every loaded checkpoint.
     command('set cube use off')
 assert type(external_bot) is bool
+assert type(human_vs_human) is bool
+assert type(manual_dice_mode) is bool
 assert type(human) is int and human in (0, 1)
 assert type(plies) is int and 0 <= plies <= 2
+if manual_dice is not None:
+    assert (
+        type(manual_dice) is list
+        and len(manual_dice) == 2
+        and all(type(d) is int and 1 <= d <= 6 for d in manual_dice)
+    )
+
+def apply_manual_dice():
+    if manual_dice is not None:
+        with open('manual_dice.txt', 'w', encoding='utf-8') as f:
+            f.write('%d%d' % (manual_dice[0], manual_dice[1]))
+        command('set rng file manual_dice.txt')
+
+def decode_cube():
+    key = int.from_bytes(base64.b64decode(gnubg.gnubgid().split(':')[1]), 'little')
+    def bits(offset, width):
+        return (key >> offset) & ((1 << width) - 1)
+    cube = {'cube': 1 << bits(0, 4), 'cubeowner': bits(4, 2),
+            'move': bits(6, 1), 'crawford': bits(7, 1),
+            'matchto': bits(21, 15), 'score': [bits(36, 15), bits(51, 15)]}
+    if cube['cubeowner'] == 3:
+        cube['cubeowner'] = -1
+    return cube
 
 if request['new']:
     length = request['match_length']
@@ -55,6 +83,8 @@ if request['new']:
         command('set jacoby on')
     if match_bots is not None:
         command('set rng file dice.txt')
+    else:
+        apply_manual_dice()
     command('set display on')
     command('new session' if length == 0 else 'new match %d' % length)
     command('set display off')
@@ -75,6 +105,8 @@ else:
     if match_bots is not None and not globals().get('_reuse_checkpoint', False):
         command('set rng file dice.txt')
     if action == 'opening_roll':
+        if match_bots is None:
+            apply_manual_dice()
         command('set display on')
         command('new game')
         command('set display off')
@@ -89,7 +121,7 @@ def configure_player(player, depth):
 
 
 # Apply the captured bot profile before any ComputerTurn.
-if match_bots is None:
+if match_bots is None and not human_vs_human:
     configure_player(1 - human, plies)
 
 
@@ -107,8 +139,11 @@ def progress():
 
 # An opening result is always paused with both players human. Only explicit
 # continuation activates the bot; its first move consumes the same native dice.
+# In Human vs Human and in manual-dice mode, keep both players human while
+# executing the submitted action so GNUbg never rolls random dice on its own.
+auto_bot_during_action = not external_bot and not human_vs_human and not manual_dice_mode
 if action != 'opening_roll':
-    if not external_bot:
+    if auto_bot_during_action or (action == 'resign' and not external_bot and not human_vs_human):
         command('set player %d gnubg' % (1 - human))
     before = gnubg.gnubgid()
     before_progress = progress()
@@ -116,7 +151,7 @@ if action != 'opening_roll':
         assert external_bot
     elif action == 'start_opening_move':
         assert gnubg.posinfo()['dice'][0] and not gnubg.posinfo()['doubled']
-        if not external_bot:
+        if auto_bot_during_action:
             gnubg.nextturn()
     elif action == 'move':
         notation = request['notation']
@@ -127,8 +162,8 @@ if action != 'opening_roll':
         level = request['resign_level']
         assert type(level) is int and 1 <= level <= 3
         command('resign %d' % level)
-        if external_bot:
-            accept = request['accept_resignation']
+        if external_bot or human_vs_human:
+            accept = True if human_vs_human else request['accept_resignation']
             assert type(accept) is bool
             command('accept' if accept else 'decline')
         if gnubg.posinfo()['gamestate'] == 1:
@@ -148,9 +183,62 @@ if action != 'opening_roll':
         command('move')
     else:
         assert action in ('roll', 'double', 'take', 'drop')
+        if action == 'roll' and match_bots is None:
+            apply_manual_dice()
         command(action)
     if action not in ('start_opening_move', 'inspect') and not resignation_declined:
         assert progress() != before_progress, 'GNUbg rejected action without changing state'
+
+# GNUbg bot turns in manual-dice mode: run bot decisions without letting GNUbg
+# draw random dice. Before its roll, evaluate its cube decision explicitly and
+# either double (yielding DoubleResponse to the human) or pause at Roll so the
+# user enters the bot's dice.
+bot_waiting_for_manual_dice = False
+if (
+    manual_dice_mode
+    and not external_bot
+    and not human_vs_human
+    and match_bots is None
+    and action != 'opening_roll'
+    and not resignation_declined
+):
+    bot = 1 - human
+    for _ in range(8):
+        state = gnubg.posinfo()
+        if state['gamestate'] != 1 or state['turn'] != bot:
+            break
+        if state['doubled'] or state['dice'][0]:
+            before_step = progress()
+            command('set player %d gnubg' % bot)
+            gnubg.nextturn()
+            for _ in range(3):
+                pending = gnubg.posinfo()
+                if pending['gamestate'] != 1 or not pending['resigned']:
+                    break
+                assert pending['turn'] == human, 'Unexpected resignation recipient'
+                command('decline')
+            command('set player %d human' % bot)
+            assert progress() != before_step, 'GNUbg bot did not complete its manual-dice turn'
+        else:
+            cube_now = decode_cube()
+            bot_can_double = (
+                not cubeless
+                and not cube_now['crawford']
+                and cube_now['cubeowner'] in (-1, bot)
+                and (cube_now['matchto'] == 0 or cube_now['cube'] < cube_now['matchto'] - cube_now['score'][bot])
+            )
+            if bot_can_double:
+                values = gnubg.cfevaluate(
+                    gnubg.board(),
+                    gnubg.cubeinfo(),
+                    {'cubeful': 1, 'plies': plies, 'deterministic': 1, 'noise': 0.0, 'prune': 1},
+                )
+                no_double, double_take, double_pass = values[1], values[2], values[3]
+                if min(double_take, double_pass) > no_double:
+                    command('double')
+                    continue
+            bot_waiting_for_manual_dice = True
+            break
 
 # GNUbg can offer a bot resignation during ComputerTurn. The UI has no human
 # response to bot resignation offers;
@@ -206,14 +294,7 @@ if match_bots is not None and action != 'opening_roll':
 position = gnubg.posinfo()
 # cubeinfo() rejects final scores at/above match length. Decode the native
 # MatchID fields instead; this reads GNUbg state and never computes scoring.
-key = int.from_bytes(base64.b64decode(gnubg.gnubgid().split(':')[1]), 'little')
-def bits(offset, width):
-    return (key >> offset) & ((1 << width) - 1)
-cube = {'cube': 1 << bits(0, 4), 'cubeowner': bits(4, 2),
-        'move': bits(6, 1), 'crawford': bits(7, 1),
-        'matchto': bits(21, 15), 'score': [bits(36, 15), bits(51, 15)]}
-if cube['cubeowner'] == 3:
-    cube['cubeowner'] = -1
+cube = decode_cube()
 match = gnubg.match(analysis=0, statistics=0)
 games = match['games']
 info = games[-1]['info']
@@ -231,7 +312,13 @@ elif position['dice'][0]:
     phase = 'move'
 else:
     phase = 'roll'
-assert external_bot or phase in ('opening_result', 'game_over', 'match_over') or position['turn'] == human, 'Bot did not yield to human'
+assert (
+    external_bot
+    or human_vs_human
+    or bot_waiting_for_manual_dice
+    or phase in ('opening_result', 'game_over', 'match_over')
+    or position['turn'] == human
+), 'Bot did not yield to human'
 
 # msBoard is relative to cubeinfo.move, which differs from turn while doubled.
 board = [0] * 26
@@ -308,7 +395,7 @@ result = {'resignation_declined': resignation_declined, 'native_id': native_id, 
           'dice': list(position['dice']) if position['dice'][0] else [],
           'phase': phase, 'legal_moves': legal_moves, 'history': history,
           'scores': scores, 'game_no': len(games), 'winner': winner,
-          'can_double': phase == 'roll' and not cubeless and not cube['crawford']
+          'can_double': phase == 'roll' and not bot_waiting_for_manual_dice and not cubeless and not cube['crawford']
               and cube['cubeowner'] in (-1, position['turn'])
               and (cube['matchto'] == 0 or cube['cube'] < cube['matchto'] - scores[position['turn']])}
 if match_bots is not None:

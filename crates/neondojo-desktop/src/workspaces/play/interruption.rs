@@ -137,17 +137,23 @@ pub fn double_unavailable_reason_key(session: Option<&PlaySession>) -> &'static 
     let Some(session) = session else {
         return "cubeUnavailable";
     };
+    let active_player = if session.is_human_vs_human() {
+        session.position.player
+    } else {
+        session.human_player
+    };
     let cube_ctx = decode_match_context(&session.position.gnubg_match_id);
     if cube_ctx.crawford {
         return "doubleCrawford";
     }
     if let Some(owner) = cube_ctx.owner
-        && i32::from(owner) != session.human_player
+        && i32::from(owner) != active_player
     {
         return "doubleOpponentCube";
     }
-    let human_idx = usize::try_from(session.human_player).unwrap_or(0).min(1);
-    if session.match_length > 0 && cube_ctx.cube >= session.match_length - session.scores[human_idx]
+    let active_idx = usize::try_from(active_player).unwrap_or(0).min(1);
+    if session.match_length > 0
+        && cube_ctx.cube >= session.match_length - session.scores[active_idx]
     {
         return "doubleMatchCovered";
     }
@@ -275,7 +281,7 @@ pub fn compute_play_turn_status(
         }
         let rolling_player = match ctx.visual {
             Some(ActiveVisual::Dice { player, .. }) => i32::from(*player),
-            _ => session.human_player,
+            _ => session.position.player,
         };
         return format!(
             "{} · {}",
@@ -304,9 +310,27 @@ pub fn compute_play_turn_status(
         return I18n::t(locale, "play", "pass").to_string();
     }
     match session.phase {
-        PlayPhase::Roll => I18n::t(locale, "play", "yourTurn").to_string(),
+        PlayPhase::Roll => {
+            if session.manual_dice && !session.is_human_turn() {
+                I18n::format(
+                    locale,
+                    "play",
+                    "manualBotRoll",
+                    &[("player", Param::from(player_name(session.position.player)))],
+                )
+            } else if session.is_human_vs_human() {
+                I18n::format(
+                    locale,
+                    "app",
+                    "app.toMove",
+                    &[("player", Param::from(player_name(session.position.player)))],
+                )
+            } else {
+                I18n::t(locale, "play", "yourTurn").to_string()
+            }
+        }
         PlayPhase::Move => {
-            if session.position.player == session.human_player {
+            if !session.is_human_vs_human() && session.position.player == session.human_player {
                 I18n::t(locale, "play", "yourTurn").to_string()
             } else {
                 I18n::format(
@@ -317,9 +341,25 @@ pub fn compute_play_turn_status(
                 )
             }
         }
-        PlayPhase::OpeningRoll => I18n::t(locale, "play", "opening_roll").to_string(),
+        PlayPhase::OpeningRoll => {
+            if session.manual_dice {
+                I18n::t(locale, "play", "manualOpeningRoll").to_string()
+            } else {
+                I18n::t(locale, "play", "opening_roll").to_string()
+            }
+        }
         PlayPhase::OpeningResult => I18n::t(locale, "play", "opening_result").to_string(),
-        PlayPhase::DoubleResponse => I18n::t(locale, "play", "double_response").to_string(),
+        PlayPhase::DoubleResponse => {
+            if session.is_human_vs_human() {
+                format!(
+                    "{} · {}",
+                    player_name(session.position.player),
+                    I18n::t(locale, "play", "double_response")
+                )
+            } else {
+                I18n::t(locale, "play", "double_response").to_string()
+            }
+        }
         PlayPhase::GameOver => I18n::t(locale, "play", "game_over").to_string(),
         PlayPhase::MatchOver => I18n::t(locale, "play", "match_over").to_string(),
     }
@@ -456,22 +496,24 @@ pub fn action_frames(
             .iter()
             .filter_map(|&d| u8::try_from(d).ok().filter(|&v| (1..=6).contains(&v)))
             .collect();
-        frames.push(PlayFrame::Dice(DiceFrame {
-            before: before_board,
-            player: u8::try_from(before.human_player).unwrap_or(0).min(1),
-            dice,
-            roll: true,
-            opening: false,
-            tied: false,
-            sound: Some(PlaySoundKind::Roll),
-        }));
+        if !dice.is_empty() {
+            frames.push(PlayFrame::Dice(DiceFrame {
+                before: before_board,
+                player: u8::try_from(before.position.player).unwrap_or(0).min(1),
+                dice,
+                roll: true,
+                opening: false,
+                tied: false,
+                sound: Some(PlaySoundKind::Roll),
+            }));
+        }
     }
 
     let mut board = before_board;
     let new_records = after.history.get(before.history.len()..).unwrap_or(&[]);
     for (index, record) in new_records.iter().enumerate() {
         let steps = native_steps(&record.notation, record.player);
-        let is_bot = record.player != before.human_player;
+        let is_bot = !before.is_human_vs_human() && record.player != before.human_player;
         let rec_player = u8::try_from(record.player).unwrap_or(0).min(1);
         let rec_dice: Vec<u8> = record
             .dice
@@ -502,7 +544,7 @@ pub fn action_frames(
     frames
 }
 
-/// True when a server response introduces a new bot double offer
+/// True when a server response introduces a new double offer
 /// (`play-sound-events.ts::isNewCubeOffer`).
 pub fn is_new_cube_offer(before: &PlaySession, after: &PlaySession) -> bool {
     if before.id != after.id
@@ -517,5 +559,8 @@ pub fn is_new_cube_offer(before: &PlaySession, after: &PlaySession) -> bool {
         .get(before.history.len()..)
         .unwrap_or(&[])
         .iter()
-        .any(|row| row.player != before.human_player && row.notation.eq_ignore_ascii_case("double"))
+        .any(|row| {
+            (before.is_human_vs_human() || row.player != before.human_player)
+                && row.notation.eq_ignore_ascii_case("double")
+        })
 }

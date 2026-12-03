@@ -293,6 +293,10 @@ pub struct BoardView {
     accessible_description: Option<SharedString>,
     theme_config: BoardThemeConfig,
     play_orientation: Option<PlayOrientation>,
+    /// Optional override for point-number perspective (e.g. active player on roll
+    /// during fixed-board Human vs Human play). Falls back to `play_orientation.human`
+    /// or `position.player` when `None`.
+    play_number_player: Option<u8>,
     preview: Option<MovePreview>,
     view_mode: BoardViewMode,
     cube_offer_pending: bool,
@@ -342,6 +346,7 @@ impl BoardView {
             accessible_description: None,
             theme_config: BoardThemeConfig::default(),
             play_orientation: None,
+            play_number_player: None,
             preview: None,
             view_mode: BoardViewMode::Before,
             cube_offer_pending: false,
@@ -422,6 +427,23 @@ impl BoardView {
         self.play_orientation = orientation;
         self.accessible_description = None;
         cx.notify();
+    }
+
+    /// Overrides which player's perspective (`0` = White, `1` = Black) drives point
+    /// numbering and move-chooser labels without flipping the board layout.
+    pub fn set_play_number_player(&mut self, player: Option<u8>, cx: &mut Context<Self>) {
+        if self.play_number_player == player {
+            return;
+        }
+        self.play_number_player = player;
+        self.accessible_description = None;
+        cx.notify();
+    }
+
+    pub(super) fn effective_number_player(&self) -> u8 {
+        self.play_number_player
+            .or_else(|| self.play_orientation.map(|o| o.human))
+            .unwrap_or(self.position.player)
     }
 
     pub fn set_preview(
@@ -876,9 +898,7 @@ impl Render for BoardView {
             ),
         };
 
-        let number_player = self
-            .play_orientation
-            .map_or(self.position.player, |o| o.human);
+        let number_player = self.effective_number_player();
         let (flip_x, flip_y) = self
             .play_orientation
             .map_or((1.0, 1.0), |o| board_flips(o.human, o.direction));

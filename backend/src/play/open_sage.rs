@@ -315,6 +315,7 @@ pub(super) async fn advance(
     action: &str,
     notation: Option<&str>,
     resign_level: Option<i32>,
+    manual_dice: Option<[i32; 2]>,
 ) -> Result<(NativeSnapshot, String)> {
     crate::engine::with_shared_access_timeout(TURN_TIMEOUT, async {
         let accept_resignation = if action == "resign" {
@@ -332,6 +333,9 @@ pub(super) async fn advance(
         let request = NativeRequest {
             new: previous.is_none(),
             external_bot: true,
+            human_vs_human: false,
+            manual_dice_mode: session.manual_dice,
+            manual_dice,
             accept_resignation,
             human_player: session.human_player,
             match_length: session.match_length,
@@ -370,9 +374,20 @@ pub(super) async fn advance(
                 let choice = choose(bot, &snapshot, session.engine.top_two, None).await?;
                 (choice.action, choice.notation)
             };
+            // In manual-dice mode, never let GNUbg draw random dice for the bot:
+            // once the bot declines to double (or cannot double), yield at Roll
+            // so the user enters the bot's dice.
+            if session.manual_dice && action == "roll" {
+                snapshot.can_double = false;
+                process.finish().await?;
+                return Ok((snapshot, sgf));
+            }
             let request = NativeRequest {
                 new: false,
                 external_bot: true,
+                human_vs_human: false,
+                manual_dice_mode: session.manual_dice,
+                manual_dice: None,
                 accept_resignation: None,
                 human_player: session.human_player,
                 match_length: session.match_length,
@@ -403,6 +418,9 @@ pub(super) async fn benchmark_checker_turn(
         let mut request = NativeRequest {
             new: false,
             external_bot: true,
+            human_vs_human: false,
+            manual_dice_mode: false,
+            manual_dice: None,
             accept_resignation: None,
             human_player: 1 - bot_player,
             match_length: 11,

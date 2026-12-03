@@ -72,15 +72,18 @@ struct ReportRow {
     #[sqlx(flatten)]
     report: StudyReportSummary,
     library_name: Option<String>,
+    opponent_name: Option<String>,
     page_id: Uuid,
     page_updated_at: DateTime<Utc>,
 }
 impl ReportRow {
     fn into_summary(self) -> StudyReportSummary {
         let mut report = self.report;
-        report.bot_name = crate::engines::display_name(&report.engine_id)
-            .unwrap_or("GNUbg")
-            .to_owned();
+        report.bot_name = self.opponent_name.unwrap_or_else(|| {
+            crate::engines::display_name(&report.engine_id)
+                .unwrap_or("GNUbg")
+                .to_owned()
+        });
         report.name = self
             .library_name
             .unwrap_or_else(|| format!("{} · {}", report.human_name, report.bot_name));
@@ -154,6 +157,7 @@ pub(crate) async fn list_reports_service(
         coalesce((live.state->>'money_session_ended')::bool,false) AS money_session_ended,
         s.library_match_id,nullif(s.game_no,0) AS game_no,
         nullif(m.display_name,'') AS library_name,
+        nullif(s.state->>'opponent_name','') AS opponent_name,
         coalesce(s.state->'engine'->>'id','gnubg') AS engine_id,
         s.created_at,s.updated_at,(s.state->>'human_player')::int AS human_player,
         s.state->>'human_name' AS human_name,(s.state->>'match_length')::int AS match_length,

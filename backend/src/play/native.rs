@@ -7,6 +7,12 @@ use crate::async_temp_dir::AsyncTempDir;
 pub(super) struct NativeRequest<'a> {
     pub(super) new: bool,
     pub(super) external_bot: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) human_vs_human: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) manual_dice_mode: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) manual_dice: Option<[i32; 2]>,
     pub(super) accept_resignation: Option<bool>,
     pub(super) human_player: i32,
     pub(super) match_length: i32,
@@ -94,11 +100,13 @@ pub(super) async fn native(
     action: &str,
     notation: Option<&str>,
     resign_level: Option<i32>,
+    manual_dice: Option<[i32; 2]>,
 ) -> anyhow::Result<(NativeSnapshot, String)> {
-    if let Some(snapshot) = session
-        .engine_snapshots
-        .as_ref()
-        .and_then(|snapshots| snapshots.bot.open_sage.as_ref())
+    if !session.is_human_vs_human()
+        && let Some(snapshot) = session
+            .engine_snapshots
+            .as_ref()
+            .and_then(|snapshots| snapshots.bot.open_sage.as_ref())
     {
         let bot = crate::engines::SageEngine::for_play(snapshot.clone())?;
         return open_sage::advance(
@@ -109,16 +117,24 @@ pub(super) async fn native(
             action,
             notation,
             resign_level,
+            manual_dice,
         )
         .await;
     }
     let request = NativeRequest {
         external_bot: false,
+        human_vs_human: session.is_human_vs_human(),
+        manual_dice_mode: session.manual_dice,
+        manual_dice,
         accept_resignation: None,
         new: previous.is_none(),
         human_player: session.human_player,
         match_length: session.match_length,
-        plies: session.engine.plies,
+        plies: if session.is_human_vs_human() {
+            1
+        } else {
+            session.engine.plies
+        },
         native_id: previous.map_or("", |(_, id)| id),
         action,
         notation,
@@ -139,6 +155,9 @@ pub(crate) async fn benchmark_checker_turn(
 ) -> anyhow::Result<()> {
     let request = NativeRequest {
         external_bot: false,
+        human_vs_human: false,
+        manual_dice_mode: false,
+        manual_dice: None,
         accept_resignation: None,
         new: false,
         human_player: 1 - bot_player,
@@ -225,6 +244,12 @@ pub(super) async fn read_native_result(
         let last = *rolls
             .last()
             .context("GNUbg did not report its opening dice")?;
+        if let Some(expected) = request.manual_dice {
+            ensure!(
+                last == expected,
+                "GNUbg did not use the entered opening dice"
+            );
+        }
         ensure!(
             last[0] != last[1]
                 && rolls[..rolls.len() - 1]

@@ -462,6 +462,7 @@ impl PlaySessionEntity {
         move_index: Option<usize>,
         decision_id: Option<Uuid>,
         resign_level: Option<i32>,
+        dice: Option<[i32; 2]>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -476,6 +477,7 @@ impl PlaySessionEntity {
             action: action.to_backend(),
             move_index,
             resign_level,
+            dice,
         };
         self.spawn_mutation(
             Some(action),
