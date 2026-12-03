@@ -2,13 +2,15 @@
 
 ## Verification
 
-Run the checks for the changed surface from the repository root. For a documentation change, use the [documentation site checks](#documentation-site). For Rust changes, start the [PostgreSQL test server](#postgresql-test-server) before running the full suite. The examples below use the default Compose port. Use `cargo test --workspace --lib` for Rust library tests without SQLx integration tests.
+Run the checks for the changed surface from the repository root. For a documentation change, use the [documentation site checks](#documentation-site). NeonDojo is [moving its storage from PostgreSQL to embedded SQLite](architecture.md#storage-migration), and the store decides what a Rust test needs. [SQLite tests](#sqlite-tests) create temporary library files and run without a database server. Every area that has not been ported keeps its PostgreSQL tests, so start the [PostgreSQL test server](#postgresql-test-server) before running the full suite. The examples below use the default Compose port. Use `cargo test --workspace --lib` for Rust library tests without SQLx integration tests.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo test --workspace
+cargo test -p neondojo --lib decision_library::  # standalone SQLite library, no database server
 ./tools/build_local_desktop.sh --locked  # release macOS GPUI NeonDojo.app bundle
+./tools/build_local_desktop.sh --standalone-sqlite --locked  # NeonDojo Standalone.app with SQLite 3.51.3
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 
@@ -25,21 +27,66 @@ The filter matches substrings, so `play::` also selects `open_sage_play::` and `
 
 [cargo-nextest](https://nexte.st/) runs each test in its own process and in parallel across test binaries. With nextest installed, `cargo nextest run --workspace` replaces `cargo test --workspace` and does not run doctests; `-E 'binary(integration) & test(/^play::/)'` selects exactly the `play` module of the integration tests. On November 21, 2026, on the Mac mini M4 Pro, the default suite of 604 tests took 56 s with `cargo test` and 54 s with nextest, after the build. With one binary per test file, `cargo test` had needed 100 s. After a change in the library, rebuilding the tests took 4.0 s instead of 6.3 s.
 
-### Continuous integration
+### Local verification
 
-[GitHub Actions](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/ci.yml) runs the default tier every night at 02:17 UTC on `main` and on pushes to `release/**`. Pull requests and pushes to `main` do not trigger a run, so run the relevant checks locally before merging; `gh workflow run ci.yml --ref <branch>` starts a run for a pushed branch. The `Rust` job runs `cargo fmt`, Clippy, and `cargo test -p neondojo -p neondojo-rules -p neondojo-i18n` against a PostgreSQL 17 service on Ubuntu. The `Desktop (macOS GPUI)` job runs `cargo fmt`, Clippy, and headless `#[gpui_kit::test]` suites for `neondojo-board` and `neondojo-desktop` on `macos-15`. It also starts PostgreSQL for the native first-run test, which switches from English to German and back across a restart using a fresh SQLx database. The `Python tools` job runs `python3 -m unittest discover -s tools -p 'test_*.py'`. Rust CI also verifies the checked-in OpenAPI document. The Rust toolchain is pinned in the workflow (`1.100.1`), so new Clippy lints only arrive when someone updates that pin.
+Run verification on the Apple Silicon Mac used to build and run NeonDojo. Use a PostgreSQL maintenance database with a role that has `CREATEDB`. The default is the local Compose service on port 54329. Set `NEONDOJO_TEST_DATABASE_URL` to use a separate test server.
 
-The Rust CI job checks Library job tracking against PostgreSQL. Its reconnect test disconnects the listener in an isolated SQLx database and verifies the visible match and bulk-job status through completion. To run it separately with the maintenance `DATABASE_URL`, use `cargo test -p neondojo --test integration row_and_bulk_follow_commits_and_reconcile_after_listener_reconnect`.
+```sh
+tools/verify_local.sh
+tools/verify_local.sh --standalone --docs --neongammon
+tools/verify_local.sh --in-place
+```
 
-The standalone workflow runs on Apple Silicon macOS for relevant pull requests and on manual dispatch. It packages the standalone app with pinned SQLite 3.51.3, compares all 738 WC2014 decision rows and their open targets against a disposable native PostgreSQL 16 library, and verifies that saved checker and cube decisions reopen with their original notes and analysis after match deletion and again after restoring a backup. The checks run without opening a GPUI window. [Standalone SQLite workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/standalone-sqlite.yml)
+By default, the script tests the committed `HEAD` in the reusable `target/worktrees/verify-local` checkout under the main checkout. Pass `--commit <revision>` to verify another commit. The verification directory keeps its build outputs under `target/` and reuses the handbook builder’s ignored `.cache/` directory. It requires a clean checkout before switching revisions. A lock keeps simultaneous runs apart. Use `--in-place` when testing uncommitted changes.
 
-Run the standalone workflow manually to get the preview ZIP from the run's **Artifacts** section. After the checks pass, the run uploads the same app bundle it built, named `NeonDojo-Standalone-<app-version>-<commit>-arm64.zip`. For a disposable launch test on this Mac, extract the ZIP outside the checkout and start the app's executable with `--sqlite-library /path/to/test.sqlite3`. Pass the path to `WC2014.xg` as the next argument to import it on launch. For an upgrade test, use a copy of the older library and omit the XG argument so the app opens its saved decision.
+The default checks cover formatting, workspace Clippy with warnings denied, workspace Rust tests against PostgreSQL, the checked-in OpenAPI document, and Python tool tests. The script prints the tested commit, Rust toolchain, and elapsed time. Run the opt-in engine and corpus tests that apply to the change separately.
 
-CI has neither GNUbg, NeonGammon, import corpora, nor the BGBlitz theme archives. The board tests that load every local archive from `themes/` therefore skip that part. The ignored Rust tests and the macOS-specific code paths still need a local run before a release.
+`--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration suite and the live GPUI reviewer test. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
+
+`--neongammon` probes the pinned 1-ply and 2-ply wheel and runs live checker, cube, and match analysis. Python 3.12 creates a reusable environment under `target/` and installs the wheels from the [requirements lock](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/requirements-macos-arm64.lock) with every SHA-256 hash checked. Pip cannot download the release wheel itself, because the NeonGammon repository is private. The script takes the wheels of the [local installation](../open-sage-local.md#download-the-two-wheels) in `local-data/neongammon-<version>/wheels` of the main checkout. If they are missing, it downloads the release wheel with the authenticated GitHub CLI. Set `NEONDOJO_SAGE_PYTHON` to use an installed interpreter with the pinned build instead.
+
+### Pull requests and merges
+
+Push the PR branch after bringing it up to date with `main`. After reviewing the diff, run the local merge command from a checkout containing the PR head.
+
+```sh
+tools/merge_local_pr.sh <number>
+```
+
+The command verifies the exact PR head on this Mac, including SQLite, NeonGammon, and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
+
+### Release packaging and publication
+
+Prepare the approved version, changelog, and notes in a PR. After merging, update the local `main` checkout and verify the release commit.
+
+```sh
+git switch main
+git pull --ff-only
+tools/verify_local.sh --release
+```
+
+A successful run builds the PostgreSQL app and standalone SQLite app, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
+
+```sh
+cd "/path/to/printed-release-directory"
+shasum -a 256 -c SHA256SUMS
+```
+
+Launch the app bundles on the target Mac and exercise the workflows affected by the release. Publish from a repository checkout. Set the tag to the version shown in the app bundle.
+
+```sh
+assets="/path/to/printed-release-directory"
+tag=v2.0.1
+git tag -a "$tag" "$(cat "$assets/COMMIT")" -m "NeonDojo $tag"
+git push origin "refs/tags/$tag"
+gh release create "$tag" "$assets"/*.zip "$assets/COMMIT" "$assets/SHA256SUMS" --verify-tag --generate-notes
+```
 
 ### Documentation site
 
-From the repository root, build the manual with the same Zensical version as the publication workflow. The virtual environment can be reused for later edits.
+The [user guide](../user-guide/README.md) in this repository is the current handbook. Each local release build includes a checked static handbook ZIP. To view it after extraction, run `python3 -m http.server --directory /path/to/extracted-handbook` and open `http://localhost:8000`.
+
+For documentation-only work, build with Zensical 0.1.4 in a Python 3.12 virtual environment.
 
 ```sh
 python3.12 -m venv local-data/docs-venv
@@ -48,23 +95,47 @@ local-data/docs-venv/bin/zensical build --clean --strict
 local-data/docs-venv/bin/python tools/check_docs_site.py
 ```
 
-The checker reads `target/docs-site/` and verifies page links, anchors, images, the logo and favicon, and links to files in the repository. To preview changes as you edit, run `local-data/docs-venv/bin/zensical serve`. Use relative links between handbook pages and GitHub URLs for source files outside the handbook. Changes to the documentation on `main` trigger publication. [Documentation workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/docs.yml) · [Published manual](https://hendrikreh.github.io/neondojo/)
-
-After GitHub Pages deploys, the workflow fetches the published user guide and its 35 screenshots. It checks that each screenshot appears once, returns HTTP 200 as WebP, and matches the file from the deployed revision byte for byte. It retries briefly to allow the new files to reach the Pages cache. To run the same check against a deployed revision from its checkout, use `python3 tools/check_docs_site.py --published-url https://hendrikreh.github.io/neondojo/`.
-
-The documentation build runs screenshot checker regression tests against a local HTTP server. Pull requests that change the checker, its tests, or the documentation workflow also run this build. Run the tests locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
+The checker verifies links, anchors, images, logo, favicon, and links to repository files in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all 35 screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
 
 ### Which Rust tests run by default
 
 | Requirement | Default `cargo test --workspace` | Marked |
 | --- | --- | --- |
 | Nothing external | Runs | No attribute |
+| A SQLite library file | Runs; the test creates the file in a temporary directory | No attribute; `#[test]`, `#[tokio::test]` or `#[gpui_kit::test]` |
 | PostgreSQL only | Runs; needs `DATABASE_URL` | `#[sqlx::test]` |
 | GNUbg, NeonGammon, Anki, opening books, local corpora, or large synthetic datasets | Skipped | `#[ignore = "requires …"]` naming the resource |
 
-Mark a test `#[ignore]` only for a resource beyond PostgreSQL and name that resource in the reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_job_heartbeat` does for the lease heartbeat. Pure checks of OpenAPI or of fixed reference data need no database; use `#[test]` and `api::ApiDoc::openapi()` for them. Shared HTTP helpers for the integration tests are in [`backend/tests/support/mod.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/support/mod.rs); a test module uses them with `use crate::support;`.
+Mark a test `#[ignore]` only for a resource beyond a SQLite library file or PostgreSQL and name that resource in the reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_job_heartbeat` does for the lease heartbeat. Pure checks of OpenAPI or of fixed reference data need no database; use `#[test]` and `api::ApiDoc::openapi()` for them. Shared HTTP helpers for the integration tests are in [`backend/tests/support/mod.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/support/mod.rs); a test module uses them with `use crate::support;`.
+
+### SQLite tests
+
+Tests of SQLite storage are unit tests next to the code. Each one creates its library in a `tempfile` directory, so the tests need neither `DATABASE_URL` nor a server and leave the user's library alone. Write them as `#[test]` or `#[tokio::test]`, never `#[sqlx::test]`.
+
+```sh
+cargo test -p neondojo --lib decision_library::
+```
+
+The command runs the tests of the [standalone library](architecture.md#standalone-sqlite-library) in `backend/src/decision_library/sqlite.rs` and `sqlite/backup.rs`. They cover import and duplicate imports, paging and search, notes and saved positions across a restart, match deletion, schema upgrades of existing libraries, the reader pool and WAL checkpoints, the library lock, and backup, restore and switching between library generations. The [main-app store](architecture.md#main-app-sqlite-store) proposed in [PR #449](https://github.com/HendrikReh/neondojo/pull/449) brings its tests in the same form: `cargo test -p neondojo --lib sqlite_store::`.
+
+**SQLite version.** A plain Cargo command links the SQLite 3.46.0 bundled with `rusqlite`. The standalone app ships SQLite 3.51.3, and `DecisionLibrary::sqlite` refuses to open a library with an older one; the tests open their libraries without that check. [`tools/with_standalone_sqlite.sh`](https://github.com/HendrikReh/neondojo/blob/main/tools/with_standalone_sqlite.sh) runs a command with the pinned 3.51.3 archive linked instead. `tools/verify_local.sh --standalone` uses it for the library suite and for the live reviewer test in `neondojo-desktop`, which imports an XG fixture into a temporary library, navigates, saves and reopens it without opening a window. To run the two suites on their own:
+
+```sh
+./tools/with_standalone_sqlite.sh cargo test --locked --release --target-dir target/local-desktop \
+  -p neondojo --lib decision_library::sqlite -- --test-threads=1
+./tools/with_standalone_sqlite.sh cargo test --locked --release --features standalone-sqlite \
+  --target-dir target/local-desktop -p neondojo-desktop --lib decision_review::tests:: -- --test-threads=1
+```
+
+**Parity with PostgreSQL.** An area switches stores only after SQLite returns the same result as PostgreSQL on the same input. For the standalone reviewer, comparison scripts in [`tools/perf/`](https://github.com/HendrikReh/neondojo/tree/main/tools/perf), such as `compare_decision_list.py`, `compare_match_library.py` and `compare_library_restore.py`, run the same workflow on a SQLite library and on a disposable native PostgreSQL cluster started from the binaries passed with `--pg-bin`, and compare the results. `tools/verify_local.sh --standalone` runs `compare_decision_list.py --storage-only` on all 738 WC2014 decisions. The reports of the earlier comparisons are the `sqlite-gpui-*.md` files in [`docs/reviews/`](https://github.com/HendrikReh/neondojo/tree/main/docs/reviews). For the main-app port, the [port plan](https://github.com/HendrikReh/neondojo/blob/8b7714b3d312508eacc5f4299fccfde9acc37c83/docs/superpowers/plans/2026-12-03-sqlite-main-port.md) rewrites an area's router-driven test file to call `BackendFacade` on a harness that runs the same assertions against both stores.
+
+**Query plans.** For a search or index change on SQLite, run `EXPLAIN QUERY PLAN` on representative data and report dataset size and selectivity, as the PostgreSQL measurements below do. Those measurements stay the reference for an area until it is ported.
+
+**Disposable library.** For a manual check, start the standalone app's executable with `--sqlite-library /path/to/test.sqlite3`. Pass the path of an XG file as the next argument to import it on launch. For an upgrade test, use a copy of an older library and omit the XG argument. `--sqlite-version` prints the linked SQLite version.
 
 ### PostgreSQL test server
+
+The areas that have not been ported, which today is the whole main application, keep their `#[sqlx::test]` cases until they move to SQLite.
 
 Start PostgreSQL with `docker compose up -d --wait db` or use a dedicated test server. Give the test process a maintenance database URL and a role with `CREATEDB`. This example uses the Compose role and port. The assignment applies only to the Cargo command, so the next app launch uses its usual library connection.
 

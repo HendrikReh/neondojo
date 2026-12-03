@@ -12,6 +12,7 @@
 # Untracked leftovers of the removed React client in older checkouts.
 /web/
 /tools/__pycache__/
+/backend/src/engines/__pycache__/
 
 # Private test/demo matches and local data must never be committed.
 /games/

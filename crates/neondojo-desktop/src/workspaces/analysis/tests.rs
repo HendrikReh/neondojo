@@ -427,6 +427,14 @@ fn notes_drafts_survive_navigation_enforce_limits_and_preserve_draft_on_409_conf
         .ensure_entry(key_b)
         .set_comment("Position B note".into())
         .unwrap();
+    let mut dirty = cache.dirty_keys();
+    dirty.sort();
+    let mut expected = vec![key_a, key_b];
+    expected.sort();
+    assert_eq!(
+        dirty, expected,
+        "quit must see unsaved drafts of every position"
+    );
     let server_a_v2 = Annotation {
         version: 2,
         comment: "Edited elsewhere".into(),

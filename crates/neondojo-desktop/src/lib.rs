@@ -7,6 +7,7 @@ pub mod command_palette;
 pub mod decision_review;
 pub mod diagnostics;
 pub mod events;
+mod exit_guard;
 pub mod i18n;
 pub mod keybindings;
 pub mod local_state;
@@ -51,9 +52,14 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
     cx.set_global(state);
     NeonTheme::init(palette_id, mode, system_dark, cx);
     register_keybindings(cx);
+    // Deferred: an action dispatched from a window arrives while that window is
+    // borrowed, and the exit guards need to update it.
     cx.on_action(|_: &Quit, cx| {
-        LocalUiState::flush_pending_saves();
-        cx.quit();
+        cx.defer(|cx| {
+            if exit_guard::may_quit(cx) {
+                exit_guard::quit(cx);
+            }
+        });
     });
     cx.on_action(|_: &Hide, cx| {
         cx.hide();
@@ -66,7 +72,7 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
     });
     cx.on_action(|_: &CloseWindow, cx| {
         if let Some(win) = cx.active_window() {
-            let _ = win.update(cx, |_, window, _| window.remove_window());
+            exit_guard::request_close(win, cx);
         }
     });
     cx.on_action(|_: &MinimizeWindow, cx| {
