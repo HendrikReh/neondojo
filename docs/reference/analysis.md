@@ -86,6 +86,8 @@ NeonGammon evaluates point-match decisions when both players are at most 25-away
 
 NeonGammon replays the stored match once when a job starts or resumes. It indexes checker occurrences by game and ply, then verifies and checkpoints each remaining game independently.
 
+When you quit NeonDojo with ⌘Q or **Quit NeonDojo**, the app disappears at once but waits up to 5 seconds for running analyses to return to the queue. At the next start a match analysis continues after its last completed game, and the interrupted run does not count toward the three attempts after which a job fails. Quitting from the Dock or by logging out does not wait: an analysis interrupted that way resumes once its two-minute lease expires.
+
 ### Candidate comparison and decision review
 
 **Compare moves** and **Statistics → Compare saved analyses** show up to four eligible analyses as one-click choices per slot. With five or more, open the searchable list. Analyses with the same engine and depth include their scope, date and catalog ID.
