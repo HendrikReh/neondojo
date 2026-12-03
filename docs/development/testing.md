@@ -43,7 +43,7 @@ The default checks cover formatting, workspace Clippy with warnings denied, work
 
 `--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration suite and the live GPUI reviewer test. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
 
-`--neongammon` probes the pinned 1-ply and 2-ply wheel and runs live checker, cube, and match analysis. Python 3.12 creates a reusable environment under `target/` using the hash-locked wheel. Set `NEONDOJO_SAGE_PYTHON` to reuse an installed interpreter with the pinned build.
+`--neongammon` probes the pinned 1-ply and 2-ply wheel and runs live checker, cube, and match analysis. Python 3.12 creates a reusable environment under `target/` and installs the wheels from the [requirements lock](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/requirements-macos-arm64.lock) with every SHA-256 hash checked. Pip cannot download the release wheel itself, because the NeonGammon repository is private. The script takes the wheels of the [local installation](../open-sage-local.md#download-the-two-wheels) in `local-data/neongammon-<version>/wheels` of the main checkout. If they are missing, it downloads the release wheel with the authenticated GitHub CLI. Set `NEONDOJO_SAGE_PYTHON` to use an installed interpreter with the pinned build instead.
 
 ### Pull requests and merges
 
