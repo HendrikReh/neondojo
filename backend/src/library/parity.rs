@@ -61,7 +61,9 @@ impl Transcript {
             Value::Array(items) => items.iter_mut().for_each(|item| self.neutralize(item)),
             Value::Object(fields) => {
                 for (key, field) in fields {
-                    if matches!(key.as_str(), "created_at" | "updated_at") && field.is_string() {
+                    if matches!(key.as_str(), "created_at" | "updated_at" | "saved_at")
+                        && field.is_string()
+                    {
                         *field = json!("time");
                     } else {
                         self.neutralize(field);

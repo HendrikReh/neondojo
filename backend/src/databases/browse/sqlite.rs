@@ -16,36 +16,13 @@ use crate::{
     sqlite_store::{
         Store,
         codec::{Flag, Id, Json, Micros},
+        sql::{Sql, uuid},
     },
 };
 use rusqlite::{
     Connection, OptionalExtension, Row,
     types::{Value, ValueRef},
 };
-
-/// SQL text with numbered parameters.
-#[derive(Default)]
-struct Sql {
-    text: String,
-    params: Vec<Value>,
-}
-
-impl Sql {
-    fn push(&mut self, text: &str) -> &mut Self {
-        self.text.push_str(text);
-        self
-    }
-
-    /// The placeholder of a new parameter, for use anywhere in the text.
-    fn bind(&mut self, value: impl Into<Value>) -> String {
-        self.params.push(value.into());
-        format!("?{}", self.params.len())
-    }
-}
-
-fn uuid(id: Uuid) -> Value {
-    Value::Blob(id.as_bytes().to_vec())
-}
 
 /// The id of the job an analysis id names, for a row `s` with `analysis_id`.
 const SELECTED_JOB_ID: &str = "CASE WHEN s.analysis_id LIKE 'job:%'

@@ -19,6 +19,7 @@ mod browse;
 mod browse_performance;
 mod filters;
 mod routes;
+mod sqlite;
 pub(crate) use browse::search_saved_positions;
 use browse::*;
 use filters::*;

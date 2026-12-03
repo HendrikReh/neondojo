@@ -246,7 +246,8 @@ pub(crate) fn insert_games(db: &Connection, match_id: Uuid, games: &[MatchGame])
     let mut statement = db.prepare_cached(
         "INSERT INTO match_games (id, match_uuid, game_no, position_count, white_score,
              black_score, crawford, cube_enabled)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (match_uuid, game_no) DO NOTHING",
     )?;
     for game in games {
         statement.execute(params![
@@ -346,5 +347,103 @@ fn insert_analyses(
         "UPDATE matches SET imported_analysis_loaded = 1 WHERE id = ?1",
         [Id(match_id)],
     )?;
+    Ok(())
+}
+
+/// The positions of a stored match, keyed by `(game_no, ply)`.
+fn stored_positions(db: &Connection, match_id: Uuid) -> Result<HashMap<(i32, i32), Uuid>> {
+    Ok(db
+        .prepare("SELECT game_no, ply, id FROM positions WHERE match_uuid = ?1")?
+        .query_map([Id(match_id)], |row| {
+            Ok(((row.get(0)?, row.get(1)?), row.get::<_, Id>(2)?.0))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Catalog the games, source moves and imported analyses of a match imported
+/// before the library kept them, from its stored source: PostgreSQL's
+/// `move_catalog::ensure_catalog` and `imported_analysis::ensure_catalog`, in
+/// that order. A catalogued match is left as it is. The sources are parsed
+/// outside the write; the write catalogs only what is still missing then.
+pub(crate) async fn ensure_source_catalogs(library: &Store, match_id: Uuid) -> Result<()> {
+    let source: Option<(bool, bool, String, String)> = library
+        .read(move |db| {
+            Ok::<_, anyhow::Error>(
+                db.query_row(
+                    "SELECT moves_cataloged, imported_analysis_loaded, format,
+                         CASE WHEN moves_cataloged THEN '' ELSE sgf END
+                     FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| {
+                        Ok((
+                            row.get::<_, Flag>(0)?.0,
+                            row.get::<_, Flag>(1)?.0,
+                            row.get(2)?,
+                            row.get(3)?,
+                        ))
+                    },
+                )
+                .optional()?,
+            )
+        })
+        .await?;
+    let Some((moves_cataloged, analyses_loaded, format, sgf)) = source else {
+        return Ok(());
+    };
+    if !moves_cataloged {
+        let (imported, moves) =
+            tokio::task::spawn_blocking(move || crate::import::sgf::parse_sgf_source_moves(&sgf))
+                .await??;
+        library
+            .write(move |tx| -> Result<()> {
+                let pending: bool = tx.query_row(
+                    "SELECT NOT moves_cataloged FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| row.get::<_, Flag>(0).map(|flag| flag.0),
+                )?;
+                if pending {
+                    insert_games(tx, match_id, &imported.games)?;
+                    let positions = stored_positions(tx, match_id)?;
+                    insert_moves(tx, match_id, &positions, &moves)?;
+                }
+                Ok(())
+            })
+            .await?;
+    }
+    if !analyses_loaded {
+        let format = crate::import::MatchFormat::from_extension(&format)
+            .context("Unknown stored match format")?;
+        let (original, sgf): (Vec<u8>, String) = library
+            .read(move |db| {
+                Ok::<_, anyhow::Error>(db.query_row(
+                    "SELECT original, sgf FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?)
+            })
+            .await?;
+        let records = tokio::task::spawn_blocking(move || {
+            let source = match format.rereader() {
+                Some(read) => read(&original)?,
+                None => sgf,
+            };
+            crate::imported_analysis::extract(&source)
+        })
+        .await??;
+        library
+            .write(move |tx| -> Result<()> {
+                let pending: bool = tx.query_row(
+                    "SELECT NOT imported_analysis_loaded FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| row.get::<_, Flag>(0).map(|flag| flag.0),
+                )?;
+                if pending {
+                    let positions = stored_positions(tx, match_id)?;
+                    insert_analyses(tx, match_id, &positions, &records)?;
+                }
+                Ok(())
+            })
+            .await?;
+    }
     Ok(())
 }

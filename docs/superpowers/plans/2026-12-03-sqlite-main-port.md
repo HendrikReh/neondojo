@@ -76,9 +76,9 @@ Version 1 holds tables and B-tree indexes. Each area adds the objects below to v
 | Player catalog and source platform | `catalog_match_players` and `set_match_player_platform` as Rust in [`library::derived`](../../../backend/src/library/derived.rs) (done); views `player_match_sides`, `virtual_player_sides` (done) | 3 |
 | Played-record fingerprint | `positions_played_record_insert`, `_update`, `_delete`; Rust in `library::derived`, written by the import (done) and by every later write to positions | 3 |
 | System collections | `databases_protect_system`: two SQLite triggers (done) | 3 |
-| Note search text | `annotations_search_text` | 3 |
-| Name and note search | 8 trigram indexes on `matches` and `annotations` | 3 |
-| Tag lookup | `annotations_tags`, `learning_cards_tags` | 3 and 5 |
+| Note search text | `annotations_search_text`: Rust in `library::derived`, written by every note save and copy (done) | 3 |
+| Name and note search | 8 trigram indexes on `matches` and `annotations`: a `LIKE` scan (done; [timings](#notes-bookmarks-and-saved-filters-as-built)) | 3 |
+| Tag lookup | `annotations_tags`: `json_each` over the tag array (done); `learning_cards_tags` | 3 and 5 |
 | Either-die filter | `positions_browser_dice_any` | 3 |
 | Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update` | 4 |
 | Analysis revisions and review hits | `imported_analyses_revision_*` (the import's insert done in `library::derived`), `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*`, `move_analyses_revision_*`, `move_analyses_drop_review_hits` | 4 |
@@ -147,7 +147,7 @@ Match import for all formats, collections, browse and search, match edits, delet
 - [x] **Collections and import.** List, create and rename collections; delete or empty a collection without matches. Import of every format with positions, game and move catalogs, imported analyses, the player catalog, the source platform, the played-record fingerprint and the analysis revision. The match summary and the competition review guard.
 - [x] **Library browse and metadata.** `search_matches` with every filter, sort, numbered page and cursor; name and note search; the match row with analysis status, performance rating, notes and play session; reading and editing match metadata; the Library's analysis status of visible rows. The analysis catalog and player side views.
 - [x] **Library actions.** Copy, move, delete with retention, tags, emptying and deleting collections with matches, duplicates, export, and the progress of tracked whole-match jobs. Copying carries completed jobs, checkpoints, move analyses and job events, so this slice also writes the job and analysis revision rows PostgreSQL derives in triggers.
-- [ ] **Notes, saved positions and bookmarks.** Annotations with tags and search text, saved positions, bookmarks and saved searches.
+- [x] **Notes, saved positions and bookmarks.** Annotations with tags and search text, saved positions, bookmarks and saved searches.
 - [ ] **Position browser.** Filters, the either-die filter, the move catalog reads.
 - [ ] **Players.** Player directory, merges and aliases, virtual profiles, `player_match_sides` and `virtual_player_sides`, `player_scope`.
 
@@ -219,6 +219,37 @@ Match import for all formats, collections, browse and search, match edits, delet
 | Delete the largest match, retaining 100 saved positions | 201 ms | |
 
 `library::actions_tests::action_timings_on_a_library_file` measures them on a clone of `NEONDOJO_LIBRARY` with this build's indexes; it is ignored, and with `NEONDOJO_POSTGRES` it also reads the source database.
+
+#### Notes, bookmarks and saved filters as built
+
+**Notes.** [`annotations/sqlite.rs`](../../../backend/src/annotations/sqlite.rs) reads, saves and searches notes. A checker move's note is its position's note, as on PostgreSQL. A save at version 0 inserts and gives way to a note saved first (`ON CONFLICT DO NOTHING`, then a conflict); a later save updates at the expected version. Both write the search text with [`derived::annotation_search_text`](../../../backend/src/library/derived.rs), as the `annotations_search_text` trigger does. The library has one writer, so the row lock PostgreSQL takes on the target during a save is not needed. The notes of a game keep the competition review guard.
+
+**Search and tags.** The note search scans `search_text` with `LIKE … ESCAPE '\'` on the pattern [`literal_pattern`](../../../backend/src/annotations.rs) builds for PostgreSQL, filters a tag with `EXISTS (… json_each(a.tags) …)` and pages by id, after a cursor or at an offset with a total. There is no tag table and no FTS5 index: with 5,000 notes every search stays under 8 ms. [`sqlite_store::sql::Sql`](../../../backend/src/sqlite_store/sql.rs), shared with the browse, assembles the optional filters with numbered parameters.
+
+**Saved positions.** [`position_bookmarks/sqlite.rs`](../../../backend/src/position_bookmarks/sqlite.rs) saves a position and, in the same write, its game plan ([`position_game_plans/sqlite.rs`](../../../backend/src/position_game_plans/sqlite.rs)) and the projection of its imported checker analysis ([`imported_analysis/projections/sqlite.rs`](../../../backend/src/imported_analysis/projections/sqlite.rs)). Saving it again keeps its time. A position of a match imported before the move and analysis catalogs existed first gets them from the stored source ([`ensure_source_catalogs`](../../../backend/src/store/matches/sqlite.rs)): parsed outside the write, written only if still missing, and logged and skipped on failure, as PostgreSQL does. The projection binds the position as a constant, so SQLite filters the window of `primary_imported_analyses` to it before ranking (`SEARCH a USING INDEX imported_analyses_position`).
+
+**Saved filters.** [`position_browser/sqlite.rs`](../../../backend/src/position_browser/sqlite.rs) lists, creates, renames and deletes saved position filters with the same limit of 200, version checks and refusal of a missing collection. A unique violation on the name is the same conflict. The single writer replaces PostgreSQL's advisory lock around the count.
+
+**Known differences.** Filter names sort by `nd_lower` and then by code point, and tags by code point; PostgreSQL uses its database collation.
+
+**Parity.** [`library/notes_tests.rs`](../../../backend/src/library/notes_tests.rs) adds to the browse seed notes on a game, a cube move and a checker move, a long note, a tag outside Events, and an XG match without its move and analysis catalogs. It transfers the seed and runs one scenario on both stores: reads and saves with every refusal and conflict and a note kept as created, searches by text (umlauts, `%`, `_`), tag, kind and collection on numbered pages and by cursor, tags, game notes including a running competition, bookmarks of a legacy, an analysed and a missing position and of one whose game plan differs by side, repeated and batch removals, and saved filters with renames, a deleted collection and refusals. It then compares eight tables row by row and checks the legacy match's new revision token. Mutations of the SQLite code were caught in all 34 cases, after the seed gained the note kept as created and the position whose plan differs by side; before, a note inserted without its search text and a plan classified for the other player both survived.
+
+**Timings.** On a clone of the real library (230 matches), facade calls in one process; PostgreSQL ran only the reads, on the live database with one note:
+
+| Case | SQLite, 1 note | SQLite, 5,001 notes | PostgreSQL, 1 note |
+| --- | --- | --- | --- |
+| Text search | 0.5 ms | 4.3 ms | 12.4 ms |
+| Tag search | 0.1 ms | 2.8 ms | 11.9 ms |
+| Page 3 with total | 0.1 ms | 7.2 ms | 2.4 ms |
+| Absent text | 0.04 ms | 1.0 ms | 1.8 ms |
+| All tags | 0.7 ms | 5.0 ms (50 tags) | 3.1 ms |
+| Notes of the longest game | 2.0 ms | 0.2 ms | 5.6 ms |
+| Saved filters | 0.08 ms | 0.03 ms | 1.7 ms |
+| Save a position with an imported checker analysis | 8.9 ms | | |
+| Save a position without one | 6.9 ms | | |
+| Save a note | 5.0 ms | | |
+
+`library::notes_tests::notes_timings_on_a_library_file` measures them; it is ignored, needs `NEONDOJO_LIBRARY`, and with `NEONDOJO_POSTGRES` also reads the source database.
 
 ### 4. Analysis and jobs
 

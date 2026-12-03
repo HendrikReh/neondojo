@@ -17,6 +17,8 @@ mod browse_tests;
 #[cfg(test)]
 mod import_tests;
 #[cfg(test)]
+mod notes_tests;
+#[cfg(test)]
 pub(crate) mod parity;
 #[cfg(test)]
 mod tests;

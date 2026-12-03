@@ -49,6 +49,7 @@ pub(crate) use routes::{
     update_database_service, update_metadata_service,
 };
 pub use source_metadata::{SourceMetadata, backfill_source_metadata, source_metadata};
+pub(crate) use sqlite::library_database_exists as library_database_exists_on_library;
 
 /// [`browse`] on the store `state` runs on.
 pub async fn browse_in(state: &AppState, query: LibraryQuery) -> ApiResult<LibraryPage> {

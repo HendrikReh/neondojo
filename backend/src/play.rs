@@ -32,7 +32,7 @@ pub(crate) use review_gate::{
     active_competition_sql, active_competition_sqlite, finished_session_sql,
     finished_session_sqlite, require_job_review_available, require_position_review_available,
     require_review_available, require_review_available_in, require_review_available_on,
-    review_blocked_sql,
+    review_blocked, review_blocked_sql,
 };
 pub(crate) use routes::{PlayDoc, routes};
 use service::*;

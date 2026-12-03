@@ -108,10 +108,9 @@ pub(super) async fn rename(
         .await
 }
 
-/// Delete a collection or empty a system collection. Removing the matches of
-/// a collection needs the deletion and retention rules of the library
-/// actions, which have not moved to SQLite yet, so only a collection without
-/// matches can be removed here.
+/// Delete a collection or empty a system collection, with the matches it
+/// holds when `removal` asks for them: each keeps its saved positions in a
+/// saved-position host, as a deleted match does.
 pub(super) async fn remove(
     library: &Store,
     id: Uuid,
@@ -237,7 +236,8 @@ pub(super) async fn write_match_metadata(
         .await
 }
 
-pub(super) fn library_database_exists(db: &Connection, id: Uuid) -> rusqlite::Result<bool> {
+/// Whether `id` is a match collection, not the saved-position store.
+pub(crate) fn library_database_exists(db: &Connection, id: Uuid) -> rusqlite::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM databases WHERE id = ?1 AND NOT collection_only)",
         [Id(id)],
