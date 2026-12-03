@@ -166,6 +166,16 @@ for line in sys.stdin:
             sys.exit(0)
         elif mode == 'rollout_block':
             time.sleep(60)
+        elif mode == 'rollout_dropped_beaver':
+            frame(36, 36)
+            result = {
+                'equities': [-0.5, -1.35, 1.0, -2.0],
+                'errors': [0.015, 0.032, None, 0.0],
+                'trials': 36,
+                'probabilities': [0.3, 0.02, 0.0, 0.7, 0.15, 0.01],
+            }
+            print(json.dumps({'id': request['id'], 'result': result}), flush=True)
+            continue
         else:
             frame(36, 36)
         result = {'equities':[0.2],'errors':[0.03],'trials':36,'probabilities':[.6,.1,0,.4,.1,0]}
@@ -1417,6 +1427,43 @@ async fn rollout_rejects_malformed_progress_and_missing_final_result() {
         );
         assert_reaped(&fake.pid()).await;
     }
+}
+
+#[tokio::test]
+async fn rollout_accepts_dropped_beaver_with_unbeavered_se_and_rejects_unrequested_beaver() {
+    let _serial = serial().await;
+    let fake = FakeWorker::new("rollout_dropped_beaver");
+    let result = rollout(
+        &fake.profile,
+        json!({
+            "operation": "rollout_cube",
+            "trials": 36,
+            "beaver": true,
+            "max_cube_value": 0
+        }),
+        |_| async { Ok(()) },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.equities, [-0.5, -1.35, 1.0, -2.0]);
+    assert_eq!(result.errors, [Some(0.015), Some(0.032), None, Some(0.0)]);
+    // The same 4-equity beaver payload is rejected when beaver is disabled.
+    assert!(
+        rollout(
+            &fake.profile,
+            json!({
+                "operation": "rollout_cube",
+                "trials": 36,
+                "beaver": false,
+                "max_cube_value": 0
+            }),
+            |_| async { Ok(()) },
+        )
+        .await
+        .is_err()
+    );
+    drop(GENERAL.lock().await.take());
+    assert_reaped(&fake.pid()).await;
 }
 
 #[tokio::test]

@@ -22,7 +22,7 @@ fn intervals(row: &CardRow, states: &fsrs::NextStates) -> RatingIntervals {
     let good = seconds(states.good.interval);
     RatingIntervals {
         again: 60,
-        hard: if row.review_count == 0 {
+        hard: if row.review_count + row.anki_review_count == 0 {
             600
         } else {
             seconds(states.hard.interval).min(good)
@@ -99,5 +99,48 @@ mod tests {
         let result = rate(&row, Rating::Easy, later).unwrap();
         assert_eq!(result.due_at, later + chrono::Duration::seconds(p.easy));
         assert_eq!(result.version, 2);
+    }
+
+    #[test]
+    fn anki_reviewed_card_uses_fsrs_hard_interval_instead_of_learning_step() {
+        let now = Utc::now();
+        let last_review = now - chrono::Duration::days(10);
+        let row = CardRow {
+            id: Uuid::new_v4(),
+            version: 1,
+            payload: CardPayload::Anki(anki_flashcards::AnkiCard {
+                kind: anki_flashcards::KIND.into(),
+                prompt: String::new(),
+            }),
+            due_at: now,
+            review_count: 0,
+            anki_review_count: 1,
+            stability: Some(12.0),
+            difficulty: Some(5.0),
+            last_review: Some(last_review),
+            tags: vec![],
+            tags_version: 0,
+        };
+        let expected = FSRS::default()
+            .next_states(
+                Some(MemoryState {
+                    stability: 12.0,
+                    difficulty: 5.0,
+                }),
+                0.9,
+                10,
+            )
+            .unwrap();
+        let expected_good = seconds(expected.good.interval);
+        let expected_hard = seconds(expected.hard.interval).min(expected_good);
+        assert!(expected_hard > 600);
+        let p = previews(&row, now).unwrap();
+        assert_eq!(p.hard, expected_hard);
+        let result = rate(&row, Rating::Hard, now).unwrap();
+        assert_eq!(result.interval_seconds, expected_hard);
+        assert_eq!(
+            result.due_at,
+            now + chrono::Duration::seconds(expected_hard)
+        );
     }
 }

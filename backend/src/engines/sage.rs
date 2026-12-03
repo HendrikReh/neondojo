@@ -71,15 +71,27 @@ pub struct EngineFork {
 }
 
 impl SageSnapshot {
+    pub fn has_verified_release_fingerprint(&self) -> bool {
+        RELEASES
+            .get(self.package_version.as_str())
+            .is_some_and(|release| release.matches_fingerprint(&self.artifact_fingerprint))
+    }
+
     pub(crate) fn describe(&self, cube_mode: &str) -> String {
+        let verified_suffix = if self.has_verified_release_fingerprint() {
+            ""
+        } else {
+            "; unverified fingerprint"
+        };
         format!(
-            "NeonGammon {}; model {}; {}ply {}; threads {}; adapter {}",
+            "NeonGammon {}; model {}; {}ply {}; threads {}; adapter {}{}",
             self.package_version,
             self.artifact_fingerprint,
             self.plies,
             cube_mode,
             self.threads,
-            self.adapter_version
+            self.adapter_version,
+            verified_suffix,
         )
     }
 
@@ -96,18 +108,15 @@ impl SageSnapshot {
     }
 
     pub(crate) fn supports_rollouts(&self) -> bool {
-        RELEASES
-            .get(self.package_version.as_str())
-            .is_some_and(|release| {
-                release.rollouts && release.matches_fingerprint(&self.artifact_fingerprint)
-            })
+        self.release_supports_rollouts() && self.has_verified_release_fingerprint()
     }
 
     pub fn known_fork(&self) -> Option<EngineFork> {
-        // Identify the documented releases by their full runtime fingerprints.
+        // Identify documented releases only when both package version and full
+        // runtime fingerprint match `shared/neongammon-releases.json`.
         let revision = RELEASES
-            .values()
-            .find(|release| release.matches_fingerprint(&self.artifact_fingerprint))?
+            .get(self.package_version.as_str())
+            .filter(|release| release.matches_fingerprint(&self.artifact_fingerprint))?
             .revision?;
         Some(EngineFork {
             repository: "HendrikReh/neongammon",
@@ -268,6 +277,13 @@ impl SageEngine {
             Path::new(&snapshot.python).is_absolute(),
             "NeonGammon Python path must be absolute"
         );
+        if !snapshot.has_verified_release_fingerprint() {
+            tracing::warn!(
+                package_version = %snapshot.package_version,
+                artifact_fingerprint = %snapshot.artifact_fingerprint,
+                "NeonGammon artifact fingerprint does not match a pinned release in neongammon-releases.json"
+            );
+        }
         let version = snapshot.describe(if snapshot.cubeless {
             "cubeless"
         } else {
@@ -278,6 +294,10 @@ impl SageEngine {
             version,
             slot: process::Slot::General,
         })
+    }
+
+    pub fn has_verified_release_fingerprint(&self) -> bool {
+        self.snapshot.has_verified_release_fingerprint()
     }
 
     pub(super) fn for_cubeless_checker(&self, money_without_jacoby: bool) -> Result<Self> {
@@ -837,10 +857,10 @@ impl SageEngine {
 mod tests {
     use super::*;
 
-    fn snapshot(artifact_fingerprint: &str) -> SageSnapshot {
+    fn snapshot_for(version: &str, artifact_fingerprint: &str) -> SageSnapshot {
         SageSnapshot {
-            python: "python".into(),
-            package_version: "3.0.0".into(),
+            python: "/usr/bin/python3".into(),
+            package_version: version.into(),
             artifact_fingerprint: artifact_fingerprint.into(),
             threads: 4,
             plies: 2,
@@ -851,60 +871,111 @@ mod tests {
         }
     }
 
+    fn snapshot(artifact_fingerprint: &str) -> SageSnapshot {
+        snapshot_for("3.0.0", artifact_fingerprint)
+    }
+
     #[test]
     fn known_fork_names_the_documented_builds() {
-        let fork = snapshot("621c35546142fe9d4762ad763e3c2dac3372a03c8a67c6d264fa634dfc69f7f7")
-            .known_fork()
-            .expect("release v3.0.0 is recognized");
-        assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "cbfcb014c7f8cf33d75e7f06cbdfc77260cb53ed");
-
-        let fork = snapshot("26e7701c27c6c5e0cd3cc864768e27675f0d72149c2ad545ffb0c5293ff705d5")
-            .known_fork()
-            .expect("release v3.1.0 is recognized");
-        assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "04e0bb702c3f7549a05f91af4e862fdef2af954f");
-
-        let fork = snapshot("eaa6f2a81b42320a80dc8ed2114dd84fc18239ce1f9cfcc1ca31b503e66bfebe")
-            .known_fork()
-            .expect("release v3.1.1 is recognized");
-        assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "abaedf9799d442fb4d53b83f2e3079cf17d8b6ce");
-
-        let fork = snapshot("02d3ad593cf480a0813858fdcb8373645b0b0048e2ce31080180730a90192199")
-            .known_fork()
-            .expect("release v3.1.2 is recognized");
-        assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "758d701441cdaaa30c042c96b53953039ba2ba29");
-
-        let fork = snapshot("e876576f9a9daabefb8a5e98b1f19d4f79272b1e49a66d332f91aa9a705cdd92")
-            .known_fork()
-            .expect("release v3.2.0 is recognized");
-        assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "9d9486074fdabc6957e3694d20be354c008515d9");
-
-        let fork = snapshot("32376db9d2ea5c39264ed153e835080ccbcb3c7201b46b764c3c5511c79f4a74")
-            .known_fork()
-            .expect("release v3.2.1 is recognized");
-        assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "4553ed8727feb5f45a992a6c416da03d26e9ffe9");
-
-        for fingerprint in [
-            "d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682",
-            "428177ea8f2745ef49ed9b739796b09a4a515fbe22b55308353a55d9e97cba41",
+        for (version, fingerprint, expected_revision) in [
+            (
+                "3.0.0",
+                "621c35546142fe9d4762ad763e3c2dac3372a03c8a67c6d264fa634dfc69f7f7",
+                "cbfcb014c7f8cf33d75e7f06cbdfc77260cb53ed",
+            ),
+            (
+                "3.1.0",
+                "26e7701c27c6c5e0cd3cc864768e27675f0d72149c2ad545ffb0c5293ff705d5",
+                "04e0bb702c3f7549a05f91af4e862fdef2af954f",
+            ),
+            (
+                "3.1.1",
+                "eaa6f2a81b42320a80dc8ed2114dd84fc18239ce1f9cfcc1ca31b503e66bfebe",
+                "abaedf9799d442fb4d53b83f2e3079cf17d8b6ce",
+            ),
+            (
+                "3.1.2",
+                "02d3ad593cf480a0813858fdcb8373645b0b0048e2ce31080180730a90192199",
+                "758d701441cdaaa30c042c96b53953039ba2ba29",
+            ),
+            (
+                "3.2.0",
+                "e876576f9a9daabefb8a5e98b1f19d4f79272b1e49a66d332f91aa9a705cdd92",
+                "9d9486074fdabc6957e3694d20be354c008515d9",
+            ),
+            (
+                "3.2.1",
+                "32376db9d2ea5c39264ed153e835080ccbcb3c7201b46b764c3c5511c79f4a74",
+                "4553ed8727feb5f45a992a6c416da03d26e9ffe9",
+            ),
+            (
+                "3.2.2",
+                "d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682",
+                "81aec61a20131185269cdb2d2deedd243596b007",
+            ),
+            (
+                "3.2.2",
+                "428177ea8f2745ef49ed9b739796b09a4a515fbe22b55308353a55d9e97cba41",
+                "81aec61a20131185269cdb2d2deedd243596b007",
+            ),
+            (
+                "4.0.0",
+                "ed317baac01ab5920e45fdb7b46e7d504a3219d05a2a7f0214500ff06ab7196a",
+                "b59fd863675613881183b9923635392060ddd880",
+            ),
+            (
+                "4.0.1",
+                "189b62e3f3817ab4aeb23f16f46bb05f6cda1379d06f9934abaad94e48c00356",
+                "92bc8ce09671dd80d625d8a3eea77b4b7aa3ee17",
+            ),
+            (
+                "4.1.0",
+                "f8d20005d1ef6f2c594bdfa60e6825773b2d85f7d10978e1961bc6e42390b579",
+                "913890d1f8f7acc5cc45aafba1acae7997780be9",
+            ),
         ] {
-            let fork = snapshot(fingerprint)
+            let snap = snapshot_for(version, fingerprint);
+            assert!(snap.has_verified_release_fingerprint(), "{version}");
+            let fork = snap
                 .known_fork()
-                .expect("release v3.2.2 is recognized");
+                .unwrap_or_else(|| panic!("release v{version} is recognized"));
             assert_eq!(fork.repository, "HendrikReh/neongammon");
-            assert_eq!(fork.revision, "81aec61a20131185269cdb2d2deedd243596b007");
+            assert_eq!(fork.revision, expected_revision);
         }
 
-        let fork = snapshot("ed317baac01ab5920e45fdb7b46e7d504a3219d05a2a7f0214500ff06ab7196a")
-            .known_fork()
-            .expect("release v4.0.0 is recognized");
-        assert_eq!(fork.repository, "HendrikReh/neongammon");
-        assert_eq!(fork.revision, "b59fd863675613881183b9923635392060ddd880");
+        // Cross-version fingerprint spoofing must not be recognized as a known fork.
+        let mismatched = snapshot_for(
+            "4.1.0",
+            "621c35546142fe9d4762ad763e3c2dac3372a03c8a67c6d264fa634dfc69f7f7",
+        );
+        assert!(!mismatched.has_verified_release_fingerprint());
+        assert!(mismatched.known_fork().is_none());
+    }
+
+    #[test]
+    fn engine_surfaces_unverified_fingerprints_in_saved_version() {
+        let verified = SageEngine::new(snapshot_for(
+            "4.1.0",
+            "f8d20005d1ef6f2c594bdfa60e6825773b2d85f7d10978e1961bc6e42390b579",
+        ))
+        .unwrap();
+        assert!(verified.has_verified_release_fingerprint());
+        assert!(
+            !verified
+                .saved_version()
+                .unwrap()
+                .contains("unverified fingerprint")
+        );
+
+        let unverified = SageEngine::new(snapshot_for("4.1.0", &"a".repeat(64))).unwrap();
+        assert!(!unverified.has_verified_release_fingerprint());
+        assert!(
+            unverified
+                .saved_version()
+                .unwrap()
+                .contains("; unverified fingerprint")
+        );
+        assert!(unverified.snapshot().known_fork().is_none());
     }
 
     #[test]

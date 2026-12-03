@@ -10,6 +10,27 @@ use std::time::Duration;
 
 pub(crate) const GAME_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// On an exact 0.0 equity-loss tie, promote the played candidate to rank 1 so
+/// `decision.best` and `checker_candidates[0]` agree with the player's tied move.
+fn promote_tied_played(
+    candidates: &mut [super::SageCheckerCandidate],
+    after: [i32; 26],
+) -> Result<(usize, usize)> {
+    let best_equity = candidates
+        .first()
+        .context("NeonGammon omitted best checker move")?
+        .equity;
+    let mut played_index = candidates
+        .iter()
+        .position(|candidate| candidate.board == after)
+        .context("NeonGammon omitted played checker move")?;
+    if played_index > 0 && candidates[played_index].equity == best_equity {
+        candidates[..=played_index].rotate_right(1);
+        played_index = 0;
+    }
+    Ok((0, played_index))
+}
+
 impl SageEngine {
     pub async fn analyze_game(&self, sgf: &str, game_no: i32, plies: i32) -> Result<AnalyzedGame> {
         self.analyze_game_with_limit(sgf, game_no, plies, Some(GAME_TIMEOUT))
@@ -136,14 +157,10 @@ impl SageEngine {
                 let (row, player) = checker_results
                     .next()
                     .context("Missing NeonGammon checker row")?;
-                let candidates = Self::absolute_candidates(row, player)?;
-                let best = candidates
-                    .first()
-                    .context("NeonGammon omitted best checker move")?;
-                let played = candidates
-                    .iter()
-                    .find(|candidate| candidate.board == after)
-                    .context("NeonGammon omitted played checker move")?;
+                let mut candidates = Self::absolute_candidates(row, player)?;
+                let (best_index, played_index) = promote_tied_played(&mut candidates, after)?;
+                let best = &candidates[best_index];
+                let played = &candidates[played_index];
                 let forced = event.board == event.after_board;
                 let mut result = decision(
                     event.player,
@@ -215,6 +232,44 @@ mod tests {
         assert_eq!(take.equity_loss, 1.0);
         let drop = evaluated_cube_decision(1, "drop", -1.0, -2.0, -1.0).unwrap();
         assert_eq!(drop.equity_loss, 0.0);
+    }
+
+    #[test]
+    fn exact_zero_loss_tie_prefers_played_candidate_as_best() {
+        let mut hit = [0; 26];
+        hit[1] = 1;
+        let mut bearoff = [0; 26];
+        bearoff[2] = 1;
+        let mut weaker = [0; 26];
+        weaker[3] = 1;
+        let make = |board, notation: &str, equity| super::super::SageCheckerCandidate {
+            board,
+            notation: notation.into(),
+            equity,
+            probabilities: vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        };
+
+        let mut tied = vec![
+            make(hit, "3/1* 1/off", 1.0),
+            make(bearoff, "3/off", 1.0),
+            make(weaker, "3/2 2/1", 0.8),
+        ];
+        let (best_index, played_index) = promote_tied_played(&mut tied, bearoff).unwrap();
+        assert_eq!((best_index, played_index), (0, 0));
+        assert_eq!(tied[0].notation, "3/off");
+        assert_eq!(tied[1].notation, "3/1* 1/off");
+        assert_eq!(tied[2].notation, "3/2 2/1");
+
+        // A strictly lower equity played move must never displace the best candidate.
+        let mut untied = vec![
+            make(hit, "3/1* 1/off", 1.0),
+            make(bearoff, "3/off", 1.0),
+            make(weaker, "3/2 2/1", 0.8),
+        ];
+        let (best_index, played_index) = promote_tied_played(&mut untied, weaker).unwrap();
+        assert_eq!((best_index, played_index), (0, 2));
+        assert_eq!(untied[0].notation, "3/1* 1/off");
+        assert_eq!(untied[2].notation, "3/2 2/1");
     }
 
     #[tokio::test]

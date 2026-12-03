@@ -469,8 +469,9 @@ class Runtime:
         # With doubling disabled the cap is inert. NeonGammon accepts 0 (default) or a cap >= 2.
         kwargs.update(beaver=request.get('beaver', False), max_cube_value=request['max_cube_value'] if cubeful else 0,
                       progress_callback=callback)
-        may_beaver = (kwargs['beaver'] and kwargs['away1'] == 0
-                      and 4 * kwargs['cube_value'] <= kwargs['max_cube_value'])
+        may_beaver = (cubeful and kwargs['beaver'] and kwargs['away1'] == 0
+                      and (kwargs['max_cube_value'] == 0
+                           or 4 * kwargs['cube_value'] <= kwargs['max_cube_value']))
         beaver_se_scaled = bool(runtime_info(self.sage).get('beaver_se_scaled', False))
         before = board(request['board'])
         terminal = checker and not any(x > 0 for x in before[1:])

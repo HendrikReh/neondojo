@@ -1296,6 +1296,58 @@ class ResignationAndRolloutTests(unittest.TestCase):
                 bearoff_db=False, trials=36, truncation_plies=2, seed=17,
             ), lambda *_: None)
 
+    def test_rollout_allows_unlimited_cube_cap_beaver_and_preserves_dropped_beaver_unbeavered_se(self):
+        board = [0] * 26
+        board[6], board[19] = 2, -2
+        money_ctx = dict(cube_value=1, cube_owner='centered', away1=0, away2=0, is_crawford=False, jacoby=False)
+
+        _, runtime = self.make_runtime(beaver_se_scaled=True)
+        runtime.models = object()
+        runtime.rollout_models = object()
+        runtime.identity = {'package_version': '4.1.0', 'artifact_fingerprint': '0' * 64}
+        runtime.release = dict(PROBE.RELEASES['4.1.0'], rollouts=True)
+
+        class DroppedBeaverAnalyzer:
+            def __init__(self, **kwargs):
+                self.trials = kwargs['n_trials']
+
+            def cube_action(self, b, **kwargs):
+                kwargs['progress_callback'](self.trials, self.trials)
+                return SimpleNamespace(
+                    eval_level='Rollout',
+                    equity_nd=-0.5,
+                    equity_dt=-2.0,
+                    equity_dt_unbeavered=-1.35,
+                    equity_dp=1.0,
+                    equity_nd_se=0.015,
+                    equity_dt_se=0.0,
+                    equity_dt_unbeavered_se=0.032,
+                    optimal_equity=-0.5,
+                    should_double=False,
+                    should_take=True,
+                    is_beaver=True,
+                    probs=SimpleNamespace(to_list=lambda: [0.3, 0.02, 0.0, 0.15, 0.01]),
+                )
+
+        runtime.sage.BgBotAnalyzer = DroppedBeaverAnalyzer
+        # max_cube_value=0 means unlimited cube cap, so a beaver is valid.
+        cube_out = runtime.rollout(dict(
+            operation='rollout_cube', board=board, context=money_ctx,
+            beaver=True, max_cube_value=0, decision_plies=1,
+            bearoff_db=False, trials=36, truncation_plies=2, seed=17,
+        ), lambda *_: None)
+        self.assertEqual(cube_out['equities'], [-0.5, -1.35, 1.0, -2.0])
+        # Dropped beaver has deterministic -2.0 SE (0.0) while preserving plain DT SE (0.032).
+        self.assertEqual(cube_out['errors'], [0.015, 0.032, None, 0.0])
+
+        # Finite cap below 4 * cube_value still rejects unexpected beaver responses.
+        with self.assertRaisesRegex(ValueError, 'Unexpected NeonGammon beaver context'):
+            runtime.rollout(dict(
+                operation='rollout_cube', board=board, context=money_ctx,
+                beaver=True, max_cube_value=2, decision_plies=1,
+                bearoff_db=False, trials=36, truncation_plies=2, seed=17,
+            ), lambda *_: None)
+
     def test_probe_rollouts_enforces_thread_budget(self):
         def make_probe_runtime(events):
             _, runtime = self.make_runtime(thread_events=events)
