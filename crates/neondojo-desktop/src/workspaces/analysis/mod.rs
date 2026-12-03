@@ -2250,6 +2250,80 @@ impl AnalysisWorkspace {
         .detach();
     }
 
+    pub(crate) fn unsaved_note_count(&self, cx: &App) -> usize {
+        self.notes_drafts.read(cx).dirty_keys().len()
+    }
+
+    /// Saves every note with unsaved changes, including drafts kept from other
+    /// matches. Resolves to the number of notes still unsaved afterwards, for
+    /// example after an edit conflict or an invalid comment.
+    pub(crate) fn save_unsaved_notes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Task<usize> {
+        let keys = self.notes_drafts.read(cx).dirty_keys();
+        let Some(facade) = cx
+            .try_global::<DesktopAppContext>()
+            .and_then(|ctx| ctx.facade())
+        else {
+            return gpui_kit::Task::ready(keys.len());
+        };
+        let mut writes = Vec::with_capacity(keys.len());
+        for key in keys {
+            let Some(comment) = self
+                .notes_drafts
+                .read(cx)
+                .get(key)
+                .map(|draft| draft.comment.clone())
+            else {
+                continue;
+            };
+            // An over-long comment stays unsaved and is counted below.
+            let Ok(submitted) = self
+                .notes_drafts
+                .as_mut(cx)
+                .ensure_entry(key)
+                .prepare_update(comment)
+            else {
+                continue;
+            };
+            let facade = facade.clone();
+            writes.push((
+                key,
+                TokioBridge::write(cx, move || state::save_note(facade, key, submitted)),
+            ));
+        }
+        let match_id = self.match_id;
+        cx.spawn_in(window, async move |this, cx| {
+            let mut results = Vec::with_capacity(writes.len());
+            for (key, write) in writes {
+                results.push((key, write.await));
+            }
+            this.update(cx, |ws, cx| {
+                let mut saved_any = false;
+                for (key, result) in results {
+                    match result {
+                        Ok(Ok((saved, submitted))) => {
+                            ws.notes_drafts.as_mut(cx).mark_saved(&saved, &submitted);
+                            saved_any = true;
+                        }
+                        Ok(Err(err)) => {
+                            ws.notes_drafts.as_mut(cx).mark_conflict(key, &err);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                if saved_any && let Some(match_id) = match_id {
+                    cx.emit(WorkspaceEvent::AnnotationSaved { match_id });
+                }
+                cx.notify();
+                ws.unsaved_note_count(cx)
+            })
+            .unwrap_or(0)
+        })
+    }
+
     fn resolve_note_conflict(
         &mut self,
         keep_my_draft: bool,

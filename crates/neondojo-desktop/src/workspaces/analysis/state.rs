@@ -1091,6 +1091,15 @@ impl NotesDraftCache {
         self.drafts.get(&key).is_some_and(|d| d.dirty)
     }
 
+    /// Notes with unsaved changes, across every match opened in this session.
+    pub fn dirty_keys(&self) -> Vec<NoteTargetKey> {
+        self.drafts
+            .iter()
+            .filter(|(_, draft)| draft.dirty)
+            .map(|(key, _)| *key)
+            .collect()
+    }
+
     pub fn retain_unsaved(&mut self) {
         self.drafts.retain(|_, draft| draft.dirty);
     }

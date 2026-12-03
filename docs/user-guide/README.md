@@ -399,7 +399,7 @@ Details: [Cube context, take point and move explanations](../reference/analysis.
 
 ![Notes tab with Match, Game and Position scopes, tags and a comment field](images/analysis-notes.webp)
 
-Choose **Match**, **Game** or **Position** and add **tags** and a **comment**. Press **Enter** or **Add tag** after each tag. A note can have up to 30 tags of 64 characters each and a comment of up to 20,000 characters. Select **Save notes** to store them. Unsaved drafts survive switching tabs. If someone else saved a newer version, NeonDojo reports a conflict and keeps your draft.
+Choose **Match**, **Game** or **Position** and add **tags** and a **comment**. Press **Enter** or **Add tag** after each tag. A note can have up to 30 tags of 64 characters each and a comment of up to 20,000 characters. Select **Save notes** to store them. Unsaved drafts survive switching tabs. If you quit or close the window with unsaved notes, NeonDojo asks whether to **Save**, **Don’t Save** or **Cancel**. If someone else saved a newer version, NeonDojo reports a conflict and keeps your draft.
 
 **Cube and move notes** lists game notes and recorded actions such as doubles, takes, passes and accepted resignations. Each entry shows the board immediately before the action. You can search tags and comments from the [Match database](#search-and-filters) with **Notes**.
 
