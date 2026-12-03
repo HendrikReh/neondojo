@@ -71,8 +71,9 @@ else
     git -C "$main" worktree add --detach "$root" "$commit" >/dev/null
   fi
   changes="$(git -C "$root" status --porcelain --untracked-files=all --ignored=matching)"
-  if [ -n "$(printf '%s\n' "$changes" | sed '/^!! target\/$/d')" ]; then
-    echo "The verification worktree contains changes outside target/: $root" >&2
+  # Zensical's ignored .cache holds generated handbook data.
+  if [ -n "$(printf '%s\n' "$changes" | sed -e '/^!! target\/$/d' -e '/^!! \.cache\//d')" ]; then
+    echo "The verification worktree contains changes outside its build caches: $root" >&2
     exit 1
   fi
   git -C "$root" checkout --quiet --detach --no-overwrite-ignore "$commit"
@@ -187,8 +188,11 @@ echo "Verifying $label ($(rustc --version))"
 step "PostgreSQL test server" check_database
 step "cargo fmt" cargo fmt --all --check
 step "Clippy" cargo clippy --locked --release --workspace --all-targets -- -D warnings
-step "cargo test" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
-  cargo test --locked --release --workspace -- --test-threads=1
+step "Rust unit tests" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
+  cargo test --locked --release --workspace --lib --bins -- --test-threads=1
+step "Rust integration tests" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
+  cargo test --locked --release --workspace --test '*'
+step "Rust documentation tests" cargo test --locked --release --workspace --doc
 step "OpenAPI document" check_openapi
 step "Python tools" python3 -m unittest discover -s tools -p 'test_*.py'
 if [ "$standalone" = 1 ]; then

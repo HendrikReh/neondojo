@@ -35,7 +35,7 @@ tools/verify_local.sh --standalone --docs
 tools/verify_local.sh --in-place
 ```
 
-By default, the script tests the committed `HEAD` in the reusable `target/worktrees/verify-local` checkout under the main checkout. Pass `--commit <revision>` to verify another commit. The verification directory keeps its build cache under `target/` and refuses to switch revisions while other files in it are dirty. A lock keeps simultaneous runs apart. Use `--in-place` when testing uncommitted changes.
+By default, the script tests the committed `HEAD` in the reusable `target/worktrees/verify-local` checkout under the main checkout. Pass `--commit <revision>` to verify another commit. The verification directory keeps its build outputs under `target/` and reuses the handbook builder’s ignored `.cache/` directory. It requires a clean checkout before switching revisions. A lock keeps simultaneous runs apart. Use `--in-place` when testing uncommitted changes.
 
 The default checks cover formatting, workspace Clippy with warnings denied, workspace Rust tests against PostgreSQL, the checked-in OpenAPI document, and Python tool tests. The script prints the tested commit, Rust toolchain, and elapsed time. Run the opt-in engine and corpus tests that apply to the change separately.
 
