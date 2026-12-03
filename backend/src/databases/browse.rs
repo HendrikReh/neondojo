@@ -1,7 +1,9 @@
 use super::*;
 
 mod sqlite;
-pub(crate) use sqlite::{browse_library, library_analysis_statuses_on_library, library_match};
+pub(crate) use sqlite::{
+    browse_library, library_analysis_statuses_on_library, library_match, library_matches,
+};
 
 pub(super) const MATCH_PLAY_JOIN: &str = " LEFT JOIN play_sessions ps ON ps.library_match_id=m.id";
 

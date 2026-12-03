@@ -75,6 +75,72 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
     library.close().await
 }
 
+/// SQLite finds the children of a deleted or changed row by the foreign key
+/// alone. Without an index that leads with the key and whose condition is at
+/// most `key IS NOT NULL`, each parent row scans the whole child table:
+/// deleting a match of 5,735 positions then took 40 s.
+#[tokio::test]
+async fn every_foreign_key_leads_an_index_its_lookups_can_use() -> Result<()> {
+    let fixture = fixture();
+    let library = open(fixture.path.clone()).await?;
+    let unindexed = library
+        .read(|db| -> Result<Vec<String>> {
+            let tables: Vec<String> = db
+                .prepare(
+                    "SELECT name FROM sqlite_schema
+                     WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+                )?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut unindexed = Vec::new();
+            for table in tables {
+                let mut keys: Vec<(i64, Vec<String>)> = Vec::new();
+                for key in db
+                    .prepare("SELECT id, \"from\" FROM pragma_foreign_key_list(?1) ORDER BY id, seq")?
+                    .query_map([&table], |row| Ok((row.get(0)?, row.get(1)?)))?
+                {
+                    let (id, column): (i64, String) = key?;
+                    match keys.last_mut() {
+                        Some((last, columns)) if *last == id => columns.push(column),
+                        _ => keys.push((id, vec![column])),
+                    }
+                }
+                let indexes: Vec<(Vec<String>, String)> = db
+                    .prepare(
+                        "SELECT l.name, coalesce(s.sql, '') FROM pragma_index_list(?1) l
+                         LEFT JOIN sqlite_schema s ON s.type = 'index' AND s.name = l.name",
+                    )?
+                    .query_map([&table], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?
+                    .map(|index| {
+                        let (name, sql) = index?;
+                        let columns = db
+                            .prepare("SELECT coalesce(name, '') FROM pragma_index_info(?1) ORDER BY seqno")?
+                            .query_map([&name], |row| row.get(0))?
+                            .collect::<rusqlite::Result<_>>()?;
+                        Ok((columns, sql))
+                    })
+                    .collect::<Result<_>>()?;
+                for (_, columns) in keys {
+                    let usable = indexes.iter().any(|(leading, sql)| {
+                        leading.starts_with(&columns)
+                            && sql.split_once(" WHERE ").is_none_or(|(_, condition)| {
+                                condition.trim_end_matches(';')
+                                    == format!("{} IS NOT NULL", columns[0])
+                            })
+                    });
+                    // The singleton row of `configuration_state` needs none.
+                    if !usable && table != "configuration_state" {
+                        unindexed.push(format!("{table} ({})", columns.join(", ")));
+                    }
+                }
+            }
+            Ok(unindexed)
+        })
+        .await?;
+    assert_eq!(unindexed, Vec::<String>::new());
+    library.close().await
+}
+
 #[tokio::test]
 async fn one_owner_holds_a_library_until_it_closes_it() -> Result<()> {
     let fixture = fixture();

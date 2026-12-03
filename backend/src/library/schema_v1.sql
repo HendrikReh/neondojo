@@ -596,6 +596,10 @@ CREATE INDEX jobs_catalog_position ON jobs (position_uuid, created_at DESC, id D
 CREATE INDEX jobs_engine_match_current ON jobs (match_uuid, COALESCE((engine_snapshot ->> 'engine_id'), 'gnubg'), source_revision, plies DESC, created_at DESC, id DESC) WHERE (kind = 'match') AND (status = 'completed');
 CREATE INDEX jobs_engine_position_ready ON jobs (position_uuid, COALESCE((engine_snapshot ->> 'engine_id'), 'gnubg'), plies DESC, created_at DESC, id DESC) WHERE (kind = 'analysis') AND (status = 'completed') AND (result IS NOT NULL);
 CREATE INDEX jobs_match_history ON jobs (match_uuid, COALESCE(game_no, 0), created_at DESC, id DESC) WHERE kind = 'match';
+-- Foreign-key cascades look up children by the key alone: an index whose
+-- condition names `kind` cannot serve them.
+CREATE INDEX jobs_match_key ON jobs (match_uuid) WHERE match_uuid IS NOT NULL;
+CREATE INDEX jobs_position_key ON jobs (position_uuid) WHERE position_uuid IS NOT NULL;
 CREATE UNIQUE INDEX jobs_one_active ON jobs (position_uuid, kind, plies, engine_config) WHERE (kind <> 'rollout') AND (status IN ('queued', 'running'));
 CREATE UNIQUE INDEX jobs_one_active_match ON jobs (match_uuid, COALESCE(game_no, 0), plies, engine_config) WHERE (kind = 'match') AND (status IN ('queued', 'running'));
 CREATE INDEX jobs_recurring_current ON jobs (match_uuid, source_revision, plies DESC, created_at DESC, id DESC) WHERE (kind = 'match') AND (status = 'completed');
@@ -687,6 +691,7 @@ CREATE TABLE match_analysis_timing (
     CONSTRAINT match_analysis_timing_measured_elapsed_ms_check CHECK ((measured_elapsed_ms >= 0) AND (measured_elapsed_ms < 9e999)),
     CONSTRAINT match_analysis_timing_total_moves_check CHECK (total_moves >= 0)
 ) STRICT;
+CREATE INDEX match_analysis_timing_benchmark_key ON match_analysis_timing (benchmark_id) WHERE benchmark_id IS NOT NULL;
 
 CREATE TABLE match_assessments (
     id BLOB NOT NULL CHECK (length(id) = 16),
@@ -892,6 +897,7 @@ CREATE INDEX move_analyses_game_page ON move_analyses (job_id, game_no, id);
 CREATE INDEX move_analyses_page ON move_analyses (job_id, id);
 CREATE INDEX move_analyses_player ON move_analyses (job_id, player, id);
 CREATE INDEX move_analyses_position_checker ON move_analyses (position_uuid, job_id) WHERE (kind = 'checker') AND (position_uuid IS NOT NULL);
+CREATE INDEX move_analyses_position_key ON move_analyses (position_uuid) WHERE position_uuid IS NOT NULL;
 
 CREATE TABLE native_analysis_revisions (
     job_id BLOB NOT NULL CHECK (length(job_id) = 16),
@@ -1070,6 +1076,7 @@ CREATE TABLE score_practice_profiles (
     CONSTRAINT score_practice_profiles_card_id_fkey FOREIGN KEY (card_id) REFERENCES learning_cards(id) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX score_practice_profiles_expiry ON score_practice_profiles (expires_at);
+CREATE INDEX score_practice_profiles_card ON score_practice_profiles (card_id);
 
 CREATE TABLE similar_practice_summaries (
     id BLOB NOT NULL CHECK (length(id) = 16),
@@ -1104,6 +1111,7 @@ CREATE TABLE study_report_snapshots (
     CONSTRAINT study_report_snapshots_state_check CHECK (json_type((state -> 'review')) = 'object')
 ) STRICT;
 CREATE INDEX study_report_snapshots_recent ON study_report_snapshots (updated_at DESC, id DESC);
+CREATE INDEX study_report_snapshots_library_match ON study_report_snapshots (library_match_id) WHERE library_match_id IS NOT NULL;
 
 CREATE TABLE transfer_practice_seen (
     signature TEXT NOT NULL,

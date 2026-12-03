@@ -8,6 +8,9 @@
 //! | `positions_played_record_*` | [`store_played_record_fingerprints`] |
 //! | `imported_analyses_revision_*` | [`mark_imported_analysis_rows`] |
 //! | `matches_invalidate_decision_index` | [`forget_decision_index_match`] |
+//! | `move_analyses_revision_*`, `match_analysis_games_revision_*` | [`mark_native_analysis_rows`] |
+//! | `imported_analyses_drop_review_hits` | [`drop_review_hits`] |
+//! | `annotations_search_text` | [`annotation_search_text`] |
 //!
 //! Each caller runs the function after every statement that would have fired
 //! the trigger, so a library holds the same derived rows as PostgreSQL.
@@ -216,6 +219,43 @@ pub(crate) fn mark_imported_analysis_rows(db: &Connection, match_ids: &[Uuid]) -
         )?;
     }
     Ok(())
+}
+
+/// Give each job whose saved decisions or checkpoints changed a new
+/// revision, so study data built from the old rows is recognized as stale.
+/// Jobs that no longer exist are skipped.
+pub(crate) fn mark_native_analysis_rows(db: &Connection, job_ids: &[Uuid]) -> Result<()> {
+    let revision = format!("tx:{}", Uuid::new_v4().simple());
+    let mut ids = job_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        db.execute(
+            "INSERT INTO native_analysis_revisions (job_id, revision)
+             SELECT id, ?2 FROM jobs WHERE id = ?1
+             ON CONFLICT (job_id) DO UPDATE SET revision = excluded.revision
+             WHERE revision <> excluded.revision",
+            params![Id(id), revision],
+        )?;
+    }
+    Ok(())
+}
+
+/// Drop the stored review hits of matches whose imported analyses changed.
+pub(crate) fn drop_review_hits(db: &Connection, match_ids: &[Uuid]) -> Result<()> {
+    for &id in match_ids {
+        db.execute("DELETE FROM review_hit_sets WHERE match_id = ?1", [Id(id)])?;
+    }
+    Ok(())
+}
+
+/// The search text of a note with the comment `comment` and the JSON tag
+/// array `tags`, as SQL: `annotations_search_text` on a library.
+pub(crate) fn annotation_search_text(comment: &str, tags: &str) -> String {
+    format!(
+        "nd_lower({comment} || ' ' || coalesce((SELECT group_concat(t.value, ' ' ORDER BY t.key)
+             FROM json_each({tags}) t), ''))"
+    )
 }
 
 /// Drop the decision search's cached rows of a match whose players, played

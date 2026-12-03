@@ -311,7 +311,7 @@ pub(super) async fn write_match_metadata(
     Ok(())
 }
 
-type ExportFile = (Uuid, String, Vec<u8>);
+pub(super) type ExportFile = (Uuid, String, Vec<u8>);
 
 #[derive(sqlx::FromRow)]
 pub(super) struct XgSource {

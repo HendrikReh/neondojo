@@ -242,6 +242,25 @@ pub(crate) async fn library_match(library: &Store, id: Uuid) -> ApiResult<Databa
         .await
 }
 
+/// The library rows of `ids`, in the order of `ids`; missing matches are
+/// omitted. [`database_matches`](super::database_matches) on a library.
+pub(crate) fn library_matches(
+    db: &Connection,
+    ids: &[Uuid],
+) -> rusqlite::Result<Vec<DatabaseMatch>> {
+    let sql = format!(
+        "WITH page AS MATERIALIZED (SELECT m.id AS id, r.key AS n
+             FROM json_each(?1) r JOIN matches m ON m.id = unhex(r.value)),
+         {}
+         SELECT {}{SHOWN_JOINS} ORDER BY x.n",
+        analysis_ctes("page", "shown"),
+        match_columns()
+    );
+    db.prepare(&sql)?
+        .query_map([crate::sqlite_store::codec::Ids(ids)], database_match)?
+        .collect()
+}
+
 /// The Library's analysis status of `match_ids`. With `changed_job`, only
 /// the match that job belongs to, if it is one of them.
 pub(crate) async fn library_analysis_statuses_on_library(

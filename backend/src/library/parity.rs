@@ -191,7 +191,8 @@ pub(crate) async fn compare_transferred(
     require_same(&found, &expected);
 }
 
-fn require_same(found: &Transcript, expected: &Transcript) {
+/// Require `found` to hold the answers of `expected`, step by step.
+pub(crate) fn require_same(found: &Transcript, expected: &Transcript) {
     assert_eq!(found.steps.len(), expected.steps.len());
     for (found, expected) in found.steps.iter().zip(&expected.steps) {
         assert_eq!(

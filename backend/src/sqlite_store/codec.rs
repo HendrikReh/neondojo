@@ -7,6 +7,7 @@
 //! | [`Flag`] (`bool`) | `INTEGER` 0 or 1; any other value is an error |
 //! | [`Json<T>`] | `TEXT` holding compact JSON |
 //! | [`Board`] | 26-byte `BLOB`, one signed checker count per point |
+//! | [`Ids`], [`IdPairs`] | a parameter only: JSON text read with `json_each` |
 //!
 //! Microseconds match PostgreSQL `timestamptz` resolution, so a transferred
 //! library keeps every instant exactly and keyset cursors stay comparable.
@@ -54,6 +55,38 @@ impl From<Uuid> for Id {
 impl From<Id> for Uuid {
     fn from(id: Id) -> Self {
         id.0
+    }
+}
+
+/// A list of UUIDs bound as one parameter: a JSON array of hex strings,
+/// read with `SELECT unhex(value) FROM json_each(?)`. It stands in for
+/// PostgreSQL's `= ANY($1::uuid[])`.
+pub struct Ids<'a>(pub &'a [Uuid]);
+
+impl ToSql for Ids<'_> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        let hex: Vec<String> = self.0.iter().map(|id| id.simple().to_string()).collect();
+        Ok(ToSqlOutput::Owned(Value::Text(
+            serde_json::to_string(&hex).expect("strings serialize"),
+        )))
+    }
+}
+
+/// Pairs of UUIDs bound as one parameter: a JSON object from hex string to
+/// hex string, read with `SELECT unhex(key) AS old, unhex(value) AS new FROM
+/// json_each(?)`. It stands in for PostgreSQL's `unnest($old, $new)`.
+pub struct IdPairs<'a>(pub &'a std::collections::HashMap<Uuid, Uuid>);
+
+impl ToSql for IdPairs<'_> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        let pairs: serde_json::Map<String, serde_json::Value> = self
+            .0
+            .iter()
+            .map(|(old, new)| (old.simple().to_string(), new.simple().to_string().into()))
+            .collect();
+        Ok(ToSqlOutput::Owned(Value::Text(
+            serde_json::Value::Object(pairs).to_string(),
+        )))
     }
 }
 

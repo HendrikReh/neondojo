@@ -241,7 +241,8 @@ fn insert_positions(
     Ok(ids)
 }
 
-fn insert_games(db: &Connection, match_id: Uuid, games: &[MatchGame]) -> Result<()> {
+/// Catalog the games of a match.
+pub(crate) fn insert_games(db: &Connection, match_id: Uuid, games: &[MatchGame]) -> Result<()> {
     let mut statement = db.prepare_cached(
         "INSERT INTO match_games (id, match_uuid, game_no, position_count, white_score,
              black_score, crawford, cube_enabled)

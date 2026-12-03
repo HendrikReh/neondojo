@@ -35,7 +35,7 @@ use actions::*;
 pub use browse::browse;
 use browse::*;
 pub(crate) use browse::{
-    DATE_FIELDS, MATCH_TYPES, RESULT_STATES, sort_spec, valid_match_points_range,
+    DATE_FIELDS, MATCH_TYPES, RESULT_STATES, library_matches, sort_spec, valid_match_points_range,
 };
 use repo::*;
 pub(crate) use repo::{
@@ -69,6 +69,17 @@ pub(crate) async fn library_analysis_statuses_in(
             library_analysis_statuses_on_library(library, match_ids.to_vec(), changed_job).await
         }
         None => library_analysis_statuses(&state.pool, match_ids, changed_job).await,
+    }
+}
+
+/// [`library_bulk_job_statuses`] on the store `state` runs on.
+pub(crate) async fn library_bulk_job_statuses_in(
+    state: &AppState,
+    job_ids: &[Uuid],
+) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
+    match state.library() {
+        Some(library) => sqlite::bulk_job_statuses(library, job_ids.to_vec()).await,
+        None => library_bulk_job_statuses(&state.pool, job_ids).await,
     }
 }
 

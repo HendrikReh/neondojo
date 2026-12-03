@@ -3,7 +3,7 @@
 
 use super::parity::{self, MISSING_GNUBG, OnLibrary, Transcript};
 use crate::{
-    api::{AppState, STORE_CLOSED},
+    api::AppState,
     databases::DatabaseWrite,
     domain_error::ErrorKind,
     engine::Engine,
@@ -211,10 +211,10 @@ async fn collections_and_imports_match_postgres(pool: PgPool) {
     parity::compare(pool, MISSING_GNUBG, |state| state, collections_and_imports).await;
 }
 
-/// Removing matches with their collection needs the library actions, which
-/// have not moved yet; the library refuses it and keeps everything.
+/// A library deletes a collection together with its matches, and keeps one
+/// that holds matches unless asked to delete them.
 #[tokio::test]
-async fn a_library_keeps_a_collection_whose_matches_it_cannot_remove_yet() {
+async fn a_library_deletes_a_collection_with_its_matches() {
     let library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
     let facade = &library.facade;
     let events = facade.create_database(write("Events", None)).await.unwrap();
@@ -223,16 +223,29 @@ async fn a_library_keeps_a_collection_whose_matches_it_cannot_remove_yet() {
         .await
         .unwrap();
     let refused = facade
-        .delete_database(events.id, events.version, true)
+        .delete_database(events.id, events.version, false)
         .await
         .unwrap_err();
-    assert_eq!(refused.kind, ErrorKind::ServiceUnavailable);
-    assert_eq!(refused.body.error, STORE_CLOSED);
+    assert_eq!(refused.kind, ErrorKind::Conflict);
     let kept = facade.list_databases().await.unwrap();
     assert_eq!(
         kept.iter().find(|d| d.id == events.id).unwrap().match_count,
         1
     );
+    facade
+        .delete_database(events.id, events.version, true)
+        .await
+        .unwrap();
+    let left = facade.list_databases().await.unwrap();
+    assert!(left.iter().all(|d| d.id != events.id));
+    let matches: i64 = library
+        .store()
+        .read(|db| -> anyhow::Result<i64> {
+            Ok(db.query_row("SELECT count(*) FROM matches", [], |row| row.get(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(matches, 0);
 
     // The schema guards the built-in collections like PostgreSQL's trigger.
     let guarded = library

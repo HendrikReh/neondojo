@@ -63,7 +63,7 @@ Each step lands as its own pull requests on `main`. Steps 3 to 7 can run in para
 - [x] `sqlite_store`: writer thread with foreground and background lanes, snapshot reads, interruption of cancelled reads, rollback on error, panic and cancellation, post-commit hooks, passive checkpoints, schema versions with atomic upgrade and refusal of foreign or newer files.
 - [x] Column codecs.
 - [x] Schema functions registered on every connection, starting with `nd_lower`. A file that uses them cannot be written by a connection without them.
-- [x] Main schema version 1 in [`library/schema_v1.sql`](../../../backend/src/library/schema_v1.sql): all 64 tables with their columns, keys, check constraints, generated columns and 87 B-tree indexes, the `counters` table, and the rows a new PostgreSQL database starts with. Tests compare tables, columns, types, nullability, generated columns and sequences with the PostgreSQL catalog, and the three ported functions with their PL/pgSQL originals. Version 1 stays editable until the cutover release; from then on released versions are immutable. Views, triggers and search indexes follow with [their areas](#schema-objects-owed-by-the-area-ports).
+- [x] Main schema version 1 in [`library/schema_v1.sql`](../../../backend/src/library/schema_v1.sql): all 64 tables with their columns, keys, check constraints, generated columns and 87 B-tree indexes (93 since the library actions added six for foreign-key lookups), the `counters` table, and the rows a new PostgreSQL database starts with. Tests compare tables, columns, types, nullability, generated columns and sequences with the PostgreSQL catalog, and the three ported functions with their PL/pgSQL originals. Version 1 stays editable until the cutover release; from then on released versions are immutable. Views, triggers and search indexes follow with [their areas](#schema-objects-owed-by-the-area-ports).
 - [x] [One-way transfer](#transfer-from-postgresql) from a PostgreSQL database inside one `REPEATABLE READ READ ONLY` snapshot into a new SQLite file, with row counts and a content hash per table. Rehearsed on the real library.
 
 #### Schema objects owed by the area ports
@@ -146,7 +146,7 @@ Match import for all formats, collections, browse and search, match edits, delet
 
 - [x] **Collections and import.** List, create and rename collections; delete or empty a collection without matches. Import of every format with positions, game and move catalogs, imported analyses, the player catalog, the source platform, the played-record fingerprint and the analysis revision. The match summary and the competition review guard.
 - [x] **Library browse and metadata.** `search_matches` with every filter, sort, numbered page and cursor; name and note search; the match row with analysis status, performance rating, notes and play session; reading and editing match metadata; the Library's analysis status of visible rows. The analysis catalog and player side views.
-- [ ] **Library actions.** Copy, move, delete with retention, tags, emptying collections with matches, duplicates. Copying carries completed jobs, checkpoints, move analyses and job events, so this slice also writes the job and analysis revision rows PostgreSQL derives in triggers.
+- [x] **Library actions.** Copy, move, delete with retention, tags, emptying and deleting collections with matches, duplicates, export, and the progress of tracked whole-match jobs. Copying carries completed jobs, checkpoints, move analyses and job events, so this slice also writes the job and analysis revision rows PostgreSQL derives in triggers.
 - [ ] **Notes, saved positions and bookmarks.** Annotations with tags and search text, saved positions, bookmarks and saved searches.
 - [ ] **Position browser.** Filters, the either-die filter, the move catalog reads.
 - [ ] **Players.** Player directory, merges and aliases, virtual profiles, `player_match_sides` and `virtual_player_sides`, `player_scope`.
@@ -156,8 +156,6 @@ Match import for all formats, collections, browse and search, match edits, delet
 **Derived rows.** PostgreSQL derives the player catalog, the source platform, the played-record fingerprint and the analysis revision in triggers. [`library::derived`](../../../backend/src/library/derived.rs) writes the same rows in Rust, called by the write that changes their source, inside its transaction. A port that writes `matches`, `positions` or `imported_analyses` calls the matching function after the statement that would have fired the trigger.
 
 **Import.** [`store::matches::sqlite`](../../../backend/src/store/matches/sqlite.rs) writes a prepared import in one write: the collection check, the duplicate check on `(database_id, sha256)`, `match_no` from `counters`, the match, its player catalog, positions and fingerprint, games, moves and analyses. Conversion and parsing stay outside the write, as on PostgreSQL. Two imports of one file store it once.
-
-**Not yet.** Deleting a collection that holds matches, or emptying one, needs match deletion and retention from the library actions slice; the library answers 503 with the store-closed message and changes nothing.
 
 **Parity.** [`library/import_tests.rs`](../../../backend/src/library/import_tests.rs) runs a collections-and-import scenario through the facade on both stores and compares every row an import writes, derived rows included, for eight XG, BGF, SGF and OpenGammon sources, and opt-in two `.mat` sources through GNUbg. The source platform rule and the competition review guard are compared with PostgreSQL's own trigger function and SQL expression.
 
@@ -191,6 +189,36 @@ Match import for all formats, collections, browse and search, match edits, delet
 `library::browse_tests::timings_on_a_library_file` measures them; it is ignored and needs `NEONDOJO_LIBRARY`, and with `NEONDOJO_POSTGRES` it also reads the source database.
 
 **Parity.** [`library/browse_tests.rs`](../../../backend/src/library/browse_tests.rs) seeds PostgreSQL with eight imports, whole-match, game and position analyses in every state, two rated performance ratings, a stored and a stale analysis choice, four play sessions, match and position notes, edited metadata and a virtual profile, transfers it into a library, and runs one facade scenario on both: every sort in both directions walked by cursor, player and occurrence sorts, every filter, numbered pages, refusals, a cursor whose anchor left the filter, metadata reads and edits, and analysis statuses. A second test compares every row of the five views.
+
+#### Library actions as built
+
+**Actions.** [`databases/actions/sqlite.rs`](../../../backend/src/databases/actions/sqlite.rs) copies, moves, deletes and tags one match per write, as PostgreSQL uses one transaction per match. The library has one writer, so the duplicate check before a copy or move is final and the row locks PostgreSQL takes against concurrent copies, imports, note saves and job submissions are not needed. A copy takes the next `match_no` from `counters` and copies positions, games, imported analyses, moves, notes on every target, completed jobs with their checkpoints, saved decisions and a `completed` job event, and the analysis choice, mapping each id to its copy. Each table is copied in one statement that joins the id pairs, bound as one JSON parameter ([`IdPairs`](../../../backend/src/sqlite_store/codec.rs)). The job copy is built from the columns of `jobs`, as PostgreSQL's `jsonb_populate_record` copy is.
+
+**Retention.** [`position_retention/sqlite.rs`](../../../backend/src/position_retention/sqlite.rs) moves the saved positions of a deleted match to a saved-position host before the delete, in the same order as PostgreSQL: the game catalog of a match imported before it existed, the rollout rules read from the stored file, the host match and the games of its positions, game and match notes, retained moves, imported analyses, rollouts of retained occurrences, whole-match jobs with decisions on retained positions (their performance rating cleared, their other decisions and checkpoints dropped), the positions and the analysis choice. Deleting or emptying a collection retains the saved positions of each of its matches.
+
+**Derived rows.** Besides the rows of the earlier slices, these writes produce what PostgreSQL derives in triggers: `native_analysis_revisions` for jobs whose saved decisions or checkpoints change ([`derived::mark_native_analysis_rows`](../../../backend/src/library/derived.rs)), the imported analysis revision and dropped review hits when retention moves imported analyses, the player catalog of a copy and of a moved match, the platform of a host, and the search text of a note whose tags change or that is copied.
+
+**Duplicates, export and job progress.** The duplicate finder groups by match length and played record with `row_number()` and lists the first 50 members of a group, read from `matches_played_record_idx`. Export reads the sources from one snapshot. The progress of tracked whole-match jobs keeps the competition review guard.
+
+**Parity.** [`library/actions_tests.rs`](../../../backend/src/library/actions_tests.rs) adds to the browse seed saved positions in four matches, notes on every target, rollouts of a retained position, a retained move and a dropped position, analysis choices of a job and of imported analyses, a match without a game catalog or rollout rules whose place names a source platform, a whole-match analysis of a running competition, and matches in Paused Matches and Engine Duels. It transfers the seed into a library and runs one scenario on both stores: tags with every outcome, copies and moves with every outcome and refusal, duplicates walked by cursor, job progress, exports of every format, deletions that are busy, retain context or recover a game catalog, refused and permitted collection deletions, and emptying Engine Duels. It then compares 17 tables row by row, with new ids numbered by first appearance and each store's revision tokens named `kept` or `new`. Mutations of the SQLite code were caught in 24 of 25 cases. The survivor copies a note's search text instead of deriving it; both give the same text.
+
+**Indexes for foreign keys.** SQLite finds the children of a deleted row by the foreign key alone, and uses an index only if it leads with the key and its condition is at most `key IS NOT NULL`. `jobs.match_uuid`, `jobs.position_uuid` and `move_analyses.position_uuid` had only indexes with a `kind` condition, so deleting a match scanned both tables once per position: 40 s for the largest match, 136 s for a collection of 20 matches. Version 1 adds `key IS NOT NULL` indexes for them and for the three smaller tables with the same gap; `library::tests::every_foreign_key_leads_an_index_its_lookups_can_use` keeps every foreign key covered.
+
+**Timings.** On the real library (230 matches, transferred from PostgreSQL), facade calls in one process. PostgreSQL ran only the read-only cases, since the live database is not written to:
+
+| Case | SQLite | PostgreSQL |
+| --- | --- | --- |
+| Duplicates, first page (2 groups, 4 matches) | 4 ms | 42 ms |
+| Progress of 50 whole-match jobs | 14 ms | 12 ms |
+| Export 10 matches as SGF | 101 ms | 134 ms |
+| Tag 20 matches | 76 ms | |
+| Copy the largest match (5,735 positions) | 679 ms | |
+| Copy 20 matches | 2.96 s | |
+| Delete the copy of the largest match | 163 ms | |
+| Delete a collection with its 20 matches | 823 ms | |
+| Delete the largest match, retaining 100 saved positions | 201 ms | |
+
+`library::actions_tests::action_timings_on_a_library_file` measures them on a clone of `NEONDOJO_LIBRARY` with this build's indexes; it is ignored, and with `NEONDOJO_POSTGRES` it also reads the source database.
 
 ### 4. Analysis and jobs
 

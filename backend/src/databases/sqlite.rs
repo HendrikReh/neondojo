@@ -1,16 +1,20 @@
 //! Match collections on the SQLite library.
 
-use super::{Database, DatabaseRemoval, MetadataWrite, conflict};
+use super::{
+    Database, DatabaseRemoval, ExportFormat, ExportSources, LibraryBulkJobStatus, MAX_EXPORT_BYTES,
+    MetadataWrite, XgSource, conflict,
+};
 use crate::{
-    api::{ApiError, ApiResult, STORE_CLOSED},
+    api::{ApiError, ApiResult},
     engine_matches::ENGINE_DUELS_DATABASE_ID,
-    play::PAUSED_MATCHES_DATABASE_ID,
+    play::{ACTIVE_COMPETITION_SQLITE, PAUSED_MATCHES_DATABASE_ID},
     sqlite_store::{
         Store,
-        codec::{Flag, Id, Micros},
+        codec::{Flag, Id, Ids, Micros},
     },
 };
 use axum::http::StatusCode;
+use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
 
@@ -141,24 +145,29 @@ pub(super) async fn remove(
             if version != expected_version {
                 return Err(conflict("Database changed; reload before deleting"));
             }
-            let holds_matches: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM matches WHERE database_id = ?1)",
-                [Id(id)],
-                |row| row.get(0),
-            )?;
-            if holds_matches {
-                if matches!(
+            let ids: Vec<Uuid> = tx
+                .prepare("SELECT id FROM matches WHERE database_id = ?1 ORDER BY id")?
+                .query_map([Id(id)], |row| row.get::<_, Id>(0).map(Uuid::from))?
+                .collect::<rusqlite::Result<_>>()?;
+            if !ids.is_empty()
+                && matches!(
                     removal,
                     DatabaseRemoval::Delete {
                         delete_matches: false
                     }
-                ) {
-                    return Err(conflict(
-                        "Database is not empty; delete_matches=true is required",
-                    ));
-                }
-                return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, STORE_CLOSED.into()));
+                )
+            {
+                return Err(conflict(
+                    "Database is not empty; delete_matches=true is required",
+                ));
             }
+            if super::actions::sqlite::any_active(tx, &ids)? {
+                return Err(conflict("Database has queued or running analyses"));
+            }
+            for &match_id in &ids {
+                crate::position_retention::sqlite::preserve(tx, match_id)?;
+            }
+            tx.execute("DELETE FROM matches WHERE database_id = ?1", [Id(id)])?;
             match removal {
                 DatabaseRemoval::Clear => tx.execute(
                     "UPDATE databases SET version = version + 1, updated_at = ?2 WHERE id = ?1",
@@ -249,4 +258,116 @@ pub(super) fn destination_refusal(db: &Connection, id: Uuid) -> rusqlite::Result
         )));
     }
     Ok((!library_database_exists(db, id)?).then(ApiError::missing))
+}
+
+/// [`library_bulk_job_statuses`](super::library_bulk_job_statuses) on a
+/// library: one row per requested id, in the order requested.
+pub(super) async fn bulk_job_statuses(
+    library: &Store,
+    ids: Vec<Uuid>,
+) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
+    library
+        .read(move |db| {
+            let sql = format!(
+                "SELECT unhex(r.value), j.match_uuid, coalesce(j.status, 'missing'),
+                     coalesce(j.progress, 0), coalesce(j.completed_games, 0),
+                     coalesce(j.total_games, 0)
+                 FROM json_each(?1) r
+                 LEFT JOIN jobs j ON j.id = unhex(r.value) AND j.kind = 'match'
+                     AND j.game_no IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM play_sessions live
+                         WHERE live.library_match_id = j.match_uuid AND {ACTIVE_COMPETITION_SQLITE})
+                 ORDER BY r.key"
+            );
+            let rows = db
+                .prepare(&sql)?
+                .query_map([Ids(&ids)], |row| {
+                    Ok(LibraryBulkJobStatus {
+                        id: row.get::<_, Id>(0)?.0,
+                        match_id: row.get::<_, Option<Id>>(1)?.map(Uuid::from),
+                        status: row.get(2)?,
+                        progress: row.get(3)?,
+                        completed_games: row.get(4)?,
+                        total_games: row.get(5)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        })
+        .await
+}
+
+/// [`load_export_sources`](super::load_export_sources) on a library, from
+/// one snapshot.
+pub(super) async fn load_export_sources(
+    library: &Store,
+    ids: Vec<Uuid>,
+    format: ExportFormat,
+) -> ApiResult<ExportSources> {
+    library
+        .read(move |db| -> ApiResult<_> {
+            let original = format == ExportFormat::Original;
+            let sizes: Vec<i64> = db
+                .prepare(if original {
+                    "SELECT length(original) FROM matches
+                     WHERE id IN (SELECT unhex(value) FROM json_each(?1)) AND NOT collection_only"
+                } else {
+                    "SELECT length(CAST(sgf AS BLOB)) FROM matches
+                     WHERE id IN (SELECT unhex(value) FROM json_each(?1)) AND NOT collection_only"
+                })?
+                .query_map([Ids(&ids)], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            if sizes.len() != ids.len() {
+                return Err(ApiError::missing());
+            }
+            if sizes.iter().sum::<i64>() > MAX_EXPORT_BYTES {
+                return Err(ApiError::invalid("Export exceeds 64 MiB"));
+            }
+            Ok(if format == ExportFormat::Xg {
+                ExportSources::Xg(
+                    db.prepare(
+                        "SELECT id, filename, sgf, played_on, tournament, round, place FROM matches
+                         WHERE id IN (SELECT unhex(value) FROM json_each(?1)) ORDER BY id",
+                    )?
+                    .query_map([Ids(&ids)], |row| {
+                        let played_on: Option<String> = row.get(3)?;
+                        Ok(XgSource {
+                            id: row.get::<_, Id>(0)?.0,
+                            filename: row.get(1)?,
+                            sgf: row.get(2)?,
+                            played_on: played_on
+                                .map(|date| {
+                                    NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(|error| {
+                                        rusqlite::Error::FromSqlConversionFailure(
+                                            3,
+                                            rusqlite::types::Type::Text,
+                                            Box::new(error),
+                                        )
+                                    })
+                                })
+                                .transpose()?,
+                            tournament: row.get(4)?,
+                            round: row.get(5)?,
+                            place: row.get(6)?,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<_>>()?,
+                )
+            } else {
+                ExportSources::Files(
+                    db.prepare(if original {
+                        "SELECT id, filename, original FROM matches
+                         WHERE id IN (SELECT unhex(value) FROM json_each(?1)) ORDER BY id"
+                    } else {
+                        "SELECT id, filename, CAST(sgf AS BLOB) FROM matches
+                         WHERE id IN (SELECT unhex(value) FROM json_each(?1)) ORDER BY id"
+                    })?
+                    .query_map([Ids(&ids)], |row| {
+                        Ok((row.get::<_, Id>(0)?.0, row.get(1)?, row.get(2)?))
+                    })?
+                    .collect::<rusqlite::Result<_>>()?,
+                )
+            })
+        })
+        .await
 }

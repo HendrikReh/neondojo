@@ -18,7 +18,7 @@ use sqlx::PgPool;
 use std::path::PathBuf;
 use uuid::Uuid;
 
-const SOURCES: [&str; 8] = [
+pub(super) const SOURCES: [&str; 8] = [
     "WC2014.xg",
     "xg-rollout.xg",
     "tutorial.bgf",
@@ -31,13 +31,13 @@ const SOURCES: [&str; 8] = [
 
 const VIRTUAL_PLAYER: Uuid = Uuid::from_u128(0xb1);
 
-fn fixture(name: &str) -> PathBuf {
+pub(super) fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name)
 }
 
-fn job(n: u128) -> Uuid {
+pub(super) fn job(n: u128) -> Uuid {
     Uuid::from_u128(0xa0 + n)
 }
 
@@ -56,8 +56,8 @@ fn rated_result(engine: &str, plies: i32, profile: &str, white: f64, black: f64)
 }
 
 /// What the scenario needs to know about the seeded database.
-struct Seeded {
-    events: Uuid,
+pub(super) struct Seeded {
+    pub(super) events: Uuid,
     matches: Vec<Uuid>,
     profile: Uuid,
     position_id: String,
@@ -65,7 +65,7 @@ struct Seeded {
 
 /// Import every source into two collections, then add what users and jobs
 /// add later.
-async fn seed(pool: &PgPool) -> Seeded {
+pub(super) async fn seed(pool: &PgPool) -> Seeded {
     let facade = BackendFacade::new(AppState::new(
         pool.clone(),
         Engine::new(MISSING_GNUBG.into()),

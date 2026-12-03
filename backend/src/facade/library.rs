@@ -81,7 +81,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'a, Vec<databases::LibraryBulkJobStatus>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(databases::library_bulk_job_statuses(&self.state.pool, job_ids).await?)
+            Ok(databases::library_bulk_job_statuses_in(&self.state, job_ids).await?)
         })
     }
 
@@ -170,7 +170,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, DuplicateMatchPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(duplicate_matches::find(&self.state.pool, query).await?)
+            Ok(duplicate_matches::find_in(&self.state, query).await?)
         })
     }
 
@@ -198,7 +198,7 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             databases::export_to_path_service(
-                &self.state.pool,
+                &self.state,
                 ExportRequest { match_ids, format },
                 destination,
             )

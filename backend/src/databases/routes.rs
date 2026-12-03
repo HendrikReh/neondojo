@@ -136,7 +136,7 @@ pub(crate) async fn apply_actions_service(
         return Err(DomainError::invalid("Unknown library action"));
     }
     if ["copy", "move"].contains(&a.action.as_str()) {
-        require_library_destination(&state.pool, a.required_destination()?).await?;
+        require_destination(state, a.required_destination()?).await?;
     }
     a.add_tags = a
         .add_tags
@@ -151,6 +151,7 @@ pub(crate) async fn apply_actions_service(
         .iter()
         .map(|s| normalize_tag(s))
         .collect::<ApiResult<Vec<_>>>()?;
+    let a = std::sync::Arc::new(a);
     let mut seen = HashSet::new();
     let mut results = Vec::new();
     for &id in &a.match_ids {
@@ -158,7 +159,15 @@ pub(crate) async fn apply_actions_service(
             results.push(action_item(id, "duplicate_request", None, None));
             continue;
         }
-        results.push(action_one(&state.pool, &a, id).await?)
+        results.push(match state.library() {
+            Some(library) => {
+                let a = a.clone();
+                library
+                    .write(move |tx| actions::sqlite::action_one(tx, &a, id))
+                    .await?
+            }
+            None => action_one(&state.pool, &a, id).await?,
+        })
     }
     state.wake_browse_matches(
         results
@@ -176,7 +185,7 @@ struct ExportArtifact {
 }
 
 async fn build_export_service(
-    pool: &PgPool,
+    state: &AppState,
     r: ExportRequest,
 ) -> Result<ExportArtifact, DomainError> {
     if r.match_ids.is_empty() || r.match_ids.len() > MAX_EXPORTS {
@@ -186,7 +195,13 @@ async fn build_export_service(
     if r.match_ids.iter().any(|id| !seen.insert(*id)) {
         return Err(DomainError::invalid("Duplicate match IDs are not allowed"));
     }
-    let files = match load_export_sources(pool, &r.match_ids, r.format).await? {
+    let sources = match state.library() {
+        Some(library) => {
+            sqlite::load_export_sources(library, r.match_ids.clone(), r.format).await?
+        }
+        None => load_export_sources(&state.pool, &r.match_ids, r.format).await?,
+    };
+    let files = match sources {
         ExportSources::Files(files) => files,
         ExportSources::Xg(sources) => {
             // The conversion replays every checker play, so it runs off the async
@@ -291,11 +306,11 @@ async fn build_zip_archive_off_worker(
 }
 
 pub(crate) async fn export_to_path_service(
-    pool: &PgPool,
+    state: &AppState,
     r: ExportRequest,
     destination: &FsPath,
 ) -> Result<PathBuf, DomainError> {
-    let artifact = build_export_service(pool, r).await?;
+    let artifact = build_export_service(state, r).await?;
     let target = if tokio::fs::metadata(destination)
         .await
         .is_ok_and(|metadata| metadata.is_dir())
@@ -400,7 +415,7 @@ pub(super) async fn export(
     State(s): State<AppState>,
     Json(r): Json<ExportRequest>,
 ) -> ApiResult<Response> {
-    let artifact = build_export_service(&s.pool, r).await?;
+    let artifact = build_export_service(&s, r).await?;
     let disposition = format!(
         "attachment; filename=\"{}\"",
         artifact

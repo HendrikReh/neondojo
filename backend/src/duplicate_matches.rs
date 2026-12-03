@@ -21,6 +21,8 @@ use sqlx::PgPool;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
+mod sqlite;
+
 const DEFAULT_GROUPS: i64 = 50;
 const MAX_GROUPS: i64 = 100;
 /// Listed members per group; `match_count` reports the full size.
@@ -76,7 +78,7 @@ async fn duplicate_matches(
     State(state): State<AppState>,
     Query(q): Query<DuplicateMatchQuery>,
 ) -> ApiResult<Json<DuplicateMatchPage>> {
-    Ok(Json(find(&state.pool, q).await?))
+    Ok(Json(find_in(&state, q).await?))
 }
 
 /// One page of duplicate groups with the totals over all pages. Binds the
@@ -116,21 +118,7 @@ struct GroupRow {
 }
 
 pub async fn find(pool: &PgPool, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
-    let limit = q.limit.unwrap_or(DEFAULT_GROUPS);
-    if !(1..=MAX_GROUPS).contains(&limit) {
-        return Err(ApiError::invalid("limit must be between 1 and 100"));
-    }
-    let after = q
-        .after
-        .as_deref()
-        .map(|cursor| {
-            cursor
-                .parse::<i64>()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| ApiError::invalid("Invalid cursor"))
-        })
-        .transpose()?;
+    let (limit, after) = page_request(&q)?;
     if let Some(id) = q.database_id {
         crate::databases::require_library_database(pool, id).await?;
     }
@@ -146,16 +134,52 @@ pub async fn find(pool: &PgPool, q: DuplicateMatchQuery) -> ApiResult<DuplicateM
         .fetch_all(pool)
         .await
         .map_err(anyhow::Error::from)?;
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .take(limit as usize)
+        .flat_map(|row| row.ids.iter().copied())
+        .collect();
+    let members = database_matches(pool, &ids).await?;
+    Ok(page(rows, limit, members))
+}
+
+/// [`find`] on the store `state` runs on.
+pub async fn find_in(state: &AppState, q: DuplicateMatchQuery) -> ApiResult<DuplicateMatchPage> {
+    match state.library() {
+        Some(library) => sqlite::find(library, q).await,
+        None => find(&state.pool, q).await,
+    }
+}
+
+/// The page size and the cursor of a request.
+fn page_request(q: &DuplicateMatchQuery) -> ApiResult<(i64, Option<i64>)> {
+    let limit = q.limit.unwrap_or(DEFAULT_GROUPS);
+    if !(1..=MAX_GROUPS).contains(&limit) {
+        return Err(ApiError::invalid("limit must be between 1 and 100"));
+    }
+    let after = q
+        .after
+        .as_deref()
+        .map(|cursor| {
+            cursor
+                .parse::<i64>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| ApiError::invalid("Invalid cursor"))
+        })
+        .transpose()?;
+    Ok((limit, after))
+}
+
+/// A page of at most `limit` of the group `rows`, which hold one more row
+/// when another page follows, with their listed `members` in group order.
+fn page(rows: Vec<GroupRow>, limit: i64, members: Vec<DatabaseMatch>) -> DuplicateMatchPage {
     let (total_groups, total_matches) = rows
         .first()
         .map_or((0, 0), |row| (row.total_groups, row.total_matches));
     let more = rows.len() as i64 > limit;
     let rows = &rows[..rows.len().min(limit as usize)];
-    let ids: Vec<Uuid> = rows
-        .iter()
-        .flat_map(|row| row.ids.iter().copied())
-        .collect();
-    let mut members = database_matches(pool, &ids).await?.into_iter().peekable();
+    let mut members = members.into_iter().peekable();
     let groups = rows
         .iter()
         .map(|row| DuplicateMatchGroup {
@@ -168,14 +192,14 @@ pub async fn find(pool: &PgPool, q: DuplicateMatchQuery) -> ApiResult<DuplicateM
             items: std::iter::from_fn(|| members.next_if(|m| row.ids.contains(&m.id))).collect(),
         })
         .collect();
-    Ok(DuplicateMatchPage {
+    DuplicateMatchPage {
         groups,
         next_cursor: more
             .then(|| rows.last().map(|row| row.first_match_no.to_string()))
             .flatten(),
         total_groups,
         total_matches,
-    })
+    }
 }
 
 /// Support for the ignored large-library performance test: the plan of the

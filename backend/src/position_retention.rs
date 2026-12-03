@@ -157,5 +157,7 @@ pub(crate) async fn preserve(tx: &mut Transaction<'_, Postgres>, source: Uuid) -
     Ok(())
 }
 
+pub(crate) mod sqlite;
+
 #[cfg(test)]
 mod tests;

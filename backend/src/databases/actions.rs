@@ -1,5 +1,7 @@
 use super::*;
 
+pub(crate) mod sqlite;
+
 /// Whether a queued or running job belongs to one of the matches `$1`. The
 /// status filter reads the few active jobs from `jobs_active_claim`, so the
 /// cost does not depend on the number of matches or finished jobs.
