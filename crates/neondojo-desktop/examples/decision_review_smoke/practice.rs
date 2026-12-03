@@ -17,7 +17,7 @@ use neondojo_board::{MovePreview, project_move};
 use neondojo_desktop::workspaces::positions::practice_board::CheckerPracticeDraft;
 use neondojo_i18n::{Locale, format_decimal, format_equity, localize_decision};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 #[derive(Deserialize)]
 struct NativeQuestion {
@@ -238,6 +238,62 @@ pub(super) fn compare(sqlite_path: PathBuf, output: PathBuf) -> Result<()> {
     })
 }
 
+/// Read history in a fresh process after the GPUI has finished all four cases.
+pub(super) fn compare_history(path: PathBuf) -> Result<()> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let sqlite = DecisionLibrary::sqlite(path).await?;
+            let pg = DecisionLibrary::postgres(&std::env::var("DATABASE_URL")?).await?;
+            let DecisionLibrary::Postgres(core) = &pg else {
+                unreachable!()
+            };
+            // The checks run in separate processes and can straddle midnight.
+            // SQLite tests verify local day assignment separately.
+            let expected: Vec<(String, i64, i64, f64)> = sqlx::query_as(
+                "SELECT player,count(*),count(*) FILTER (WHERE verdict='best'),
+                        avg(equity_loss)::double precision
+                 FROM mistake_practice_attempts GROUP BY player",
+            )
+            .fetch_all(&core.state().pool)
+            .await?;
+            let actual = sqlite.practice_history().await?;
+            let mut by_player = BTreeMap::<_, (i64, i64, f64)>::new();
+            for day in &actual {
+                let (attempts, best, loss) = by_player.entry(day.player.as_str()).or_default();
+                *attempts += day.attempts;
+                *best += day.best;
+                *loss += day.average_equity_loss * day.attempts as f64;
+            }
+            ensure!(
+                expected.iter().map(|row| row.1).sum::<i64>() == 3,
+                "Expected three PostgreSQL checks"
+            );
+            ensure!(
+                by_player.len() == expected.len(),
+                "Different history player counts"
+            );
+            for (player, attempts, best, mean) in expected {
+                let &(count, correct, total_loss) = by_player
+                    .get(player.as_str())
+                    .with_context(|| format!("SQLite history for {player}"))?;
+                ensure!(
+                    (count, correct) == (attempts, best)
+                        && (total_loss / count as f64 - mean).abs() < 1e-12,
+                    "History differs for {player}: SQLite {:?} vs PostgreSQL {:?}",
+                    (count, correct, total_loss / count as f64),
+                    (attempts, best, mean)
+                );
+            }
+            println!(
+                "{}",
+                serde_json::json!({"verified_practice_history": actual})
+            );
+            Ok(())
+        })
+}
+
 #[derive(Default)]
 pub(super) struct NativeRound {
     case: usize,
@@ -250,6 +306,7 @@ impl NativeRound {
     pub(super) fn advance(
         &mut self,
         cases: &[Case],
+        expect_history: bool,
         stage: &mut u8,
         window: &mut Window,
         cx: &mut App,
@@ -259,6 +316,30 @@ impl NativeRound {
                 .try_find(id)
                 .is_some_and(|e| e.disabled() != Some(true))
         };
+        if self.case == cases.len() {
+            if *stage == 11 && enabled("errors-practice-history") {
+                window.click("errors-practice-history", cx);
+                *stage = 12;
+            } else if *stage == 12 && window.try_find("practice-history-row-0").is_some() {
+                let row = window.find("practice-history-row-0");
+                assert!(row.visible());
+                assert!(
+                    row.label()
+                        .is_some_and(|label| { label.contains(" · Douglas Mayfield · ") }),
+                    "Unexpected daily history: {:?}",
+                    row.label()
+                );
+                window.click("practice-history-close", cx);
+                *stage = 13;
+            } else if *stage == 13 && window.try_find("practice-history-row-0").is_none() {
+                assert_eq!(
+                    window.find("error-row-0").label(),
+                    self.first_row.as_deref()
+                );
+                return true;
+            }
+            return false;
+        }
         let case = &cases[self.case];
         match *stage {
             0 if enabled("review-error-search") => window.click("review-error-search", cx),
@@ -388,7 +469,11 @@ impl NativeRound {
                 self.skipped = 0;
                 self.movement = 0;
                 *stage = 1;
-                return self.case == cases.len();
+                if self.case == cases.len() {
+                    *stage = 11;
+                    return !expect_history;
+                }
+                return false;
             }
             _ => return false,
         }

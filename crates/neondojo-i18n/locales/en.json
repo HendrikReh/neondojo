@@ -1,5 +1,7 @@
 {
   "decisionReview": {
+    "noPracticeHistory": "No scored practice answers yet.",
+    "historyPlayer": "Player",
     "errorSearch": "Error search",
     "errorSearchPlayer": "Player name",
     "errorSearchPrompt": "Enter the full player name to search imported errors.",

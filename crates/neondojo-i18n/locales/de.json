@@ -1,5 +1,7 @@
 {
   "decisionReview": {
+    "noPracticeHistory": "Noch keine bewerteten Übungsantworten.",
+    "historyPlayer": "Spieler",
     "errorSearch": "Fehlersuche",
     "errorSearchPlayer": "Spielername",
     "errorSearchPrompt": "Gib den vollständigen Spielernamen ein, um importierte Fehler zu suchen.",

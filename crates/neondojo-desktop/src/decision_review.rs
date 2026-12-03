@@ -3,6 +3,7 @@ mod error_search;
 mod library;
 mod list;
 mod metadata;
+mod practice_history;
 mod recovery;
 
 pub use recovery::{BackupReviewTo, ImportReviewPath, RestoreReviewFrom};
@@ -35,7 +36,7 @@ use library::{FolderImport, LibraryMode, LibraryPage, LibraryView, import_folder
 use list::DecisionList;
 use neondojo::decision_library::{
     Decision, DecisionLibrary, ErrorSearchCursor, ErrorSearchPage, ImportedPracticeQuestion,
-    ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewTarget,
+    PracticeHistoryDay, ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewTarget,
 };
 use neondojo_board::{BoardPosition, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, format_equity, format_percent};
@@ -174,6 +175,7 @@ enum Operation {
     ErrorSearch(String, Option<ReviewKind>, Vec<Option<ErrorSearchCursor>>),
     OpenError(ReviewTarget),
     PracticeResults(Vec<ReviewTarget>),
+    PracticeHistory,
     Select(i32),
     Event(uuid::Uuid),
     ReviewTarget(ReviewTarget),
@@ -196,7 +198,8 @@ enum Outcome {
         Vec<Option<ErrorSearchCursor>>,
     ),
     Imported(FolderImport),
-    PracticeResults(Vec<ImportedPracticeQuestion>),
+    PracticeResults(Vec<ImportedPracticeQuestion>, Arc<DecisionLibrary>),
+    PracticeHistory(Vec<PracticeHistoryDay>),
     Deleted(uuid::Uuid),
 }
 
@@ -327,6 +330,7 @@ impl Review {
             Operation::ErrorSearch(..) => "error_search",
             Operation::OpenError(_) => "error_open",
             Operation::PracticeResults(_) => "error_practice",
+            Operation::PracticeHistory => "error_practice_history",
             Operation::Select(_) | Operation::Event(_) | Operation::ReviewTarget(_) => "select",
             Operation::Save(_) => "save",
             Operation::SavePosition(_) => "save_position",
@@ -375,7 +379,13 @@ impl Review {
                     Some(db.open_review_target(target).await?)
                 }
                 Operation::PracticeResults(targets) => {
-                    return Ok(Outcome::PracticeResults(db.practice_page(targets).await?));
+                    return Ok(Outcome::PracticeResults(
+                        db.practice_page(targets).await?,
+                        db,
+                    ));
+                }
+                Operation::PracticeHistory => {
+                    return Ok(Outcome::PracticeHistory(db.practice_history().await?));
                 }
                 Operation::ErrorSearch(player, kind, cursors) => {
                     let after = cursors.last().copied().flatten();
@@ -442,7 +452,7 @@ impl Review {
                         view.errors.show(player, kind, cursors, page);
                         cx.notify();
                     }
-                    Ok(Outcome::PracticeResults(questions)) => {
+                    Ok(Outcome::PracticeResults(questions, db)) => {
                         if questions.is_empty() {
                             view.error = Some(
                                 I18n::t(current_locale(cx), "recurring-mistakes", "noQuestions")
@@ -450,9 +460,13 @@ impl Review {
                             );
                         } else {
                             crate::workspaces::positions::open_imported_practice(
-                                window, cx, questions,
+                                window, cx, questions, db,
                             );
                         }
+                        cx.notify();
+                    }
+                    Ok(Outcome::PracticeHistory(days)) => {
+                        practice_history::open(days, window, cx);
                         cx.notify();
                     }
                     Ok(Outcome::Imported(report)) => {
@@ -900,7 +914,12 @@ impl Render for Review {
             );
         layout = layout.child(self.recovery_controls(cx));
         if self.errors.visible {
-            layout = layout.child(self.errors.render(self.busy, self.decision.is_some(), cx));
+            layout = layout.child(self.errors.render(
+                self.busy,
+                self.decision.is_some(),
+                matches!(self.db.as_deref(), Some(DecisionLibrary::Sqlite(_))),
+                cx,
+            ));
         } else if self.library.visible {
             layout = layout.child(self.library.render(self.busy, standalone, cx));
         } else if self.decisions.visible
