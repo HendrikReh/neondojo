@@ -1,6 +1,6 @@
 # Porting the main NeonDojo app from PostgreSQL to SQLite
 
-**3 December 2026 · branch `claude/sqlite-main-port` · baseline `fc857f35`**
+**3 December 2026 · branch `claude/sqlite-main-port` · baseline `6c90ae37`**
 
 Decisions taken on 3 December 2026: the main app moves to embedded SQLite and PostgreSQL is removed at cutover; an existing PostgreSQL library is carried over by a one-way transfer; the REST API on port 8787 is retired and its integration tests move to `BackendFacade`. This plan supersedes the product-decision sections of the [standalone plan](2026-12-01-standalone-mac-sqlite.md). Its [port contracts](2026-12-01-standalone-mac-sqlite.md#3-sqlite-implementation-if-selected) and [backup rules](2026-12-01-standalone-mac-sqlite.md#4-sqlite-native-backup-and-recovery) stay in force.
 
@@ -69,7 +69,7 @@ Each step lands as its own pull requests on `main`. Steps 3 to 7 can run in para
 
 - [ ] `AppState` storage dispatch and `CoreRuntime` start on a library file (`--sqlite-library <path>` during the port).
 - [ ] One process owns the library: lockfile under the support directory, refusal of non-local volumes, complete shutdown before exit.
-- [ ] Job and restore notifications over in-process broadcast, fed from `after_commit`. This builds on the `PgListener` replacement in issue 440.
+- [ ] Job and restore notifications fed from `after_commit`. They already travel over in-process broadcast channels since the issue 440 refactor.
 - [ ] Settings, configuration profiles, engine installations and opening-book settings (38 statements). The main window opens on SQLite.
 
 ### 3. Library
@@ -109,5 +109,3 @@ Replace the PostgreSQL URL in `app_context.rs` with the library path, move the d
 | Branch | Content | Effect on this plan |
 | --- | --- | --- |
 | `codex/standalone-practice-history` (uncommitted) | Practice history in the standalone library | Lands first. Step 8 imports its tables. |
-| `fix/nd-440-441-refactor-ci` (uncommitted) | `TokioBridge` simplification, removal of Tauri origins and `rebuild_demo.py` | Lands first. Step 2 builds on it. |
-| Shared checkout (uncommitted) | AGENTS files describing SQLite as the target store | Lands first. Step 9 rewrites them for the final state. |
