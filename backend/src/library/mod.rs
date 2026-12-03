@@ -14,14 +14,14 @@ pub(crate) mod parity;
 #[cfg(test)]
 mod tests;
 
-use crate::sqlite_store::{Schema, Store};
+use crate::sqlite_store::{Schema, Store, lock::FileLock};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use rusqlite::Transaction;
 use std::{
-    fs::{self, File, OpenOptions, TryLockError},
+    fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 /// `NDJ2`. The Standalone library uses `NDJ1`, so neither app opens the
@@ -76,12 +76,13 @@ pub async fn open(path: PathBuf) -> Result<Store> {
 ///
 /// One writer thread orders all writes and publishes their notifications
 /// inside this process, so a second process on the same file would bypass
-/// both. A lock on the sibling file `<name>.lock` keeps it out until
-/// [`Library::close`] or until the last clone is dropped.
+/// both. A lock on the sibling file `<name>.lock` keeps it out, and keeps a
+/// second open in this process out, until [`Library::close`] or until the
+/// last clone is dropped.
 #[derive(Clone)]
 pub struct Library {
     store: Store,
-    lock: Arc<File>,
+    lock: Arc<Mutex<Option<FileLock>>>,
 }
 
 impl Library {
@@ -89,11 +90,11 @@ impl Library {
     /// when it does not exist. Its folder must exist on a local disk.
     pub async fn open(path: PathBuf) -> Result<Self> {
         let (path, lock) = tokio::task::spawn_blocking(move || claim(&path)).await??;
-        // A failed open drops the lock file and with it the lock.
+        // A failed open drops the lock.
         let store = open(path).await?;
         Ok(Self {
             store,
-            lock: Arc::new(lock),
+            lock: Arc::new(Mutex::new(Some(lock))),
         })
     }
 
@@ -105,13 +106,14 @@ impl Library {
     /// open the library.
     pub async fn close(&self) -> Result<()> {
         let closed = self.store.close().await;
-        let unlocked = self.lock.unlock().context("Release the library lock");
-        closed.and(unlocked)
+        // Dropping the lock releases it.
+        self.lock.lock().unwrap_or_else(|e| e.into_inner()).take();
+        closed
     }
 }
 
 /// Resolve `path`, check its volume, and take the library lock.
-fn claim(path: &Path) -> Result<(PathBuf, File)> {
+fn claim(path: &Path) -> Result<(PathBuf, FileLock)> {
     let name = path.file_name().context("Choose a library file")?;
     let folder = match path.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
@@ -123,21 +125,12 @@ fn claim(path: &Path) -> Result<(PathBuf, File)> {
     let path = folder.join(name);
     let mut lock_name = name.to_owned();
     lock_name.push(".lock");
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(folder.join(lock_name))
-        .context("Create the library lock file")?;
-    match lock.try_lock() {
-        Ok(()) => Ok((path, lock)),
-        Err(TryLockError::WouldBlock) => bail!(
-            "The library {} is already open in another NeonDojo window or process",
-            path.display()
-        ),
-        Err(TryLockError::Error(error)) => Err(error).context("Lock the library"),
-    }
+    let already_open = format!(
+        "The library {} is already open in another NeonDojo window or process",
+        path.display()
+    );
+    let lock = FileLock::acquire(folder.join(lock_name), &already_open)?;
+    Ok((path, lock))
 }
 
 /// SQLite's locks and the shared WAL index are only reliable on a local file

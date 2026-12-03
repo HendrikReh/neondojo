@@ -113,6 +113,77 @@ async fn one_owner_holds_a_library_until_it_closes_it() -> Result<()> {
     Library::open(fixture.path.clone()).await?.close().await
 }
 
+/// Child processes started on other threads briefly share every open file
+/// description. A closed library must still reopen at once while engines
+/// start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_library_reopens_while_other_threads_start_processes() -> Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let fixture = fixture();
+    let stop = Arc::new(AtomicBool::new(false));
+    let spawners = (0..4)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = std::process::Command::new("/usr/bin/true").status();
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut reopened = Ok(());
+    for _ in 0..100 {
+        reopened = match Library::open(fixture.path.clone()).await {
+            Ok(library) => library.close().await,
+            Err(error) => Err(error),
+        };
+        if reopened.is_err() {
+            break;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for spawner in spawners {
+        spawner.join().expect("process spawner panicked");
+    }
+    reopened
+}
+
+const LOCK_PROBE: &str = "NEONDOJO_TEST_MAIN_LIBRARY_LOCK_PROBE";
+
+/// Runs in a child process of `another_process_cannot_open_an_open_library`.
+#[tokio::test]
+#[ignore = "helper process for another_process_cannot_open_an_open_library"]
+async fn lock_probe() -> Result<()> {
+    match std::env::var_os(LOCK_PROBE) {
+        Some(path) => Library::open(PathBuf::from(path)).await?.close().await,
+        None => Ok(()),
+    }
+}
+
+#[tokio::test]
+async fn another_process_cannot_open_an_open_library() -> Result<()> {
+    let fixture = fixture();
+    let module = module_path!().split_once("::").map_or("", |(_, path)| path);
+    let probe = || -> Result<bool> {
+        Ok(std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", &format!("{module}::lock_probe"), "--ignored"])
+            .env(LOCK_PROBE, &fixture.path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?
+            .success())
+    };
+    let owner = Library::open(fixture.path.clone()).await?;
+    assert!(!probe()?, "another process opened a library this one holds");
+    owner.close().await?;
+    assert!(probe()?, "another process could not open a closed library");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_library_needs_an_existing_folder_and_a_file_name() {
     let fixture = fixture();

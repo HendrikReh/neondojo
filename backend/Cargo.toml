@@ -16,7 +16,6 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures-util = "0.3"
 libc = "0.2"
 fsrs = { version = "=6.6.2", default-features = false }
-libc = "0.2"
 neondojo-rules = { path = "../crates/neondojo-rules" }
 rusqlite = { version = "0.32", features = ["bundled", "backup", "functions"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

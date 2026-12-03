@@ -1,6 +1,5 @@
 mod backup;
 mod deletion;
-mod lock;
 
 use super::{
     Decision, LibraryMatch, MatchDetails, NEIGHBORS, Neighbors, PAGE_SIZE, ReviewTarget,
