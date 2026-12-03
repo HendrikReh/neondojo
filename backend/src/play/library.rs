@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 pub const BOT_DATABASE_ID: Uuid = Uuid::from_u128(3);
 pub const PAUSED_MATCHES_DATABASE_ID: Uuid = Uuid::from_u128(4);
+pub(super) const MATCH_ADVANCED_JOB_ERROR: &str =
+    "Match advanced during analysis; analyze the current match again";
 
 pub async fn lock_bot_database(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
     sqlx::query_scalar::<_, Uuid>("SELECT id FROM databases WHERE id=$1 FOR UPDATE")
@@ -160,22 +162,54 @@ pub(super) enum ArchiveTarget {
     NewIn(Uuid),
 }
 
+/// Normalized, replayed, and hashed library archive payload computed outside
+/// any database transaction.
+pub(super) struct PreparedSync {
+    sgf: String,
+    imported: crate::import::ImportedMatch,
+    source_moves: Vec<crate::import::sgf::SourceMove>,
+    hash: String,
+}
+
+impl PreparedSync {
+    /// Builds, normalizes, replays, and hashes the archived SGF off the async
+    /// runtime before any database transaction is opened.
+    pub(super) async fn prepare(session: &PlaySession, sgf: &str) -> Result<Self> {
+        // The archived source needs no database state.
+        let source = source(session, sgf);
+        tokio::task::spawn_blocking(move || {
+            let mut source_moves = Vec::new();
+            let (sgf, imported) =
+                normalize_and_replay_native(source, false, Some(&mut source_moves))?;
+            let hash = format!("{:x}", Sha256::digest(sgf.as_bytes()));
+            anyhow::Ok(Self {
+                sgf,
+                imported,
+                source_moves,
+                hash,
+            })
+        })
+        .await?
+    }
+}
+
+pub(super) struct SyncOutcome {
+    pub(super) match_id: Uuid,
+    pub(super) invalidated_jobs: Vec<Uuid>,
+}
+
 pub(super) async fn sync(
     tx: &mut Transaction<'_, Postgres>,
     session: &PlaySession,
-    sgf: &str,
+    prepared: PreparedSync,
     target: ArchiveTarget,
-) -> Result<Uuid> {
-    // The archived source needs no database state. Parse it off the async
-    // worker while the caller's transaction is open.
-    let source = source(session, sgf);
-    let (sgf, imported, source_moves, hash) = tokio::task::spawn_blocking(move || {
-        let mut source_moves = Vec::new();
-        let (sgf, imported) = normalize_and_replay_native(source, false, Some(&mut source_moves))?;
-        let hash = format!("{:x}", Sha256::digest(sgf.as_bytes()));
-        anyhow::Ok((sgf, imported, source_moves, hash))
-    })
-    .await??;
+) -> Result<SyncOutcome> {
+    let PreparedSync {
+        sgf,
+        imported,
+        source_moves,
+        hash,
+    } = prepared;
     let id = match target {
         ArchiveTarget::Existing(id) => id,
         ArchiveTarget::NewIn(_) => Uuid::new_v4(),
@@ -197,11 +231,36 @@ pub(super) async fn sync(
         .bind(id)
         .fetch_one(&mut **tx)
         .await?;
+    let mut invalidated_jobs = Vec::new();
     if old_source != sgf {
         // A worker must not append checkpoints for a superseded source. Preserve
         // completed history and position analyses, fence in-flight match jobs.
-        sqlx::query("WITH invalidated AS (UPDATE jobs SET status='failed',error='Match advanced during analysis; analyze the current match again',lease_token=NULL,lease_until=NULL,updated_at=now() WHERE match_uuid=$1 AND kind='match' AND status IN ('queued','running') RETURNING id,progress,error,total_games,completed_games) INSERT INTO job_events(job_id,event,data) SELECT id,'failed',jsonb_build_object('status','failed','progress',progress,'error',error,'total_games',total_games,'completed_games',completed_games) FROM invalidated")
-            .bind(id).execute(&mut **tx).await?;
+        invalidated_jobs = sqlx::query_scalar(
+            "WITH invalidated AS (
+                 UPDATE jobs
+                 SET status='failed',error=$2,lease_token=NULL,lease_until=NULL,updated_at=now()
+                 WHERE match_uuid=$1 AND kind='match' AND status IN ('queued','running')
+                 RETURNING id,progress,error,total_games,completed_games
+             ),
+             events AS (
+                 INSERT INTO job_events(job_id,event,data)
+                 SELECT id,'failed',jsonb_build_object('status','failed','progress',progress,'error',error,'total_games',total_games,'completed_games',completed_games)
+                 FROM invalidated
+             )
+             SELECT id FROM invalidated",
+        )
+        .bind(id)
+        .bind(MATCH_ADVANCED_JOB_ERROR)
+        .fetch_all(&mut **tx)
+        .await?;
+        if !invalidated_jobs.is_empty() {
+            sqlx::query(
+                "UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=ANY($1)",
+            )
+            .bind(&invalidated_jobs)
+            .execute(&mut **tx)
+            .await?;
+        }
     }
     let stored: Vec<crate::model::Position> =
         sqlx::query_as("SELECT * FROM positions WHERE match_uuid=$1 ORDER BY ordinal")
@@ -271,7 +330,10 @@ pub(super) async fn sync(
         .execute(&mut **tx)
         .await?;
     }
-    Ok(id)
+    Ok(SyncOutcome {
+        match_id: id,
+        invalidated_jobs,
+    })
 }
 
 /// One transaction per legacy session; no native replay and no checkpoint or
@@ -280,21 +342,49 @@ pub async fn backfill(pool: &PgPool) -> Result<usize> {
     let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM play_sessions WHERE NOT library_archived AND library_match_id IS NULL ORDER BY id LIMIT 100").fetch_all(pool).await?;
     let mut count = 0;
     for id in ids {
-        let mut tx = pool.begin().await?;
-        lock_bot_database(&mut tx).await?;
-        let row: Option<(sqlx::types::Json<PlaySession>, String)> = sqlx::query_as("SELECT state,sgf FROM play_sessions WHERE id=$1 AND NOT library_archived AND library_match_id IS NULL FOR UPDATE")
-            .bind(id).fetch_optional(&mut *tx).await?;
-        if let Some((session, sgf)) = row {
-            sync(
-                &mut tx,
-                &session,
-                &sgf,
-                ArchiveTarget::NewIn(BOT_DATABASE_ID),
+        loop {
+            let row: Option<(i64, sqlx::types::Json<PlaySession>, String)> = sqlx::query_as(
+                "SELECT version,state,sgf FROM play_sessions WHERE id=$1 AND NOT library_archived AND library_match_id IS NULL",
             )
+            .bind(id)
+            .fetch_optional(pool)
             .await?;
-            count += 1;
+            let Some((version, session, sgf)) = row else {
+                break;
+            };
+            let prepared = PreparedSync::prepare(&session, &sgf).await?;
+            let mut tx = pool.begin().await?;
+            lock_bot_database(&mut tx).await?;
+            let locked: Option<(i64, String)> = sqlx::query_as(
+                "SELECT version,sgf FROM play_sessions WHERE id=$1 AND NOT library_archived AND library_match_id IS NULL FOR UPDATE",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match locked {
+                None => {
+                    tx.commit().await?;
+                    break;
+                }
+                Some((locked_version, locked_sgf))
+                    if locked_version == version && locked_sgf == sgf =>
+                {
+                    sync(
+                        &mut tx,
+                        &session,
+                        prepared,
+                        ArchiveTarget::NewIn(BOT_DATABASE_ID),
+                    )
+                    .await?;
+                    tx.commit().await?;
+                    count += 1;
+                    break;
+                }
+                Some(_) => {
+                    tx.rollback().await?;
+                }
+            }
         }
-        tx.commit().await?;
     }
     Ok(count)
 }
@@ -319,4 +409,31 @@ pub(super) async fn update_mode_metadata(
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sync_does_not_parse_or_replay_inside_transaction() {
+        let source = include_str!("library.rs");
+        let sync_start = source
+            .find("pub(super) async fn sync(")
+            .expect("sync function must exist");
+        let backfill_start = source[sync_start..]
+            .find("pub async fn backfill(")
+            .expect("backfill function must follow sync");
+        let sync_body = &source[sync_start..sync_start + backfill_start];
+        assert!(
+            sync_body.contains("prepared: PreparedSync"),
+            "library::sync must require PreparedSync computed before opening a transaction"
+        );
+        assert!(
+            !sync_body.contains("normalize_and_replay_native"),
+            "library::sync must not call normalize_and_replay_native inside an open transaction"
+        );
+        assert!(
+            !sync_body.contains("spawn_blocking"),
+            "library::sync must not run spawn_blocking work inside an open transaction"
+        );
+    }
 }

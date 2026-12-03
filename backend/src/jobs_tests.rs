@@ -665,3 +665,71 @@ async fn finishing_a_job_prunes_only_its_progress_events(pool: PgPool) {
         ["running", "queued", "running", "failed"]
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn shutdown_releases_owned_leases_without_touching_other_workers(pool: PgPool) {
+    let engine = SleepingEngine::new();
+    let state = AppState::new(pool.clone(), engine.engine());
+    let owned_id = queued_position_job(&pool).await;
+    let foreign_id = Uuid::new_v4();
+    let foreign_token = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO jobs(id,position_uuid,kind,plies,status,attempts,lease_token,lease_until)
+         SELECT $1,position_uuid,'analysis',2,'running',1,$3,now()+interval '120 seconds'
+         FROM jobs WHERE id=$2",
+    )
+    .bind(foreign_id)
+    .bind(owned_id)
+    .bind(foreign_token)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let stop = CancellationToken::new();
+    let worker_handle = tokio::spawn(worker(state.clone(), stop.clone()));
+    let pid = engine.pid().await;
+    assert_eq!(status(&pool, owned_id).await.0, "running");
+
+    // Clean worker shutdown stops the engine and proactively releases the owned lease.
+    stop.cancel();
+    tokio::time::timeout(Duration::from_secs(5), worker_handle)
+        .await
+        .expect("worker must stop cleanly")
+        .unwrap();
+    terminated(pid).await;
+
+    let released = store::get_job(&pool, owned_id).await.unwrap().unwrap();
+    assert_eq!(released.status, "queued");
+    assert_eq!(released.attempts, 0);
+    let released_lease: (Option<Uuid>, Option<chrono::DateTime<chrono::Utc>>) =
+        sqlx::query_as("SELECT lease_token, lease_until FROM jobs WHERE id=$1")
+            .bind(owned_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(released_lease, (None, None));
+    assert_eq!(event_names(&pool, owned_id).await, ["running", "queued"]);
+
+    // Another process's active lease must remain untouched.
+    assert_eq!(
+        status(&pool, foreign_id).await,
+        ("running".into(), None, Some(foreign_token))
+    );
+
+    // Startup recovery (`recover_expired`) recovers only expired leases, not active ones.
+    let expired_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO jobs(id,position_uuid,kind,plies,status,attempts,lease_token,lease_until)
+         SELECT $1,position_uuid,'analysis',3,'running',1,$3,now()-interval '5 seconds'
+         FROM jobs WHERE id=$2",
+    )
+    .bind(expired_id)
+    .bind(owned_id)
+    .bind(Uuid::new_v4())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(recover_expired(&pool).await.unwrap(), 1);
+    assert_eq!(status(&pool, expired_id).await.0, "queued");
+    assert_eq!(status(&pool, foreign_id).await.0, "running");
+}

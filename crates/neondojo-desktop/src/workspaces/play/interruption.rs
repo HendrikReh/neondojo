@@ -338,6 +338,26 @@ pub fn is_resignation_declined(err: &DomainError) -> bool {
                 .starts_with("The bot declined this resignation."))
 }
 
+/// Detects the backend's 409 benchmark-in-progress conflict where the session
+/// version itself is still valid and the user can retry once the benchmark ends.
+pub fn is_benchmark_conflict(err: &DomainError) -> bool {
+    err.kind == ErrorKind::Conflict
+        && err
+            .body
+            .error
+            .starts_with("A benchmark is using the engines")
+}
+
+/// Detects Play session-version 409 conflicts (`"Session changed; reload before …"`
+/// or structured `revision_conflict`) distinguished from benchmark conflicts.
+pub fn is_session_version_conflict(err: &DomainError) -> bool {
+    err.kind == ErrorKind::Conflict
+        && !is_benchmark_conflict(err)
+        && (err.body.code.as_deref() == Some("revision_conflict")
+            || err.body.error.starts_with("Session changed;")
+            || err.body.error.contains("reload before"))
+}
+
 /// Maps backend severity string (`"none"`, `"doubtful"`, `"bad"`, `"blunder"`, `"very_bad"`)
 /// into [`MoveSeverity`].
 pub fn parse_play_severity(value: Option<&str>) -> MoveSeverity {

@@ -282,10 +282,11 @@ pub(crate) async fn sample_game(
     .execute(pool)
     .await?;
     if changed.rows_affected() == 0 {
-        // The game checkpoint may have cleared active state while this update
-        // waited for its row lock. That is benign only for the live owner.
-        let owns: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND attempts=$3 AND status='running' AND lease_until>statement_timestamp())")
-            .bind(job.id).bind(token).bind(job.attempts).fetch_one(pool).await?;
+        // The game checkpoint may have cleared active state (and reset attempts
+        // to 1) while this update waited for its row lock. That is benign only
+        // for the live lease owner.
+        let owns: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>statement_timestamp())")
+            .bind(job.id).bind(token).fetch_one(pool).await?;
         return Ok(owns);
     }
     Ok(true)
@@ -307,7 +308,7 @@ pub(crate) async fn confirm_game(
     moves: i64,
     elapsed_ms: f64,
 ) -> Result<()> {
-    let changed = sqlx::query("UPDATE match_analysis_timing SET completed_moves=completed_moves+$4,timed_moves=timed_moves+$4,measured_elapsed_ms=measured_elapsed_ms+$5,active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1 AND lease_token=$2 AND attempt=$3")
+    let changed = sqlx::query("UPDATE match_analysis_timing SET completed_moves=completed_moves+$4,timed_moves=timed_moves+$4,measured_elapsed_ms=measured_elapsed_ms+$5,active_started_at=NULL,active_elapsed_ms=0,attempt=1 WHERE job_id=$1 AND lease_token=$2 AND attempt=$3")
         .bind(job.id).bind(token).bind(job.attempts).bind(moves).bind(elapsed_ms).execute(&mut **tx).await?;
     ensure!(
         changed.rows_affected() == 1,

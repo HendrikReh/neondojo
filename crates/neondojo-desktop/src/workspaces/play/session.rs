@@ -14,7 +14,9 @@ use crate::app_context::DesktopAppContext;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::local_state::LocalUiState;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::workspaces::play::interruption::{PlayActionKind, is_resignation_declined};
+use crate::workspaces::play::interruption::{
+    PlayActionKind, is_resignation_declined, is_session_version_conflict,
+};
 use gpui_kit::{App, Context, EventEmitter, Task, Window};
 use neondojo::domain_error::{DomainError, ErrorKind};
 use neondojo::facade::BackendFacade;
@@ -45,6 +47,7 @@ pub struct PlaySessionError {
     pub kind: ErrorKind,
     pub message: String,
     pub resignation_declined: bool,
+    pub session_version_conflict: bool,
 }
 
 impl PlaySessionError {
@@ -53,6 +56,7 @@ impl PlaySessionError {
             kind: err.kind,
             message: format_domain_error(locale, err),
             resignation_declined: is_resignation_declined(err),
+            session_version_conflict: is_session_version_conflict(err),
         }
     }
 
@@ -61,6 +65,7 @@ impl PlaySessionError {
             kind,
             message: message.into(),
             resignation_declined: false,
+            session_version_conflict: false,
         }
     }
 }
@@ -123,6 +128,7 @@ pub struct PlaySessionEntity {
     in_flight: InFlight,
     generation: u64,
     error: Option<PlaySessionError>,
+    needs_reload_after_conflict: bool,
     retry_session_id: Option<Uuid>,
     persist_path: Option<PathBuf>,
 }
@@ -136,6 +142,7 @@ impl PlaySessionEntity {
             in_flight: InFlight::None,
             generation: 0,
             error: None,
+            needs_reload_after_conflict: false,
             retry_session_id: None,
             persist_path,
         }
@@ -165,10 +172,33 @@ impl PlaySessionEntity {
         self.error.as_ref()
     }
 
+    /// True when the local session version conflicted with the server and
+    /// must be reloaded before continuing (Reload banner stays non-dismissible).
+    pub fn requires_reload(&self) -> bool {
+        self.needs_reload_after_conflict
+            || self
+                .error
+                .as_ref()
+                .is_some_and(|err| err.session_version_conflict)
+    }
+
     pub fn clear_error(&mut self, cx: &mut Context<Self>) {
+        if self.requires_reload() {
+            return;
+        }
         if self.error.take().is_some() {
             cx.notify();
         }
+    }
+
+    #[cfg(test)]
+    pub fn inject_domain_error_for_test(
+        &mut self,
+        err: DomainError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.handle_mutation_error(err, window, cx);
     }
 
     pub fn retry_session_id(&self) -> Option<Uuid> {
@@ -314,6 +344,7 @@ impl PlaySessionEntity {
                         if restoring && err.kind == ErrorKind::NotFound {
                             entity.forget_stored_session(session_id, cx);
                             entity.retry_session_id = None;
+                            entity.needs_reload_after_conflict = false;
                             entity.error = None;
                             cx.emit(PlaySessionEvent::StoredSessionMissing);
                             cx.notify();
@@ -356,7 +387,7 @@ impl PlaySessionEntity {
             let Ok(result) = write_task.await else {
                 return;
             };
-            let _ = this.update_in(cx, |entity, _window, cx| {
+            let _ = this.update_in(cx, |entity, window, cx| {
                 if entity.generation != token {
                     return;
                 }
@@ -373,10 +404,7 @@ impl PlaySessionEntity {
                     }
                     Err(err) => {
                         entity.accept_session(fallback_session, None, false, true, cx);
-                        let parsed = PlaySessionError::from_domain(current_locale(cx), &err);
-                        entity.error = Some(parsed.clone());
-                        cx.emit(PlaySessionEvent::Error(parsed));
-                        cx.notify();
+                        entity.handle_mutation_error(err, window, cx);
                     }
                 }
             });
@@ -563,7 +591,7 @@ impl PlaySessionEntity {
             let Ok(result) = write_task.await else {
                 return;
             };
-            let _ = this.update_in(cx, |entity, _window, cx| {
+            let _ = this.update_in(cx, |entity, window, cx| {
                 if entity.generation != token {
                     return;
                 }
@@ -583,10 +611,7 @@ impl PlaySessionEntity {
                         }
                     }
                     Err(err) => {
-                        let parsed = PlaySessionError::from_domain(current_locale(cx), &err);
-                        entity.error = Some(parsed.clone());
-                        cx.emit(PlaySessionEvent::Error(parsed));
-                        cx.notify();
+                        entity.handle_mutation_error(err, window, cx);
                     }
                 }
             });
@@ -597,6 +622,34 @@ impl PlaySessionEntity {
         };
         cx.notify();
         true
+    }
+
+    fn handle_mutation_error(
+        &mut self,
+        err: DomainError,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let parsed = PlaySessionError::from_domain(current_locale(cx), &err);
+        let version_conflict = parsed.session_version_conflict;
+        if version_conflict {
+            self.needs_reload_after_conflict = true;
+        }
+        self.error = Some(parsed.clone());
+        cx.emit(PlaySessionEvent::Error(parsed));
+        if version_conflict
+            && let Some(id) = self
+                .session
+                .as_ref()
+                .map(|s| s.id)
+                .or(self.retry_session_id)
+        {
+            // Auto-reload the authoritative server state when a backend is
+            // connected; if reload cannot start (or fails), the error banner
+            // remains non-dismissible until a fresh session is accepted.
+            let _ = self.load_session(id, false, false, window, cx);
+        }
+        cx.notify();
     }
 
     fn accept_session(
@@ -612,6 +665,7 @@ impl PlaySessionEntity {
         let same_game =
             same_session && previous.as_ref().is_some_and(|p| p.game_no == next.game_no);
         self.error = None;
+        self.needs_reload_after_conflict = false;
         self.retry_session_id = Some(next.id);
         self.persist_session_id(Some(next.id), cx);
 

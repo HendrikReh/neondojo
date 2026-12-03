@@ -42,6 +42,62 @@ pub(super) async fn persist_session_with_report(
     sync: bool,
     completed_report: Option<&PlaySession>,
 ) -> Result<PlaySession, DomainError> {
+    persist_session_with_report_and_prepare(
+        state,
+        session,
+        sgf,
+        native_id,
+        version,
+        sync,
+        completed_report,
+        library::PreparedSync::prepare,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn persist_session_with_report_and_prepare<'a, F, Fut>(
+    state: &AppState,
+    session: &'a PlaySession,
+    sgf: &'a str,
+    native_id: &str,
+    version: i64,
+    sync: bool,
+    completed_report: Option<&PlaySession>,
+    prepare: F,
+) -> Result<PlaySession, DomainError>
+where
+    F: FnOnce(&'a PlaySession, &'a str) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<library::PreparedSync>>,
+{
+    // Normalize, replay, and hash the archived SGF before opening the write transaction.
+    let prepared = if sync {
+        Some(prepare(session, sgf).await?)
+    } else {
+        None
+    };
+    persist_session_with_prepared(
+        state,
+        session,
+        sgf,
+        native_id,
+        version,
+        prepared,
+        completed_report,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn persist_session_with_prepared(
+    state: &AppState,
+    session: &PlaySession,
+    sgf: &str,
+    native_id: &str,
+    version: i64,
+    prepared: Option<library::PreparedSync>,
+    completed_report: Option<&PlaySession>,
+) -> Result<PlaySession, DomainError> {
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let linked = library::lock_match(&mut tx, session.id, &[])
         .await?
@@ -69,20 +125,30 @@ pub(super) async fn persist_session_with_report(
             "Session changed; reload before playing",
         ));
     }
+    let mut invalidated_jobs = Vec::new();
     if let Some(match_id) = linked {
-        if sync {
-            library::sync(
+        if let Some(prepared) = prepared {
+            let outcome = library::sync(
                 &mut tx,
                 &current,
-                sgf,
+                prepared,
                 library::ArchiveTarget::Existing(match_id),
             )
             .await?;
+            invalidated_jobs = outcome.invalidated_jobs;
         } else {
             library::update_mode_metadata(&mut tx, &current, match_id).await?;
         }
     }
     tx.commit().await.map_err(anyhow::Error::from)?;
+    if !invalidated_jobs.is_empty() {
+        for job_id in invalidated_jobs {
+            state
+                .running_jobs
+                .cancel_with_reason(job_id, library::MATCH_ADVANCED_JOB_ERROR);
+        }
+        state.wake.notify_one();
+    }
     if let Some(match_id) = linked {
         state.wake_browse_match(match_id);
     }
@@ -111,6 +177,7 @@ pub(super) async fn insert_saved_session(
 ) -> Result<(), DomainError> {
     let sgf = "";
     let native_id = "";
+    let prepared = library::PreparedSync::prepare(session, sgf).await?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     library::lock_bot_database(&mut tx).await?;
     sqlx::query(
@@ -124,15 +191,14 @@ pub(super) async fn insert_saved_session(
     .execute(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    session.library_match_id = Some(
-        library::sync(
-            &mut tx,
-            session,
-            sgf,
-            library::ArchiveTarget::NewIn(BOT_DATABASE_ID),
-        )
-        .await?,
-    );
+    let outcome = library::sync(
+        &mut tx,
+        session,
+        prepared,
+        library::ArchiveTarget::NewIn(BOT_DATABASE_ID),
+    )
+    .await?;
+    session.library_match_id = Some(outcome.match_id);
     sqlx::query("UPDATE play_sessions SET state=$2 WHERE id=$1")
         .bind(session.id)
         .bind(sqlx::types::Json(&*session))
@@ -144,4 +210,123 @@ pub(super) async fn insert_saved_session(
         state.wake_browse_match(match_id);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn persist_session_prepares_before_opening_transaction() {
+        let source = include_str!("repo.rs");
+        let start = source
+            .find("async fn persist_session_with_report_and_prepare")
+            .expect("prepare wrapper must exist");
+        let end = source[start..]
+            .find("async fn persist_session_with_prepared")
+            .expect("tx writer must follow prepare wrapper");
+        let prepare_fn = &source[start..start + end];
+        assert!(
+            !prepare_fn.contains(".begin("),
+            "prepare wrapper must complete before opening a DB transaction"
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn persist_session_runs_normalize_and_replay_outside_db_transaction(
+        pool: sqlx::PgPool,
+    ) -> anyhow::Result<()> {
+        let state = AppState::new(pool.clone(), Engine::new("/unused".into()));
+        let id = Uuid::new_v4();
+        let mut session: PlaySession = serde_json::from_value(json!({
+            "id": id,
+            "version": 0,
+            "human_player": 0,
+            "human_name": "Human",
+            "match_length": 5,
+            "bearoff_direction": "right",
+            "engine": {"id": "gnubg", "version": "test", "plies": 1},
+            "position": {
+                "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
+                "player": 0, "dice": [3, 1], "board": vec![0; 26],
+                "position_id": "", "gnubg_match_id": "", "notation": ""
+            },
+            "phase": "move",
+            "can_double": false,
+            "legal_moves": [],
+            "history": [],
+            "scores": [0, 0],
+            "game_no": 1,
+            "winner": null
+        }))?;
+        insert_saved_session(&state, &mut session, "/unused")
+            .await
+            .expect("insert saved session");
+        let match_id = session.library_match_id.expect("linked library match");
+        session.version = 1;
+        let sgf = "(;GM[6]FF[4]PW[Human]PB[GNUbg]MI[length:5][game:0][ws:0][bs:0];W[31hefe])";
+
+        let observed_open_tx = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let observed_clone = std::sync::Arc::clone(&observed_open_tx);
+        let pool_check = pool.clone();
+
+        let saved = persist_session_with_report_and_prepare(
+            &state,
+            &session,
+            sgf,
+            "",
+            0,
+            true,
+            None,
+            move |session, sgf| {
+                let pool_check = pool_check.clone();
+                let observed_clone = observed_clone.clone();
+                async move {
+                    // Confirm no DB transaction is open on this test database and
+                    // no row lock is held on play_sessions or matches while parsing.
+                    let in_tx: i64 = sqlx::query_scalar(
+                        "SELECT count(*) FROM pg_stat_activity
+                         WHERE datname = current_database()
+                           AND pid <> pg_backend_pid()
+                           AND state LIKE '%in transaction%'",
+                    )
+                    .fetch_one(&pool_check)
+                    .await?;
+                    observed_clone.store(in_tx > 0, std::sync::atomic::Ordering::SeqCst);
+
+                    let mut lock_check = pool_check.begin().await?;
+                    let _: Uuid = sqlx::query_scalar(
+                        "SELECT id FROM play_sessions WHERE id=$1 FOR UPDATE NOWAIT",
+                    )
+                    .bind(session.id)
+                    .fetch_one(&mut *lock_check)
+                    .await?;
+                    let _: Uuid =
+                        sqlx::query_scalar("SELECT id FROM matches WHERE id=$1 FOR UPDATE NOWAIT")
+                            .bind(match_id)
+                            .fetch_one(&mut *lock_check)
+                            .await?;
+                    lock_check.rollback().await?;
+
+                    library::PreparedSync::prepare(session, sgf).await
+                }
+            },
+        )
+        .await
+        .expect("persist session with off-tx prepare");
+
+        assert!(
+            !observed_open_tx.load(std::sync::atomic::Ordering::SeqCst),
+            "normalize_and_replay_native must run with no DB transaction open"
+        );
+        assert_eq!(saved.version, 1);
+        let positions: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM positions WHERE match_uuid=$1")
+                .bind(match_id)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(positions, 1);
+        Ok(())
+    }
 }
