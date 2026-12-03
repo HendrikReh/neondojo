@@ -1,7 +1,6 @@
 [project]
 site_name = "NeonDojo"
 site_description = "User guide, feature reference, and development documentation for NeonDojo."
-site_url = "https://hendrikreh.github.io/neondojo/"
 repo_url = "https://github.com/HendrikReh/neondojo"
 edit_uri = "edit/main/docs/"
 site_dir = "target/docs-site"

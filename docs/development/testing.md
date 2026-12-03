@@ -47,10 +47,9 @@ Push the PR branch after bringing it up to date with `main`. After reviewing the
 
 ```sh
 tools/merge_local_pr.sh <number>
-tools/merge_local_pr.sh <number> --standalone --docs
 ```
 
-Pass `--standalone` for changes to the SQLite edition and `--docs` for handbook changes. The command verifies the exact PR head on this Mac, confirms `main` is still at the tested base, and asks GitHub to merge that head only if verification succeeds. Rerun against the updated PR if either revision advances. GitHub hosts the code and PR, and this Mac runs the checks.
+The command verifies the exact PR head on this Mac, including SQLite and handbook checks. It confirms the PR head and `main` are still at the tested revisions, then fast-forwards `main` to the verified commit. GitHub records the PR as merged when that commit reaches `main`. Rerun against the updated PR if either revision advances.
 
 ### Release packaging and publication
 
@@ -62,7 +61,7 @@ git pull --ff-only
 tools/verify_local.sh --release
 ```
 
-A successful run builds the PostgreSQL app and standalone SQLite app, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/<commit>` directory and verify the checksums in it.
+A successful run builds the PostgreSQL app and standalone SQLite app, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
 
 ```sh
 cd "/path/to/printed-release-directory"
@@ -92,7 +91,7 @@ local-data/docs-venv/bin/zensical build --clean --strict
 local-data/docs-venv/bin/python tools/check_docs_site.py
 ```
 
-The checker verifies links, anchors, images, logo, favicon, and links to repository files in `target/docs-site/`. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
+The checker verifies links, anchors, images, logo, favicon, and links to repository files in `target/docs-site/`. It also serves the built handbook locally to check the content type and bytes of all 35 screenshots. Set `NEONDOJO_DOCS_PYTHON` to this virtual environment’s Python to reuse it with `tools/verify_local.sh --docs`. The screenshot checker tests also run locally with `python3 -m unittest discover -s tools -p 'test_check_docs_site.py' -v`.
 
 ### Which Rust tests run by default
 

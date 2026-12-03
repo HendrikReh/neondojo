@@ -165,9 +165,9 @@ archive_release() (
   standalone_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$standalone_app/Contents/Info.plist")
   test "$version" = "$standalone_version"
   short=$(git rev-parse --short=12 "$commit")
-  output="$root/target/local-release/$commit"
   mkdir -p "$root/target/local-release"
   scratch=$(mktemp -d "$root/target/local-release/staging.XXXXXX")
+  output="$root/target/local-release/$commit-${scratch##*.}"
   trap 'rm -rf -- "$scratch"' EXIT
   codesign --verify --strict "$standard"
   codesign --verify --strict "$standalone_app"
@@ -179,8 +179,7 @@ archive_release() (
   ditto -c -k "$root/target/docs-site" "$scratch/NeonDojo-Handbook-$version-$short.zip"
   printf '%s\n' "$commit" > "$scratch/COMMIT"
   (cd "$scratch" && shasum -a 256 ./*.zip > SHA256SUMS)
-  mkdir -p "$output"
-  mv -f "$scratch"/* "$output/"
+  mv "$scratch" "$output"
   printf 'Release assets: %s\n' "$output"
 )
 
@@ -189,7 +188,7 @@ step "PostgreSQL test server" check_database
 step "cargo fmt" cargo fmt --all --check
 step "Clippy" cargo clippy --locked --release --workspace --all-targets -- -D warnings
 step "cargo test" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
-  cargo test --locked --release --workspace
+  cargo test --locked --release --workspace -- --test-threads=1
 step "OpenAPI document" check_openapi
 step "Python tools" python3 -m unittest discover -s tools -p 'test_*.py'
 if [ "$standalone" = 1 ]; then
