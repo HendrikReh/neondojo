@@ -279,6 +279,38 @@ impl InteractiveCheckerTurn {
         true
     }
 
+    /// Computes the chained `(from, to)` preview steps for hovering `source`
+    /// along the active die order (showing e.g. both dice combined as two
+    /// separate arrows, or up to 4 chained steps for doubles).
+    pub fn preview_chain_for(&self, source: i32) -> Vec<(i32, i32)> {
+        let choices = self.choices();
+        let Some(&first) = choices.get(&source) else {
+            return Vec::new();
+        };
+        let dice = self.dice();
+        let mut sim_prefix = self.steps.clone();
+        sim_prefix.push(first);
+        let mut chain = vec![(first.from, first.to)];
+        let mut current = first.to;
+
+        while (1..=24).contains(&current) {
+            let next_idx = sim_prefix.len();
+            let preferred = dice.get(next_idx).copied();
+            let continuations = self
+                .turns
+                .iter()
+                .filter(|turn| turn_matches_prefix(turn, &sim_prefix));
+            let next_choices = next_checker_steps_iter(continuations, next_idx, preferred);
+            let Some(&next_step) = next_choices.get(&current) else {
+                break;
+            };
+            chain.push((next_step.from, next_step.to));
+            sim_prefix.push(next_step);
+            current = next_step.to;
+        }
+        chain
+    }
+
     pub fn interaction_state(&self, interactive: bool) -> BoardInteractionState {
         self.interaction_state_at(interactive, self.hovered)
     }
@@ -293,6 +325,10 @@ impl InteractiveCheckerTurn {
         } else {
             BTreeMap::new()
         };
+        let checker_move_chains: BTreeMap<_, _> = choices
+            .keys()
+            .map(|&src| (src, self.preview_chain_for(src)))
+            .collect();
         let checker_moves: BTreeMap<_, _> = choices
             .into_iter()
             .map(|(src, step)| (src, step.to))
@@ -300,6 +336,7 @@ impl InteractiveCheckerTurn {
         let hovered_source = hover.filter(|src| checker_moves.contains_key(src));
         BoardInteractionState {
             checker_moves,
+            checker_move_chains,
             hovered_source,
             dice: Some(BoardDiceInteraction {
                 can_swap: self.can_swap(interactive),
@@ -606,5 +643,99 @@ mod tests {
         assert!(black.undo().is_some());
         assert!(white.can_swap(true));
         assert!(black.can_swap(true));
+    }
+
+    #[test]
+    fn preview_chain_shows_combined_dice_swap_symmetry_and_blocked_points() {
+        let white_board = initial_board();
+        let black_board = mirror_board(&white_board);
+
+        let mut white = turn_for(&white_board, 0, [5, 3]);
+        let mut black = turn_for(&black_board, 1, [5, 3]);
+
+        // Preferred die 5 first, then combined continuation with die 3.
+        assert_eq!(white.preview_chain_for(13), vec![(13, 8), (8, 5)]);
+        assert_eq!(black.preview_chain_for(12), vec![(12, 17), (17, 20)]);
+        let interaction = white.interaction_state_at(true, Some(13));
+        assert_eq!(
+            interaction.checker_move_chains.get(&13),
+            Some(&vec![(13, 8), (8, 5)])
+        );
+
+        // Swapping dice reverses the intermediate point (13 -> 10 -> 5).
+        assert!(white.swap_dice(true));
+        assert!(black.swap_dice(true));
+        assert_eq!(white.preview_chain_for(13), vec![(13, 10), (10, 5)]);
+        assert_eq!(black.preview_chain_for(12), vec![(12, 15), (15, 20)]);
+
+        // Playing one step leaves only the single remaining die in the chain.
+        assert!(white.click_point(13).is_some());
+        assert_eq!(white.preview_chain_for(10), vec![(10, 5)]);
+
+        // Blocking the final landing point stops after the first step.
+        let mut blocked_final = [0i32; 26];
+        blocked_final[13] = 2;
+        blocked_final[5] = -2;
+        let turn = turn_for(&blocked_final, 0, [5, 3]);
+        assert_eq!(turn.preview_chain_for(13), vec![(13, 8)]);
+
+        // Blocking the first die falls back to the second die and chains the first die after it.
+        let mut blocked_first = [0i32; 26];
+        blocked_first[13] = 2;
+        blocked_first[8] = -2;
+        let turn = turn_for(&blocked_first, 0, [5, 3]);
+        assert_eq!(turn.preview_chain_for(13), vec![(13, 10), (10, 5)]);
+    }
+
+    #[test]
+    fn preview_chain_handles_doubles_bar_and_bearoff() {
+        // Doubles chain up to 4 legal steps and shrink as steps are played.
+        let mut board = [0i32; 26];
+        board[24] = 2;
+        board[1] = -2;
+        let mut doubles = turn_for(&board, 0, [4, 4]);
+        assert_eq!(
+            doubles.preview_chain_for(24),
+            vec![(24, 20), (20, 16), (16, 12), (12, 8)]
+        );
+        assert!(doubles.click_point(24).is_some());
+        assert_eq!(
+            doubles.preview_chain_for(20),
+            vec![(20, 16), (16, 12), (12, 8)]
+        );
+
+        // Single checker on the bar enters and chains the second die.
+        let mut one_bar = [0i32; 26];
+        one_bar[25] = 1;
+        one_bar[6] = 1;
+        one_bar[1] = -2;
+        let turn = turn_for(&one_bar, 0, [5, 3]);
+        assert_eq!(turn.preview_chain_for(25), vec![(25, 20), (20, 17)]);
+
+        // Two checkers on the bar must both enter before continuing, so chain stops after bar entry.
+        let mut two_bar = [0i32; 26];
+        two_bar[25] = 2;
+        two_bar[1] = -2;
+        let turn = turn_for(&two_bar, 0, [5, 3]);
+        assert_eq!(turn.preview_chain_for(25), vec![(25, 20)]);
+
+        // Bearing off stops immediately; stepping onto a point then bearing off chains both steps.
+        let mut bearoff = [0i32; 26];
+        bearoff[6] = 1;
+        bearoff[4] = 1;
+        bearoff[19] = -2;
+        let turn = turn_for(&bearoff, 0, [4, 3]);
+        // 6 -> 2 (die 4), then 2 cannot bear off while 4 is occupied -> single arrow.
+        assert_eq!(turn.preview_chain_for(6), vec![(6, 2)]);
+        // 4 -> off (-1, die 4) stops after bearing off.
+        assert_eq!(turn.preview_chain_for(4), vec![(4, -1)]);
+
+        // Stepping off the sole highest point then bearing off with the second die chains both steps.
+        let mut bearoff_chain = [0i32; 26];
+        bearoff_chain[6] = 1;
+        bearoff_chain[2] = 1;
+        bearoff_chain[19] = -2;
+        let chain_turn = turn_for(&bearoff_chain, 0, [4, 3]);
+        assert_eq!(chain_turn.preview_chain_for(6), vec![(6, 2), (2, -1)]);
     }
 }

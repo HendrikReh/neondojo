@@ -47,6 +47,8 @@ pub fn configure_app(state: LocalUiState, system_dark: bool, cx: &mut App) {
     init_locale(locale, cx);
     let mut app_ctx = DesktopAppContext::new(bootstrap);
     app_ctx.board_config.board_theme = state.board_theme.clone();
+    app_ctx.board_config.move_preview_arrow_color = state.move_preview_arrow_color.clone();
+    app_ctx.board_config.move_preview_arrow_opacity = state.move_preview_arrow_opacity;
     cx.set_global(app_ctx);
     cx.set_global(neondojo_board::BoardAtlasGeneration::default());
     cx.set_global(state);

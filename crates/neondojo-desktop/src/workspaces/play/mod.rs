@@ -453,10 +453,15 @@ impl PlayWorkspace {
             },
         );
 
-        let theme_config = BoardThemeConfig {
-            board_theme: local_state.board_theme,
-            ..BoardThemeConfig::default()
-        };
+        let theme_config = cx
+            .try_global::<DesktopAppContext>()
+            .map(|ctx| ctx.board_config.clone())
+            .unwrap_or_else(|| BoardThemeConfig {
+                board_theme: local_state.board_theme,
+                move_preview_arrow_color: local_state.move_preview_arrow_color,
+                move_preview_arrow_opacity: local_state.move_preview_arrow_opacity,
+                ..BoardThemeConfig::default()
+            });
 
         let mut ws = Self {
             visible: true,
@@ -758,12 +763,9 @@ impl PlayWorkspace {
                             inp.set_value(ws.setup_choices.player_name.clone(), window, cx);
                         });
                     }
-                    ws.theme_config = BoardThemeConfig {
-                        board_theme: cfg.current_configuration.appearance.board_theme.clone(),
-                        checker_theme: cfg.current_configuration.appearance.checker_theme.clone(),
-                        cube_theme: cfg.current_configuration.appearance.cube_theme.clone(),
-                        dice_theme: cfg.current_configuration.appearance.dice_theme.clone(),
-                    };
+                    ws.theme_config = crate::settings::board::appearance_to_board_config(
+                        &cfg.current_configuration.appearance,
+                    );
                 }
                 ws.setup_choices.reconcile_strength(&ws.engines);
                 ws.push_stage_snapshot(cx);

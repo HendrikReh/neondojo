@@ -183,11 +183,22 @@ pub fn register_keybindings(cx: &mut App) {
         // Modal escape
         KeyBinding::new("escape", CloseModal, modal_ctx),
         // Let the focused button handle Return, including its normal key-up click.
-        // Elsewhere in a dialog, GPUI Kit's default Confirm binding still applies.
+        // Elsewhere in a dialog, GPUI Kit's default Confirm binding still applies,
+        // and in Playing and Study Return still runs the primary step.
         KeyBinding::new(
             "enter",
             gpui_kit::NoAction {},
             Some("Dialog > NeonActionButton"),
+        ),
+        KeyBinding::new(
+            "enter",
+            gpui_kit::NoAction {},
+            Some("NeonPlay > NeonActionButton"),
+        ),
+        KeyBinding::new(
+            "enter",
+            gpui_kit::NoAction {},
+            Some("NeonStudyExercise > NeonActionButton"),
         ),
         // Roving text navigation
         KeyBinding::new("left", NavPrev, nav_ctx),
@@ -638,6 +649,94 @@ mod tests {
                 "Help -> Diagnostics must dispatch OpenDiagnostics, not OpenAbout"
             );
             assert!(!diag_item.as_any().is::<OpenAbout>());
+        }
+    }
+
+    /// Return on a focused button clicks that button. Without a focused button,
+    /// it still runs the workspace's primary step.
+    #[gpui_kit::test]
+    async fn return_on_a_focused_button_clicks_it_instead_of_the_workspace_step(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::ui::action_button::ActionButton;
+        use gpui_kit::{
+            AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+            Render, Styled, Window, WindowOptions, div, test::TestWindowExt,
+        };
+        use std::{cell::Cell, rc::Rc};
+
+        struct Workspace {
+            context: &'static str,
+            focus: FocusHandle,
+            steps: Rc<Cell<usize>>,
+            clicks: Rc<Cell<usize>>,
+        }
+        impl Render for Workspace {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (steps, more_steps, clicks) =
+                    (self.steps.clone(), self.steps.clone(), self.clicks.clone());
+                div()
+                    .key_context(self.context)
+                    .track_focus(&self.focus)
+                    .size_full()
+                    .on_action(move |_: &PrimaryPlayStep, _, _| steps.set(steps.get() + 1))
+                    .on_action(move |_: &CheckOrContinue, _, _| {
+                        more_steps.set(more_steps.get() + 1)
+                    })
+                    .child(
+                        ActionButton::new("hint")
+                            .label("Hint")
+                            .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                    )
+            }
+        }
+
+        for context in [CTX_PLAY, CTX_STUDY_EXERCISE] {
+            let steps = Rc::new(Cell::new(0));
+            let clicks = Rc::new(Cell::new(0));
+            let (window, workspace) = cx
+                .update(|cx| {
+                    gpui_kit::init(cx);
+                    crate::configure_app(Default::default(), false, cx);
+                    let (steps, clicks) = (steps.clone(), clicks.clone());
+                    gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                        cx.new(|cx| Workspace {
+                            context,
+                            focus: cx.focus_handle(),
+                            steps,
+                            clicks,
+                        })
+                    })
+                })
+                .expect("open workspace test window");
+
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.focus_next(cx);
+                window.render_frame(cx);
+                window.press("enter", cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert_eq!(
+                (clicks.get(), steps.get()),
+                (1, 0),
+                "{context}: Return on the focused button"
+            );
+
+            cx.update_window(window, |_, window, cx| {
+                let focus = workspace.read(cx).focus.clone();
+                window.focus(&focus, cx);
+                window.render_frame(cx);
+                window.press("enter", cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert_eq!(
+                (clicks.get(), steps.get()),
+                (1, 1),
+                "{context}: Return without a focused button"
+            );
         }
     }
 }

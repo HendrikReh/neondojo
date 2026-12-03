@@ -311,12 +311,15 @@ impl AnalysisWorkspace {
         let initial_board_cfg = cx
             .try_global::<DesktopAppContext>()
             .map(|ctx| ctx.board_config.clone())
-            .unwrap_or_else(|| neondojo_board::BoardThemeConfig {
-                board_theme: cx
-                    .try_global::<LocalUiState>()
-                    .map(|s| s.board_theme.clone())
-                    .unwrap_or_else(|| "forest".into()),
-                ..neondojo_board::BoardThemeConfig::default()
+            .unwrap_or_else(|| {
+                let defaults = neondojo_board::BoardThemeConfig::default();
+                cx.try_global::<LocalUiState>()
+                    .map_or(defaults.clone(), |s| neondojo_board::BoardThemeConfig {
+                        board_theme: s.board_theme.clone(),
+                        move_preview_arrow_color: s.move_preview_arrow_color.clone(),
+                        move_preview_arrow_opacity: s.move_preview_arrow_opacity,
+                        ..defaults
+                    })
             });
         let board_view = cx.new(|cx| {
             let mut bv = BoardView::new("analysis-main-board", atlas);

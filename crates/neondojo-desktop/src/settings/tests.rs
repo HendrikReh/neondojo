@@ -1286,3 +1286,69 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         assert!(!view.loading);
     });
 }
+
+#[gpui_kit::test]
+async fn board_settings_updates_move_preview_arrow_color_and_opacity(cx: &mut TestAppContext) {
+    let (window, settings) =
+        open_settings_with_state(cx, SettingsCategory::Board, LocalUiState::default());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let view = settings.read(cx);
+        assert_eq!(
+            view.draft.draft_config.appearance.move_preview_arrow_color,
+            "orange"
+        );
+        assert_eq!(
+            view.draft
+                .draft_config
+                .appearance
+                .move_preview_arrow_opacity,
+            100
+        );
+        assert!(window.find("settings-arrow-color-orange").visible());
+        assert!(window.find("settings-arrow-color-blue").visible());
+        assert_eq!(
+            window.find("settings-arrow-opacity-value").label(),
+            Some("100%")
+        );
+
+        // Selecting a preset color swatch updates the draft and marks Settings dirty.
+        window.click("settings-arrow-color-blue", cx);
+        window.render_frame(cx);
+        let view = settings.read(cx);
+        assert_eq!(
+            view.draft.draft_config.appearance.move_preview_arrow_color,
+            "blue"
+        );
+        assert!(view.is_dirty());
+
+        // Adjusting the opacity slider updates the draft and percentage readout live.
+        let slider = view.arrow_opacity_slider.clone();
+        slider.update(cx, |s, cx| {
+            s.set_value(60.0, window, cx);
+            cx.emit(gpui_kit::component::slider::SliderEvent::Change(
+                gpui_kit::component::slider::SliderValue::Single(60.0),
+            ));
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            settings
+                .read(cx)
+                .draft
+                .draft_config
+                .appearance
+                .move_preview_arrow_opacity,
+            60
+        );
+        assert_eq!(
+            window.find("settings-arrow-opacity-value").label(),
+            Some("60%")
+        );
+    })
+    .unwrap();
+}
