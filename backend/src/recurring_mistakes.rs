@@ -166,7 +166,7 @@ pub struct MistakePracticeQuestion {
 pub struct MistakePractice {
     pub items: Vec<MistakePracticeQuestion>,
 }
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct MistakeAnswer {
     pub best: String,
     pub played: String,

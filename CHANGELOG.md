@@ -6,6 +6,7 @@ NeonDojo 1.0.0 is the first release under this name; BG Tutor 0.1.0 to 0.3.0 are
 
 ## [Unreleased]
 
+- Pin NeonGammon 4.1.0 for Apple Silicon. Its default model `stage11r` retrains the backgame, containment, snake and massive specialists, so analyses of those positions can differ from 4.0.x; ordinary play is unchanged. Cube-action probabilities at 2–4 ply now come from the cube search. Install and verify the new wheel; existing jobs and sessions keep their 4.0.x interpreter. [Engine setup](docs/open-sage-local.md)
 - Refuse state-changing API requests from Tauri origins (`tauri://localhost`, `http(s)://tauri.localhost`). NeonDojo never shipped a Tauri shell, so the command-line backend now allows writes only from loopback `http://` origins and no longer sends CORS headers. [Local access](docs/development/api.md#local-access)
 
 ## [2.0.0] - 2026-12-02

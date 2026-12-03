@@ -2,6 +2,7 @@
 mod catalog;
 mod error_search;
 mod metadata;
+mod practice;
 mod review;
 mod sqlite;
 
@@ -19,6 +20,7 @@ use uuid::Uuid;
 
 pub use error_search::{ErrorSearchCursor, ErrorSearchHit, ErrorSearchPage};
 pub use metadata::MatchDetails;
+pub use practice::ImportedPracticeQuestion;
 pub use review::{ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewRow, ReviewTarget};
 
 pub fn sqlite_version() -> &'static str {
