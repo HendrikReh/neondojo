@@ -138,6 +138,7 @@ pub(super) async fn export_sgf(
     ),
     components(schemas(
         PlaySession,
+        PlayOpponent,
         PlayGameResult,
         crate::model::GameResult,
         crate::model::GameResultReason,

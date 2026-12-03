@@ -368,6 +368,23 @@
         "appearance.cube_theme",
         "appearance.dice_theme"
       ]
+    },
+    {
+      "name": "move preview arrow color and opacity default to orange/100 and diff when customized",
+      "changes": [
+        {
+          "path": "appearance.move_preview_arrow_color",
+          "value": "blue"
+        },
+        {
+          "path": "appearance.move_preview_arrow_opacity",
+          "value": 70
+        }
+      ],
+      "expected_paths": [
+        "appearance.move_preview_arrow_color",
+        "appearance.move_preview_arrow_opacity"
+      ]
     }
   ]
 }

@@ -171,9 +171,10 @@ impl Render for PlayMatchHeaderStatusView {
         let fb = play_feedback_state(session);
         let visual = self.animation.read(cx).current_visual().cloned();
         let pending_roll = self.animation.read(cx).pending_roll();
-        let forced_pass = self.turn.read(cx).forced_pass(session.is_some_and(|s| {
-            !paused && matches!(s.phase, PlayPhase::Move) && s.position.player == s.human_player
-        }));
+        let forced_pass =
+            self.turn.read(cx).forced_pass(session.is_some_and(|s| {
+                !paused && matches!(s.phase, PlayPhase::Move) && s.is_human_turn()
+            }));
         let status_text = compute_play_turn_status(
             locale,
             &PlayTurnStatusContext {
@@ -227,8 +228,12 @@ pub struct PlayWorkspace {
     setup_focus_on_open: bool,
     setup_choices: PlaySetupChoices,
     setup_name_input: Entity<InputState>,
+    setup_opponent_name_input: Entity<InputState>,
     engines: Vec<EngineInfo>,
     _engines_read: Option<ReadTask<()>>,
+
+    // Manual dice entry draft (`[white, black]` for opening roll, `[die1, die2]` for turn roll)
+    manual_dice_draft: [Option<u8>; 2],
 
     // Live tutor threshold input
     tutor_threshold_input: Entity<DecimalInput>,
@@ -368,6 +373,11 @@ impl PlayWorkspace {
                 .placeholder(I18n::t(locale, "play", "you"))
                 .default_value(setup_choices.player_name.clone())
         });
+        let setup_opponent_name_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(I18n::t(locale, "play", "black"))
+                .default_value(setup_choices.opponent_name.clone())
+        });
 
         let tutor_threshold_input = cx.new(|cx| {
             DecimalInput::new(
@@ -403,6 +413,19 @@ impl PlayWorkspace {
                 }
             },
         );
+        let sub_opponent_name = cx.subscribe_in(
+            &setup_opponent_name_input,
+            window,
+            |this, state, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.setup_choices.opponent_name = state.read(cx).value().to_string();
+                    this.setup_choices.opponent_name_edited = true;
+                    cx.notify();
+                } else if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.start_setup_match(window, cx);
+                }
+            },
+        );
 
         let sub_session = cx.subscribe_in(
             &session_entity,
@@ -430,10 +453,15 @@ impl PlayWorkspace {
             },
         );
 
-        let theme_config = BoardThemeConfig {
-            board_theme: local_state.board_theme,
-            ..BoardThemeConfig::default()
-        };
+        let theme_config = cx
+            .try_global::<DesktopAppContext>()
+            .map(|ctx| ctx.board_config.clone())
+            .unwrap_or_else(|| BoardThemeConfig {
+                board_theme: local_state.board_theme,
+                move_preview_arrow_color: local_state.move_preview_arrow_color,
+                move_preview_arrow_opacity: local_state.move_preview_arrow_opacity,
+                ..BoardThemeConfig::default()
+            });
 
         let mut ws = Self {
             visible: true,
@@ -450,8 +478,10 @@ impl PlayWorkspace {
             setup_focus_on_open: false,
             setup_choices,
             setup_name_input,
+            setup_opponent_name_input,
             engines: Vec::new(),
             _engines_read: None,
+            manual_dice_draft: [None, None],
             tutor_threshold_input,
             threshold_saving: false,
             threshold_saved_indicator: false,
@@ -475,7 +505,14 @@ impl PlayWorkspace {
             initialized_restore: false,
             theme_config,
             render_count: 0,
-            _subscriptions: vec![sub_threshold, sub_name, sub_session, sub_anim, sub_stage],
+            _subscriptions: vec![
+                sub_threshold,
+                sub_name,
+                sub_opponent_name,
+                sub_session,
+                sub_anim,
+                sub_stage,
+            ],
         };
 
         if has_backend {
@@ -666,18 +703,28 @@ impl PlayWorkspace {
 
     fn player_name(&self, session: Option<&PlaySession>, player: i32, cx: &App) -> String {
         let locale = current_locale(cx);
+        let fallback_color =
+            || I18n::t(locale, "play", if player == 0 { "white" } else { "black" }).to_string();
         match session {
             Some(s) if player == s.human_player => {
                 if s.human_name.trim().is_empty() {
-                    I18n::t(locale, "play", "you").to_string()
+                    if s.is_human_vs_human() {
+                        fallback_color()
+                    } else {
+                        I18n::t(locale, "play", "you").to_string()
+                    }
                 } else {
                     s.human_name.clone()
                 }
             }
+            Some(s) if s.is_human_vs_human() => s
+                .opponent_name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(fallback_color),
             Some(_) => I18n::t(locale, "play", "bot").to_string(),
-            None => {
-                I18n::t(locale, "play", if player == 0 { "white" } else { "black" }).to_string()
-            }
+            None => fallback_color(),
         }
     }
 
@@ -716,12 +763,9 @@ impl PlayWorkspace {
                             inp.set_value(ws.setup_choices.player_name.clone(), window, cx);
                         });
                     }
-                    ws.theme_config = BoardThemeConfig {
-                        board_theme: cfg.current_configuration.appearance.board_theme.clone(),
-                        checker_theme: cfg.current_configuration.appearance.checker_theme.clone(),
-                        cube_theme: cfg.current_configuration.appearance.cube_theme.clone(),
-                        dice_theme: cfg.current_configuration.appearance.dice_theme.clone(),
-                    };
+                    ws.theme_config = crate::settings::board::appearance_to_board_config(
+                        &cfg.current_configuration.appearance,
+                    );
                 }
                 ws.setup_choices.reconcile_strength(&ws.engines);
                 ws.push_stage_snapshot(cx);
@@ -800,6 +844,18 @@ impl PlayWorkspace {
         }
         if !accepted.preserve_steps {
             self.selected_candidate = None;
+            // Keep staged manual dice only while a Coach/Tutor skipped-double
+            // feedback decision is awaiting confirmation on the same roll.
+            let pending_manual_roll = session.manual_dice
+                && matches!(session.phase, PlayPhase::Roll)
+                && session
+                    .pending_decision
+                    .as_ref()
+                    .and_then(|d| d.action.as_deref())
+                    == Some("roll");
+            if !pending_manual_roll {
+                self.manual_dice_draft = [None, None];
+            }
         }
         if !accepted.same_session || !accepted.same_game {
             self.learning_review_open = false;
@@ -890,6 +946,10 @@ impl PlayWorkspace {
     ) {
         match event {
             PlayStageEvent::Roll => self.roll_turn(window, cx),
+            PlayStageEvent::SetManualDie(slot, value) => {
+                self.set_manual_die(slot, value, cx);
+            }
+            PlayStageEvent::SubmitManualDice => self.submit_manual_dice(window, cx),
             PlayStageEvent::Double => self.double_cube(window, cx),
             PlayStageEvent::Confirm(idx) => {
                 self.dispatch_action(PlayActionKind::Move, Some(idx), None, None, window, cx);
@@ -947,7 +1007,7 @@ impl PlayWorkspace {
         }
 
         let phase_action = match session.phase {
-            PlayPhase::OpeningRoll => Some(PlayActionKind::OpeningRoll),
+            PlayPhase::OpeningRoll if !session.manual_dice => Some(PlayActionKind::OpeningRoll),
             PlayPhase::OpeningResult => Some(PlayActionKind::StartOpeningMove),
             _ => None,
         };
@@ -969,27 +1029,58 @@ impl PlayWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.dispatch_action_with_dice(
+            action,
+            move_index,
+            decision_id,
+            resign_level,
+            None,
+            window,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_action_with_dice(
+        &mut self,
+        action: PlayActionKind,
+        move_index: Option<usize>,
+        decision_id: Option<Uuid>,
+        resign_level: Option<i32>,
+        dice: Option<[i32; 2]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.session(cx).cloned() else {
             return;
         };
         if session.paused || self.is_ui_busy(cx) || self.review.is_active(Some(&session)) {
             return;
         }
-        let show_pending_roll = action == PlayActionKind::OpeningRoll
-            || (action == PlayActionKind::Roll
-                && (decision_id.is_some()
-                    || matches!(
-                        session.play_mode,
-                        PlayMode::Competition | PlayMode::Training
-                    )
-                    || !session.can_double));
+        let show_pending_roll = !session.manual_dice
+            && (action == PlayActionKind::OpeningRoll
+                || (action == PlayActionKind::Roll
+                    && (decision_id.is_some()
+                        || matches!(
+                            session.play_mode,
+                            PlayMode::Competition | PlayMode::Training
+                        )
+                        || !session.can_double)));
         if show_pending_roll {
             self.animation_entity.update(cx, |anim, cx| {
                 anim.set_pending_roll(Some(action), Some(window), cx);
             });
         }
         let started = self.session_entity.update(cx, |s, cx| {
-            s.perform_action(action, move_index, decision_id, resign_level, window, cx)
+            s.perform_action(
+                action,
+                move_index,
+                decision_id,
+                resign_level,
+                dice,
+                window,
+                cx,
+            )
         });
         if !started && show_pending_roll {
             self.animation_entity.update(cx, |anim, cx| {
@@ -1000,10 +1091,71 @@ impl PlayWorkspace {
         cx.notify();
     }
 
+    fn set_manual_die(&mut self, slot: usize, value: u8, cx: &mut Context<Self>) {
+        if slot >= 2 || !(1..=6).contains(&value) || self.is_ui_busy(cx) {
+            return;
+        }
+        self.manual_dice_draft[slot] = Some(value);
+        self.push_stage_snapshot(cx);
+        cx.notify();
+    }
+
+    fn submit_manual_dice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session(cx).cloned() else {
+            return;
+        };
+        if !session.manual_dice
+            || self.pause_warning_open
+            || self.forfeit_open
+            || self.active_interruption(cx).is_some()
+        {
+            return;
+        }
+        let [Some(d0), Some(d1)] = self.manual_dice_draft else {
+            return;
+        };
+        let dice = [i32::from(d0), i32::from(d1)];
+        match session.phase {
+            PlayPhase::OpeningRoll => {
+                if d0 == d1 {
+                    return;
+                }
+                self.dispatch_action_with_dice(
+                    PlayActionKind::OpeningRoll,
+                    None,
+                    None,
+                    None,
+                    Some(dice),
+                    window,
+                    cx,
+                );
+            }
+            PlayPhase::Roll => {
+                let routine_id = play_feedback_state(Some(&session))
+                    .routine_roll
+                    .map(|d| d.id);
+                self.dispatch_action_with_dice(
+                    PlayActionKind::Roll,
+                    None,
+                    routine_id,
+                    None,
+                    Some(dice),
+                    window,
+                    cx,
+                );
+            }
+            _ => {}
+        }
+    }
+
     fn roll_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session(cx).cloned() else {
             return;
         };
+        if session.manual_dice {
+            self.submit_manual_dice(window, cx);
+            return;
+        }
         if !matches!(session.phase, PlayPhase::Roll)
             || self.pause_warning_open
             || self.active_interruption(cx).is_some()
@@ -1021,6 +1173,7 @@ impl PlayWorkspace {
             return;
         };
         if !matches!(session.phase, PlayPhase::Roll)
+            || !session.is_human_turn()
             || !session.can_double
             || self.pause_warning_open
             || self.active_interruption(cx).is_some()
@@ -1043,11 +1196,20 @@ impl PlayWorkspace {
         let Some(kind) = PlayActionKind::from_action_str(act_str) else {
             return;
         };
-        self.dispatch_action(
+        let dice = if kind == PlayActionKind::Roll && session.manual_dice {
+            match self.manual_dice_draft {
+                [Some(d0), Some(d1)] => Some([i32::from(d0), i32::from(d1)]),
+                _ => return,
+            }
+        } else {
+            None
+        };
+        self.dispatch_action_with_dice(
             kind,
             decision.move_index,
             Some(decision.id),
             None,
+            dice,
             window,
             cx,
         );
@@ -1127,9 +1289,9 @@ impl PlayWorkspace {
         let animating = self.animation_entity.read(cx).is_animating();
         let review_active = self.review.is_active(Some(&session));
         let base_board = board_array(&session.position.board);
-        let human_u8 = u8::try_from(session.human_player).unwrap_or(0).min(1);
+        let active_u8 = u8::try_from(session.position.player).unwrap_or(0).min(1);
         let reversed = self.turn_entity.update(cx, |t, cx| {
-            t.undo(&base_board, human_u8, locked, animating, review_active, cx)
+            t.undo(&base_board, active_u8, locked, animating, review_active, cx)
         });
         if let Some(frame) = reversed {
             // `reverse_frame` has `sound: None`, guaranteeing silent undo!
@@ -1164,7 +1326,7 @@ impl PlayWorkspace {
         }
         self.pause_warning_open = false;
         self.session_entity.update(cx, |s, cx| {
-            s.perform_action(PlayActionKind::Pause, None, None, None, window, cx);
+            s.perform_action(PlayActionKind::Pause, None, None, None, None, window, cx);
         });
         cx.notify();
     }
@@ -1175,7 +1337,7 @@ impl PlayWorkspace {
         };
         if session.paused {
             self.session_entity.update(cx, |s, cx| {
-                s.perform_action(PlayActionKind::Resume, None, None, None, window, cx);
+                s.perform_action(PlayActionKind::Resume, None, None, None, None, window, cx);
             });
         } else {
             self.setup_open = false;
@@ -1435,10 +1597,7 @@ impl PlayWorkspace {
                 .as_ref()
                 .is_some_and(|s| matches!(s.phase, PlayPhase::Roll));
         let can_move = session.as_ref().is_some_and(|s| {
-            !busy
-                && interactive
-                && matches!(s.phase, PlayPhase::Move)
-                && s.position.player == s.human_player
+            !busy && interactive && matches!(s.phase, PlayPhase::Move) && s.is_human_turn()
         });
         let forced_pass = self.turn_entity.read(cx).forced_pass(can_move);
         let can_pass = forced_pass
@@ -1470,13 +1629,17 @@ impl PlayWorkspace {
         let before_roll = session
             .as_ref()
             .is_some_and(|s| matches!(s.phase, PlayPhase::Roll));
+        let manual_opening = session
+            .as_ref()
+            .is_some_and(|s| s.manual_dice && matches!(s.phase, PlayPhase::OpeningRoll));
         let show_board_actions = session.as_ref().is_some_and(|s| {
             !paused
                 && !review_active
                 && interruption.is_none()
                 && !fb.awaiting
-                && (before_roll
-                    || (matches!(s.phase, PlayPhase::Move) && s.position.player == s.human_player))
+                && (manual_opening
+                    || before_roll
+                    || (matches!(s.phase, PlayPhase::Move) && s.is_human_turn()))
         });
         let opening_phase = !review_active
             && session.as_ref().is_some_and(|s| {
@@ -1533,6 +1696,7 @@ impl PlayWorkspace {
             can_continue_coach_cube,
             coach_feedback,
             opening_phase,
+            manual_dice_draft: self.manual_dice_draft,
             white_name,
             black_name,
         };
@@ -1574,11 +1738,12 @@ impl PlayWorkspace {
             self.continue_pending_decision(window, cx);
             return;
         }
-        if matches!(session.phase, PlayPhase::Roll) {
-            self.roll_turn(window, cx);
-        } else if matches!(session.phase, PlayPhase::Move)
-            && session.position.player == session.human_player
+        if session.manual_dice && matches!(session.phase, PlayPhase::OpeningRoll | PlayPhase::Roll)
         {
+            self.submit_manual_dice(window, cx);
+        } else if matches!(session.phase, PlayPhase::Roll) {
+            self.roll_turn(window, cx);
+        } else if matches!(session.phase, PlayPhase::Move) && session.is_human_turn() {
             let (forced, completed) = {
                 let turn = self.turn_entity.read(cx);
                 (turn.forced_pass(true), turn.completed_move_index(true))
@@ -1588,6 +1753,68 @@ impl PlayWorkspace {
             } else if let Some(move_idx) = completed {
                 self.dispatch_action(PlayActionKind::Move, Some(move_idx), None, None, window, cx);
             }
+        }
+    }
+
+    fn handle_manual_dice_key(
+        &mut self,
+        event: &gpui_kit::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.visible
+            || self.setup_open
+            || self.is_ui_busy(cx)
+            || self.pause_warning_open
+            || self.forfeit_open
+            || self.active_interruption(cx).is_some()
+            || self
+                .tutor_threshold_input
+                .focus_handle(cx)
+                .is_focused(window)
+        {
+            return;
+        }
+        let mods = &event.keystroke.modifiers;
+        if mods.control || mods.alt || mods.platform || mods.function {
+            return;
+        }
+        let Some(session) = self.session(cx) else {
+            return;
+        };
+        if !session.manual_dice
+            || session.paused
+            || self.review.is_active(Some(session))
+            || !matches!(session.phase, PlayPhase::OpeningRoll | PlayPhase::Roll)
+            || play_feedback_state(Some(session)).awaiting
+        {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "1" | "2" | "3" | "4" | "5" | "6" => {
+                if let Ok(die) = event.keystroke.key.parse::<u8>() {
+                    match self.manual_dice_draft {
+                        [None, _] | [Some(_), Some(_)] => {
+                            self.manual_dice_draft = [Some(die), None];
+                        }
+                        [Some(first), None] => {
+                            self.manual_dice_draft = [Some(first), Some(die)];
+                        }
+                    }
+                    self.push_stage_snapshot(cx);
+                    cx.notify();
+                }
+            }
+            "backspace" => {
+                if self.manual_dice_draft[1].is_some() {
+                    self.manual_dice_draft[1] = None;
+                } else {
+                    self.manual_dice_draft[0] = None;
+                }
+                self.push_stage_snapshot(cx);
+                cx.notify();
+            }
+            _ => {}
         }
     }
 
@@ -1745,7 +1972,8 @@ impl PlayWorkspace {
         );
 
         let can_resign = !paused
-            && !matches!(session.phase, PlayPhase::GameOver | PlayPhase::MatchOver)
+            && session.is_human_turn()
+            && matches!(session.phase, PlayPhase::Roll | PlayPhase::Move)
             && interruption.is_none()
             && !review_active
             && !fb.awaiting;
@@ -2161,6 +2389,7 @@ impl Render for PlayWorkspace {
             .on_action(cx.listener(Self::handle_return_to_live))
             .on_action(cx.listener(Self::handle_show_initial))
             .on_action(cx.listener(Self::handle_show_final))
+            .on_key_down(cx.listener(Self::handle_manual_dice_key))
             .v_flex()
             .flex_1()
             .size_full()
@@ -2229,6 +2458,9 @@ pub(crate) mod tests {
     pub(crate) fn make_session(phase: PlayPhase, mode: PlayMode) -> PlaySession {
         let id = Uuid::new_v4();
         PlaySession {
+            opponent: neondojo::play::PlayOpponent::Bot,
+            opponent_name: None,
+            manual_dice: false,
             paused: false,
             engine_snapshots: None,
             game_results: None,
@@ -3364,5 +3596,233 @@ pub(crate) mod tests {
             assert!(window.try_find("play-error-banner").is_none());
         })
         .expect("verify reload clears conflict banner");
+    }
+
+    #[gpui_kit::test]
+    async fn setup_dialog_two_humans_and_manual_dice_flow(cx: &mut TestAppContext) {
+        use neondojo::play::PlayOpponent;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Club, ThemeMode::Dark, true, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let (window, play) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play workspace window");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window
+                    .within("play-setup-opponent-group")
+                    .find_by_label("vs Bot")
+                    .visible()
+            );
+            assert!(
+                window
+                    .within("play-setup-dice-group")
+                    .find_by_label("Automatic")
+                    .visible()
+            );
+            assert!(
+                window
+                    .within("play-setup-engine-group")
+                    .find_by_label("GNUbg")
+                    .visible()
+            );
+            assert!(window.try_find("play-setup-opponent-name").is_none());
+
+            // Select Two Humans -> bot engine/color hide, second human name appears,
+            // and play mode defaults to Competition.
+            window.within("play-setup-opponent-group").click(1usize, cx);
+            window.render_frame(cx);
+            assert!(window.find("play-setup-opponent-name").visible());
+            assert!(
+                window
+                    .within("play-setup-form")
+                    .try_find_by_label("GNUbg")
+                    .is_none()
+            );
+            assert!(
+                window
+                    .within("play-setup-form")
+                    .try_find_by_label("White")
+                    .is_none()
+            );
+            assert_eq!(play.read(cx).setup_choices.opponent, PlayOpponent::Human);
+            assert_eq!(play.read(cx).setup_choices.mode(), PlayMode::Competition);
+
+            // Enable Manual dice.
+            window.within("play-setup-dice-group").click(1usize, cx);
+            window.render_frame(cx);
+            assert!(play.read(cx).setup_choices.manual_dice);
+
+            // Build CreatePlaySession request (works even with empty engine list for HvH).
+            let req = play
+                .read(cx)
+                .setup_choices
+                .to_create_request(&[])
+                .expect("Two Humans setup must build CreatePlaySession without bot engines");
+            assert_eq!(req.opponent, PlayOpponent::Human);
+            assert!(req.manual_dice);
+            assert_eq!(req.human_player, 0);
+            assert!(req.play_engine.is_none());
+            assert!(req.play_plies.is_none());
+
+            // Switching back to vs Bot keeps Manual dice enabled.
+            window.within("play-setup-opponent-group").click(0usize, cx);
+            window.render_frame(cx);
+            assert_eq!(play.read(cx).setup_choices.opponent, PlayOpponent::Bot);
+            assert!(play.read(cx).setup_choices.manual_dice);
+            assert!(
+                window
+                    .within("play-setup-engine-group")
+                    .find_by_label("GNUbg")
+                    .visible()
+            );
+        })
+        .expect("verify setup dialog Two Humans and Manual Dice");
+    }
+
+    #[gpui_kit::test]
+    async fn manual_dice_picker_and_human_vs_human_black_turn(cx: &mut TestAppContext) {
+        use neondojo::play::PlayOpponent;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Club, ThemeMode::Dark, true, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let (window, play) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play workspace window");
+
+        // 1. Manual opening roll: equal dice must keep submit disabled; distinct dice enable it.
+        let mut opening = make_session(PlayPhase::OpeningRoll, PlayMode::Competition);
+        opening.opponent = PlayOpponent::Human;
+        opening.opponent_name = Some("Bob".into());
+        opening.manual_dice = true;
+        opening.engine.id = "human".into();
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(opening.clone(), false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-manual-dice-picker").visible());
+            assert_eq!(
+                window.find("play-action-manual-roll").disabled(),
+                Some(true)
+            );
+
+            // Pick 4 for White and 4 for Black -> equal opening dice stays disabled.
+            window.click("play-manual-die-0-4", cx);
+            window.click("play-manual-die-1-4", cx);
+        })
+        .expect("click equal opening dice");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(play.read(cx).manual_dice_draft, [Some(4), Some(4)]);
+            assert_eq!(
+                window.find("play-action-manual-roll").disabled(),
+                Some(true)
+            );
+
+            // Change Black die to 2 -> distinct opening dice enables submit.
+            window.click("play-manual-die-1-2", cx);
+        })
+        .expect("click distinct opening die");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(play.read(cx).manual_dice_draft, [Some(4), Some(2)]);
+            assert_ne!(
+                window.find("play-action-manual-roll").disabled(),
+                Some(true)
+            );
+        })
+        .expect("verify manual opening dice picker enabled");
+
+        // 2. Human vs Human on Black's Move turn: Black can move checkers and no bot engine label shows.
+        let base_board = initial_board();
+        let black_turns =
+            crate::workspaces::play::turn::synchronous_checker_turns(&base_board, 1, [3, 1]);
+        let mut black_move = make_session(PlayPhase::Move, PlayMode::Competition);
+        black_move.opponent = PlayOpponent::Human;
+        black_move.opponent_name = Some("Bob".into());
+        black_move.manual_dice = true;
+        black_move.engine.id = "human".into();
+        black_move.position.player = 1;
+        black_move.position.dice = vec![3, 1];
+        black_move.position.board = base_board.to_vec();
+        black_move.legal_moves = vec![PlayMove {
+            notation: "8/5 6/5".into(),
+            steps: vec![],
+        }];
+        black_move.legal_turns = Some(black_turns);
+        black_move.history = vec![PlayHistory {
+            player: 0,
+            dice: vec![5, 2],
+            notation: "13/8 24/22".into(),
+        }];
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(black_move.clone(), false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+
+            // Opponent card must show Bob without any bot engine/ply subtitle.
+            let opponent_label = window
+                .find("play-player-card-opponent")
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(opponent_label.contains("Bob"), "{opponent_label}");
+            assert!(!opponent_label.contains("GNUbg"), "{opponent_label}");
+            assert!(!opponent_label.contains("NeonGammon"), "{opponent_label}");
+
+            // Black's relative point 8 is absolute point 17 (`25 - 8 = 17`).
+            let turn_ent = play.read(cx).turn_entity().clone();
+            turn_ent.update(cx, |turn, cx| {
+                let frame = turn.click_point(17, &base_board, 1, true, false, cx);
+                assert!(frame.is_some(), "Black must be able to move from point 17");
+                assert_eq!(turn.checker().steps().len(), 1);
+            });
+
+            // Switching to Roll phase for Black shows White's previous dice [5, 2].
+            let mut black_roll = black_move.clone();
+            black_roll.phase = PlayPhase::Roll;
+            black_roll.position.dice.clear();
+            black_roll.legal_moves.clear();
+            black_roll.legal_turns = None;
+            assert_eq!(
+                crate::workspaces::play::board_stage::last_bot_roll(&black_roll),
+                Some((0, [5, 2]))
+            );
+        })
+        .expect("verify Human vs Human Black turn");
     }
 }

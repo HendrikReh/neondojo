@@ -190,6 +190,8 @@ impl StudyWorkspace {
             .map(|c| c.board_config.clone())
             .unwrap_or_else(|| neondojo_board::BoardThemeConfig {
                 board_theme: local.board_theme.clone(),
+                move_preview_arrow_color: local.move_preview_arrow_color.clone(),
+                move_preview_arrow_opacity: local.move_preview_arrow_opacity,
                 ..neondojo_board::BoardThemeConfig::default()
             });
 
@@ -5386,6 +5388,9 @@ mod tests {
                     reports.detail_tab = ReportDetailTab::Assessment;
                 }
                 ws.reports.as_mut(cx).open_session = Some(PlaySession {
+                    opponent: neondojo::play::PlayOpponent::Bot,
+                    opponent_name: None,
+                    manual_dice: false,
                     paused: false,
                     engine_snapshots: None,
                     game_results: None,

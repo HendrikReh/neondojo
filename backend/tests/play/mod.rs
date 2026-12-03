@@ -1,6 +1,7 @@
 //! Playing against a bot, by topic. The shared fixtures are in this file.
 
 mod feedback;
+mod human_and_manual;
 mod library;
 mod modes;
 mod money;

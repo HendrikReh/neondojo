@@ -291,6 +291,9 @@ time.sleep(60)
         NativeRequest {
             new: false,
             external_bot: true,
+            human_vs_human: false,
+            manual_dice_mode: false,
+            manual_dice: None,
             accept_resignation: None,
             human_player: 0,
             match_length: 11,

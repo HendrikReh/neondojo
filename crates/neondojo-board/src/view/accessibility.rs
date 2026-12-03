@@ -136,9 +136,7 @@ impl BoardView {
 
     pub(super) fn move_chooser(&self, board: WeakEntity<BoardView>) -> Option<AnyElement> {
         let interaction = self.interaction.as_ref()?;
-        let number_player = self
-            .play_orientation
-            .map_or(self.position.player, |o| o.human);
+        let number_player = self.effective_number_player();
         let locale = self.labels.locale;
         let button = Button::new("board-move-chooser")
             .small()

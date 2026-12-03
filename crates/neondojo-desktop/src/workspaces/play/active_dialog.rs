@@ -59,6 +59,25 @@ impl PlayWorkspace {
             let error_banner = self.render_error_banner(p, cx);
             let weak = cx.weak_entity();
             let cb = PlaySetupCallbacks {
+                on_opponent: {
+                    let w = weak.clone();
+                    Rc::new(move |opponent, _win, cx| {
+                        let _ = w.update(cx, |ws, cx| {
+                            ws.setup_choices.opponent = opponent;
+                            ws.push_stage_snapshot(cx);
+                            cx.notify();
+                        });
+                    })
+                },
+                on_manual_dice: {
+                    let w = weak.clone();
+                    Rc::new(move |manual, _win, cx| {
+                        let _ = w.update(cx, |ws, cx| {
+                            ws.setup_choices.manual_dice = manual;
+                            cx.notify();
+                        });
+                    })
+                },
                 on_engine: {
                     let w = weak.clone();
                     Rc::new(move |eng, _win, cx| {
@@ -153,6 +172,7 @@ impl PlayWorkspace {
             let (body, footer) = render_play_setup_form(
                 &self.setup_choices,
                 &self.setup_name_input,
+                &self.setup_opponent_name_input,
                 &self.engines,
                 session.as_ref(),
                 error_banner,
@@ -490,10 +510,20 @@ impl PlayWorkspace {
                     close_cb.clone(),
                     cx,
                 );
+                let resign_heading = if session.is_human_vs_human() {
+                    let resigner = if session.position.player == 0 {
+                        &white_name
+                    } else {
+                        &black_name
+                    };
+                    format!("{resigner} · {}", I18n::t(locale, "play-resign", "heading"))
+                } else {
+                    I18n::t(locale, "play-resign", "heading").to_string()
+                };
                 Some(render_play_board_dialog(
                     PlayBoardDialogProps {
                         id: "play-resign-dialog".into(),
-                        heading: SharedString::from(I18n::t(locale, "play-resign", "heading")),
+                        heading: SharedString::from(resign_heading),
                         width_px: 520.0,
                         max_height_px: 580.0,
                         footer: None,
@@ -646,10 +676,20 @@ impl PlayWorkspace {
                     },
                     cx,
                 );
+                let cube_heading = if session.is_human_vs_human() {
+                    let responder = if session.position.player == 0 {
+                        &white_name
+                    } else {
+                        &black_name
+                    };
+                    format!("{responder} · {}", I18n::t(locale, "play", "cubeDecision"))
+                } else {
+                    I18n::t(locale, "play", "cubeDecision").to_string()
+                };
                 Some(render_play_board_dialog(
                     PlayBoardDialogProps {
                         id: "play-cube-dialog".into(),
-                        heading: SharedString::from(I18n::t(locale, "play", "cubeDecision")),
+                        heading: SharedString::from(cube_heading),
                         width_px: 520.0,
                         max_height_px: 660.0,
                         footer: None,

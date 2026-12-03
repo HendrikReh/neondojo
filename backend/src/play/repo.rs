@@ -179,8 +179,9 @@ pub(super) async fn insert_saved_session(
     let sgf = "";
     let native_id = "";
     let prepared = library::PreparedSync::prepare(session, sgf).await?;
+    let target_db = library::archive_database_id(&state.pool, session).await?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
-    library::lock_bot_database(&mut tx).await?;
+    library::lock_database(&mut tx, target_db).await?;
     sqlx::query(
         "INSERT INTO play_sessions(id,state,gnubg_path,sgf,native_id) VALUES($1,$2,$3,$4,$5)",
     )
@@ -196,7 +197,7 @@ pub(super) async fn insert_saved_session(
         &mut tx,
         session,
         prepared,
-        library::ArchiveTarget::NewIn(BOT_DATABASE_ID),
+        library::ArchiveTarget::NewIn(target_db),
     )
     .await?;
     session.library_match_id = Some(outcome.match_id);

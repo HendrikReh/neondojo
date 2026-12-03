@@ -1,5 +1,5 @@
 //! Complete GPUI `BoardView` (`canvas()` 8-layer painter + interactive
-//! click-to-move, hover destination dot, dice-pair click, cube click, move
+//! click-to-move, hover move-preview arrows, dice-pair click, cube click, move
 //! preview arrows, animation clock, and audio cues) plus `BoardGalleryTile` for
 //! Settings → Board.
 
@@ -9,18 +9,19 @@ use crate::animation::{ActiveVisual, BoardAnimationState, DieHalf, DieUsage, Pla
 use crate::audio::PlayAudioEngine;
 use crate::geometry::{
     ArrowGeometry, BoardGeometry, BoardHitboxes, BoardTransform, BoardViewMode, CheckerMotion,
-    DiePlacement, LogicalPoint, LogicalRect, MovePreview, NATIVE_FIELD, NATIVE_HEIGHT,
-    NATIVE_OFF_TRAY, NATIVE_POINT_PITCH, NATIVE_WIDTH, NumberOrientation, POINT_COLUMNS,
-    PlayOrientation, board_flips, borne_off_counts, checker_center, checker_face_rect, cube_rect,
-    decode_match_context, destination_dot_center, dice_placements, interactive_point_rects,
-    move_arrow_geometry, number_image_rect, pip_counts, point_stack_geometry, relative_point,
-    tray_counts_for_frame, underlay_board,
+    DiePlacement, LogicalPoint, LogicalRect, MovePreview, MovePreviewStep, NATIVE_FIELD,
+    NATIVE_HEIGHT, NATIVE_OFF_TRAY, NATIVE_POINT_PITCH, NATIVE_WIDTH, NumberOrientation,
+    POINT_COLUMNS, PlayOrientation, board_flips, borne_off_counts, checker_center,
+    checker_face_rect, cube_rect, decode_match_context, dice_placements, move_arrow_geometry,
+    move_preview_steps_from_pairs, number_image_rect, pip_counts, point_stack_geometry,
+    relative_point, tray_counts_for_frame, underlay_board,
 };
 use crate::themes::{
-    BgBlitzThemeEntry, BoardThemeConfig, BuiltInGalleryAssets, BuiltInThemeId, ThemeAtlasCache,
-    claim_builtin_gallery_decode, decode_builtin_gallery_assets, flip_render_image,
-    parsed_builtin_surface_tree, quantize_surface_dim, rasterize_surface_tree,
-    try_builtin_gallery_assets, warm_builtin_surface_trees,
+    BgBlitzThemeEntry, BoardThemeConfig, BuiltInGalleryAssets, BuiltInThemeId,
+    MovePreviewArrowColor, ThemeAtlasCache, claim_builtin_gallery_decode,
+    decode_builtin_gallery_assets, flip_render_image, parsed_builtin_surface_tree,
+    quantize_surface_dim, rasterize_surface_tree, try_builtin_gallery_assets,
+    warm_builtin_surface_trees,
 };
 use gpui_kit::{
     App, BorderStyle, BorrowAppContext, Bounds, BoxShadow, Context, Corners, ElementId,
@@ -109,8 +110,12 @@ impl BoardDiceInteraction {
 /// Interactive targets for live Play and Study `CheckerPracticeBoard`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoardInteractionState {
-    /// Enabled absolute source points and their destinations under the current die order.
+    /// Enabled absolute source points and their immediate destinations under the current die order.
     pub checker_moves: BTreeMap<i32, i32>,
+    /// Full chained preview steps `(from, to)` for each movable source under the current die order
+    /// (showing e.g. both dice combined as two separate arrows, or up to 4 steps for doubles).
+    /// When absent for a source in `checker_moves`, falls back to the single immediate step.
+    pub checker_move_chains: BTreeMap<i32, Vec<(i32, i32)>>,
     pub hovered_source: Option<i32>,
     pub dice: Option<BoardDiceInteraction>,
     pub can_double: bool,
@@ -293,7 +298,14 @@ pub struct BoardView {
     accessible_description: Option<SharedString>,
     theme_config: BoardThemeConfig,
     play_orientation: Option<PlayOrientation>,
+    /// Optional override for point-number perspective (e.g. active player on roll
+    /// during fixed-board Human vs Human play). Falls back to `play_orientation.human`
+    /// or `position.player` when `None`.
+    play_number_player: Option<u8>,
     preview: Option<MovePreview>,
+    /// Static demo move-preview steps rendered using the interactive hover arrow color
+    /// and opacity (used by Settings → Board to live-preview arrow styling).
+    hover_preview_demo: Option<Vec<MovePreviewStep>>,
     view_mode: BoardViewMode,
     cube_offer_pending: bool,
     show_pip_counts: bool,
@@ -342,7 +354,9 @@ impl BoardView {
             accessible_description: None,
             theme_config: BoardThemeConfig::default(),
             play_orientation: None,
+            play_number_player: None,
             preview: None,
+            hover_preview_demo: None,
             view_mode: BoardViewMode::Before,
             cube_offer_pending: false,
             show_pip_counts: true,
@@ -424,6 +438,23 @@ impl BoardView {
         cx.notify();
     }
 
+    /// Overrides which player's perspective (`0` = White, `1` = Black) drives point
+    /// numbering and move-chooser labels without flipping the board layout.
+    pub fn set_play_number_player(&mut self, player: Option<u8>, cx: &mut Context<Self>) {
+        if self.play_number_player == player {
+            return;
+        }
+        self.play_number_player = player;
+        self.accessible_description = None;
+        cx.notify();
+    }
+
+    pub(super) fn effective_number_player(&self) -> u8 {
+        self.play_number_player
+            .or_else(|| self.play_orientation.map(|o| o.human))
+            .unwrap_or(self.position.player)
+    }
+
     pub fn set_preview(
         &mut self,
         preview: Option<MovePreview>,
@@ -436,6 +467,20 @@ impl BoardView {
         self.preview = preview;
         self.accessible_description = None;
         self.view_mode = mode;
+        cx.notify();
+    }
+
+    /// Sets static demo move-preview steps rendered with the configured interactive
+    /// arrow color and opacity (used by Settings → Board).
+    pub fn set_hover_preview_demo(
+        &mut self,
+        steps: Option<Vec<MovePreviewStep>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.hover_preview_demo == steps {
+            return;
+        }
+        self.hover_preview_demo = steps;
         cx.notify();
     }
 
@@ -742,7 +787,6 @@ struct PaintSnapshot {
     dice_pressed: bool,
     cube_hover: bool,
     cube_pressed: bool,
-    destinations: Vec<i32>,
     source_points: Vec<i32>,
     motions: Vec<CheckerMotion>,
     motion_before: [i32; 26],
@@ -750,6 +794,9 @@ struct PaintSnapshot {
     motion_progress: f32,
     motion_opacity: f32,
     arrows: Vec<ArrowGeometry>,
+    hover_arrows: Vec<ArrowGeometry>,
+    hover_arrow_color: MovePreviewArrowColor,
+    hover_arrow_opacity: f32,
     textures: FrameThemeTextures,
     last_hitboxes: Arc<Mutex<BoardHitboxes>>,
     last_surface_bucket: Arc<AtomicU64>,
@@ -876,9 +923,7 @@ impl Render for BoardView {
             ),
         };
 
-        let number_player = self
-            .play_orientation
-            .map_or(self.position.player, |o| o.human);
+        let number_player = self.effective_number_player();
         let (flip_x, flip_y) = self
             .play_orientation
             .map_or((1.0, 1.0), |o| board_flips(o.human, o.direction));
@@ -1186,12 +1231,40 @@ impl Render for BoardView {
             Vec::new()
         };
 
-        let destinations = self
-            .interaction
-            .as_ref()
-            .and_then(|i| i.checker_moves.get(&i.hovered_source?).copied())
-            .into_iter()
-            .collect();
+        let hover_arrows = if !arrows.is_empty() {
+            Vec::new()
+        } else if let Some(demo_steps) = &self.hover_preview_demo {
+            move_arrow_geometry(
+                &self.position.board,
+                self.position.player,
+                demo_steps,
+                &geom,
+            )
+        } else if let Some(inter) = &self.interaction
+            && let Some(src) = inter.hovered_source
+        {
+            let chain: Vec<(i32, i32)> = inter
+                .checker_move_chains
+                .get(&src)
+                .filter(|c| !c.is_empty())
+                .cloned()
+                .or_else(|| inter.checker_moves.get(&src).map(|&dest| vec![(src, dest)]))
+                .unwrap_or_default();
+            if chain.is_empty() {
+                Vec::new()
+            } else {
+                let steps = move_preview_steps_from_pairs(
+                    &self.position.board,
+                    self.position.player,
+                    &chain,
+                );
+                move_arrow_geometry(&self.position.board, self.position.player, &steps, &geom)
+            }
+        } else {
+            Vec::new()
+        };
+        let hover_arrow_color = self.theme_config.resolved_move_preview_arrow_color();
+        let hover_arrow_opacity = self.theme_config.resolved_move_preview_arrow_opacity();
         let source_points = self
             .interaction
             .as_ref()
@@ -1221,7 +1294,6 @@ impl Render for BoardView {
             dice_pressed: self.pressed_dice,
             cube_hover: self.hover_cube,
             cube_pressed: self.pressed_cube,
-            destinations,
             source_points,
             motions,
             motion_before,
@@ -1229,6 +1301,9 @@ impl Render for BoardView {
             motion_progress,
             motion_opacity,
             arrows,
+            hover_arrows,
+            hover_arrow_color,
+            hover_arrow_opacity,
             textures,
             last_hitboxes: Arc::clone(&self.last_hitboxes),
             last_surface_bucket: Arc::clone(&self.last_surface_bucket),
@@ -1682,25 +1757,6 @@ fn paint_board(
         }
     }
 
-    // Layer 4: Interactive destination dots (skipped on non-interactive/analysis frames).
-    if !s.destinations.is_empty() {
-        let (_, board_h) = s.geom.dimensions();
-        for (pt, rect) in interactive_point_rects(&s.geom) {
-            if s.destinations.contains(&pt) {
-                let bottom = pt == -1 || pt == 25 || (1..=12).contains(&pt);
-                let dot_center = destination_dot_center(rect, bottom);
-                let dot_r = board_h * 0.009;
-                paint_circle(
-                    window,
-                    transform.map_point(dot_center),
-                    transform.scale_len(dot_r),
-                    rgb(0xf1d58d).into(),
-                    Some((rgb(0x26352d).into(), transform.scale_len(1.2))),
-                );
-            }
-        }
-    }
-
     // Layer 5: Doubling cube (with hover lift + shadow + active press).
     if let Some(cube_rect_logical) = cube_logical {
         let lift_y = if s.cube_pressed {
@@ -1923,53 +1979,112 @@ fn paint_board(
         );
     }
 
-    // Layer 8: Move preview quadratic Bézier arrows (`MoveArrows.tsx`).
+    // Layer 8: Move preview quadratic Bézier arrows (`MoveArrows.tsx`) and interactive hover arrows.
     if !s.arrows.is_empty() {
         let arrow_scale = s.geom.arrow_scale() * transform.scale;
-        let dark: Hsla = rgb(0x10291c).into();
-        let light: Hsla = rgb(0xfffde8).into();
-        let green: Hsla = rgb(0x28be68).into();
-        for arrow in &s.arrows {
-            let p0 = transform.map_point(arrow.start);
-            let ctrl = transform.map_point(arrow.control);
-            let p1 = transform.map_point(arrow.end);
-            let hl = transform.map_point(arrow.head_left);
-            let hr = transform.map_point(arrow.head_right);
+        paint_move_arrows(
+            window,
+            transform,
+            arrow_scale,
+            &s.arrows,
+            0x10291c,
+            0xfffde8,
+            0x28be68,
+            1.0,
+        );
+    } else if !s.hover_arrows.is_empty() {
+        let arrow_scale = s.geom.arrow_scale() * transform.scale;
+        paint_move_arrows(
+            window,
+            transform,
+            arrow_scale,
+            &s.hover_arrows,
+            s.hover_arrow_color.outline_rgb(),
+            s.hover_arrow_color.halo_rgb(),
+            s.hover_arrow_color.fill_rgb(),
+            s.hover_arrow_opacity,
+        );
+    }
+}
 
-            for (color, width_factor) in [(dark, 10.0), (light, 7.0), (green, 4.0)] {
-                let mut builder = PathBuilder::stroke(px(width_factor * arrow_scale)).with_style(
-                    PathStyle::Stroke(StrokeOptions {
-                        line_width: width_factor * arrow_scale,
-                        line_cap: LineCap::Round,
-                        line_join: LineJoin::Round,
-                        miter_limit: 4.0,
-                    }),
-                );
-                builder.move_to(p0);
-                builder.curve_to(p1, ctrl);
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, color);
-                }
-            }
+/// Paints quadratic Bézier move-preview arrows in the NeonDojo 3-layer analysis
+/// style (dark outer outline, light inner halo, vivid fill). Painting all shafts
+/// before arrowheads keeps intermediate arrowheads crisp on chained multi-die moves.
+#[allow(clippy::too_many_arguments)]
+fn paint_move_arrows(
+    window: &mut Window,
+    transform: &BoardTransform,
+    arrow_scale: f32,
+    arrows: &[ArrowGeometry],
+    outline_rgb: u32,
+    halo_rgb: u32,
+    fill_rgb: u32,
+    opacity: f32,
+) {
+    let alpha = opacity.clamp(0.0, 1.0);
+    let opaque = alpha >= 0.999;
+    let mut dark: Hsla = rgb(outline_rgb).into();
+    let mut light: Hsla = rgb(halo_rgb).into();
+    let mut fill_color: Hsla = rgb(fill_rgb).into();
+    if !opaque {
+        // Scale outer layers slightly softer than the core when translucent so
+        // stacked strokes do not compound into a dark muddy center.
+        dark.a *= alpha * alpha;
+        light.a *= alpha * 0.7;
+        fill_color.a *= alpha;
+    }
 
-            for (color, width_factor) in [(dark, 6.0), (light, 3.0), (green, 1.0)] {
-                let mut head_stroke = PathBuilder::stroke(px(width_factor * arrow_scale))
-                    .with_style(PathStyle::Stroke(StrokeOptions {
-                        line_width: width_factor * arrow_scale,
-                        line_cap: LineCap::Round,
-                        line_join: LineJoin::Round,
-                        miter_limit: 4.0,
-                    }));
-                head_stroke.move_to(hl);
-                head_stroke.line_to(p1);
-                head_stroke.line_to(hr);
-                head_stroke.close();
-                if let Ok(path) = head_stroke.build() {
-                    window.paint_path(path, color);
-                }
+    // Pass 1: all curved shafts (outer → halo → core).
+    for arrow in arrows {
+        let p0 = transform.map_point(arrow.start);
+        let ctrl = transform.map_point(arrow.control);
+        let p1 = transform.map_point(arrow.end);
+        for (color, width_factor) in [(dark, 10.0), (light, 7.0), (fill_color, 4.0)] {
+            let mut builder = PathBuilder::stroke(px(width_factor * arrow_scale)).with_style(
+                PathStyle::Stroke(StrokeOptions {
+                    line_width: width_factor * arrow_scale,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    miter_limit: 4.0,
+                }),
+            );
+            builder.move_to(p0);
+            builder.curve_to(p1, ctrl);
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, color);
             }
-            paint_triangle(window, hl, p1, hr, green);
         }
+    }
+
+    // Pass 2: all arrowheads on top so intermediate chained tips remain unobstructed.
+    for arrow in arrows {
+        let p1 = transform.map_point(arrow.end);
+        let hl = transform.map_point(arrow.head_left);
+        let hr = transform.map_point(arrow.head_right);
+
+        let head_strokes: &[(Hsla, f32)] = if opaque {
+            &[(dark, 6.0), (light, 3.0), (fill_color, 1.0)]
+        } else {
+            &[(dark, 6.0), (light, 3.0)]
+        };
+        for &(color, width_factor) in head_strokes {
+            let mut head_stroke = PathBuilder::stroke(px(width_factor * arrow_scale)).with_style(
+                PathStyle::Stroke(StrokeOptions {
+                    line_width: width_factor * arrow_scale,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    miter_limit: 4.0,
+                }),
+            );
+            head_stroke.move_to(hl);
+            head_stroke.line_to(p1);
+            head_stroke.line_to(hr);
+            head_stroke.close();
+            if let Ok(path) = head_stroke.build() {
+                window.paint_path(path, color);
+            }
+        }
+        paint_triangle(window, hl, p1, hr, fill_color);
     }
 }
 
@@ -2764,6 +2879,7 @@ mod tests {
                                 checker_theme: Some("ion".into()),
                                 cube_theme: Some("slate".into()),
                                 dice_theme: Some("match-board".into()),
+                                ..Default::default()
                             },
                             cx,
                         );
@@ -2784,6 +2900,11 @@ mod tests {
                         b.set_interaction(
                             Some(BoardInteractionState {
                                 checker_moves: BTreeMap::from([(6, 5), (8, 5), (13, 10)]),
+                                checker_move_chains: BTreeMap::from([
+                                    (6, vec![(6, 5)]),
+                                    (8, vec![(8, 5), (5, 4)]),
+                                    (13, vec![(13, 10), (10, 9)]),
+                                ]),
                                 hovered_source: Some(6),
                                 dice: Some(BoardDiceInteraction {
                                     can_swap: true,
@@ -3260,5 +3381,85 @@ mod tests {
             after_frame_120.shape_line_calls, after_frame_1.shape_line_calls,
             "steady-state animation frames 2..=120 must do 0 CoreText shape_line calls"
         );
+    }
+
+    #[gpui_kit::test]
+    async fn hover_move_preview_chains_and_demo_arrows_render_with_color_and_opacity(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+
+        let atlas = Arc::new(Mutex::new(ThemeAtlasCache::default()));
+        let (window, board_entity) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|cx| {
+                        let mut b = BoardView::new("hover-arrows-board", Arc::clone(&atlas));
+                        b.set_theme_config(
+                            BoardThemeConfig {
+                                move_preview_arrow_color: "blue".into(),
+                                move_preview_arrow_opacity: 65,
+                                ..Default::default()
+                            },
+                            cx,
+                        );
+                        b.set_position(
+                            BoardPosition {
+                                dice: vec![5, 3],
+                                ..Default::default()
+                            },
+                            cx,
+                        );
+                        b.set_interaction(
+                            Some(BoardInteractionState {
+                                checker_moves: BTreeMap::from([(13, 8)]),
+                                checker_move_chains: BTreeMap::from([(13, vec![(13, 8), (8, 5)])]),
+                                hovered_source: Some(13),
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                        b
+                    })
+                })
+            })
+            .expect("open hover arrows board window");
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("hover-arrows-board").visible());
+            board_entity.update(cx, |b, cx| {
+                b.set_interaction(None, cx);
+                b.set_hover_preview_demo(
+                    Some(vec![
+                        MovePreviewStep {
+                            from: 13,
+                            to: 10,
+                            die: 3,
+                            hit: false,
+                        },
+                        MovePreviewStep {
+                            from: 10,
+                            to: 8,
+                            die: 2,
+                            hit: false,
+                        },
+                    ]),
+                    cx,
+                );
+                b.set_theme_config(
+                    BoardThemeConfig {
+                        move_preview_arrow_color: "white".into(),
+                        move_preview_arrow_opacity: 100,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+        })
+        .expect("render hover and demo arrows");
     }
 }

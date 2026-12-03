@@ -10,12 +10,20 @@ pub const PAUSED_MATCHES_DATABASE_ID: Uuid = Uuid::from_u128(4);
 pub(super) const MATCH_ADVANCED_JOB_ERROR: &str =
     "Match advanced during analysis; analyze the current match again";
 
-pub async fn lock_bot_database(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
+pub async fn lock_database(tx: &mut Transaction<'_, Postgres>, database_id: Uuid) -> Result<()> {
     sqlx::query_scalar::<_, Uuid>("SELECT id FROM databases WHERE id=$1 FOR UPDATE")
-        .bind(BOT_DATABASE_ID)
+        .bind(database_id)
         .fetch_one(&mut **tx)
         .await?;
     Ok(())
+}
+
+pub async fn archive_database_id(pool: &PgPool, session: &PlaySession) -> Result<Uuid> {
+    if session.is_human_vs_human() {
+        Ok(crate::databases::default_database_id(pool).await?)
+    } else {
+        Ok(BOT_DATABASE_ID)
+    }
 }
 
 /// Lock ownership in the same order as database/match management, before the
@@ -63,7 +71,7 @@ fn source(session: &PlaySession, sgf: &str) -> String {
         if sgf.is_empty() { &shell } else { sgf },
         &session.human_name,
         session.human_player,
-        session.bot_name(),
+        session.player_name(1 - session.human_player),
     );
     // Distinguish otherwise identical empty/short matches for ordinary copy/import deduplication.
     if let Some(root) = source.find(';') {
@@ -219,12 +227,25 @@ pub(super) async fn sync(
     } else {
         "ongoing"
     };
-    let filename = format!("Bot match {}.sgf", session.id);
+    let filename = if session.is_human_vs_human() {
+        format!("Match {}.sgf", session.id)
+    } else {
+        format!("Bot match {}.sgf", session.id)
+    };
     if let ArchiveTarget::NewIn(database) = target {
-        // The play mode and the human side are set on insert, so the player
-        // catalog files only the human side, under the NeonDojo platform.
+        // Bot matches record play_mode + play_human_side so only the human side
+        // is catalogued under platform 'neondojo'. Human vs Human matches leave
+        // both NULL so both human players are catalogued like imported matches.
+        let (play_mode, play_human_side) = if session.is_human_vs_human() {
+            (None, None)
+        } else {
+            (
+                Some(session.play_mode),
+                Some(i16::try_from(session.human_player)?),
+            )
+        };
         sqlx::query("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,database_id,created_at,played_on,result_state,white_score,black_score,source_metadata_loaded,imported_analysis_loaded,play_mode,play_human_side) SELECT $1,$2,'sgf',$3,$4,$5,$6,0,$7,$8,$9,created_at,created_at::date,$10,$11,$12,true,true,$14,$15 FROM play_sessions WHERE id=$13")
-            .bind(id).bind(filename).bind(&hash).bind(&imported.players[0]).bind(&imported.players[1]).bind(session.match_length).bind(sgf.as_bytes()).bind(&sgf).bind(database).bind(result).bind(session.scores[0]).bind(session.scores[1]).bind(session.id).bind(session.play_mode).bind(i16::try_from(session.human_player)?).execute(&mut **tx).await?;
+            .bind(id).bind(filename).bind(&hash).bind(&imported.players[0]).bind(&imported.players[1]).bind(session.match_length).bind(sgf.as_bytes()).bind(&sgf).bind(database).bind(result).bind(session.scores[0]).bind(session.scores[1]).bind(session.id).bind(play_mode).bind(play_human_side).execute(&mut **tx).await?;
     }
     update_mode_metadata(tx, session, id).await?;
     let old_source: String = sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
@@ -353,8 +374,9 @@ pub async fn backfill(pool: &PgPool) -> Result<usize> {
                 break;
             };
             let prepared = PreparedSync::prepare(&session, &sgf).await?;
+            let target_db = archive_database_id(pool, &session).await?;
             let mut tx = pool.begin().await?;
-            lock_bot_database(&mut tx).await?;
+            lock_database(&mut tx, target_db).await?;
             let locked: Option<(i64, String)> = sqlx::query_as(
                 "SELECT version,sgf FROM play_sessions WHERE id=$1 AND NOT library_archived AND library_match_id IS NULL FOR UPDATE",
             )
@@ -369,13 +391,7 @@ pub async fn backfill(pool: &PgPool) -> Result<usize> {
                 Some((locked_version, locked_sgf))
                     if locked_version == version && locked_sgf == sgf =>
                 {
-                    sync(
-                        &mut tx,
-                        &session,
-                        prepared,
-                        ArchiveTarget::NewIn(BOT_DATABASE_ID),
-                    )
-                    .await?;
+                    sync(&mut tx, &session, prepared, ArchiveTarget::NewIn(target_db)).await?;
                     tx.commit().await?;
                     count += 1;
                     break;
@@ -402,12 +418,22 @@ pub(super) async fn update_mode_metadata(
             .iter()
             .chain(session.decisions.iter())
             .any(|d| d.assisted || d.revealed || d.warning);
-    sqlx::query("UPDATE matches SET play_mode=$2,play_assisted=play_assisted OR $3 WHERE id=$1")
+    if session.is_human_vs_human() {
+        sqlx::query("UPDATE matches SET play_assisted=play_assisted OR $2 WHERE id=$1")
+            .bind(id)
+            .bind(assisted)
+            .execute(&mut **tx)
+            .await?;
+    } else {
+        sqlx::query(
+            "UPDATE matches SET play_mode=$2,play_assisted=play_assisted OR $3 WHERE id=$1",
+        )
         .bind(id)
         .bind(session.play_mode)
         .bind(assisted)
         .execute(&mut **tx)
         .await?;
+    }
     Ok(())
 }
 

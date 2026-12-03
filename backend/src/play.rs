@@ -173,8 +173,24 @@ pub struct PlayGameResult {
     pub history_index: usize,
     pub result: crate::model::GameResult,
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayOpponent {
+    #[default]
+    Bot,
+    Human,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlaySession {
+    /// Whether the opponent is an engine bot or a second human player.
+    #[serde(default)]
+    pub opponent: PlayOpponent,
+    /// Name of the second human player (side `1 - human_player`) in Human vs Human matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opponent_name: Option<String>,
+    /// When true, dice are entered manually before each opening and regular roll.
+    #[serde(default)]
+    pub manual_dice: bool,
     /// The saved checkpoint is available for explicit resumption.
     #[serde(default)]
     pub paused: bool,
@@ -267,13 +283,47 @@ impl PlaySession {
             .and_then(|snapshots| snapshots.analysis.engine_version.as_deref())
             .unwrap_or(&self.engine.version)
     }
-    fn bot_name(&self) -> &str {
+    pub fn is_human_vs_human(&self) -> bool {
+        self.opponent == PlayOpponent::Human
+    }
+    pub fn is_human_turn(&self) -> bool {
+        self.is_human_vs_human() || self.position.player == self.human_player
+    }
+    pub fn bot_name(&self) -> &str {
         crate::engines::display_name(&self.engine.id).unwrap_or("GNUbg")
+    }
+    pub fn player_name(&self, player: i32) -> &str {
+        if player == self.human_player {
+            if self.human_name.trim().is_empty() {
+                if player == 0 { "White" } else { "Black" }
+            } else {
+                &self.human_name
+            }
+        } else if self.is_human_vs_human() {
+            self.opponent_name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or(if player == 0 { "White" } else { "Black" })
+        } else {
+            self.bot_name()
+        }
+    }
+    pub fn white_name(&self) -> &str {
+        self.player_name(0)
+    }
+    pub fn black_name(&self) -> &str {
+        self.player_name(1)
     }
 }
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreatePlaySession {
+    /// Play against a bot engine (`bot`, default) or a second human (`human`).
+    #[serde(default)]
+    pub opponent: PlayOpponent,
+    /// Enter opening and turn dice manually instead of using GNUbg's RNG.
+    #[serde(default)]
+    pub manual_dice: bool,
     pub play_mode: Option<PlayMode>,
     pub tutor_threshold: Option<f64>,
     pub training_auto_analysis: Option<bool>,
@@ -285,6 +335,9 @@ pub struct CreatePlaySession {
     /// Name of the human side for this match only; blank uses the saved player name.
     #[schema(max_length = 120)]
     pub human_name: Option<String>,
+    /// Name of the second human side in Human vs Human matches; invalid for bot matches.
+    #[schema(max_length = 120)]
+    pub opponent_name: Option<String>,
     /// Bot engine for this match only (`gnubg` or `bgsage`); defaults to the saved play engine.
     pub play_engine: Option<String>,
     /// Bot checker depth for this match only. A named preset pins its own depth.
@@ -306,6 +359,28 @@ impl CreatePlaySession {
             if !name.is_empty() {
                 name.clone_into(&mut settings.player_name);
             }
+        }
+        if self.opponent == PlayOpponent::Human {
+            if let Some(name) = self.opponent_name.as_deref().map(str::trim)
+                && !crate::settings::valid_player_name(name)
+            {
+                return Err(ApiError::invalid(crate::settings::PLAYER_NAME_RULE));
+            }
+            if self.play_engine.is_some()
+                || self.play_plies.is_some()
+                || self.play_top_two.is_some()
+                || self.play_difficulty.is_some()
+            {
+                return Err(ApiError::invalid(
+                    "Bot engine options are not valid for a Human vs Human match",
+                ));
+            }
+            return Ok(());
+        }
+        if self.opponent_name.is_some() {
+            return Err(ApiError::invalid(
+                "opponent_name is only valid for a Human vs Human match",
+            ));
         }
         if self.play_engine.is_none()
             && self.play_plies.is_none()
@@ -397,4 +472,8 @@ pub struct PlayActionRequest {
     /// Required for resign; invalid for every other action.
     #[schema(minimum = 1, maximum = 3)]
     pub resign_level: Option<i32>,
+    /// Manual dice `[die_1, die_2]` (each 1..=6) when `manual_dice` is enabled.
+    /// For `opening_roll`, `[white_die, black_die]` must differ.
+    #[serde(default)]
+    pub dice: Option<[i32; 2]>,
 }

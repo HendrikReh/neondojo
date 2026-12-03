@@ -31,6 +31,7 @@ use gpui_kit::{
     component::{
         Disableable,
         input::{Input, InputState},
+        radio::{Radio, RadioGroup},
         switch::Switch,
     },
     div,
@@ -40,7 +41,7 @@ use gpui_kit::{
 use neondojo::api::MatchAnalysisEngine;
 use neondojo::configuration::ProfileConfiguration;
 use neondojo::engines::SageDifficulty;
-use neondojo::play::{CreatePlaySession, PlayMode, PlaySession};
+use neondojo::play::{CreatePlaySession, PlayMode, PlayOpponent, PlaySession};
 use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Locale, format_decimal, format_list, format_ply};
 use std::collections::BTreeMap;
@@ -181,6 +182,8 @@ impl MatchStrength {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaySetupChoices {
     pub(super) saved: Option<SavedPlayDefaults>,
+    pub opponent: PlayOpponent,
+    pub manual_dice: bool,
     pub(super) human_player_override: Option<i32>,
     pub(super) match_length_override: Option<i32>,
     pub(super) mode_override: Option<PlayMode>,
@@ -188,6 +191,8 @@ pub struct PlaySetupChoices {
     pub(super) training_auto_analysis_override: Option<bool>,
     pub player_name: String,
     pub name_edited: bool,
+    pub opponent_name: String,
+    pub opponent_name_edited: bool,
     pub(super) bot_engine: MatchAnalysisEngine,
     pub(super) strength: MatchStrength,
     pub(super) bot_edited: bool,
@@ -200,6 +205,8 @@ impl Default for PlaySetupChoices {
     fn default() -> Self {
         Self {
             saved: Some(SavedPlayDefaults::default()),
+            opponent: PlayOpponent::Bot,
+            manual_dice: false,
             human_player_override: None,
             match_length_override: None,
             mode_override: None,
@@ -207,6 +214,8 @@ impl Default for PlaySetupChoices {
             training_auto_analysis_override: None,
             player_name: String::new(),
             name_edited: false,
+            opponent_name: String::new(),
+            opponent_name_edited: false,
             bot_engine: MatchAnalysisEngine::Gnubg,
             strength: MatchStrength::Depth(PlyStrength::Ply(1)),
             bot_edited: false,
@@ -240,12 +249,19 @@ impl PlaySetupChoices {
     }
 
     pub fn mode(&self) -> PlayMode {
-        self.mode_override
-            .or(self.saved.map(|s| s.mode))
-            .unwrap_or(PlayMode::Coach)
+        if let Some(mode) = self.mode_override {
+            return mode;
+        }
+        if self.opponent == PlayOpponent::Human {
+            return PlayMode::Competition;
+        }
+        self.saved.map(|s| s.mode).unwrap_or(PlayMode::Coach)
     }
 
     pub fn human_player(&self) -> Option<i32> {
+        if self.opponent == PlayOpponent::Human {
+            return Some(0);
+        }
         self.human_player_override
             .or(self.saved.map(|s| s.human_player))
     }
@@ -296,10 +312,31 @@ impl PlaySetupChoices {
     }
 
     pub(super) fn to_create_request(&self, engines: &[EngineInfo]) -> Option<CreatePlaySession> {
+        let human_name = self.name_edited.then(|| self.player_name.clone());
+        let match_length = self.match_length()?;
+        if self.opponent == PlayOpponent::Human {
+            let opponent_name = self
+                .opponent_name_edited
+                .then(|| self.opponent_name.clone());
+            return Some(CreatePlaySession {
+                opponent: PlayOpponent::Human,
+                manual_dice: self.manual_dice,
+                play_mode: self.mode_override,
+                tutor_threshold: None,
+                training_auto_analysis: self.training_auto_analysis_override,
+                human_player: 0,
+                match_length,
+                human_name,
+                opponent_name,
+                play_engine: None,
+                play_plies: None,
+                play_top_two: None,
+                play_difficulty: None,
+            });
+        }
         if !MatchStrength::choices(engines, self.bot_engine).contains(&self.strength) {
             return None;
         }
-        let human_name = self.name_edited.then(|| self.player_name.clone());
         let bot_id = engine_id(self.bot_engine);
         let (play_engine, play_plies, play_top_two, play_difficulty) = match self.strength {
             MatchStrength::Preset(preset) => (Some(bot_id.to_owned()), None, None, Some(preset)),
@@ -313,12 +350,15 @@ impl PlaySetupChoices {
         };
 
         Some(CreatePlaySession {
+            opponent: PlayOpponent::Bot,
+            manual_dice: self.manual_dice,
             play_mode: self.mode_override,
             tutor_threshold: None,
             training_auto_analysis: self.training_auto_analysis_override,
             human_player: self.human_player()?,
-            match_length: self.match_length()?,
+            match_length,
             human_name,
+            opponent_name: None,
             play_engine,
             play_plies,
             play_top_two,
@@ -330,6 +370,8 @@ impl PlaySetupChoices {
 /// Callbacks for [`render_play_setup_form`].
 #[derive(Clone)]
 pub struct PlaySetupCallbacks {
+    pub on_opponent: PlayArgCallback<PlayOpponent>,
+    pub on_manual_dice: PlayArgCallback<bool>,
     pub on_engine: PlayArgCallback<MatchAnalysisEngine>,
     pub(super) on_strength: PlayArgCallback<MatchStrength>,
     pub on_human_player: PlayArgCallback<i32>,
@@ -347,6 +389,7 @@ pub struct PlaySetupCallbacks {
 pub fn render_play_setup_form(
     choices: &PlaySetupChoices,
     name_input: &Entity<InputState>,
+    opponent_name_input: &Entity<InputState>,
     engines: &[EngineInfo],
     session: Option<&PlaySession>,
     error_banner: Option<AnyElement>,
@@ -358,6 +401,30 @@ pub fn render_play_setup_form(
 ) -> (AnyElement, AnyElement) {
     let locale = current_locale(cx);
     let p = palette;
+    let is_human = choices.opponent == PlayOpponent::Human;
+    let opponent_row = RadioGroup::horizontal("play-setup-opponent-group")
+        .flex_none()
+        .selected_index(Some(usize::from(is_human)))
+        .child(Radio::new("bot").label(I18n::t(locale, "play", "opponentBot")))
+        .child(Radio::new("human").label(I18n::t(locale, "play", "opponentHuman")))
+        .disabled(busy)
+        .on_change(move |&index, window, cx| {
+            let opponent = if index == 1 {
+                PlayOpponent::Human
+            } else {
+                PlayOpponent::Bot
+            };
+            (cb.on_opponent)(opponent, window, cx);
+        });
+    let dice_row = RadioGroup::horizontal("play-setup-dice-group")
+        .flex_none()
+        .selected_index(Some(usize::from(choices.manual_dice)))
+        .child(Radio::new("auto").label(I18n::t(locale, "play", "diceAutomatic")))
+        .child(Radio::new("manual").label(I18n::t(locale, "play", "diceManual")))
+        .disabled(busy)
+        .on_change(move |&index, window, cx| {
+            (cb.on_manual_dice)(index == 1, window, cx);
+        });
     let engine_row = engine_radios(
         "play-setup-engine-group",
         EnginePurpose::Play,
@@ -367,7 +434,7 @@ pub fn render_play_setup_form(
         move |&engine, window, cx| (cb.on_engine)(engine, window, cx),
     )
     .disabled(busy);
-    let preset_explanation = if choices.bot_engine == MatchAnalysisEngine::Bgsage {
+    let preset_explanation = if !is_human && choices.bot_engine == MatchAnalysisEngine::Bgsage {
         engine_info(engines, choices.bot_engine)
             .and_then(|info| unavailable_preset_message(info, locale))
     } else {
@@ -443,50 +510,86 @@ pub fn render_play_setup_form(
         .child(
             div()
                 .v_flex()
-                .gap(px(4.0))
-                .child(div().text_label().text_color(p.muted).child(I18n::t(
-                    locale,
-                    "play",
-                    "playerName",
-                )))
-                .child(Input::new(name_input).id("play-setup-player-name")),
-        )
-        .child(
-            div()
-                .v_flex()
                 .gap(px(6.0))
-                .child(div().text_label().text_color(p.muted).child(I18n::t(
-                    locale,
-                    "play",
-                    "botEngine",
-                )))
-                .child(engine_row)
                 .child(
                     div()
                         .text_label()
                         .text_color(p.muted)
-                        .child(I18n::t(locale, "play", "strength")),
+                        .child(I18n::t(locale, "play", "matchup")),
                 )
-                .child(strength_row)
-                .when_some(preset_explanation, |el, explanation| {
-                    el.child(
-                        div()
-                            .id("play-setup-preset-explanation")
-                            .test_support()
-                            .role(gpui_kit::accesskit::Role::Note)
-                            .aria_label(explanation.clone())
-                            .w_full()
-                            .text_meta()
-                            .text_color(p.muted)
-                            .child(explanation),
-                    )
-                })
-                .child(div().text_meta().text_color(p.muted).child(I18n::t(
+                .child(opponent_row),
+        )
+        .child(
+            div()
+                .v_flex()
+                .gap(px(4.0))
+                .child(div().text_label().text_color(p.muted).child(I18n::t(
                     locale,
                     "play",
-                    "matchChoicesHelp",
-                ))),
+                    if is_human {
+                        "whitePlayer"
+                    } else {
+                        "playerName"
+                    },
+                )))
+                .child(Input::new(name_input).id("play-setup-player-name")),
         )
+        .when(is_human, |this| {
+            this.child(
+                div()
+                    .v_flex()
+                    .gap(px(4.0))
+                    .child(div().text_label().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "play",
+                        "blackPlayer",
+                    )))
+                    .child(Input::new(opponent_name_input).id("play-setup-opponent-name")),
+            )
+            .child(div().text_meta().text_color(p.muted).child(I18n::t(
+                locale,
+                "play",
+                "humanMatchHelp",
+            )))
+        })
+        .when(!is_human, |this| {
+            this.child(
+                div()
+                    .v_flex()
+                    .gap(px(6.0))
+                    .child(div().text_label().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "play",
+                        "botEngine",
+                    )))
+                    .child(engine_row)
+                    .child(
+                        div()
+                            .text_label()
+                            .text_color(p.muted)
+                            .child(I18n::t(locale, "play", "strength")),
+                    )
+                    .child(strength_row)
+                    .when_some(preset_explanation, |el, explanation| {
+                        el.child(
+                            div()
+                                .id("play-setup-preset-explanation")
+                                .test_support()
+                                .role(gpui_kit::accesskit::Role::Note)
+                                .aria_label(explanation.clone())
+                                .w_full()
+                                .text_meta()
+                                .text_color(p.muted)
+                                .child(explanation),
+                        )
+                    })
+                    .child(div().text_meta().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "play",
+                        "matchChoicesHelp",
+                    ))),
+            )
+        })
         .child(
             div()
                 .h_flex()
@@ -516,18 +619,20 @@ pub fn render_play_setup_form(
         );
     let match_options =
         column()
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(div().text_label().text_color(p.muted).child(I18n::t(
-                        locale,
-                        "play",
-                        "humanColor",
-                    )))
-                    .child(color_row),
-            )
+            .when(!is_human, |this| {
+                this.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(div().text_label().text_color(p.muted).child(I18n::t(
+                            locale,
+                            "play",
+                            "humanColor",
+                        )))
+                        .child(color_row),
+                )
+            })
             .child(
                 div()
                     .v_flex()
@@ -539,6 +644,24 @@ pub fn render_play_setup_form(
                             .child(I18n::t(locale, "play", "length")),
                     )
                     .child(length_row),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(6.0))
+                    .child(div().text_label().text_color(p.muted).child(I18n::t(
+                        locale,
+                        "play",
+                        "diceInput",
+                    )))
+                    .child(dice_row)
+                    .when(choices.manual_dice, |this| {
+                        this.child(div().text_meta().text_color(p.muted).child(I18n::t(
+                            locale,
+                            "play",
+                            "manualDiceHelp",
+                        )))
+                    }),
             )
             .child(
                 div()
@@ -574,6 +697,9 @@ pub fn render_play_setup_form(
                         )
                     }),
             );
+    let can_start = !busy
+        && choices.match_length().is_some()
+        && (is_human || (selected.is_some() && choices.human_player().is_some()));
     let body = div()
         .id("play-setup-form")
         .test_support()
@@ -614,11 +740,7 @@ pub fn render_play_setup_form(
                 .label(I18n::t(locale, "play", "start"))
                 .primary()
                 .shortcut("Cmd+Enter")
-                .disabled(
-                    busy || selected.is_none()
-                        || choices.human_player().is_none()
-                        || choices.match_length().is_none(),
-                )
+                .disabled(!can_start)
                 .palette(p)
                 .on_click(move |_: &ClickEvent, window, cx| on_submit(window, cx)),
         )

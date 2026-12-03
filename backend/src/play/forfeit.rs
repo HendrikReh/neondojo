@@ -10,6 +10,7 @@ pub(super) async fn finish(
     if request.move_index.is_some()
         || request.resign_level.is_some()
         || request.decision_id.is_some()
+        || request.dice.is_some()
     {
         return Err(DomainError::invalid(
             "Forfeiting a match only requires a session version",
@@ -35,7 +36,16 @@ fn concede(session: &mut PlaySession) -> Result<(), DomainError> {
             "Only an unfinished point match can be forfeited",
         ));
     }
-    let winner = 1 - session.human_player;
+    let conceding = if session.is_human_vs_human()
+        && matches!(
+            session.phase,
+            PlayPhase::Roll | PlayPhase::Move | PlayPhase::DoubleResponse
+        ) {
+        session.position.player
+    } else {
+        session.human_player
+    };
+    let winner = 1 - conceding;
     session.scores[winner as usize] = session.match_length;
     session.winner = Some(winner);
     session.match_forfeited = true;
@@ -54,7 +64,15 @@ pub(super) fn annotate(session: &PlaySession, mut sgf: String) -> String {
     if session.match_forfeited
         && let Some(root) = sgf.find(';')
     {
-        let player = if session.human_player == 0 { "W" } else { "B" };
+        let conceding = if session.is_human_vs_human() {
+            session
+                .winner
+                .map(|winner| 1 - winner)
+                .unwrap_or(session.human_player)
+        } else {
+            session.human_player
+        };
+        let player = if conceding == 0 { "W" } else { "B" };
         sgf.insert_str(root + 1, &format!("{MATCH_FORFEIT_PROPERTY}[{player}]"));
     }
     sgf

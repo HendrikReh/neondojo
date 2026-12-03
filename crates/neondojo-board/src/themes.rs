@@ -491,6 +491,99 @@ pub fn srgb_mix(base: u32, other: u32, ratio: f32) -> Hsla {
     rgb((red << 16) | (green << 8) | blue).into()
 }
 
+/// Preset colors for interactive move-preview arrows (Play and checker practice).
+///
+/// Order and identifiers mirror `shared/configuration-options.json::move_preview_arrow_colors`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MovePreviewArrowColor {
+    #[default]
+    Orange,
+    Yellow,
+    Green,
+    Cyan,
+    Blue,
+    Purple,
+    Red,
+    White,
+}
+
+impl MovePreviewArrowColor {
+    pub const ALL: [Self; 8] = [
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Cyan,
+        Self::Blue,
+        Self::Purple,
+        Self::Red,
+        Self::White,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Orange => "orange",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Cyan => "cyan",
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+            Self::Red => "red",
+            Self::White => "white",
+        }
+    }
+
+    pub fn parse(id: &str) -> Option<Self> {
+        match id {
+            "orange" => Some(Self::Orange),
+            "yellow" => Some(Self::Yellow),
+            "green" => Some(Self::Green),
+            "cyan" => Some(Self::Cyan),
+            "blue" => Some(Self::Blue),
+            "purple" => Some(Self::Purple),
+            "red" => Some(Self::Red),
+            "white" => Some(Self::White),
+            _ => None,
+        }
+    }
+
+    /// Core arrow fill color (24-bit sRGB).
+    pub const fn fill_rgb(self) -> u32 {
+        match self {
+            Self::Orange => 0xf97316,
+            Self::Yellow => 0xfacc15,
+            Self::Green => 0x28be68,
+            Self::Cyan => 0x06b6d4,
+            Self::Blue => 0x3b82f6,
+            Self::Purple => 0xa855f7,
+            Self::Red => 0xef4444,
+            Self::White => 0xf8fafc,
+        }
+    }
+
+    /// Inner contrast halo matching the analysis arrow style (`0xfffde8` for vivid colors,
+    /// muted slate for White so it stays legible against light boards).
+    pub const fn halo_rgb(self) -> u32 {
+        match self {
+            Self::White => 0x475569,
+            _ => 0xfffde8,
+        }
+    }
+
+    /// Outer dark outline tinted to match each arrow color, aligned with the analysis green outline (`0x10291c`).
+    pub const fn outline_rgb(self) -> u32 {
+        match self {
+            Self::Orange => 0x2b1404,
+            Self::Yellow => 0x292004,
+            Self::Green => 0x10291c,
+            Self::Cyan => 0x08262e,
+            Self::Blue => 0x0d1b36,
+            Self::Purple => 0x220d36,
+            Self::Red => 0x2e0b0b,
+            Self::White => 0x0f172a,
+        }
+    }
+}
+
 /// Independent surface / checker / cube / dice theme configuration matching
 /// `shared/configuration-options.json` & `BoardSettingsSection.tsx`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -499,6 +592,10 @@ pub struct BoardThemeConfig {
     pub checker_theme: Option<String>,
     pub cube_theme: Option<String>,
     pub dice_theme: Option<String>,
+    /// Preset color ID for interactive hover move-preview arrows (`"orange"` by default).
+    pub move_preview_arrow_color: String,
+    /// Opacity percentage (`20..=100`, default `100`) for interactive hover move-preview arrows.
+    pub move_preview_arrow_opacity: i32,
 }
 
 impl Default for BoardThemeConfig {
@@ -508,6 +605,8 @@ impl Default for BoardThemeConfig {
             checker_theme: None,
             cube_theme: None,
             dice_theme: Some(MATCH_BOARD_DICE.to_string()),
+            move_preview_arrow_color: MovePreviewArrowColor::Orange.as_str().to_string(),
+            move_preview_arrow_opacity: 100,
         }
     }
 }
@@ -531,6 +630,16 @@ impl BoardThemeConfig {
             Some(explicit) if !explicit.is_empty() => explicit,
             _ => self.resolved_checker_id(),
         }
+    }
+
+    pub fn resolved_move_preview_arrow_color(&self) -> MovePreviewArrowColor {
+        MovePreviewArrowColor::parse(&self.move_preview_arrow_color).unwrap_or_default()
+    }
+
+    /// Returns clamped alpha in `0.20..=1.0` derived from `move_preview_arrow_opacity`.
+    pub fn resolved_move_preview_arrow_opacity(&self) -> f32 {
+        let (min, max, _) = neondojo_rules::options::move_preview_arrow_opacity_bounds();
+        (self.move_preview_arrow_opacity.clamp(min, max) as f32) / 100.0
     }
 }
 
@@ -2178,6 +2287,7 @@ mod tests {
             checker_theme: Some("ion".into()),
             cube_theme: None,
             dice_theme: Some(MATCH_BOARD_DICE.into()),
+            ..Default::default()
         };
         assert_eq!(cfg.resolved_checker_id(), "ion");
         assert_eq!(cfg.resolved_cube_id(), "terra-rossa");
@@ -2194,6 +2304,33 @@ mod tests {
             ..cfg
         };
         assert_eq!(explicit.resolved_dice_id(), "forest");
+    }
+
+    #[test]
+    fn move_preview_arrow_colors_match_shared_options_and_clamp_opacity() {
+        let shared = neondojo_rules::options::move_preview_arrow_colors();
+        let enum_ids: Vec<&str> = MovePreviewArrowColor::ALL
+            .iter()
+            .map(|c| c.as_str())
+            .collect();
+        assert_eq!(enum_ids, shared);
+        assert_eq!(
+            BoardThemeConfig::default().resolved_move_preview_arrow_color(),
+            MovePreviewArrowColor::Orange
+        );
+        assert!(
+            (BoardThemeConfig::default().resolved_move_preview_arrow_opacity() - 1.0).abs() < 1e-6
+        );
+        let custom = BoardThemeConfig {
+            move_preview_arrow_color: "unknown".into(),
+            move_preview_arrow_opacity: 5,
+            ..Default::default()
+        };
+        assert_eq!(
+            custom.resolved_move_preview_arrow_color(),
+            MovePreviewArrowColor::Orange
+        );
+        assert!((custom.resolved_move_preview_arrow_opacity() - 0.2).abs() < 1e-6);
     }
 
     #[test]

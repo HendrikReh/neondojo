@@ -15720,6 +15720,15 @@
           "mode": {
             "$ref": "#/components/schemas/ConfigurationMode"
           },
+          "move_preview_arrow_color": {
+            "type": "string",
+            "description": "Preset color for interactive move-preview arrows during play and practice. Defaults to \"orange\"."
+          },
+          "move_preview_arrow_opacity": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Opacity percentage (20–100) for interactive move-preview arrows during play and practice. Defaults to 100."
+          },
           "ui_theme": {
             "$ref": "#/components/schemas/ConfigurationUiTheme"
           }
@@ -16355,12 +16364,28 @@
             "maximum": 1,
             "minimum": 0
           },
+          "manual_dice": {
+            "type": "boolean",
+            "description": "Enter opening and turn dice manually instead of using GNUbg's RNG."
+          },
           "match_length": {
             "type": "integer",
             "format": "int32",
             "description": "Zero starts a continuous money-game session; 1..25 starts a point match.",
             "maximum": 25,
             "minimum": 0
+          },
+          "opponent": {
+            "$ref": "#/components/schemas/PlayOpponent",
+            "description": "Play against a bot engine (`bot`, default) or a second human (`human`)."
+          },
+          "opponent_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name of the second human side in Human vs Human matches; invalid for bot matches.",
+            "maxLength": 120
           },
           "play_difficulty": {
             "oneOf": [
@@ -21025,6 +21050,17 @@
             ],
             "format": "uuid"
           },
+          "dice": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Manual dice `[die_1, die_2]` (each 1..=6) when `manual_dice` is enabled.\nFor `opening_roll`, `[white_die, black_die]` must differ."
+          },
           "move": {
             "type": [
               "integer",
@@ -21633,6 +21669,13 @@
           }
         }
       },
+      "PlayOpponent": {
+        "type": "string",
+        "enum": [
+          "bot",
+          "human"
+        ]
+      },
       "PlayPhase": {
         "type": "string",
         "enum": [
@@ -21846,6 +21889,10 @@
             "format": "uuid",
             "description": "Current linked library entry; projected from the relational session link."
           },
+          "manual_dice": {
+            "type": "boolean",
+            "description": "When true, dice are entered manually before each opening and regular roll."
+          },
           "match_forfeited": {
             "type": "boolean",
             "description": "The human conceded the entire point match."
@@ -21867,6 +21914,17 @@
                 "$ref": "#/components/schemas/OpeningRoll"
               }
             ]
+          },
+          "opponent": {
+            "$ref": "#/components/schemas/PlayOpponent",
+            "description": "Whether the opponent is an engine bot or a second human player."
+          },
+          "opponent_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name of the second human player (side `1 - human_player`) in Human vs Human matches."
           },
           "paused": {
             "type": "boolean",
