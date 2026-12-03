@@ -35,6 +35,16 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the two SQLite s
 - **Porting an area.** Keep the module's PostgreSQL functions and add `<module>/sqlite.rs` with the same operations over `&Store`. The service functions dispatch on the storage `AppState` carries, and an operation that is not ported fails in SQLite mode with a "not available on SQLite yet" error. Rewrite the area's router-driven test file to call `BackendFacade` on the backend-neutral harness, so the same assertions run against both stores: that is the parity check the area needs before it switches. Move raw `INSERT` seeding into harness helpers, one implementation per store.
 - **Tests.** Unit tests on a temporary library file: `cargo test -p neondojo --lib sqlite_store::`.
 
+## Main-app SQLite store
+
+[src/sqlite_store/](src/sqlite_store/) is the store the main app moves onto. The [port plan](../docs/superpowers/plans/2026-12-03-sqlite-main-port.md) lists the steps and the SQLite form of each PostgreSQL construct.
+
+- **Writes and reads.** A write is a closure passed to `Store::write`. It runs inside `BEGIN IMMEDIATE` on the writer thread, commits on `Ok`, and rolls back on an error, a panic, or a cancelled caller. Read every precondition inside the closure. A read is a closure passed to `Store::read` and sees one snapshot. Never hold a transaction across an `.await`: call engines, parse files, and do other slow work between closures, then compare and commit. Use `Priority::Background` for import and worker commits so edits overtake them.
+- **Time and events.** Bind `WriteTx::now()` where PostgreSQL used `now()`. Publish notifications from `WriteTx::after_commit`, so no subscriber sees an uncommitted change.
+- **Columns.** Use the codecs in [codec.rs](src/sqlite_store/codec.rs): 16-byte UUIDs, UTC microseconds, checked booleans, JSON text, 26-byte boards. Reject non-finite numbers with `codec::finite`.
+- **Schema functions.** `lower()` in SQLite folds ASCII only. Use `nd_lower` and the other functions registered in [functions.rs](src/sqlite_store/functions.rs) in indexes, generated columns, and queries. A registered function is part of the file format: keep its results stable once a released schema version uses it.
+- **Tests.** Unit tests on a temporary library file: `cargo test -p neondojo --lib sqlite_store::`.
+
 ## SQLite library
 
 The SQLite library in [src/decision_library/](src/decision_library/) backs NeonDojo Standalone. Main-app storage ported from PostgreSQL lands in the [main-app store](#main-app-sqlite-store). [Storage and user data](../AGENTS.md#storage-and-user-data)

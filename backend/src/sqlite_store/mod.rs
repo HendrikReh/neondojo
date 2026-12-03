@@ -1,0 +1,555 @@
+//! Embedded SQLite store for the main NeonDojo library.
+//!
+//! One dedicated thread owns the only read-write connection. Every write is a
+//! closure that runs inside `BEGIN IMMEDIATE` on that thread and commits when
+//! it returns `Ok`. Reads run on a bounded pool of read-only connections, each
+//! inside its own snapshot. Nothing holds a transaction across an `.await`.
+//!
+//! This is the storage foundation for the port from PostgreSQL. The areas that
+//! move onto it are tracked in `docs/superpowers/plans/2026-12-03-sqlite-main-port.md`.
+
+pub mod codec;
+pub mod functions;
+
+use anyhow::{Context, Result, anyhow, ensure};
+use chrono::{DateTime, Utc};
+use rusqlite::{Connection, InterruptHandle, OpenFlags, Transaction, TransactionBehavior};
+use std::{
+    collections::VecDeque,
+    ops::Deref,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{SyncSender, TrySendError, sync_channel},
+    },
+    thread::JoinHandle,
+};
+use tokio::sync::{Semaphore, oneshot};
+
+const BUSY_TIMEOUT_MS: u32 = 5_000;
+const READ_POOL_SIZE: u32 = 4;
+/// Fallback only. The passive checkpoint below normally keeps the WAL shorter,
+/// so the writer's own commit rarely pays for a checkpoint with `fullfsync`.
+const WAL_AUTOCHECKPOINT_PAGES: u32 = 2_000;
+const CHECKPOINT_COMMIT_INTERVAL: u32 = 128;
+/// 1,024 WAL frames of one 4 KiB page and its 24-byte header.
+const CHECKPOINT_WAL_BYTES: u64 = 1_024 * (4_096 + 24);
+/// SQLite 3.51.3 fixed the WAL-reset bug. Shipped builds must link it or newer.
+const MIN_SQLITE_VERSION: i32 = 3_051_003;
+
+/// One schema version: runs inside the upgrade transaction.
+pub type SchemaStep = fn(&Transaction<'_>) -> Result<()>;
+
+/// Identity and version history of a library file. `steps[n]` upgrades a
+/// library from `user_version` n to n+1. Released steps are immutable.
+pub struct Schema {
+    pub application_id: i32,
+    pub steps: &'static [SchemaStep],
+    /// Registers the SQL functions the schema uses in indexes, generated
+    /// columns, triggers and queries. Runs on every connection before any
+    /// statement touches the schema. See [`functions::register`].
+    pub functions: fn(&Connection) -> rusqlite::Result<()>,
+}
+
+/// Which lane a write waits in. Foreground writes overtake queued background
+/// writes, so an edit never waits behind a backlog of import or worker commits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    Foreground,
+    Background,
+}
+
+/// The open write transaction handed to a [`Store::write`] closure.
+pub struct WriteTx<'c> {
+    tx: Transaction<'c>,
+    started: DateTime<Utc>,
+    after_commit: Vec<Box<dyn FnOnce() + Send>>,
+}
+
+impl WriteTx<'_> {
+    /// Transaction start time, constant for the whole write like PostgreSQL's `now()`.
+    pub fn now(&self) -> DateTime<Utc> {
+        self.started
+    }
+
+    /// Run `hook` on the writer thread once this transaction has committed.
+    /// Use it to publish events, so no subscriber sees an uncommitted change.
+    pub fn after_commit(&mut self, hook: impl FnOnce() + Send + 'static) {
+        self.after_commit.push(Box::new(hook));
+    }
+}
+
+impl<'c> Deref for WriteTx<'c> {
+    type Target = Transaction<'c>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.tx
+    }
+}
+
+type Job = Box<dyn FnOnce(&mut Connection) -> bool + Send>;
+
+#[derive(Default)]
+struct Lanes {
+    foreground: VecDeque<Job>,
+    background: VecDeque<Job>,
+    closed: bool,
+}
+
+/// Shared by the handles and the writer thread. The thread owns no reference
+/// to [`Inner`], so dropping the last [`Store`] stops it.
+#[derive(Default)]
+struct Queue {
+    lanes: Mutex<Lanes>,
+    ready: Condvar,
+    checkpoints: AtomicU64,
+}
+
+impl Queue {
+    fn close(&self) {
+        lock(&self.lanes).closed = true;
+        self.ready.notify_all();
+    }
+}
+
+struct Readers {
+    path: PathBuf,
+    schema: &'static Schema,
+    permits: Arc<Semaphore>,
+    idle: Mutex<Vec<Connection>>,
+    closed: AtomicBool,
+}
+
+struct Inner {
+    path: PathBuf,
+    queue: Arc<Queue>,
+    writer: Mutex<Option<JoinHandle<()>>>,
+    readers: Readers,
+}
+
+/// Handle to an open library. Cheap to clone. Call [`Store::close`] before
+/// replacing or deleting the file.
+#[derive(Clone)]
+pub struct Store {
+    inner: Arc<Inner>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn sqlite_version() -> &'static str {
+    rusqlite::version()
+}
+
+/// Shipped entry points call this before opening a library.
+pub fn ensure_supported_sqlite() -> Result<()> {
+    ensure!(
+        rusqlite::version_number() >= MIN_SQLITE_VERSION,
+        "NeonDojo requires SQLite 3.51.3 or later (linked SQLite {})",
+        sqlite_version()
+    );
+    Ok(())
+}
+
+fn identity(db: &Connection) -> rusqlite::Result<(i32, i32, i64)> {
+    db.query_row(
+        "SELECT application_id,user_version,(SELECT count(*) FROM sqlite_schema)
+         FROM pragma_application_id,pragma_user_version",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+}
+
+fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
+    let mut db = Connection::open(path)?;
+    db.execute_batch(&format!(
+        "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA trusted_schema=OFF;"
+    ))?;
+    (schema.functions)(&db)?;
+    let latest = i32::try_from(schema.steps.len())?;
+    // Decide before any pragma that would rewrite a foreign or newer file.
+    let found = identity(&db)?;
+    if found != (0, 0, 0) {
+        ensure!(
+            found.0 == schema.application_id,
+            "This file is not a NeonDojo library"
+        );
+        ensure!(
+            found.1 <= latest,
+            "This library was written by a newer NeonDojo (schema {}, supported up to {latest})",
+            found.1
+        );
+        ensure!(found.1 >= 1, "Unsupported NeonDojo library");
+    }
+    db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON;")?;
+    let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+    ensure!(
+        mode == "wal",
+        "The library volume does not support SQLite WAL"
+    );
+    db.execute_batch(&format!(
+        "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA cache_size=-16384; \
+         PRAGMA temp_store=MEMORY; PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES};"
+    ))?;
+    if found.1 < latest {
+        // One transaction: an interrupted upgrade leaves the previous version intact.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = identity(&tx)?;
+        ensure!(
+            current == found,
+            "The library changed while it was being opened"
+        );
+        if current == (0, 0, 0) {
+            tx.pragma_update(None, "application_id", schema.application_id)?;
+        }
+        for (index, step) in schema.steps.iter().enumerate().skip(current.1 as usize) {
+            step(&tx).with_context(|| format!("Library schema step {}", index + 1))?;
+        }
+        tx.pragma_update(None, "user_version", latest)?;
+        tx.commit()?;
+    }
+    Ok(db)
+}
+
+fn open_reader(path: &Path, schema: &Schema) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    (schema.functions)(&db)?;
+    db.execute_batch(&format!(
+        "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA trusted_schema=OFF; \
+         PRAGMA query_only=ON; PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY;"
+    ))?;
+    Ok(db)
+}
+
+fn wal_len(path: &Path) -> u64 {
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    std::fs::metadata(wal).map_or(0, |meta| meta.len())
+}
+
+/// Passive checkpoints run on their own connection and thread. They never
+/// block the writer; a checkpoint that finds readers in the way copies what it
+/// can and the next one continues.
+fn spawn_checkpointer(queue: Arc<Queue>, path: PathBuf) -> Result<SyncSender<()>> {
+    let (request, requests) = sync_channel::<()>(1);
+    std::thread::Builder::new()
+        .name("neondojo-sqlite-checkpoint".into())
+        .spawn(move || {
+            let mut db = None;
+            while requests.recv().is_ok() {
+                if db.is_none() {
+                    db = Connection::open(&path)
+                        .and_then(|db| {
+                            db.execute_batch(&format!(
+                                "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA fullfsync=ON;"
+                            ))?;
+                            Ok(db)
+                        })
+                        .inspect_err(
+                            |error| tracing::warn!(%error, "SQLite checkpoint connection failed"),
+                        )
+                        .ok();
+                }
+                let Some(connection) = db.as_ref() else {
+                    continue;
+                };
+                match connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
+                    Ok(()) => {
+                        queue.checkpoints.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(error) => tracing::warn!(%error, "SQLite passive checkpoint failed"),
+                }
+            }
+        })?;
+    Ok(request)
+}
+
+fn run_writer(queue: Arc<Queue>, writer_path: PathBuf, mut db: Connection) {
+    let checkpoint = spawn_checkpointer(queue.clone(), writer_path.clone())
+        .inspect_err(|error| tracing::warn!(%error, "SQLite checkpoint thread failed to start"))
+        .ok();
+    let mut commits = 0u32;
+    let mut wal_floor = wal_len(&writer_path);
+    loop {
+        let job = {
+            let mut lanes = lock(&queue.lanes);
+            loop {
+                if let Some(job) = lanes.foreground.pop_front() {
+                    break Some(job);
+                }
+                if let Some(job) = lanes.background.pop_front() {
+                    break Some(job);
+                }
+                if lanes.closed {
+                    break None;
+                }
+                lanes = queue
+                    .ready
+                    .wait(lanes)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+        };
+        let Some(job) = job else { break };
+        let committed = catch_unwind(AssertUnwindSafe(|| job(&mut db))).unwrap_or_else(|_| {
+            tracing::error!("A SQLite write panicked; its transaction was rolled back");
+            false
+        });
+        if !db.is_autocommit() {
+            let _ = db.execute_batch("ROLLBACK");
+        }
+        if !committed {
+            continue;
+        }
+        commits += 1;
+        let wal = wal_len(&writer_path);
+        wal_floor = wal_floor.min(wal);
+        if commits >= CHECKPOINT_COMMIT_INTERVAL || wal - wal_floor >= CHECKPOINT_WAL_BYTES {
+            commits = 0;
+            wal_floor = wal;
+            if let Some(checkpoint) = &checkpoint
+                && let Err(TrySendError::Disconnected(())) = checkpoint.try_send(())
+            {
+                tracing::warn!("SQLite checkpoint thread stopped");
+            }
+        }
+    }
+    // Closing the last read-write connection checkpoints and removes the WAL.
+    drop(checkpoint);
+    drop(db);
+}
+
+/// Interrupts the query of a read whose caller stopped waiting. The handle is
+/// only present while that read owns its connection.
+struct ReadCancel(Arc<Mutex<Option<InterruptHandle>>>);
+
+impl Drop for ReadCancel {
+    fn drop(&mut self) {
+        if let Some(handle) = lock(&self.0).as_ref() {
+            handle.interrupt();
+        }
+    }
+}
+
+impl Store {
+    /// Open or create the library at `path` and bring it to the latest schema version.
+    pub async fn open(path: PathBuf, schema: &'static Schema) -> Result<Self> {
+        let writer_path = path.clone();
+        let db = tokio::task::spawn_blocking(move || open_writer(&writer_path, schema)).await??;
+        let inner = Arc::new(Inner {
+            path: path.clone(),
+            queue: Arc::default(),
+            writer: Mutex::new(None),
+            readers: Readers {
+                path: path.clone(),
+                schema,
+                permits: Arc::new(Semaphore::new(READ_POOL_SIZE as usize)),
+                idle: Mutex::new(Vec::with_capacity(READ_POOL_SIZE as usize)),
+                closed: AtomicBool::new(false),
+            },
+        });
+        let queue = inner.queue.clone();
+        let thread = std::thread::Builder::new()
+            .name("neondojo-sqlite-writer".into())
+            .spawn(move || run_writer(queue, path, db))?;
+        *lock(&inner.writer) = Some(thread);
+        Ok(Self { inner })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.inner.path
+    }
+
+    /// Run `f` in one foreground write transaction. See [`Store::write_with`].
+    pub async fn write<T, E>(
+        &self,
+        f: impl FnOnce(&mut WriteTx<'_>) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<anyhow::Error> + Send + 'static,
+    {
+        self.write_with(Priority::Foreground, f).await
+    }
+
+    /// Run `f` inside `BEGIN IMMEDIATE` on the writer thread. `Ok` commits,
+    /// `Err` and a panic roll back. A write whose caller stopped waiting before
+    /// the commit is rolled back or never started.
+    ///
+    /// Read every precondition inside `f`: the transaction already holds the
+    /// write lock, so nothing can change between the check and the write.
+    pub async fn write_with<T, E>(
+        &self,
+        priority: Priority,
+        f: impl FnOnce(&mut WriteTx<'_>) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<anyhow::Error> + Send + 'static,
+    {
+        let (reply, response) = oneshot::channel::<Result<T, E>>();
+        let job: Job = Box::new(move |db| {
+            if reply.is_closed() {
+                return false;
+            }
+            let mut committed = false;
+            let result = (|| {
+                let tx = db
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(anyhow::Error::from)?;
+                let mut write = WriteTx {
+                    tx,
+                    started: Utc::now(),
+                    after_commit: Vec::new(),
+                };
+                let value = f(&mut write)?;
+                if reply.is_closed() {
+                    return Err(anyhow!("SQLite write cancelled before commit").into());
+                }
+                let WriteTx {
+                    tx, after_commit, ..
+                } = write;
+                tx.commit().map_err(anyhow::Error::from)?;
+                committed = true;
+                for hook in after_commit {
+                    // The commit is durable: a failing subscriber must not
+                    // turn it into an error for the caller.
+                    if catch_unwind(AssertUnwindSafe(hook)).is_err() {
+                        tracing::error!("A SQLite post-commit hook panicked");
+                    }
+                }
+                Ok(value)
+            })();
+            let _ = reply.send(result);
+            committed
+        });
+        {
+            let mut lanes = lock(&self.inner.queue.lanes);
+            if lanes.closed {
+                return Err(anyhow!("The library is closed").into());
+            }
+            match priority {
+                Priority::Foreground => lanes.foreground.push_back(job),
+                Priority::Background => lanes.background.push_back(job),
+            }
+        }
+        self.inner.queue.ready.notify_one();
+        response
+            .await
+            .unwrap_or_else(|_| Err(anyhow!("The SQLite write was aborted").into()))
+    }
+
+    /// Run `f` on a read-only connection inside one snapshot, so every query in
+    /// `f` sees the same committed state. Dropping the returned future
+    /// interrupts a running query.
+    pub async fn read<T, E>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<anyhow::Error> + Send + 'static,
+    {
+        let closed = || anyhow!("The library is closed");
+        let permit = self
+            .inner
+            .readers
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| closed())?;
+        let inner = self.inner.clone();
+        let interrupt = Arc::new(Mutex::new(None));
+        let cancel = ReadCancel(interrupt.clone());
+        let task = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let readers = &inner.readers;
+            if readers.closed.load(Ordering::Acquire) {
+                return Err(closed().into());
+            }
+            let db = match lock(&readers.idle).pop() {
+                Some(db) => db,
+                None => open_reader(&readers.path, readers.schema)?,
+            };
+            {
+                let mut slot = lock(&interrupt);
+                // The caller may already be gone; `Arc::strong_count` drops to
+                // one when its `ReadCancel` has run.
+                if Arc::strong_count(&interrupt) == 1 {
+                    drop(slot);
+                    lock(&readers.idle).push(db);
+                    return Err(anyhow!("SQLite read cancelled").into());
+                }
+                *slot = Some(db.get_interrupt_handle());
+            }
+            let result = db
+                .execute_batch("BEGIN")
+                .map_err(|error| anyhow::Error::from(error).into())
+                .and_then(|()| f(&db));
+            // From here on an interrupt would hit the next borrower.
+            *lock(&interrupt) = None;
+            let reusable = db.is_autocommit() || db.execute_batch("ROLLBACK").is_ok();
+            if reusable && !readers.closed.load(Ordering::Acquire) {
+                lock(&readers.idle).push(db);
+            }
+            result
+        });
+        let result = task
+            .await
+            .unwrap_or_else(|error| Err(anyhow!("SQLite read failed: {error}").into()));
+        drop(cancel);
+        result
+    }
+
+    /// Number of passive checkpoints completed since the library was opened.
+    pub fn checkpoints(&self) -> u64 {
+        self.inner.queue.checkpoints.load(Ordering::Relaxed)
+    }
+
+    /// Finish queued writes, wait for running reads, and close every
+    /// connection. Later calls on any clone fail with "The library is closed".
+    pub async fn close(&self) -> Result<()> {
+        let inner = self.inner.clone();
+        // Wait for running reads before the connections go away.
+        let drained = inner
+            .readers
+            .permits
+            .acquire_many(READ_POOL_SIZE)
+            .await
+            .ok();
+        inner.readers.closed.store(true, Ordering::Release);
+        inner.readers.permits.close();
+        drop(drained);
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || {
+            drop(std::mem::take(&mut *lock(&inner.readers.idle)));
+            inner.queue.close();
+            let thread = lock(&inner.writer).take();
+            match thread {
+                Some(thread) => thread
+                    .join()
+                    .map_err(|_| anyhow!("The SQLite writer thread panicked")),
+                None => Ok(()),
+            }
+        })
+        .await?
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Without `close`, the writer still finishes queued work and exits.
+        self.queue.close();
+    }
+}
+
+#[cfg(test)]
+mod tests;
