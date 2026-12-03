@@ -2,13 +2,15 @@
 
 ## Verification
 
-Run the checks for the changed surface from the repository root. For a documentation change, use the [documentation site checks](#documentation-site). For Rust changes, start the [PostgreSQL test server](#postgresql-test-server) before running the full suite. The examples below use the default Compose port. Use `cargo test --workspace --lib` for Rust library tests without SQLx integration tests.
+Run the checks for the changed surface from the repository root. For a documentation change, use the [documentation site checks](#documentation-site). NeonDojo is [moving its storage from PostgreSQL to embedded SQLite](architecture.md#storage-migration), and the store decides what a Rust test needs. [SQLite tests](#sqlite-tests) create temporary library files and run without a database server. Every area that has not been ported keeps its PostgreSQL tests, so start the [PostgreSQL test server](#postgresql-test-server) before running the full suite. The examples below use the default Compose port. Use `cargo test --workspace --lib` for Rust library tests without SQLx integration tests.
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres cargo test --workspace
+cargo test -p neondojo --lib decision_library::  # standalone SQLite library, no database server
 ./tools/build_local_desktop.sh --locked  # release macOS GPUI NeonDojo.app bundle
+./tools/build_local_desktop.sh --standalone-sqlite --locked  # NeonDojo Standalone.app with SQLite 3.51.3
 python3 -m unittest discover -s tools -p 'test_*.py'
 ```
 
@@ -100,12 +102,40 @@ The checker verifies links, anchors, images, logo, favicon, and links to reposit
 | Requirement | Default `cargo test --workspace` | Marked |
 | --- | --- | --- |
 | Nothing external | Runs | No attribute |
+| A SQLite library file | Runs; the test creates the file in a temporary directory | No attribute; `#[test]`, `#[tokio::test]` or `#[gpui_kit::test]` |
 | PostgreSQL only | Runs; needs `DATABASE_URL` | `#[sqlx::test]` |
 | GNUbg, NeonGammon, Anki, opening books, local corpora, or large synthetic datasets | Skipped | `#[ignore = "requires …"]` naming the resource |
 
-Mark a test `#[ignore]` only for a resource beyond PostgreSQL and name that resource in the reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_job_heartbeat` does for the lease heartbeat. Pure checks of OpenAPI or of fixed reference data need no database; use `#[test]` and `api::ApiDoc::openapi()` for them. Shared HTTP helpers for the integration tests are in [`backend/tests/support/mod.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/support/mod.rs); a test module uses them with `use crate::support;`.
+Mark a test `#[ignore]` only for a resource beyond a SQLite library file or PostgreSQL and name that resource in the reason. Keep long waits out of the default suite by injecting shorter intervals, as `AppState::with_job_heartbeat` does for the lease heartbeat. Pure checks of OpenAPI or of fixed reference data need no database; use `#[test]` and `api::ApiDoc::openapi()` for them. Shared HTTP helpers for the integration tests are in [`backend/tests/support/mod.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/support/mod.rs); a test module uses them with `use crate::support;`.
+
+### SQLite tests
+
+Tests of SQLite storage are unit tests next to the code. Each one creates its library in a `tempfile` directory, so the tests need neither `DATABASE_URL` nor a server and leave the user's library alone. Write them as `#[test]` or `#[tokio::test]`, never `#[sqlx::test]`.
+
+```sh
+cargo test -p neondojo --lib decision_library::
+```
+
+The command runs the tests of the [standalone library](architecture.md#standalone-sqlite-library) in `backend/src/decision_library/sqlite.rs` and `sqlite/backup.rs`. They cover import and duplicate imports, paging and search, notes and saved positions across a restart, match deletion, schema upgrades of existing libraries, the reader pool and WAL checkpoints, the library lock, and backup, restore and switching between library generations. The [main-app store](architecture.md#main-app-sqlite-store) proposed in [PR #449](https://github.com/HendrikReh/neondojo/pull/449) brings its tests in the same form: `cargo test -p neondojo --lib sqlite_store::`.
+
+**SQLite version.** A plain Cargo command links the SQLite 3.46.0 bundled with `rusqlite`. The standalone app ships SQLite 3.51.3, and `DecisionLibrary::sqlite` refuses to open a library with an older one; the tests open their libraries without that check. [`tools/with_standalone_sqlite.sh`](https://github.com/HendrikReh/neondojo/blob/main/tools/with_standalone_sqlite.sh) runs a command with the pinned 3.51.3 archive linked instead. `tools/verify_local.sh --standalone` uses it for the library suite and for the live reviewer test in `neondojo-desktop`, which imports an XG fixture into a temporary library, navigates, saves and reopens it without opening a window. To run the two suites on their own:
+
+```sh
+./tools/with_standalone_sqlite.sh cargo test --locked --release --target-dir target/local-desktop \
+  -p neondojo --lib decision_library::sqlite -- --test-threads=1
+./tools/with_standalone_sqlite.sh cargo test --locked --release --features standalone-sqlite \
+  --target-dir target/local-desktop -p neondojo-desktop --lib decision_review::tests:: -- --test-threads=1
+```
+
+**Parity with PostgreSQL.** An area switches stores only after SQLite returns the same result as PostgreSQL on the same input. For the standalone reviewer, comparison scripts in [`tools/perf/`](https://github.com/HendrikReh/neondojo/tree/main/tools/perf), such as `compare_decision_list.py`, `compare_match_library.py` and `compare_library_restore.py`, run the same workflow on a SQLite library and on a disposable native PostgreSQL cluster started from the binaries passed with `--pg-bin`, and compare the results. `tools/verify_local.sh --standalone` runs `compare_decision_list.py --storage-only` on all 738 WC2014 decisions. The reports of the earlier comparisons are the `sqlite-gpui-*.md` files in [`docs/reviews/`](https://github.com/HendrikReh/neondojo/tree/main/docs/reviews). For the main-app port, the [port plan](https://github.com/HendrikReh/neondojo/blob/8b7714b3d312508eacc5f4299fccfde9acc37c83/docs/superpowers/plans/2026-12-03-sqlite-main-port.md) rewrites an area's router-driven test file to call `BackendFacade` on a harness that runs the same assertions against both stores.
+
+**Query plans.** For a search or index change on SQLite, run `EXPLAIN QUERY PLAN` on representative data and report dataset size and selectivity, as the PostgreSQL measurements below do. Those measurements stay the reference for an area until it is ported.
+
+**Disposable library.** For a manual check, start the standalone app's executable with `--sqlite-library /path/to/test.sqlite3`. Pass the path of an XG file as the next argument to import it on launch. For an upgrade test, use a copy of an older library and omit the XG argument. `--sqlite-version` prints the linked SQLite version.
 
 ### PostgreSQL test server
+
+The areas that have not been ported, which today is the whole main application, keep their `#[sqlx::test]` cases until they move to SQLite.
 
 Start PostgreSQL with `docker compose up -d --wait db` or use a dedicated test server. Give the test process a maintenance database URL and a role with `CREATEDB`. This example uses the Compose role and port. The assignment applies only to the Cargo command, so the next app launch uses its usual library connection.
 
