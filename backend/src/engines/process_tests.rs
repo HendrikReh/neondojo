@@ -653,11 +653,13 @@ async fn framing_faults_discard_and_reap_worker() {
 async fn timeout_discards_and_reaps_active_worker() {
     let _serial = serial().await;
     let fake = FakeWorker::new("block");
-    let result = request(
+    // Enter the process-wide gate first, so the short deadline expires while
+    // the worker is active and not while another test's benchmark owns the gate.
+    let result = crate::engine::with_shared_access(request(
         &fake.profile,
         json!({"operation":"identity"}),
         Duration::from_millis(250),
-    )
+    ))
     .await;
     assert!(result.unwrap_err().to_string().contains("timed out"));
     assert!(GENERAL.lock().await.is_none());
@@ -844,10 +846,12 @@ async fn restart_reaps_cached_worker_and_handshakes_a_fresh_process() {
     .await
     .unwrap();
     let previous_pid = fake.pid();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        crate::engine::benchmark_exclusive(restart(&fake.profile)),
-    )
+    // Only the restart is bounded. Other tests' engine work may hold the
+    // process-wide gate for any time before the benchmark owns it, and
+    // `timeout` starts its clock when created, so create it inside the gate.
+    crate::engine::benchmark_exclusive(async {
+        tokio::time::timeout(Duration::from_secs(5), restart(&fake.profile)).await
+    })
     .await
     .expect("Restart deadlocked inside the benchmark gate")
     .unwrap();

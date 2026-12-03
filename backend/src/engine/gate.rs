@@ -144,4 +144,60 @@ mod tests {
             .unwrap();
         benchmark.await.unwrap();
     }
+
+    /// Uses a private gate: the process-wide gate also serves every other
+    /// engine test in this binary, so a deadline on it measures their work.
+    #[tokio::test]
+    async fn shared_scope_waits_for_a_benchmark_and_reuses_its_permit_while_another_waits() {
+        let gate = Arc::new(EngineGate::new());
+        let (exclusive_tx, exclusive_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let exclusive = tokio::spawn({
+            let gate = Arc::clone(&gate);
+            async move {
+                gate.benchmark_exclusive(async move {
+                    exclusive_tx.send(()).unwrap();
+                    release_rx.await.unwrap();
+                })
+                .await
+            }
+        });
+        exclusive_rx.await.unwrap();
+
+        let (started_tx, mut started_rx) = tokio::sync::oneshot::channel();
+        let pipeline = tokio::spawn({
+            let gate = Arc::clone(&gate);
+            async move {
+                let mut writer = None;
+                gate.with_shared_access(async {
+                    started_tx.send(()).unwrap();
+                    writer = Some(tokio::spawn({
+                        let gate = Arc::clone(&gate);
+                        async move { gate.benchmark_exclusive(async {}).await }
+                    }));
+                    tokio::task::yield_now().await;
+                    // Nested access reuses the outer permit instead of
+                    // waiting behind the benchmark, on this gate and on the
+                    // process-wide gate that engine subprocesses use.
+                    assert!(gate.read_permit().await.is_none());
+                    assert!(engine_permit().await.is_none());
+                })
+                .await;
+                writer.unwrap().await.unwrap();
+            }
+        });
+
+        // The pipeline must not start while the benchmark owns the gate.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(40), &mut started_rx)
+                .await
+                .is_err()
+        );
+        release_tx.send(()).unwrap();
+        exclusive.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), pipeline)
+            .await
+            .expect("nested engine access must not deadlock behind a waiting benchmark")
+            .unwrap();
+    }
 }
