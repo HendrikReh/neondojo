@@ -19,9 +19,9 @@ The standalone library and the main schema model matches differently. The main l
 
 **Storage.** [`sqlite_store`](../../../backend/src/sqlite_store/mod.rs) owns one writer thread and four read-only connections. A write is a closure that runs inside `BEGIN IMMEDIATE` and commits when it returns `Ok`. A read is a closure inside one snapshot. Nothing holds a transaction across an `.await`. Engine calls, parsing and file work happen between closures: read a versioned snapshot, compute, then compare and commit in one write.
 
-**One function per storage operation, twice until cutover.** A ported module keeps its PostgreSQL functions and gains `<module>/sqlite.rs` with the same operations over `&Store`. `AppState` carries the active storage. Its service functions dispatch on it. An operation that is not ported yet fails in SQLite mode with a clear "not available on SQLite yet" error. At cutover the PostgreSQL arm and `AppState.pool` are deleted, and the compiler lists every leftover.
+**One function per storage operation, twice until cutover.** A ported module keeps its PostgreSQL functions and gains `<module>/sqlite.rs` with the same operations over `&Store`. `AppState` carries the active storage: `AppState::library()` returns the `Store` on a library, and a ported service function starts with `if let Some(library) = state.library()`. On a library `AppState.pool` is closed, so an operation that is not ported yet fails at once with HTTP 503 and `api::STORE_CLOSED`. At cutover the PostgreSQL arm and `AppState.pool` are deleted, and the compiler lists every leftover.
 
-**Tests.** When an area is ported, its router-driven test file is rewritten to call `BackendFacade` on a backend-neutral harness and runs against both stores. The same assertions on both stores are the parity check the area needs before it switches. Raw `INSERT` seeding moves into harness helpers with one implementation per store.
+**Tests.** A ported area writes its behavior as scenarios over `BackendFacade` and runs them through the [parity harness](#runtime-as-built), on a library alone and against PostgreSQL. The same recorded answers from both stores are the parity check the area needs before it switches. The router-driven test files keep testing the REST API on PostgreSQL until it is retired at cutover.
 
 ### PostgreSQL constructs and their SQLite form
 
@@ -206,7 +206,7 @@ Play sessions, pause and feedback, play library, engine match series, progress a
 
 ### 7. Desktop
 
-Replace the PostgreSQL URL in `app_context.rs` with the library path, move the desktop's `sqlx` tests to the harness, and localize library file and upgrade errors.
+Replace the PostgreSQL URL in `app_context.rs` with the library path, move the desktop's `sqlx` tests onto a library, and localize library file and upgrade errors.
 
 ### 8. Backup, standalone libraries and first launch
 

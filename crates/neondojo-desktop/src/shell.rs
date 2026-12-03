@@ -997,6 +997,8 @@ impl AppShell {
         }
         if let Some(mut state) = cx.try_global::<LocalUiState>().cloned() {
             state.board_theme = board_cfg.board_theme.clone();
+            state.move_preview_arrow_color = board_cfg.move_preview_arrow_color.clone();
+            state.move_preview_arrow_opacity = board_cfg.move_preview_arrow_opacity;
             state.locale = locale.code().to_string();
             cx.set_global(state);
         }

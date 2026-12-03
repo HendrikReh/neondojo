@@ -15720,6 +15720,15 @@
           "mode": {
             "$ref": "#/components/schemas/ConfigurationMode"
           },
+          "move_preview_arrow_color": {
+            "type": "string",
+            "description": "Preset color for interactive move-preview arrows during play and practice. Defaults to \"orange\"."
+          },
+          "move_preview_arrow_opacity": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Opacity percentage (20–100) for interactive move-preview arrows during play and practice. Defaults to 100."
+          },
           "ui_theme": {
             "$ref": "#/components/schemas/ConfigurationUiTheme"
           }

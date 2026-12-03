@@ -985,6 +985,43 @@ pub struct ArrowGeometry {
     pub step: MovePreviewStep,
 }
 
+/// Converts a sequence of absolute `(from, to)` checker steps into
+/// [`MovePreviewStep`]s by simulating hits against `board` for `player`.
+pub fn move_preview_steps_from_pairs(
+    board: &[i32; 26],
+    player: u8,
+    pairs: &[(i32, i32)],
+) -> Vec<MovePreviewStep> {
+    let mut current = *board;
+    let sign = if player == 0 { 1 } else { -1 };
+    let opp_bar = if player == 0 { 0usize } else { 25usize };
+    let mut out = Vec::with_capacity(pairs.len());
+    for &(from, to) in pairs {
+        if (0..=25).contains(&from) {
+            current[from as usize] -= sign;
+        }
+        let mut hit = false;
+        if (1..=24).contains(&to) {
+            let idx = to as usize;
+            if current[idx] * sign == -1 {
+                hit = true;
+                current[idx] = 0;
+                current[opp_bar] -= sign;
+            }
+            current[idx] += sign;
+        }
+        let rel_from = relative_point(from, player);
+        let rel_to = if !(0..=25).contains(&to) {
+            0
+        } else {
+            relative_point(to, player)
+        };
+        let die = (rel_from - rel_to).max(0);
+        out.push(MovePreviewStep { from, to, die, hit });
+    }
+    out
+}
+
 /// Computes quadratic Bézier curve and arrowhead points matching
 /// `web/src/shared/board/MoveArrows.tsx`.
 pub fn move_arrow_geometry(
