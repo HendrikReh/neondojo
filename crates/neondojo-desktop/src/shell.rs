@@ -3746,7 +3746,7 @@ mod tests {
     async fn first_run_persists_language_changes_across_restarts_on_a_library() {
         let folder = tempfile::tempdir().unwrap();
         let bootstrap = crate::app_context::ResolvedBootstrap {
-            library: Some(folder.path().join("library.neondojo-sqlite")),
+            library: Some(folder.path().join("library.sqlite3")),
             ..crate::app_context::resolve_bootstrap_from_path(
                 &LocalUiState::default(),
                 &folder.path().join("bootstrap.json"),
@@ -3755,11 +3755,7 @@ mod tests {
         };
         assert_eq!(
             bootstrap.redacted_database_url(),
-            folder
-                .path()
-                .join("library.neondojo-sqlite")
-                .display()
-                .to_string()
+            folder.path().join("library.sqlite3").display().to_string()
         );
         language_survives_restarts(|| bootstrap.to_core_config().unwrap()).await;
     }

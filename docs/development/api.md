@@ -16,7 +16,7 @@ The migration moves the main application onto SQLite behind `BackendFacade`, whi
 - New features reach the native app through `BackendFacade`. An endpoint added before cutover is removed with the API.
 - The router-driven integration tests keep testing these endpoints on PostgreSQL. A ported area proves parity with scenarios over `BackendFacade` that run against both stores. [SQLite tests](testing.md#sqlite-tests)
 
-The native app can already start on a SQLite library with `--main-library <path>`. There, an operation whose area has not been ported fails with HTTP 503 (`ServiceUnavailable` through `BackendFacade`) and "The PostgreSQL store is closed. A SQLite library does not provide this operation yet."
+The native app can already start on a SQLite library with `--main-library <path>`. There, an operation whose area has not been ported fails with HTTP 503 (`ServiceUnavailable` through `BackendFacade`) and "The PostgreSQL store is closed: the app is shutting down, or this operation has not moved to the SQLite library yet."
 
 ### Local access
 
