@@ -255,7 +255,7 @@ async fn real_gnubg_evaluates_a_forced_pass() {
         .await
         .unwrap();
     assert_eq!(result.candidates.len(), 1);
-    assert_eq!(result.candidates[0].notation, "dance");
+    assert_eq!(result.candidates[0].notation, "Cannot move");
     assert!(result.candidates[0].equity < -0.9);
     assert!(result.candidates[0].probabilities[0] < 0.4);
 }
@@ -325,7 +325,7 @@ async fn real_gnubg_roll_batch_evaluates_forced_passes_in_place() {
     let passes: Vec<[i32; 2]> = all_rolls()
         .into_iter()
         .zip(&analyses)
-        .filter(|(_, analysis)| analysis.candidates[0].notation == "dance")
+        .filter(|(_, analysis)| analysis.candidates[0].notation == "Cannot move")
         .map(|(dice, _)| dice)
         .collect();
     assert_eq!(passes, [[1, 1], [1, 4], [1, 6], [4, 4], [4, 6], [6, 6]]);

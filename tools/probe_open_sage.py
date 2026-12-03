@@ -182,18 +182,32 @@ def identity(sage, native):
         return digests[key]
 
     package = Path(sage.__file__).parent
+    package_root = package.resolve()
+    assets_root = (package / '_assets').resolve()
     files = {str(p.relative_to(package)): checked_hash(p, str(p.relative_to(package)))
              for p in sorted(package.rglob('*'))
              if p.is_file() and (p.suffix == '.py' or '_assets' in p.parts)}
     require(any(name.startswith('_assets/models/') for name in files),
             'Missing model assets. Reinstall from the locked wheels.')
+
+    def require_bundled_asset(asset_path, label):
+        resolved = Path(asset_path).resolve()
+        require(resolved.is_relative_to(assets_root),
+                f'Asset {label} resolves outside bundled neongammon/_assets. Reinstall from the locked wheels.')
+        relative = str(resolved.relative_to(package_root))
+        require(relative in files,
+                f'Asset {label} is missing from bundled neongammon/_assets manifest. Reinstall from the locked wheels.')
+        require(checked_hash(resolved, label) == files[relative],
+                f'Asset {label} digest mismatch. Reinstall from the locked wheels.')
+
     weights = sage.default_weights()
+    require(weights.weight_paths_list, 'Missing model weights. Reinstall from the locked wheels.')
     for path in weights.weight_paths_list:
-        checked_hash(Path(path), Path(path).name)
+        require_bundled_asset(path, Path(path).name)
     from neongammon.weights import bearoff_db_path
     bearoff = bearoff_db_path()
     require(bearoff is not None, 'Missing bearoff model. Reinstall from the locked wheels.')
-    checked_hash(Path(bearoff), 'bearoff database')
+    require_bundled_asset(bearoff, 'bearoff database')
     native_path = Path(native.__file__)
     files[native_path.name] = checked_hash(native_path, native_path.name)
     records = {str(file): file.hash for file in importlib.metadata.distribution('neongammon').files or []}
