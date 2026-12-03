@@ -6,9 +6,12 @@
 //! The backend areas move onto this schema one by one; see
 //! `docs/superpowers/plans/2026-12-03-sqlite-main-port.md`.
 
+pub(crate) mod derived;
 pub mod functions;
 pub mod transfer;
 
+#[cfg(test)]
+mod import_tests;
 #[cfg(test)]
 pub(crate) mod parity;
 #[cfg(test)]

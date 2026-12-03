@@ -1,8 +1,10 @@
-use crate::{import::ImportedMatch, model::*, search::literal_pattern};
+use crate::{api::AppState, import::ImportedMatch, model::*, search::literal_pattern};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
+
+pub(crate) mod sqlite;
 
 // Keep large source artifacts out of every summary/list response at the SQL boundary.
 const MATCH_SUMMARY: &str = "SELECT id,NOT collection_only AS source_available,filename,format,white,black,match_length,position_count,created_at FROM matches";
@@ -69,6 +71,45 @@ pub async fn import_source_in_database(
     let result = insert_match_import(&mut tx, database_id, prepared).await?;
     tx.commit().await?;
     Ok(result)
+}
+
+/// [`import_source_in_database`] on the store `state` runs on.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn import_source(
+    state: &AppState,
+    filename: &str,
+    format: &str,
+    bytes: &[u8],
+    sgf: &str,
+    imported: &ImportedMatch,
+    warnings: Vec<ImportWarning>,
+    database_id: Uuid,
+) -> Result<ImportResponse> {
+    let Some(library) = state.library() else {
+        return import_source_in_database(
+            &state.pool,
+            filename,
+            format,
+            bytes,
+            sgf,
+            imported,
+            warnings,
+            database_id,
+        )
+        .await;
+    };
+    let prepared = MatchImport::prepare(filename, format, bytes, sgf, imported)
+        .await?
+        .with_warnings(warnings);
+    sqlite::insert_match_import(library, database_id, prepared).await
+}
+
+/// [`get_match`] on the store `state` runs on.
+pub(crate) async fn get_match_on(state: &AppState, id: Uuid) -> Result<Option<MatchSummary>> {
+    match state.library() {
+        Some(library) => sqlite::get_match(library, id).await,
+        None => get_match(&state.pool, id).await,
+    }
 }
 
 /// Library entry archived from exactly these source bytes, preferring `preferred` when it was copied.

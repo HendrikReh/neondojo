@@ -73,19 +73,19 @@ Version 1 holds tables and B-tree indexes. Each area adds the objects below to v
 | Object | PostgreSQL | Step |
 | --- | --- | --- |
 | Job event notification | `job_events_notify` | 4, as a [post-commit hook](#runtime-as-built) of the job writes |
-| Player catalog and source platform | `catalog_match_players`, `set_match_player_platform`, views `player_match_sides`, `virtual_player_sides` | 3 |
-| Played-record fingerprint | `positions_played_record_insert`, `_update`, `_delete` | 3 |
-| System collections | `databases_protect_system` | 3 |
+| Player catalog and source platform | `catalog_match_players` and `set_match_player_platform` as Rust in [`library::derived`](../../../backend/src/library/derived.rs) (done); views `player_match_sides`, `virtual_player_sides` | 3 |
+| Played-record fingerprint | `positions_played_record_insert`, `_update`, `_delete`; Rust in `library::derived`, written by the import (done) and by every later write to positions | 3 |
+| System collections | `databases_protect_system`: two SQLite triggers (done) | 3 |
 | Note search text | `annotations_search_text` | 3 |
 | Name and note search | 8 trigram indexes on `matches` and `annotations` | 3 |
 | Tag lookup | `annotations_tags`, `learning_cards_tags` | 3 and 5 |
 | Either-die filter | `positions_browser_dice_any` | 3 |
 | Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update` | 4 |
-| Analysis revisions and review hits | `imported_analyses_revision_*`, `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*`, `move_analyses_revision_*`, `move_analyses_drop_review_hits` | 4 |
+| Analysis revisions and review hits | `imported_analyses_revision_*` (the import's insert done in `library::derived`), `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*`, `move_analyses_revision_*`, `move_analyses_drop_review_hits` | 4 |
 | Decision index invalidation | `matches_invalidate_decision_index` | 4 |
 | Analysis catalog | views `primary_imported_analyses`, `analysis_catalog_sources`, `effective_analysis_selections` | 4 |
 
-The transfer writes rows as they are. Once version 1 has triggers that derive data, the transfer must load with those triggers dropped and restore them afterwards.
+The transfer writes rows as they are: it drops every trigger of the new file before it loads and recreates them before it verifies.
 
 #### Transfer from PostgreSQL
 
@@ -142,7 +142,23 @@ tools/with_standalone_sqlite.sh cargo run --locked -p neondojo-desktop -- \
 
 ### 3. Library
 
-Match import for all formats, collections, browse and search, match edits, deletion and retention, duplicates, annotations, saved positions and bookmarks, position browser and filters, player directory, profiles and virtual players. About 240 statements in `store`, `databases`, `position_retention`, `annotations`, `position_browser`, `position_bookmarks`, `player_directory`, `player_scope`, `profiles`, `duplicate_matches`, `move_catalog`.
+Match import for all formats, collections, browse and search, match edits, deletion and retention, duplicates, annotations, saved positions and bookmarks, position browser and filters, player directory, profiles and virtual players. About 240 statements in `store`, `databases`, `position_retention`, `annotations`, `position_browser`, `position_bookmarks`, `player_directory`, `player_scope`, `profiles`, `duplicate_matches`, `move_catalog`. It lands in slices, each a pull request:
+
+- [x] **Collections and import.** List, create and rename collections; delete or empty a collection without matches. Import of every format with positions, game and move catalogs, imported analyses, the player catalog, the source platform, the played-record fingerprint and the analysis revision. The match summary and the competition review guard.
+- [ ] **Library browse, metadata and actions.** `search_matches` with filters, sorting and cursors, name and note search, match metadata, copy, move, delete with retention, emptying collections with matches, duplicates.
+- [ ] **Notes, saved positions and bookmarks.** Annotations with tags and search text, saved positions, bookmarks and saved searches.
+- [ ] **Position browser.** Filters, the either-die filter, the move catalog reads.
+- [ ] **Players.** Player directory, merges and aliases, virtual profiles, `player_match_sides` and `virtual_player_sides`, `player_scope`.
+
+#### Collections and import as built
+
+**Derived rows.** PostgreSQL derives the player catalog, the source platform, the played-record fingerprint and the analysis revision in triggers. [`library::derived`](../../../backend/src/library/derived.rs) writes the same rows in Rust, called by the write that changes their source, inside its transaction. A port that writes `matches`, `positions` or `imported_analyses` calls the matching function after the statement that would have fired the trigger.
+
+**Import.** [`store::matches::sqlite`](../../../backend/src/store/matches/sqlite.rs) writes a prepared import in one write: the collection check, the duplicate check on `(database_id, sha256)`, `match_no` from `counters`, the match, its player catalog, positions and fingerprint, games, moves and analyses. Conversion and parsing stay outside the write, as on PostgreSQL. Two imports of one file store it once.
+
+**Not yet.** Deleting a collection that holds matches, or emptying one, needs match deletion and retention from the next slice; the library answers 503 with the store-closed message and changes nothing. `get_match_metadata` needs the analysis columns of the browse and stays on PostgreSQL.
+
+**Parity.** [`library/import_tests.rs`](../../../backend/src/library/import_tests.rs) runs a collections-and-import scenario through the facade on both stores and compares every row an import writes, derived rows included, for eight XG, BGF, SGF and OpenGammon sources, and opt-in two `.mat` sources through GNUbg. The source platform rule and the competition review guard are compared with PostgreSQL's own trigger function and SQL expression.
 
 ### 4. Analysis and jobs
 

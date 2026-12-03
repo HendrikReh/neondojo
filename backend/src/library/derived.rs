@@ -1,0 +1,218 @@
+//! Rows PostgreSQL derives in triggers, written here by the write that
+//! changes their source inside the same transaction.
+//!
+//! | PostgreSQL trigger | Function |
+//! | --- | --- |
+//! | `set_match_player_platform` | [`player_platform`], when a match is inserted |
+//! | `catalog_match_players` and `resolve_imported_player` | [`catalog_match_players`] |
+//! | `positions_played_record_*` | [`store_played_record_fingerprints`] |
+//! | `imported_analyses_revision_*` | [`mark_imported_analysis_rows`] |
+//!
+//! Each caller runs the function after every statement that would have fired
+//! the trigger, so a library holds the same derived rows as PostgreSQL.
+
+use crate::{
+    engine_matches::ENGINE_DUELS_DATABASE_ID,
+    sqlite_store::codec::{Flag, Id},
+};
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+/// The player source platform of a newly imported match, read from where the
+/// source file says it was played. An empty string for any other source.
+pub(crate) fn player_platform(place: Option<&str>, tournament: Option<&str>) -> &'static str {
+    let normalized = |value: Option<&str>| value.unwrap_or("").trim_matches(' ').to_lowercase();
+    let (place, tournament) = (normalized(place), normalized(tournament));
+    if ["backgammongalaxy", "backgammongalaxy.com"].contains(&place.as_str())
+        || ["backgammongalaxy.com", "https://www.backgammongalaxy.com/"]
+            .contains(&tournament.as_str())
+    {
+        "backgammongalaxy.com"
+    } else if ["opengammon", "opengammon.com"].contains(&place.as_str())
+        || ["opengammon.com", "https://opengammon.com/"].contains(&tournament.as_str())
+    {
+        "opengammon.com"
+    } else {
+        ""
+    }
+}
+
+/// Rebuild the player catalog of one match: one `match_players` row for each
+/// named side, each pointing at the alias of that name on the match's source
+/// platform. A new name gets a new alias and a new player profile.
+///
+/// Saved-position context, Engine Duels and bot matches without a human side
+/// are not catalogued. Bot matches catalogue only the human side, under the
+/// platform `neondojo`.
+pub(crate) fn catalog_match_players(db: &Connection, match_id: Uuid) -> Result<()> {
+    db.execute(
+        "DELETE FROM match_players WHERE match_id = ?1",
+        [Id(match_id)],
+    )?;
+    let Some(source) = db
+        .query_row(
+            "SELECT white, black, collection_only, database_id, play_mode, play_human_side,
+                    player_source_platform
+             FROM matches WHERE id = ?1",
+            [Id(match_id)],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Flag>(2)?.0,
+                    row.get::<_, Id>(3)?.0,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(());
+    };
+    let (white, black, collection_only, database_id, play_mode, human_side, platform) = source;
+    if collection_only
+        || database_id == ENGINE_DUELS_DATABASE_ID
+        || (play_mode.is_some() && human_side.is_none())
+    {
+        return Ok(());
+    }
+    let site = match play_mode {
+        Some(_) => "neondojo".to_owned(),
+        None => platform.unwrap_or_default(),
+    };
+    // PostgreSQL's btrim removes spaces only.
+    let mut sides = [(0, white.trim_matches(' ')), (1, black.trim_matches(' '))]
+        .into_iter()
+        .filter(|(side, name)| {
+            !name.is_empty() && (play_mode.is_none() || human_side == Some(*side))
+        })
+        .collect::<Vec<_>>();
+    // The order PostgreSQL resolves the names in: by bytes, then by side.
+    sides.sort_by(|a, b| a.1.as_bytes().cmp(b.1.as_bytes()).then(a.0.cmp(&b.0)));
+    for (side, name) in sides {
+        let alias = resolve_imported_player(db, &site, name)?;
+        db.execute(
+            "INSERT INTO match_players (match_id, side, alias_id) VALUES (?1, ?2, ?3)",
+            params![Id(match_id), side, Id(alias)],
+        )?;
+    }
+    Ok(())
+}
+
+/// The alias of `name` on `site`, created together with a new player profile
+/// when the name is new there.
+fn resolve_imported_player(db: &Connection, site: &str, name: &str) -> Result<Uuid> {
+    let existing = db
+        .query_row(
+            "SELECT id FROM player_aliases WHERE platform = ?1 AND name = ?2",
+            params![site, name],
+            |row| row.get::<_, Id>(0),
+        )
+        .optional()?;
+    if let Some(Id(alias)) = existing {
+        return Ok(alias);
+    }
+    let (profile, alias) = (Uuid::new_v4(), Uuid::new_v4());
+    db.execute(
+        "INSERT INTO player_profiles (id, source_name) VALUES (?1, ?2)",
+        params![Id(profile), name],
+    )?;
+    db.execute(
+        "INSERT INTO player_aliases (id, platform, name, profile_id) VALUES (?1, ?2, ?3, ?4)",
+        params![Id(alias), site, name, Id(profile)],
+    )?;
+    Ok(alias)
+}
+
+/// The played record of a match: every checker decision of every game in
+/// order, described independently of which side a source calls White and of
+/// the order of the dice. `None` for a match without positions.
+///
+/// The text hashed is the one PostgreSQL's `played_record_fingerprints`
+/// aggregates, so both stores find the same duplicates.
+pub(crate) fn played_record_fingerprint(
+    db: &Connection,
+    match_id: Uuid,
+) -> Result<Option<Vec<u8>>> {
+    let mut statement = db.prepare_cached(
+        "SELECT game_no, position_id, gnubg_match_id, player, die1, die2, source_cube_value,
+                source_cube_owner, source_crawford, source_white_score, source_black_score
+         FROM positions WHERE match_uuid = ?1 ORDER BY ordinal",
+    )?;
+    let mut rows = statement.query([Id(match_id)])?;
+    let mut record = String::new();
+    while let Some(row) = rows.next()? {
+        if !record.is_empty() {
+            record.push(',');
+        }
+        let game_no: i64 = row.get(0)?;
+        let position_id: String = row.get(1)?;
+        record.push_str(&format!("{game_no} {position_id} "));
+        let cube_value: Option<i64> = row.get(6)?;
+        let Some(cube_value) = cube_value else {
+            record.push_str(&row.get::<_, String>(2)?);
+            continue;
+        };
+        let player: i64 = row.get(3)?;
+        let (die1, die2): (i64, i64) = (row.get(4)?, row.get(5)?);
+        let owner: i64 = row.get(7)?;
+        let crawford: i64 = row.get(8)?;
+        let (white, black): (i64, i64) = (row.get(9)?, row.get(10)?);
+        let owner = match owner {
+            -1 => 'c',
+            owner if owner == player => 'r',
+            _ => 'o',
+        };
+        let (own, opposing) = if player == 0 {
+            (white, black)
+        } else {
+            (black, white)
+        };
+        record.push_str(&format!(
+            "{}{} {cube_value} {owner} {crawford} {own} {opposing}",
+            die1.min(die2),
+            die1.max(die2),
+        ));
+    }
+    Ok((!record.is_empty()).then(|| Sha256::digest(record.as_bytes()).to_vec()))
+}
+
+/// Store the played record of the given library matches, writing only
+/// changed values. Saved-position context keeps none.
+pub(crate) fn store_played_record_fingerprints(db: &Connection, match_ids: &[Uuid]) -> Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for &match_id in match_ids.iter().filter(|id| seen.insert(**id)) {
+        let fingerprint = played_record_fingerprint(db, match_id)?;
+        db.execute(
+            "UPDATE matches SET played_record_fingerprint = ?2
+             WHERE id = ?1 AND NOT collection_only AND played_record_fingerprint IS NOT ?2",
+            params![Id(match_id), fingerprint],
+        )?;
+    }
+    Ok(())
+}
+
+/// Give each match whose imported analyses changed a new revision, so
+/// derived review data built from the old rows is recognized as stale.
+pub(crate) fn mark_imported_analysis_rows(db: &Connection, match_ids: &[Uuid]) -> Result<()> {
+    // PostgreSQL writes the id of the transaction; any token that differs
+    // from every earlier one serves.
+    let revision = format!("tx:{}", Uuid::new_v4().simple());
+    let mut ids = match_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        db.execute(
+            "INSERT INTO imported_analysis_revisions (match_id, revision)
+             SELECT id, ?2 FROM matches WHERE id = ?1
+             ON CONFLICT (match_id) DO UPDATE SET revision = excluded.revision
+             WHERE revision <> excluded.revision",
+            params![Id(id), revision],
+        )?;
+    }
+    Ok(())
+}

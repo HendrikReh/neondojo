@@ -22,20 +22,26 @@ pub fn routes() -> Router<AppState> {
         .route("/api/library/export", post(export))
 }
 
-pub(crate) async fn list_databases_service(pool: &PgPool) -> Result<Vec<Database>, DomainError> {
-    Ok(list_library_databases(pool).await?)
+pub(crate) async fn list_databases_service(state: &AppState) -> Result<Vec<Database>, DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(sqlite::list(library).await?);
+    }
+    Ok(list_library_databases(&state.pool).await?)
 }
 
 pub(crate) async fn create_database_service(
-    pool: &PgPool,
+    state: &AppState,
     w: DatabaseWrite,
 ) -> Result<Database, DomainError> {
     validate_database(&w)?;
-    Ok(insert_database(pool, w.name.trim(), &w.description).await?)
+    if let Some(library) = state.library() {
+        return Ok(sqlite::create(library, w.name.trim(), &w.description).await?);
+    }
+    Ok(insert_database(&state.pool, w.name.trim(), &w.description).await?)
 }
 
 pub(crate) async fn update_database_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     w: DatabaseWrite,
 ) -> Result<Database, DomainError> {
@@ -44,31 +50,45 @@ pub(crate) async fn update_database_service(
         .version
         .filter(|v| *v > 0)
         .ok_or_else(|| DomainError::invalid("version is required"))?;
-    Ok(write_database(pool, id, w.name.trim(), &w.description, version).await?)
+    if let Some(library) = state.library() {
+        return Ok(sqlite::rename(library, id, w.name.trim(), &w.description, version).await?);
+    }
+    Ok(write_database(&state.pool, id, w.name.trim(), &w.description, version).await?)
 }
 
 pub(crate) async fn delete_database_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     version: i64,
     delete_matches: bool,
 ) -> Result<(), DomainError> {
-    remove_database_content(
-        pool,
+    remove(
+        state,
         id,
         version,
         DatabaseRemoval::Delete { delete_matches },
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 pub(crate) async fn clear_database_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     version: i64,
 ) -> Result<(), DomainError> {
-    remove_database_content(pool, id, version, DatabaseRemoval::Clear).await?;
+    remove(state, id, version, DatabaseRemoval::Clear).await
+}
+
+async fn remove(
+    state: &AppState,
+    id: Uuid,
+    version: i64,
+    removal: DatabaseRemoval,
+) -> Result<(), DomainError> {
+    match state.library() {
+        Some(library) => sqlite::remove(library, id, version, removal).await?,
+        None => remove_database_content(&state.pool, id, version, removal).await?,
+    };
     Ok(())
 }
 
@@ -287,7 +307,7 @@ pub(crate) async fn export_to_path_service(
 
 #[utoipa::path(get,path="/api/databases",responses((status=200,body=[Database])),tag="Databases")]
 pub(super) async fn list_databases(State(s): State<AppState>) -> ApiResult<Json<Vec<Database>>> {
-    Ok(Json(list_databases_service(&s.pool).await?))
+    Ok(Json(list_databases_service(&s).await?))
 }
 
 #[utoipa::path(post,path="/api/databases",request_body=DatabaseWrite,responses((status=201,body=Database),(status=422,body=ErrorBody)),tag="Databases")]
@@ -297,7 +317,7 @@ pub(super) async fn create_database(
 ) -> ApiResult<(StatusCode, Json<Database>)> {
     Ok((
         StatusCode::CREATED,
-        Json(create_database_service(&s.pool, w).await?),
+        Json(create_database_service(&s, w).await?),
     ))
 }
 
@@ -307,7 +327,7 @@ pub(super) async fn update_database(
     Path(id): Path<Uuid>,
     Json(w): Json<DatabaseWrite>,
 ) -> ApiResult<Json<Database>> {
-    Ok(Json(update_database_service(&s.pool, id, w).await?))
+    Ok(Json(update_database_service(&s, id, w).await?))
 }
 
 #[utoipa::path(delete,path="/api/databases/{id}",params(("id"=Uuid,Path),DatabaseDelete),responses((status=204),(status=409,body=ErrorBody)),tag="Databases")]
@@ -316,7 +336,7 @@ pub(super) async fn delete_database(
     Path(id): Path<Uuid>,
     Query(q): Query<DatabaseDelete>,
 ) -> ApiResult<StatusCode> {
-    delete_database_service(&s.pool, id, q.version, q.delete_matches).await?;
+    delete_database_service(&s, id, q.version, q.delete_matches).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -326,7 +346,7 @@ pub(super) async fn clear_database(
     Path(id): Path<Uuid>,
     Query(q): Query<DatabaseVersion>,
 ) -> ApiResult<StatusCode> {
-    clear_database_service(&s.pool, id, q.version).await?;
+    clear_database_service(&s, id, q.version).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

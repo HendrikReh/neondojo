@@ -1,0 +1,349 @@
+//! Match import and match reads on the SQLite library.
+//!
+//! An import writes the match, its positions, game and move catalogs and the
+//! analyses of the source file in one write, together with the rows
+//! PostgreSQL derives in triggers ([`crate::library::derived`]).
+
+use super::MatchImport;
+use crate::{
+    import::{ImportedMatch, sgf::SourceMove},
+    imported_analysis::ImportedAnalysisData,
+    library::derived,
+    model::{ImportResponse, ImportWarning, MatchGame, MatchSummary},
+    play::PAUSED_MATCHES_DATABASE_ID,
+    sqlite_store::{
+        Store, WriteTx,
+        codec::{Board, Flag, Id, Json, Micros},
+    },
+};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+const MATCH_SUMMARY: &str = "SELECT id, NOT collection_only, filename, format, white, black,
+    match_length, position_count, created_at FROM matches";
+
+fn summary(row: &Row<'_>) -> rusqlite::Result<MatchSummary> {
+    Ok(MatchSummary {
+        id: row.get::<_, Id>(0)?.0,
+        source_available: row.get::<_, Flag>(1)?.0,
+        filename: row.get(2)?,
+        format: row.get(3)?,
+        white: row.get(4)?,
+        black: row.get(5)?,
+        match_length: row.get(6)?,
+        position_count: row.get(7)?,
+        created_at: row.get::<_, Micros>(8)?.0,
+    })
+}
+
+pub(crate) async fn get_match(library: &Store, id: Uuid) -> Result<Option<MatchSummary>> {
+    library
+        .read(move |db| {
+            Ok(db
+                .query_row(&format!("{MATCH_SUMMARY} WHERE id = ?1"), [Id(id)], summary)
+                .optional()?)
+        })
+        .await
+}
+
+/// The collection imports go to when the caller names none.
+pub(crate) fn default_database_id(db: &Connection) -> Result<Uuid> {
+    Ok(db
+        .query_row("SELECT id FROM databases WHERE is_default", [], |row| {
+            row.get::<_, Id>(0)
+        })?
+        .0)
+}
+
+/// Everything an import writes, owned so the write can run on the writer thread.
+struct Insert {
+    database_id: Uuid,
+    filename: String,
+    format: String,
+    bytes: Vec<u8>,
+    sgf: String,
+    imported: ImportedMatch,
+    hash: String,
+    metadata: crate::databases::SourceMetadata,
+    source_moves: Vec<SourceMove>,
+    source_analysis: Vec<ImportedAnalysisData>,
+    beaver_enabled: Option<bool>,
+    max_cube_value: Option<i32>,
+    warnings: Vec<ImportWarning>,
+}
+
+/// Import a prepared source into `database_id`, or answer with the match
+/// already imported there from the same bytes.
+pub(crate) async fn insert_match_import(
+    library: &Store,
+    database_id: Uuid,
+    prepared: MatchImport<'_>,
+) -> Result<ImportResponse> {
+    let MatchImport {
+        filename,
+        format,
+        bytes,
+        sgf,
+        imported,
+        hash,
+        metadata,
+        source_moves,
+        source_analysis,
+        beaver_enabled,
+        max_cube_value,
+        warnings,
+    } = prepared;
+    let insert = Insert {
+        database_id,
+        filename: filename.to_owned(),
+        format: format.to_owned(),
+        bytes: bytes.to_vec(),
+        sgf: sgf.to_owned(),
+        imported: imported.clone(),
+        hash,
+        metadata,
+        source_moves,
+        source_analysis,
+        beaver_enabled,
+        max_cube_value,
+        warnings,
+    };
+    library.write(move |tx| write_import(tx, insert)).await
+}
+
+fn write_import(tx: &mut WriteTx<'_>, insert: Insert) -> Result<ImportResponse> {
+    let Insert {
+        database_id,
+        filename,
+        format,
+        bytes,
+        sgf,
+        imported,
+        hash,
+        metadata,
+        source_moves,
+        source_analysis,
+        beaver_enabled,
+        max_cube_value,
+        warnings,
+    } = insert;
+    let available = tx
+        .query_row(
+            "SELECT 1 FROM databases WHERE id = ?1 AND NOT collection_only AND id <> ?2",
+            params![Id(database_id), Id(PAUSED_MATCHES_DATABASE_ID)],
+            |_| Ok(()),
+        )
+        .optional()?;
+    ensure!(available.is_some(), "Database not found");
+    let existing = tx
+        .query_row(
+            &format!("{MATCH_SUMMARY} WHERE sha256 = ?1 AND database_id = ?2"),
+            params![hash, Id(database_id)],
+            summary,
+        )
+        .optional()?;
+    if let Some(existing) = existing {
+        return Ok(ImportResponse {
+            r#match: existing,
+            duplicate: true,
+            warnings: Vec::new(),
+        });
+    }
+    let id = Uuid::new_v4();
+    let match_no: i64 = tx.query_row(
+        "UPDATE counters SET value = value + 1 WHERE name = 'matches.match_no' RETURNING value",
+        [],
+        |row| row.get(0),
+    )?;
+    let platform =
+        derived::player_platform(metadata.place.as_deref(), metadata.tournament.as_deref());
+    tx.execute(
+        "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
+             position_count, original, sgf, database_id, played_on, tournament, round, place,
+             result_state, white_score, black_score, source_metadata_loaded, import_warnings,
+             beaver_enabled, max_cube_value, created_at, match_no, player_source_platform)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+             ?18, 1, ?19, ?20, ?21, ?22, ?23, ?24)",
+        params![
+            Id(id),
+            filename,
+            format,
+            hash,
+            imported.players[0],
+            imported.players[1],
+            imported.match_length,
+            imported.positions.len() as i64,
+            bytes,
+            sgf,
+            Id(database_id),
+            metadata.played_on.map(|date| date.to_string()),
+            metadata.tournament,
+            metadata.round,
+            metadata.place,
+            metadata.result_state,
+            metadata.white_score,
+            metadata.black_score,
+            Json(&warnings),
+            beaver_enabled.map(Flag),
+            max_cube_value,
+            Micros(tx.now()),
+            match_no,
+            platform,
+        ],
+    )?;
+    derived::catalog_match_players(tx, id)?;
+    let positions = insert_positions(tx, id, &imported)?;
+    insert_games(tx, id, &imported.games)?;
+    insert_moves(tx, id, &positions, &source_moves)?;
+    insert_analyses(tx, id, &positions, &source_analysis)?;
+    let summary = tx.query_row(&format!("{MATCH_SUMMARY} WHERE id = ?1"), [Id(id)], summary)?;
+    Ok(ImportResponse {
+        r#match: summary,
+        duplicate: false,
+        warnings,
+    })
+}
+
+/// The positions of a new match, keyed by `(game_no, ply)`.
+fn insert_positions(
+    db: &Connection,
+    match_id: Uuid,
+    imported: &ImportedMatch,
+) -> Result<HashMap<(i32, i32), Uuid>> {
+    let mut statement = db.prepare_cached(
+        "INSERT INTO positions (id, match_uuid, ordinal, game_no, ply, player, die1, die2, board,
+             position_id, gnubg_match_id, notation)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+    )?;
+    let mut ids = HashMap::with_capacity(imported.positions.len());
+    for (ordinal, position) in imported.positions.iter().enumerate() {
+        let id = Uuid::new_v4();
+        let board = Board::from_points(&position.board).map_err(anyhow::Error::msg)?;
+        statement.execute(params![
+            Id(id),
+            Id(match_id),
+            ordinal as i64,
+            position.game_no,
+            position.ply,
+            position.player,
+            position.dice[0],
+            position.dice[1],
+            board,
+            position.position_id,
+            position.match_id,
+            position.notation,
+        ])?;
+        ids.insert((position.game_no, position.ply), id);
+    }
+    derived::store_played_record_fingerprints(db, &[match_id])?;
+    Ok(ids)
+}
+
+fn insert_games(db: &Connection, match_id: Uuid, games: &[MatchGame]) -> Result<()> {
+    let mut statement = db.prepare_cached(
+        "INSERT INTO match_games (id, match_uuid, game_no, position_count, white_score,
+             black_score, crawford, cube_enabled)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
+    for game in games {
+        statement.execute(params![
+            Id(Uuid::new_v4()),
+            Id(match_id),
+            game.game_no,
+            game.position_count,
+            game.white_score,
+            game.black_score,
+            Flag(game.crawford),
+            game.cube_enabled.map(Flag),
+        ])?;
+    }
+    db.execute(
+        "UPDATE matches SET games_cataloged = 1 WHERE id = ?1 AND NOT games_cataloged",
+        [Id(match_id)],
+    )?;
+    Ok(())
+}
+
+fn insert_moves(
+    db: &Connection,
+    match_id: Uuid,
+    positions: &HashMap<(i32, i32), Uuid>,
+    moves: &[SourceMove],
+) -> Result<()> {
+    let mut statement = db.prepare_cached(
+        "INSERT INTO match_moves (id, match_uuid, game_no, move_no, kind, player, notation,
+             position_uuid, board, die1, die2, position_id, gnubg_match_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+         ON CONFLICT (match_uuid, game_no, move_no) DO NOTHING",
+    )?;
+    for event in moves {
+        let position = event
+            .checker_ply
+            .map(|ply| {
+                positions
+                    .get(&(event.game_no, ply))
+                    .copied()
+                    .context("Source checker position is missing from the library")
+            })
+            .transpose()?;
+        let board = Board::from_points(&event.board).map_err(anyhow::Error::msg)?;
+        statement.execute(params![
+            Id(Uuid::new_v4()),
+            Id(match_id),
+            event.game_no,
+            event.move_no,
+            event.kind,
+            event.player,
+            event.notation,
+            position.map(Id),
+            board,
+            event.dice[0],
+            event.dice[1],
+            event.position_id,
+            event.match_id,
+        ])?;
+    }
+    db.execute(
+        "UPDATE matches SET moves_cataloged = 1 WHERE id = ?1",
+        [Id(match_id)],
+    )?;
+    Ok(())
+}
+
+fn insert_analyses(
+    db: &Connection,
+    match_id: Uuid,
+    positions: &HashMap<(i32, i32), Uuid>,
+    records: &[ImportedAnalysisData],
+) -> Result<()> {
+    let mut statement = db.prepare_cached(
+        "INSERT INTO imported_analyses (id, match_uuid, position_uuid, source_ordinal, game_no,
+             source_move_no, kind, data)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+    )?;
+    for (ordinal, record) in records.iter().enumerate() {
+        let position = record
+            .checker_ply
+            .and_then(|ply| positions.get(&(record.game_no, ply)).copied());
+        statement.execute(params![
+            Id(Uuid::new_v4()),
+            Id(match_id),
+            position.map(Id),
+            ordinal as i64,
+            record.game_no,
+            record.source_move_no,
+            record.kind,
+            Json(record),
+        ])?;
+    }
+    if !records.is_empty() {
+        derived::mark_imported_analysis_rows(db, &[match_id])?;
+    }
+    db.execute(
+        "UPDATE matches SET imported_analysis_loaded = 1 WHERE id = ?1",
+        [Id(match_id)],
+    )?;
+    Ok(())
+}

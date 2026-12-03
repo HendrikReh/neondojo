@@ -328,6 +328,23 @@ async fn a_library_arrives_complete_and_continues_its_sequences(pool: PgPool) ->
 
     let library = library::open(fixture.path.clone()).await?;
 
+    // The triggers set aside while the rows loaded are back.
+    let triggers = library
+        .read(|db| -> Result<Vec<String>> {
+            Ok(db
+                .prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' ORDER BY name")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .await?;
+    assert_eq!(
+        triggers,
+        [
+            "databases_protect_system_delete",
+            "databases_protect_system_update"
+        ]
+    );
+
     // Identifiers, instants, dates, bytes and a generated column.
     let (created_at, played_on, original, search_text): (DateTime<Utc>, String, i32, String) =
         sqlx::query_as(

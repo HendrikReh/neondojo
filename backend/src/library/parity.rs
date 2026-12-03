@@ -102,6 +102,10 @@ impl OnLibrary {
         }
     }
 
+    pub(crate) fn store(&self) -> &crate::sqlite_store::Store {
+        self.library.store()
+    }
+
     pub(crate) async fn close(self) {
         self.library.close().await.unwrap();
     }

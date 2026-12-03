@@ -10,8 +10,8 @@ pub use jobs::{
     create_match_job_scoped_with_snapshot, events, get_job,
 };
 pub(crate) use matches::{
-    MatchImport, catalog_source_games, evaluation_cube_rule, insert_match_import,
-    library_match_by_source, match_games_on,
+    MatchImport, catalog_source_games, evaluation_cube_rule, get_match_on, import_source,
+    insert_match_import, library_match_by_source, match_games_on, sqlite as matches_sqlite,
 };
 pub use matches::{
     dice_stats_scoped, game_catalog, get_match, get_position, import_match,

@@ -4,6 +4,39 @@ pub(crate) async fn require_review_available(pool: &sqlx::PgPool, match_id: Uuid
     require_review_available_on(pool, match_id).await
 }
 
+/// [`require_review_available`] on the store `state` runs on.
+pub(crate) async fn require_review_available_in(state: &AppState, match_id: Uuid) -> ApiResult<()> {
+    let Some(library) = state.library() else {
+        return require_review_available_on(&state.pool, match_id).await;
+    };
+    let blocked = library.read(move |db| review_blocked(db, match_id)).await?;
+    if blocked {
+        return Err(ApiError::invalid(
+            "Complete the competition match before requesting analysis",
+        ));
+    }
+    Ok(())
+}
+
+/// [`active_competition_sql`] on a library, for a `play_sessions` row named
+/// `live`. SQLite's `->>` keeps a JSON number a number, so `match_length` is
+/// compared as text the way PostgreSQL reads it.
+pub(crate) const ACTIVE_COMPETITION_SQLITE: &str = "(coalesce(live.state->>'play_mode', 'competition') = 'competition'
+    AND NOT (live.state->>'phase' = 'match_over'
+        OR (CAST(live.state->>'match_length' AS TEXT) = '0' AND live.state->>'phase' = 'game_over')))";
+
+/// [`review_blocked_sql`] on a library.
+pub(crate) fn review_blocked(db: &rusqlite::Connection, match_id: Uuid) -> anyhow::Result<bool> {
+    Ok(db.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM play_sessions live
+             WHERE live.library_match_id = ?1 AND {ACTIVE_COMPETITION_SQLITE})"
+        ),
+        [crate::sqlite_store::codec::Id(match_id)],
+        |row| row.get(0),
+    )?)
+}
+
 /// Whether a session's result is final: the match is over, or a money game is.
 /// SQL reads the same rule from `finished_session_sql!`.
 pub(super) fn finished(session: &PlaySession) -> bool {
