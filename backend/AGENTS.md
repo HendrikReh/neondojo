@@ -1,6 +1,6 @@
 # Backend guidance (`backend/`)
 
-These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, SQLx, PostgreSQL migrations, and engine integration under `backend/`.
+These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the SQLite library, SQLx and PostgreSQL migrations, and engine integration under `backend/`.
 
 ## Rust and Tokio
 
@@ -23,6 +23,15 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, SQLx, PostgreSQL
 - Because all integration test modules share one process, pass `-- --test-threads=1` when running tests that need exclusive access to a process-wide resource (such as the NeonGammon worker).
 - Reuse shared HTTP helpers from [backend/tests/support/mod.rs](tests/support/mod.rs) (`use crate::support;`).
 
+## SQLite library
+
+The SQLite library in [src/decision_library/](src/decision_library/) is the target store of the migration from PostgreSQL. Storage ported from PostgreSQL lands here. [Storage and user data](../AGENTS.md#storage-and-user-data)
+
+- **Connections.** All writes go through one writer thread (`neondojo-sqlite-writer`); reads go through the bounded pool of read-only connections (`Library::read`). Open connections through `configure_writer` and `open_reader` in [sqlite.rs](src/decision_library/sqlite.rs), which set WAL, `synchronous=FULL`, `fullfsync=ON`, foreign keys, `trusted_schema=OFF`, and the busy timeout. `rusqlite` calls block: run them on the writer thread or under `spawn_blocking`.
+- **Schema versions.** A library identifies itself by `application_id` and `user_version`. Released versions are immutable. Add a schema change as the next version: its own `.sql` file or migration function, the next `if current.1 < N` step in `configure_writer`, a raised `SCHEMA_VERSION`, and the same step in the expected-schema check of [sqlite/backup.rs](src/decision_library/sqlite/backup.rs), which otherwise rejects backups of the new version. Follow the existing table conventions: `STRICT` tables and 16-byte BLOB UUIDs.
+- **Backup and restore.** A backup is a `.neondojo-sqlite` snapshot. Restore validates it, stages it as a new generation under `.generations/`, and keeps the previous library for switching back. When settings, jobs, play sessions, or Anki sync move into SQLite, restore must also keep the destination's host paths and retire restored running work, as the [PostgreSQL restore](src/database_backup/restore.rs) does.
+- **Tests.** Write them as unit tests on a temporary library file, next to the code (`#[test]` or `#[tokio::test]`, never `#[sqlx::test]`). They need neither `DATABASE_URL` nor a server: `cargo test -p neondojo --lib decision_library::`.
+
 ## SQLx and test isolation
 
 - `cargo test --workspace` runs all PostgreSQL-only `#[sqlx::test]` cases by default. Always export a maintenance `DATABASE_URL` with `CREATEDB` before running it:
@@ -36,7 +45,9 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, SQLx, PostgreSQL
 - Pure OpenAPI or fixed-reference checks need no database; write them as `#[test]` using `api::ApiDoc::openapi()`.
 - Do not run two test processes against the same PostgreSQL test server simultaneously for the same test paths — SQLx derives database names from test paths and will collide on `_sqlx_test.databases`.
 
-## Migrations and backups
+## PostgreSQL migrations and backups
+
+These apply to the areas still on PostgreSQL. New schema belongs in the [SQLite library](#sqlite-library).
 
 - [backend/migrations/0001_schema.sql](migrations/0001_schema.sql) is the immutable schema baseline consolidating former migrations 0001–0084; [backend/src/schema_migrations.rs](src/schema_migrations.rs) adopts older databases automatically. Never edit `0001_schema.sql` or already-applied migrations.
 - Add new schema changes as sequential migrations after the latest file in `backend/migrations/`. Remember that every migration changes the backup schema fingerprint — verify backup/restore impact in [backend/src/database_backup.rs](src/database_backup.rs).
