@@ -192,7 +192,8 @@ step "Rust unit tests" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 
   cargo test --locked --release --workspace --lib --bins -- --test-threads=1
 step "Rust integration tests" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
   cargo test --locked --release --workspace --test '*'
-step "Rust documentation tests" cargo test --locked --release --workspace --doc
+step "Rust documentation tests" env DATABASE_URL="$database_url" RUST_MIN_STACK=16777216 \
+  cargo test --locked --release --workspace --doc
 step "OpenAPI document" check_openapi
 step "Python tools" python3 -m unittest discover -s tools -p 'test_*.py'
 if [ "$standalone" = 1 ]; then
