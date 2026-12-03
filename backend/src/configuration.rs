@@ -183,6 +183,14 @@ pub struct ConfigurationPlay {
     pub human_player: i32,
     pub match_length: i32,
 }
+fn default_move_preview_arrow_color() -> String {
+    neondojo_rules::options::default_move_preview_arrow_color().to_string()
+}
+
+fn default_move_preview_arrow_opacity() -> i32 {
+    neondojo_rules::options::move_preview_arrow_opacity_bounds().2
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigurationAppearance {
@@ -198,6 +206,12 @@ pub struct ConfigurationAppearance {
     /// Doubling cube artwork theme. Omitted or null inherits the board theme.
     #[serde(default)]
     pub cube_theme: Option<String>,
+    /// Preset color for interactive move-preview arrows during play and practice. Defaults to "orange".
+    #[serde(default = "default_move_preview_arrow_color")]
+    pub move_preview_arrow_color: String,
+    /// Opacity percentage (20–100) for interactive move-preview arrows during play and practice. Defaults to 100.
+    #[serde(default = "default_move_preview_arrow_opacity")]
+    pub move_preview_arrow_opacity: i32,
     pub bearoff_direction: ConfigurationDirection,
     pub board_view: ConfigurationBoardView,
     /// Preferred board pane width in Study cards; null uses the responsive default.
@@ -736,6 +750,51 @@ mod tests {
             assert_eq!(
                 error.1.issues.unwrap()[0].path,
                 format!("appearance.{field}")
+            );
+        }
+    }
+
+    #[test]
+    fn move_preview_arrow_color_defaults_to_orange_and_validates_presets() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/configuration-normalization.json"
+        ))
+        .unwrap();
+        let legacy: ProfileConfiguration = serde_json::from_value(fixture["base"].clone()).unwrap();
+        let normalized = validation::normalize(legacy).unwrap();
+        assert_eq!(normalized.appearance.move_preview_arrow_color, "orange");
+        assert_eq!(normalized.appearance.move_preview_arrow_opacity, 100);
+
+        for color in neondojo_rules::options::move_preview_arrow_colors() {
+            let mut config = fixture["base"].clone();
+            config["appearance"]["move_preview_arrow_color"] = serde_json::json!(color);
+            let normalized =
+                validation::normalize(serde_json::from_value(config).unwrap()).unwrap();
+            assert_eq!(normalized.appearance.move_preview_arrow_color, color);
+        }
+
+        let mut bad = fixture["base"].clone();
+        bad["appearance"]["move_preview_arrow_color"] = serde_json::json!("magenta");
+        let error = validation::normalize(serde_json::from_value(bad).unwrap()).unwrap_err();
+        assert_eq!(
+            error.1.issues.unwrap()[0].path,
+            "appearance.move_preview_arrow_color"
+        );
+
+        for opacity in [20, 65, 100] {
+            let mut config = fixture["base"].clone();
+            config["appearance"]["move_preview_arrow_opacity"] = serde_json::json!(opacity);
+            let normalized =
+                validation::normalize(serde_json::from_value(config).unwrap()).unwrap();
+            assert_eq!(normalized.appearance.move_preview_arrow_opacity, opacity);
+        }
+        for invalid in [0, 19, 101] {
+            let mut bad = fixture["base"].clone();
+            bad["appearance"]["move_preview_arrow_opacity"] = serde_json::json!(invalid);
+            let error = validation::normalize(serde_json::from_value(bad).unwrap()).unwrap_err();
+            assert_eq!(
+                error.1.issues.unwrap()[0].path,
+                "appearance.move_preview_arrow_opacity"
             );
         }
     }

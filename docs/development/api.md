@@ -6,6 +6,18 @@ These endpoints cover common library and analysis operations. The complete contr
 cargo run --locked --quiet -p neondojo --example openapi > docs/openapi.json
 ```
 
+### Storage and the SQLite migration
+
+The command-line backend `neondojo` serves the main application's PostgreSQL library. It reads the library connection from `DATABASE_URL` and has no SQLite mode. NeonDojo Standalone keeps its SQLite library in-process and offers no HTTP endpoints. [Storage migration](architecture.md#storage-migration)
+
+The migration moves the main application onto SQLite behind `BackendFacade`, which the native app calls in-process. Its [port plan](https://github.com/HendrikReh/neondojo/blob/main/docs/superpowers/plans/2026-12-03-sqlite-main-port.md) retires this REST API at cutover and removes the Axum routers, `utoipa` and `docs/openapi.json` with PostgreSQL. Until then:
+
+- Endpoints keep their contracts, structured errors, status codes, revision conflicts and pagination cursors, and `docs/openapi.json` is regenerated after every contract change.
+- New features reach the native app through `BackendFacade`. An endpoint added before cutover is removed with the API.
+- The router-driven integration tests keep testing these endpoints on PostgreSQL. A ported area proves parity with scenarios over `BackendFacade` that run against both stores. [SQLite tests](testing.md#sqlite-tests)
+
+The native app can already start on a SQLite library with `--main-library <path>`. There, an operation whose area has not been ported fails with HTTP 503 (`ServiceUnavailable` through `BackendFacade`) and "The PostgreSQL store is closed. A SQLite library does not provide this operation yet."
+
 ### Local access
 
 The API has no authentication and is meant to be reached from the same machine only. Besides binding to loopback (`NEONDOJO_BIND`), every request, including paths outside `/api`, passes one guard (`backend/src/local_origin.rs`) that answers HTTP 403 with the usual `{ "error": ... }` body when:
@@ -65,8 +77,8 @@ curl 'http://127.0.0.1:8787/api/matches?q=Tutor'
 
 | Method     | Path                                                                         | Purpose                                                                                                                                                                                                                    |
 | ---------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET        | `/api/health`, `/api/engines`                                                | PostgreSQL and GNUbg health, or available engines, versions, fork identity, depths, NeonGammon `difficulty_presets` support, and `max_parallel_threads`. Health returns HTTP 200 with `status` `ok`, or 503 with `degraded` when the database or the GNUbg version check fails. |
-| GET        | `/api/database-backup` | Export a compressed NeonDojo backup as a file. |
+| GET        | `/api/health`, `/api/engines`                                                | Health of the PostgreSQL library and GNUbg, or available engines, versions, fork identity, depths, NeonGammon `difficulty_presets` support, and `max_parallel_threads`. Health returns HTTP 200 with `status` `ok`, or 503 with `degraded` when the database or the GNUbg version check fails. |
+| GET        | `/api/database-backup` | Export a compressed backup of the PostgreSQL library as a file. SQLite libraries use `.neondojo-sqlite` snapshots, which the app writes without the API. |
 | POST       | `/api/database-backup/check` | Check a raw backup archive and report schema compatibility and archive contents. |
 | GET        | `/api/database-backup/target-counts` | Read the current match, saved position, and flashcard counts in the destination. |
 | POST       | `/api/database-backup?replace=true` | Restore a NeonDojo backup with media type `application/vnd.neondojo.backup`. |
