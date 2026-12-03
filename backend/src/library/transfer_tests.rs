@@ -20,7 +20,7 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("library.neondojo-sqlite");
+    let path = directory.path().join("library.sqlite3");
     Fixture { directory, path }
 }
 
@@ -301,7 +301,7 @@ async fn a_library_arrives_complete_and_continues_its_sequences(pool: PgPool) ->
     let match_uuid = seed(&pool).await?;
     let fixture = fixture();
     let report = transfer(&pool, &fixture.path, |_| {}).await?;
-    assert_eq!(fixture.files(), ["library.neondojo-sqlite"]);
+    assert_eq!(fixture.files(), ["library.sqlite3"]);
 
     let positions: i64 = sqlx::query_scalar("SELECT count(*) FROM positions")
         .fetch_one(&pool)
@@ -477,7 +477,7 @@ async fn a_library_arrives_complete_and_continues_its_sequences(pool: PgPool) ->
         format!("{refused:#}").contains("already exists"),
         "{refused:#}"
     );
-    assert_eq!(fixture.files(), ["library.neondojo-sqlite"]);
+    assert_eq!(fixture.files(), ["library.sqlite3"]);
     Ok(())
 }
 
