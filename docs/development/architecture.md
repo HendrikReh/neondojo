@@ -18,10 +18,12 @@
 | [`backend/src/play/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/play), [`backend/src/play.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/play.rs) | Live play sessions, legal checker paths, rules process, and play rules |
 | [`backend/src/learning/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/learning), [`backend/src/recurring_mistakes.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/recurring_mistakes.rs), [`backend/src/practice.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/practice.rs) | Flashcards and FSRS, recurring mistakes, and shared answer evaluation |
 | [`backend/src/player_directory.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/player_directory.rs), [`backend/src/player_scope.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/player_scope.rs) | Player profiles, virtual player profiles, and PR scoping |
-| [`backend/src/schema_migrations.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/schema_migrations.rs), [`backend/src/database_backup.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/database_backup.rs) | Baseline adoption, sequential migrations, and portable backups |
-| [`backend/src/store.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/store.rs), [`backend/migrations/`](https://github.com/HendrikReh/neondojo/tree/main/backend/migrations)                       | SQLx persistence, schema, and search indexes                        |
+| [`backend/src/decision_library/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/decision_library) | Embedded SQLite library of the standalone decision reviewer, the first storage on SQLite in the [storage migration](#storage-migration): single-writer storage, schema versions, `.neondojo-sqlite` backup and restore |
+| [`crates/neondojo-desktop/src/decision_review.rs`](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/decision_review.rs), [`decision_review/`](https://github.com/HendrikReh/neondojo/tree/main/crates/neondojo-desktop/src/decision_review) | Standalone decision reviewer, the first desktop surface running on the SQLite library |
+| [`backend/src/schema_migrations.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/schema_migrations.rs), [`backend/src/database_backup.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/database_backup.rs) | PostgreSQL baseline adoption, sequential migrations, and portable backups |
+| [`backend/src/store.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/store.rs), [`backend/migrations/`](https://github.com/HendrikReh/neondojo/tree/main/backend/migrations)                       | PostgreSQL persistence through SQLx, schema, and search indexes     |
 
-The Rust backend runs independently of the desktop UI. [`neondojo::runtime::CoreRuntime::start`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/runtime.rs) starts the PostgreSQL pool, migrations, backfills, and background workers and exposes a typed in-process [`BackendFacade`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/mod.rs) for the native GPUI app (`crates/neondojo-desktop`). The CLI HTTP server wraps `CoreRuntime` via [`neondojo::runtime::start`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/runtime.rs), binding an Axum listener (including port zero for tests) and draining HTTP requests and background workers on `RunningServer::shutdown().await`. Each running instance owns its opening-book caches and its Study, Play, and Anki operation limits.
+The Rust backend runs independently of the desktop UI. [`neondojo::runtime::CoreRuntime::start`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/runtime.rs) starts the PostgreSQL pool, migrations, backfills, and background workers and exposes a typed in-process [`BackendFacade`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/facade/mod.rs) for the native GPUI app (`crates/neondojo-desktop`). The CLI HTTP server wraps `CoreRuntime` via [`neondojo::runtime::start`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/runtime.rs), binding an Axum listener (including port zero for tests) and draining HTTP requests and background workers on `RunningServer::shutdown().await`. Each running instance owns its opening-book caches and its Study, Play, and Anki operation limits. The standalone decision reviewer starts without `CoreRuntime` and opens the SQLite library directly. [Storage migration](#storage-migration)
 
 ### Engine providers
 
@@ -35,7 +37,47 @@ The Match Library uses GPUI Kit’s virtualized DataTable. Its delegate renders 
 
 The native GPUI app is NeonDojo’s only user interface. The React browser client, its Playwright suite, and the theme preparation for its build (`tools/prepare_themes.py`) were removed after commit [`861fe78f`](https://github.com/HendrikReh/neondojo/tree/861fe78f4d62c212c29fe562d4a252c84b8e8836/web). Many doc comments in the Rust crates still name the `web/src/…` module or the tool a native implementation was ported from; read those files at that commit. The command-line backend serves only the REST API, server-sent events, and the OpenAPI document.
 
+## Storage migration
+
+NeonDojo is moving its persistence from PostgreSQL to embedded SQLite. SQLite is the target store. PostgreSQL is the store being replaced: it still backs the main application and is the parity reference while each area is ported.
+
+| Store | Backs today | Code |
+| --- | --- | --- |
+| SQLite library | The standalone decision reviewer: XG file and folder import, match library and search, decision list, cube review, notes, saved positions, error search, practice from imported analysis, match details, match deletion, backup and restore | [`backend/src/decision_library/`](https://github.com/HendrikReh/neondojo/tree/main/backend/src/decision_library) |
+| PostgreSQL | The main application: everything `CoreRuntime` starts, including the Match Library, analysis, Study and flashcards, Play, settings, jobs and engine runs | [`backend/src/store.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/store.rs), [`backend/migrations/`](https://github.com/HendrikReh/neondojo/tree/main/backend/migrations) and the SQLx queries of each backend module |
+
+New storage is designed for SQLite. The main application is ported area by area behind `BackendFacade`. The sections [Database schema](#database-schema), [Settings](#settings) and [Locking](#locking) describe PostgreSQL and apply to an area until it is ported.
+
+The desktop binary selects the store at launch in [`main.rs`](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/main.rs). Built with the `standalone-sqlite` feature (`./tools/build_local_desktop.sh --standalone-sqlite --locked`), it is **NeonDojo Standalone** and opens `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. `--sqlite-library <path>` opens another library file. `--postgres-review` runs the same reviewer on PostgreSQL, which makes side-by-side comparisons possible. Without these, the binary starts the main application on PostgreSQL. The reviewer reaches both stores through [`DecisionLibrary`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/decision_library/mod.rs), an enum of the SQLite `Library` and a `CoreRuntime`.
+
+The [standalone workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/standalone-sqlite.yml) packages the standalone app and compares its decision rows with a PostgreSQL library. [Continuous integration](testing.md#continuous-integration)
+
+### SQLite library
+
+The library is one SQLite file, accessed with `rusqlite`. The standalone bundle links a pinned SQLite 3.51.3 through [`tools/with_standalone_sqlite.sh`](https://github.com/HendrikReh/neondojo/blob/main/tools/with_standalone_sqlite.sh), and the build stops when the packaged binary reports another version.
+
+**Connections.** [`sqlite.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/decision_library/sqlite.rs) sends every write to one writer thread (`neondojo-sqlite-writer`) and serves reads from a pool of four read-only connections (`query_only`). Both run off Tokio's async worker threads. The writer uses WAL with 4 KiB pages, `synchronous=FULL`, `fullfsync=ON`, enforced foreign keys, `trusted_schema=OFF` and a five-second busy timeout. It starts a passive checkpoint after 128 commits, 32 imported matches, or about 4 MiB of new WAL.
+
+**Schema versions.** A library identifies itself by `application_id` `0x4e444a31` and `user_version`. `configure_writer` creates a new library at version 1 and applies each later version in one transaction. A file with another application ID or a newer version is refused. Tables are `STRICT`, IDs are 16-byte BLOB UUIDs, and structured values are JSON text.
+
+| Version | Source | Adds |
+| --- | --- | --- |
+| 1 | `schema.sql` | `matches`, `decisions` (checker positions with their note), `resume` |
+| 2 | `catalogs.sql` | `match_moves` (every checker and cube event of a game) and `imported_analyses` |
+| 3 | `cube_review.sql` | `cube_notes`, `resume` keyed by move, indexes for decision navigation |
+| 4 | `library_search.sql` | `match_search`, an FTS5 trigram index over player names and filename |
+| 5 | `saved_positions.sql` | `saved_positions` |
+| 6 | `match_details.sql` | `match_details` (display name, played date, event) with a revision |
+| 7 | `match_retention.sql` | `matches.collection_only`, which keeps a deleted match as the host of its saved positions |
+| 8 | `error_search.sql` | `review_errors` with its player and loss index |
+
+`SCHEMA_VERSION` in `sqlite.rs` is the current version. A new version needs its step in `configure_writer` and the same step in `validate_schema`, which rebuilds the expected schema of a backup from these files.
+
+**Backup and restore.** [`sqlite/backup.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/decision_library/sqlite/backup.rs) writes a `.neondojo-sqlite` snapshot with SQLite's online backup API and checks its integrity and foreign keys. A restore accepts a file with the library's application ID, a supported version, 4 KiB pages and exactly the schema of that version. It stages the snapshot as a new generation in `library.sqlite3.generations/`, keeps the destination's host paths, retires restored running work and Anki auto-sync opt-ins where those tables exist, and then publishes the generation in `library.sqlite3.current` under `library.sqlite3.lock`. The previous generation stays on disk for **Switch to previous library**; older generations are pruned to two. The format is separate from the PostgreSQL backup archive, and neither store restores the other's backups.
+
 ## Database schema
+
+This section describes the PostgreSQL schema.
 
 [`0001_schema.sql`](https://github.com/HendrikReh/neondojo/blob/main/backend/migrations/0001_schema.sql) is the schema baseline. It consolidates the former migrations 0001–0084 and seeds the system databases, the NeonGammon installation record and the learning preferences. Add each schema change as a new sequential migration after the latest file in [`backend/migrations/`](https://github.com/HendrikReh/neondojo/tree/main/backend/migrations) and leave the baseline unchanged. Sequential migrations start at `0085_bot_match_players.sql`; the directory lists them all.
 
@@ -53,13 +95,15 @@ Host-only settings edits and repeated saves of the same opening-book choice pres
 
 ### Locking
 
-Request handlers serialize with row locks (`SELECT … FOR UPDATE` on the edited record), unique constraints and transaction-scoped advisory locks, not table locks. [`advisory_locks.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/advisory_locks.rs) holds every fixed advisory key and every seed of a hashed per-entity key (`hashtextextended(id, seed)`), names the writers each key serializes, and tests that the keys are distinct. An advisory lock protects only the writers that take it: limits such as 200 card topics or saved position filters, the shared transfer-practice seen list and the choice of My player profile are each written only by the handler that takes its key. The remaining table locks belong to migrations (`schema_migrations.rs`) and to restore, which locks the restored tables in `ACCESS EXCLUSIVE` mode.
+The SQLite library serializes writes through its single writer thread and needs none of the following. On PostgreSQL, request handlers serialize with row locks (`SELECT … FOR UPDATE` on the edited record), unique constraints and transaction-scoped advisory locks, not table locks. [`advisory_locks.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/advisory_locks.rs) holds every fixed advisory key and every seed of a hashed per-entity key (`hashtextextended(id, seed)`), names the writers each key serializes, and tests that the keys are distinct. An advisory lock protects only the writers that take it: limits such as 200 card topics or saved position filters, the shared transfer-practice seen list and the choice of My player profile are each written only by the handler that takes its key. The remaining table locks belong to migrations (`schema_migrations.rs`) and to restore, which locks the restored tables in `ACCESS EXCLUSIVE` mode.
 
 ## How matches and positions are stored
 
 Imports store the original file, canonical SGF, resolved import warnings (`import_warnings`), and normalized positions together in PostgreSQL. A position records 26 signed checker counts including the bar, the player on roll, the dice, the game and move numbers, and the played move. Each library match also stores a `played_record_fingerprint` derived from its positions and kept current by database triggers for duplicate match detection. The game catalog also records games without checker moves, with their opening score and Crawford status. On first access, older imports build the catalog from stored SGF.
 
 The **80-bit GNUbg Position ID** encodes checker counts as 14 Base64 characters. Exact board searches use its B-tree index without reparsing the original file. The separate **72-bit GNUbg Match ID** records match length, score, cube, dice and rules. A match, game and move-order index gives direct access to a late game without loading earlier games. Derived read models (`decision_index`, `decision_index_matches`, `native_analysis_revisions`, `imported_analysis_revisions`, `review_hits`, `review_hit_sets`) are excluded from backups and rebuilt on demand.
+
+In the SQLite library, `matches` holds the original file, its SHA-256 hash for duplicate detection, the canonical SGF and the player names. `decisions` holds each checker position with its note. `match_moves` lists every checker and cube event by game and move number and links a checker event to its position, and `imported_analyses` holds the imported evaluations of an event in source order. Deleting a match that hosts saved positions keeps those events and their analyses and marks the match `collection_only`.
 
 ## Private demo data
 
