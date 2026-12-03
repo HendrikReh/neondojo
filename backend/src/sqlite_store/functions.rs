@@ -9,7 +9,7 @@
 use rusqlite::{Connection, functions::FunctionFlags};
 
 /// Deterministic, and safe to call from the schema with `trusted_schema=OFF`.
-const SCHEMA_FUNCTION: FunctionFlags = FunctionFlags::SQLITE_UTF8
+pub(crate) const SCHEMA_FUNCTION: FunctionFlags = FunctionFlags::SQLITE_UTF8
     .union(FunctionFlags::SQLITE_DETERMINISTIC)
     .union(FunctionFlags::SQLITE_INNOCUOUS);
 

@@ -31,7 +31,8 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the SQLite libra
 - **Time and events.** Bind `WriteTx::now()` where PostgreSQL used `now()`. Publish notifications from `WriteTx::after_commit`, so no subscriber sees an uncommitted change.
 - **Columns.** Use the codecs in [codec.rs](src/sqlite_store/codec.rs): 16-byte UUIDs, UTC microseconds, checked booleans, JSON text, 26-byte boards. Reject non-finite numbers with `codec::finite`.
 - **Schema functions.** `lower()` in SQLite folds ASCII only. Use `nd_lower` and the other functions registered in [functions.rs](src/sqlite_store/functions.rs) in indexes, generated columns, and queries. A registered function is part of the file format: keep its results stable once a released schema version uses it.
-- **Tests.** Unit tests on a temporary library file: `cargo test -p neondojo --lib sqlite_store::`.
+- **Library schema.** [src/library/](src/library/) holds the main schema in [schema_v1.sql](src/library/schema_v1.sql), the SQL functions it uses, and the [PostgreSQL transfer](src/library/transfer.rs). Version 1 mirrors the PostgreSQL tables and stays editable until the cutover release. The transfer derives its column mapping from both catalogs, so a PostgreSQL migration that adds, drops, or retypes a column needs the same change in `schema_v1.sql`, and a new sequence needs a row in `counters`. Add views, triggers, and search indexes with the area that owns them.
+- **Tests.** Unit tests on a temporary library file: `cargo test -p neondojo --lib sqlite_store::` and `cargo test -p neondojo --lib library::`. The transfer tests under `library::transfer::` compare the schema, its functions, and a transferred library with PostgreSQL and need the [SQLx test server](#sqlx-and-test-isolation).
 
 ## SQLite library
 
