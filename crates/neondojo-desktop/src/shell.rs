@@ -21,17 +21,17 @@ use crate::diagnostics::{
     last_domain_error, record_domain_error, redact_postgres_uri,
 };
 use crate::events::WorkspaceEvent;
+use crate::exit_guard::{self, ExitIntent};
 use crate::i18n::{LocaleGlobal, current_locale};
 use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_APP, CloseWindow, CopyPositionId, ExportCurrentMatch,
     FocusSearch, GoHome, ImportMatchFiles, ImportMatchFolder, ManageProfiles, MenuState,
     NewPlayMatch, NextError, NextPosition, OpenAbout, OpenCommandPalette, OpenDatabaseBackup,
     OpenDiagnostics, OpenNeonGammonManual, OpenSettings, OpenUserGuide, PrevError, PrevPosition,
-    Quit, ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis,
-    SelectWorkspaceExtras, SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers,
-    SelectWorkspacePositions, SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem,
-    SetPaletteClub, SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity,
-    install_app_menus,
+    ResetPaneWidths, RolloutChecker, RolloutCube, SelectWorkspaceAnalysis, SelectWorkspaceExtras,
+    SelectWorkspaceLibrary, SelectWorkspacePlay, SelectWorkspacePlayers, SelectWorkspacePositions,
+    SelectWorkspaceStudy, SetModeDark, SetModeLight, SetModeSystem, SetPaletteClub,
+    SetPaletteGraphite, SetPalettePaper, ShowProfileChanges, ToggleDiceEquity, install_app_menus,
 };
 use crate::local_state::LocalUiState;
 use crate::settings::draft_guard::SettingsCategory;
@@ -59,8 +59,8 @@ use crate::workspaces::study::StudyWorkspace;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext, BorrowAppContext, ClipboardItem, Context, Entity,
     EntityId, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, PathPromptOptions, Render, SharedString, StyleRefinement, Styled,
-    Task, TestSupportExt, WeakEntity, Window,
+    KeyDownEvent, ParentElement, PathPromptOptions, PromptButton, PromptLevel, Render,
+    SharedString, StyleRefinement, Styled, Task, TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -454,6 +454,10 @@ pub struct AppShell {
     has_open_match: bool,
     last_dropped_files: Vec<PathBuf>,
     state_persist_path: Option<PathBuf>,
+    /// An unsaved-notes prompt is open; further quit or close requests wait for it.
+    exit_prompt_open: bool,
+    /// The user chose to discard unsaved notes; the pending exit may proceed.
+    exit_confirmed: bool,
     _config_load_task: Option<Task<()>>,
     _restore_watch_task: Option<Task<()>>,
 }
@@ -502,12 +506,16 @@ impl AppShell {
         let footer_view =
             cx.new(|cx| ShellFooterView::new(shell_weak.clone(), initial_footer_state, cx));
 
-        let shell_for_close = shell_weak;
-        window.on_window_should_close(cx, move |window, cx| {
-            shell_for_close
-                .update(cx, |shell, cx| shell.can_close_or_quit(window, cx))
-                .unwrap_or(true)
-        });
+        let shell_for_exit = shell_weak;
+        exit_guard::install(
+            window,
+            move |intent, window, cx| {
+                shell_for_exit
+                    .update(cx, |shell, cx| shell.can_close_or_quit(intent, window, cx))
+                    .unwrap_or(true)
+            },
+            cx,
+        );
 
         let mut shell = Self {
             #[cfg(test)]
@@ -537,6 +545,8 @@ impl AppShell {
             has_open_match: false,
             last_dropped_files: Vec::new(),
             state_persist_path,
+            exit_prompt_open: false,
+            exit_confirmed: false,
             _config_load_task: None,
             _restore_watch_task: None,
         };
@@ -557,10 +567,16 @@ impl AppShell {
     }
 
     /// Returns `true` if the window may close or the app may quit immediately.
-    /// Blocks while a modal operation is busy, and triggers the unsaved-changes
-    /// confirmation prompt if the Settings dialog has dirty drafts.
-    fn can_close_or_quit(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.settings_modal_busy.is_busy_cx(cx) {
+    /// Blocks while a modal operation is busy, triggers the unsaved-changes
+    /// confirmation if the Settings dialog has dirty drafts, and asks whether to
+    /// save Analysis notes with unsaved changes.
+    fn can_close_or_quit(
+        &mut self,
+        intent: ExitIntent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.exit_prompt_open || self.settings_modal_busy.is_busy_cx(cx) {
             return false;
         }
         if window.has_active_dialog(cx)
@@ -570,7 +586,139 @@ impl AppShell {
             settings.update(cx, |view, cx| view.request_close(window, cx));
             return false;
         }
-        true
+        if self.exit_confirmed {
+            return true;
+        }
+        let unsaved = self.unsaved_note_count(cx);
+        if unsaved == 0 {
+            return true;
+        }
+        self.confirm_unsaved_notes(intent, unsaved, window, cx);
+        false
+    }
+
+    fn unsaved_note_count(&self, cx: &App) -> usize {
+        self.workspaces
+            .analysis
+            .as_ref()
+            .map_or(0, |analysis| analysis.read(cx).unsaved_note_count(cx))
+    }
+
+    /// Asks Save / Don't Save / Cancel for unsaved Analysis notes, then
+    /// completes or abandons `intent`.
+    fn confirm_unsaved_notes(
+        &mut self,
+        intent: ExitIntent,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.exit_prompt_open = true;
+        let locale = current_locale(cx);
+        let text = |key| I18n::t(locale, "annotation", key);
+        let title = text(match intent {
+            ExitIntent::Quit => "exitQuitTitle",
+            ExitIntent::CloseWindow => "exitCloseTitle",
+        });
+        let detail = I18n::format(
+            locale,
+            "annotation",
+            "exitDetail",
+            &[("count", Param::from(count as i64))],
+        );
+        let choice = window.prompt(
+            PromptLevel::Warning,
+            title,
+            Some(&detail),
+            &[
+                PromptButton::new(text("exitSave")),
+                PromptButton::new(text("exitDiscard")),
+                PromptButton::cancel(text("exitCancel")),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = choice.await;
+            let save = this
+                .update_in(cx, |shell, window, cx| match choice {
+                    Ok(0) => {
+                        let analysis = shell.workspaces.analysis.clone()?;
+                        Some(analysis.update(cx, |ws, cx| ws.save_unsaved_notes(window, cx)))
+                    }
+                    Ok(1) => {
+                        shell.finish_exit(intent, window, cx);
+                        None
+                    }
+                    _ => {
+                        shell.exit_prompt_open = false;
+                        None
+                    }
+                })
+                .ok()
+                .flatten();
+            let Some(save) = save else {
+                return;
+            };
+            let unsaved = save.await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                if unsaved == 0 {
+                    shell.finish_exit(intent, window, cx);
+                } else {
+                    shell.report_unsaved_notes(intent, unsaved, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Saving failed for some notes (for example an edit conflict). Offers to
+    /// discard them or keep editing in Analysis.
+    fn report_unsaved_notes(
+        &mut self,
+        intent: ExitIntent,
+        count: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let locale = current_locale(cx);
+        let text = |key| I18n::t(locale, "annotation", key);
+        let detail = I18n::format(
+            locale,
+            "annotation",
+            "exitSaveFailedDetail",
+            &[("count", Param::from(count as i64))],
+        );
+        let choice = window.prompt(
+            PromptLevel::Warning,
+            text("exitSaveFailedTitle"),
+            Some(&detail),
+            &[
+                PromptButton::cancel(text("exitKeepEditing")),
+                PromptButton::new(text(match intent {
+                    ExitIntent::Quit => "exitDiscardQuit",
+                    ExitIntent::CloseWindow => "exitDiscardClose",
+                })),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let choice = choice.await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                if choice == Ok(1) {
+                    shell.finish_exit(intent, window, cx);
+                } else {
+                    shell.exit_prompt_open = false;
+                    shell.select_workspace(WorkspaceId::Analysis, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn finish_exit(&mut self, intent: ExitIntent, window: &mut Window, cx: &mut Context<Self>) {
+        self.exit_prompt_open = false;
+        self.exit_confirmed = true;
+        exit_guard::finish(intent, window, cx);
     }
 
     /// Asynchronously starts [`CoreRuntime`] via [`TokioBridge`] using the
@@ -3140,17 +3288,9 @@ impl Render for AppShell {
             .size_full()
             .bg(p.bg)
             .text_color(p.text)
-            .on_action(cx.listener(|this, _: &Quit, window, cx| {
-                if this.can_close_or_quit(window, cx) {
-                    LocalUiState::flush_pending_saves();
-                    cx.quit();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
-                if this.can_close_or_quit(window, cx) {
-                    window.remove_window();
-                }
-            }))
+            .on_action(|_: &CloseWindow, window, cx| {
+                exit_guard::request_close(window.window_handle(), cx);
+            })
             .on_action(cx.listener(|this, _: &GoHome, window, cx| {
                 if !window.has_active_dialog(cx) {
                     this.go_home_and_restore_focus(window, cx);
@@ -3459,6 +3599,89 @@ mod tests {
 
             assert_eq!(cx.opened_url().as_deref(), Some(url), "{button}");
         }
+    }
+
+    /// Without a backend, saving fails, so the follow-up prompt is covered too.
+    #[gpui_kit::test]
+    fn quit_and_close_ask_before_dropping_unsaved_notes(cx: &mut gpui_kit::TestAppContext) {
+        use crate::keybindings::{CloseWindow, Quit};
+        use crate::workspaces::analysis::state::NoteTargetKey;
+        use gpui_kit::WindowOptions;
+        use neondojo::annotations::AnnotationKind;
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .unwrap()
+        });
+        let analysis = cx
+            .update_window(window, |_, window, cx| {
+                shell.update(cx, |s, cx| {
+                    s.select_workspace(WorkspaceId::Analysis, window, cx)
+                });
+                shell.read(cx).analysis_workspace().unwrap()
+            })
+            .unwrap();
+        let may_quit = |cx: &mut gpui_kit::TestAppContext| cx.update(exit_guard::may_quit);
+        assert!(may_quit(cx), "no notes edited");
+
+        cx.update(|cx| {
+            let drafts = analysis.read(cx).notes_drafts.clone();
+            drafts.update(cx, |drafts, _| {
+                drafts
+                    .ensure_entry(NoteTargetKey {
+                        kind: AnnotationKind::Position,
+                        target_id: uuid::Uuid::new_v4(),
+                    })
+                    .set_comment("Prime before hitting".into())
+                    .unwrap();
+            });
+        });
+
+        // ⌘Q asks; Cancel keeps the app and the draft.
+        cx.dispatch_action(window, Quit);
+        cx.run_until_parked();
+        let (title, detail) = cx.pending_prompt().expect("quit asks about unsaved notes");
+        assert_eq!(title, "Save your notes before quitting?");
+        assert!(detail.starts_with("1 note has unsaved changes"), "{detail}");
+        assert!(!may_quit(cx), "a second request waits for the open prompt");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(cx.read(|cx| analysis.read(cx).unsaved_note_count(cx)), 1);
+
+        // Save fails without a backend; Keep Editing returns to Analysis.
+        cx.update_window(window, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.select_workspace(WorkspaceId::Play, window, cx)
+            });
+        })
+        .unwrap();
+        cx.dispatch_action(window, Quit);
+        cx.run_until_parked();
+        cx.simulate_prompt_answer("Save");
+        cx.run_until_parked();
+        let (title, _) = cx.pending_prompt().expect("failed save is reported");
+        assert_eq!(title, "Not all notes could be saved");
+        cx.simulate_prompt_answer("Keep Editing");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| shell.read(cx).view),
+            AppView::Workspace(WorkspaceId::Analysis)
+        );
+        assert_eq!(cx.read(|cx| analysis.read(cx).unsaved_note_count(cx)), 1);
+
+        // ⌘W asks with the close wording; Don't Save closes the window.
+        cx.dispatch_action(window, CloseWindow);
+        cx.run_until_parked();
+        let (title, _) = cx.pending_prompt().expect("close asks about unsaved notes");
+        assert_eq!(title, "Save your notes before closing the window?");
+        cx.simulate_prompt_answer("Don’t Save");
+        cx.run_until_parked();
+        assert!(cx.update(|cx| cx.windows().is_empty()), "window closed");
     }
 
     #[gpui_kit::test]
