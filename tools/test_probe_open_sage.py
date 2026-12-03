@@ -115,6 +115,91 @@ class ProbeTests(unittest.TestCase):
                 with self.assertRaisesRegex(probe.ProbeError, 'Missing model assets'):
                     probe.identity(sage, SimpleNamespace(__file__=str(native)))
 
+    def test_identity_rejects_weight_or_bearoff_paths_outside_bundled_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / 'neongammon'
+            models = package / '_assets/models'
+            models.mkdir(parents=True)
+            source = package / '__init__.py'
+            model = models / 'model'
+            native = root / 'native.so'
+            outside_weights = root / 'external.weights'
+            outside_bearoff = root / 'external.db'
+            for path, data in (
+                (source, b'source'),
+                (model, b'weights'),
+                (native, b'native'),
+                (outside_weights, b'tampered weights'),
+                (outside_bearoff, b'tampered bearoff'),
+            ):
+                path.write_bytes(data)
+            files = {
+                '__init__.py': hashlib.sha256(b'source').hexdigest(),
+                '_assets/models/model': hashlib.sha256(b'weights').hexdigest(),
+                'native.so': hashlib.sha256(b'native').hexdigest(),
+            }
+            records = []
+            for label, digest in files.items():
+                entry = __import__('importlib.metadata', fromlist=['PackagePath']).PackagePath(
+                    label if label == 'native.so' else 'neongammon/' + label)
+                entry.hash = SimpleNamespace(
+                    mode='sha256',
+                    value=base64.urlsafe_b64encode(bytes.fromhex(digest)).decode().rstrip('='),
+                )
+                records.append(entry)
+
+            # Weight path outside neongammon/_assets must fail closed without leaking the private root path.
+            sage_bad_weight = SimpleNamespace(
+                __file__=str(source),
+                PRODUCTION_MODEL='fixture',
+                default_weights=lambda: SimpleNamespace(
+                    weight_paths_list=[str(outside_weights)],
+                    strategy_type='fixture',
+                ),
+            )
+            ok_bearoff = SimpleNamespace(bearoff_db_path=lambda: str(model))
+            with patch.dict(sys.modules, {'neongammon.weights': ok_bearoff}), \
+                 patch.object(probe.importlib.metadata, 'distribution', return_value=SimpleNamespace(files=records)), \
+                 patch.object(probe.importlib.metadata, 'version', return_value='fixture'):
+                with self.assertRaisesRegex(probe.ProbeError, 'outside bundled neongammon/_assets') as caught:
+                    probe.identity(sage_bad_weight, SimpleNamespace(__file__=str(native)))
+                self.assertNotIn(str(root), str(caught.exception))
+
+            # Bearoff DB path outside neongammon/_assets must fail closed too.
+            sage_ok_weight = SimpleNamespace(
+                __file__=str(source),
+                PRODUCTION_MODEL='fixture',
+                default_weights=lambda: SimpleNamespace(
+                    weight_paths_list=[str(model)],
+                    strategy_type='fixture',
+                ),
+            )
+            bad_bearoff = SimpleNamespace(bearoff_db_path=lambda: str(outside_bearoff))
+            with patch.dict(sys.modules, {'neongammon.weights': bad_bearoff}), \
+                 patch.object(probe.importlib.metadata, 'distribution', return_value=SimpleNamespace(files=records)), \
+                 patch.object(probe.importlib.metadata, 'version', return_value='fixture'):
+                with self.assertRaisesRegex(probe.ProbeError, 'outside bundled neongammon/_assets') as caught:
+                    probe.identity(sage_ok_weight, SimpleNamespace(__file__=str(native)))
+                self.assertNotIn(str(root), str(caught.exception))
+
+            # Symlink inside neongammon/_assets pointing outside must also fail closed.
+            escaped_link = models / 'escaped.weights'
+            escaped_link.symlink_to(outside_weights)
+            sage_symlink_weight = SimpleNamespace(
+                __file__=str(source),
+                PRODUCTION_MODEL='fixture',
+                default_weights=lambda: SimpleNamespace(
+                    weight_paths_list=[str(escaped_link)],
+                    strategy_type='fixture',
+                ),
+            )
+            with patch.dict(sys.modules, {'neongammon.weights': ok_bearoff}), \
+                 patch.object(probe.importlib.metadata, 'distribution', return_value=SimpleNamespace(files=records)), \
+                 patch.object(probe.importlib.metadata, 'version', return_value='fixture'):
+                with self.assertRaisesRegex(probe.ProbeError, 'outside bundled neongammon/_assets'):
+                    probe.identity(sage_symlink_weight, SimpleNamespace(__file__=str(native)))
+
     def test_missing_dependency_subprocess_produces_failed_report(self):
         self.assertTrue(Path(SPEC.origin).exists(), 'probe command missing')
         result = subprocess.run([sys.executable, '-S', SPEC.origin, '--worker', '--skip-platform-check'], capture_output=True, text=True, timeout=15)

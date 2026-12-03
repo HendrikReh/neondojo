@@ -264,7 +264,7 @@ pub(super) fn parse_pass(output: &str, plies: i32, cubeless: bool) -> Result<Can
     );
     Ok(Candidate {
         rank: 1,
-        notation: "dance".into(),
+        notation: "Cannot move".into(),
         path: None,
         equity: -values[if cubeless { 5 } else { 6 }],
         probabilities: vec![
@@ -277,4 +277,27 @@ pub(super) fn parse_pass(output: &str, plies: i32, cubeless: bool) -> Result<Can
         ],
         plies: Some(plies),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_pass_normalizes_forced_pass_notation_to_cannot_move() {
+        let output = "static: 0.7500 0.2500 0.0500 0.0400 0.0100 +0.6000 +0.9500\n";
+        let cubeful = parse_pass(output, 1, false).unwrap();
+        assert_eq!(cubeful.notation, "Cannot move");
+        assert_eq!(cubeful.rank, 1);
+        assert_eq!(cubeful.plies, Some(1));
+        assert!((cubeful.equity - (-0.95)).abs() < 1e-9);
+        assert_eq!(
+            cubeful.probabilities,
+            vec![0.25, 0.04, 0.01, 0.75, 0.25, 0.05]
+        );
+
+        let cubeless = parse_pass(output, 1, true).unwrap();
+        assert_eq!(cubeless.notation, "Cannot move");
+        assert!((cubeless.equity - (-0.60)).abs() < 1e-9);
+    }
 }
