@@ -9,6 +9,22 @@
     "loss"
   ],
   "default_dice_theme": "match-board",
+  "default_move_preview_arrow_color": "orange",
+  "move_preview_arrow_colors": [
+    "orange",
+    "yellow",
+    "green",
+    "cyan",
+    "blue",
+    "purple",
+    "red",
+    "white"
+  ],
+  "move_preview_arrow_opacity": {
+    "min": 20,
+    "max": 100,
+    "default": 100
+  },
   "board_themes": [
     "forest",
     "walnut",

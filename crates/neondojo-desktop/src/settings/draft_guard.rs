@@ -236,6 +236,17 @@ pub fn default_profile_configuration(
             checker_theme: None,
             dice_theme: Some("match-board".into()),
             cube_theme: None,
+            move_preview_arrow_color: if neondojo_rules::options::valid_move_preview_arrow_color(
+                &local.move_preview_arrow_color,
+            ) {
+                local.move_preview_arrow_color.clone()
+            } else {
+                neondojo_rules::options::default_move_preview_arrow_color().into()
+            },
+            move_preview_arrow_opacity: {
+                let (min, max, _) = neondojo_rules::options::move_preview_arrow_opacity_bounds();
+                local.move_preview_arrow_opacity.clamp(min, max)
+            },
             bearoff_direction: ConfigurationDirection::Right,
             board_view: ConfigurationBoardView::Arrows,
             analysis_board_width: None,
