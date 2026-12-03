@@ -196,6 +196,22 @@ fn normalize_appearance(appearance: &ConfigurationAppearance) -> Result<()> {
             return Err(ConfigurationError::invalid(path, "Unknown board theme"));
         }
     }
+    if !neondojo_rules::options::valid_move_preview_arrow_color(
+        &appearance.move_preview_arrow_color,
+    ) {
+        return Err(ConfigurationError::invalid(
+            "appearance.move_preview_arrow_color",
+            "Unknown move preview arrow color",
+        ));
+    }
+    if !neondojo_rules::options::valid_move_preview_arrow_opacity(
+        appearance.move_preview_arrow_opacity,
+    ) {
+        return Err(ConfigurationError::invalid(
+            "appearance.move_preview_arrow_opacity",
+            "Move preview arrow opacity is out of range",
+        ));
+    }
     let bounds = &options["analysis_board_width"];
     let min = bounds["min"]
         .as_i64()

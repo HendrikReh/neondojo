@@ -190,6 +190,8 @@ impl StudyWorkspace {
             .map(|c| c.board_config.clone())
             .unwrap_or_else(|| neondojo_board::BoardThemeConfig {
                 board_theme: local.board_theme.clone(),
+                move_preview_arrow_color: local.move_preview_arrow_color.clone(),
+                move_preview_arrow_opacity: local.move_preview_arrow_opacity,
                 ..neondojo_board::BoardThemeConfig::default()
             });
 

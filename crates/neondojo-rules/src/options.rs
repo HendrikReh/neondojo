@@ -80,6 +80,45 @@ pub fn valid_board_theme(id: &str) -> bool {
     }
 }
 
+/// Default preset color for interactive hover move-preview arrows.
+pub fn default_move_preview_arrow_color() -> &'static str {
+    OPTIONS["default_move_preview_arrow_color"]
+        .as_str()
+        .expect("embedded default move preview arrow color")
+}
+
+/// Supported preset colors for interactive hover move-preview arrows in display order.
+pub fn move_preview_arrow_colors() -> Vec<&'static str> {
+    OPTIONS["move_preview_arrow_colors"]
+        .as_array()
+        .map(|values| values.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+pub fn valid_move_preview_arrow_color(id: &str) -> bool {
+    OPTIONS["move_preview_arrow_colors"]
+        .as_array()
+        .expect("embedded move preview arrow colors")
+        .iter()
+        .any(|color| color.as_str() == Some(id))
+}
+
+/// Inclusive range and default (percentage `20..=100`) for interactive hover move-preview arrow opacity.
+pub fn move_preview_arrow_opacity_bounds() -> (i32, i32, i32) {
+    let option = |name: &str| {
+        OPTIONS["move_preview_arrow_opacity"][name]
+            .as_i64()
+            .and_then(|number| i32::try_from(number).ok())
+            .expect("valid embedded move preview arrow opacity option")
+    };
+    (option("min"), option("max"), option("default"))
+}
+
+pub fn valid_move_preview_arrow_opacity(opacity: i32) -> bool {
+    let (min, max, _) = move_preview_arrow_opacity_bounds();
+    (min..=max).contains(&opacity)
+}
+
 /// Supported match file extensions (lowercase, with leading dot).
 pub fn match_file_extensions() -> Vec<&'static str> {
     OPTIONS["match_file_extensions"]
@@ -116,6 +155,20 @@ mod tests {
         assert_eq!(engine_default_threads("bgsage", "play"), 2);
         assert_eq!(analysis_board_width_bounds(), (320, 1680));
         assert!(board_themes().contains(&"forest"));
+        assert_eq!(default_move_preview_arrow_color(), "orange");
+        assert!(valid_move_preview_arrow_color("orange"));
+        assert!(!valid_move_preview_arrow_color("magenta"));
+        assert_eq!(
+            move_preview_arrow_colors(),
+            vec![
+                "orange", "yellow", "green", "cyan", "blue", "purple", "red", "white"
+            ]
+        );
+        assert_eq!(move_preview_arrow_opacity_bounds(), (20, 100, 100));
+        assert!(valid_move_preview_arrow_opacity(20));
+        assert!(valid_move_preview_arrow_opacity(100));
+        assert!(!valid_move_preview_arrow_opacity(19));
+        assert!(!valid_move_preview_arrow_opacity(101));
         assert!(match_file_extensions().contains(&".xg"));
         let releases: Value =
             serde_json::from_str(NEONGAMMON_RELEASES_JSON).expect("valid releases JSON");

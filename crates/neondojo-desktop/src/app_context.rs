@@ -683,12 +683,15 @@ pub(crate) fn themed_board(id: &'static str, cx: &mut Context<BoardView>) -> Boa
         .unwrap_or_else(|| Arc::new(Mutex::new(ThemeAtlasCache::default())));
     let mut config = desktop
         .map(|ctx| ctx.board_config.clone())
-        .unwrap_or_else(|| BoardThemeConfig {
-            board_theme: cx.try_global::<LocalUiState>().map_or_else(
-                || BoardThemeConfig::default().board_theme,
-                |state| state.board_theme.clone(),
-            ),
-            ..BoardThemeConfig::default()
+        .unwrap_or_else(|| {
+            let defaults = BoardThemeConfig::default();
+            cx.try_global::<LocalUiState>()
+                .map_or(defaults.clone(), |state| BoardThemeConfig {
+                    board_theme: state.board_theme.clone(),
+                    move_preview_arrow_color: state.move_preview_arrow_color.clone(),
+                    move_preview_arrow_opacity: state.move_preview_arrow_opacity,
+                    ..defaults
+                })
         });
     let mut board = BoardView::new(id, atlas);
     board.set_theme_config(config.clone(), cx);

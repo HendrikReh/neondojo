@@ -25,7 +25,8 @@ use crate::settings::analysis::{
 };
 use crate::settings::appearance::render_appearance_section;
 use crate::settings::board::{
-    BoardSectionCallbacks, appearance_to_board_config, preview_board_position, render_board_section,
+    BoardSectionCallbacks, appearance_to_board_config, preview_arrow_demo_steps,
+    preview_board_position, render_board_section,
 };
 use crate::settings::draft_guard::{
     GuardedDestination, SettingsCategory, SettingsDraft, config_locale_to_locale,
@@ -58,6 +59,7 @@ use gpui_kit::{
     base::StyledExt,
     component::WindowExt,
     component::input::{InputEvent, InputState},
+    component::slider::{SliderEvent, SliderState},
     div,
     prelude::FluentBuilder,
     px,
@@ -278,6 +280,7 @@ pub struct SettingsDialogView {
     provider: provider::ProviderInputs,
     threshold_inputs: ThresholdInputEntities,
     tutor_threshold_input: Entity<DecimalInput>,
+    arrow_opacity_slider: Entity<SliderState>,
     preview_board: Entity<BoardView>,
 
     // Async status & conflict flags
@@ -480,6 +483,21 @@ impl SettingsDialogView {
             bgblitz_scan_warnings = discovery.warnings;
         }
 
+        let (min_opacity, max_opacity, _) =
+            neondojo_rules::options::move_preview_arrow_opacity_bounds();
+        let initial_arrow_opacity = draft
+            .draft_config
+            .appearance
+            .move_preview_arrow_opacity
+            .clamp(min_opacity, max_opacity);
+        let arrow_opacity_slider = cx.new(|_| {
+            SliderState::new()
+                .min(min_opacity as f32)
+                .max(max_opacity as f32)
+                .step(5.0)
+                .default_value(initial_arrow_opacity as f32)
+        });
+
         let preview_board = cx.new(|cx| {
             let mut board = BoardView::new("settings-board-preview", Arc::clone(&atlas));
             crate::app_context::bind_localized_board_labels(&mut board, cx);
@@ -488,6 +506,7 @@ impl SettingsDialogView {
                 cx,
             );
             board.set_position(preview_board_position(), cx);
+            board.set_hover_preview_demo(Some(preview_arrow_demo_steps()), cx);
             board.set_players(
                 I18n::t(locale, "settings", "light"),
                 I18n::t(locale, "settings", "dark"),
@@ -533,6 +552,34 @@ impl SettingsDialogView {
         }
 
         let mut subscriptions = Vec::new();
+        subscriptions.push(cx.subscribe(
+            &arrow_opacity_slider,
+            |this, _state, event: &SliderEvent, cx| {
+                let value = match *event {
+                    SliderEvent::Change(val) | SliderEvent::Release(val) => val.end(),
+                };
+                let (min_opacity, max_opacity, _) =
+                    neondojo_rules::options::move_preview_arrow_opacity_bounds();
+                let pct = (value.round() as i32).clamp(min_opacity, max_opacity);
+                if this
+                    .draft
+                    .draft_config
+                    .appearance
+                    .move_preview_arrow_opacity
+                    != pct
+                {
+                    this.draft
+                        .draft_config
+                        .appearance
+                        .move_preview_arrow_opacity = pct;
+                    let cfg = appearance_to_board_config(&this.draft.draft_config.appearance);
+                    this.preview_board
+                        .update(cx, |b, cx| b.set_theme_config(cfg, cx));
+                    this.save_error = None;
+                    cx.notify();
+                }
+            },
+        ));
         subscriptions.push(cx.subscribe_in(
             &player_name_input,
             window,
@@ -603,6 +650,7 @@ impl SettingsDialogView {
             provider,
             threshold_inputs,
             tutor_threshold_input,
+            arrow_opacity_slider,
             preview_board,
             busy,
             loading: false,
@@ -676,6 +724,17 @@ impl SettingsDialogView {
             .update(cx, |i, cx| i.set_canonical_value(&lb, window, cx));
         self.tutor_threshold_input
             .update(cx, |i, cx| i.set_canonical_value(&tutor, window, cx));
+
+        let (min_opacity, max_opacity, _) =
+            neondojo_rules::options::move_preview_arrow_opacity_bounds();
+        let opacity = self
+            .draft
+            .draft_config
+            .appearance
+            .move_preview_arrow_opacity
+            .clamp(min_opacity, max_opacity) as f32;
+        self.arrow_opacity_slider
+            .update(cx, |s, cx| s.set_value(opacity, window, cx));
 
         let board_cfg = appearance_to_board_config(&self.draft.draft_config.appearance);
         self.preview_board
@@ -1058,6 +1117,17 @@ impl SettingsDialogView {
             state.appearance.theme = palette_id;
             state.appearance.mode = mode;
             state.board_theme = board_theme.clone();
+            state.move_preview_arrow_color = self
+                .draft
+                .saved_config
+                .appearance
+                .move_preview_arrow_color
+                .clone();
+            state.move_preview_arrow_opacity = self
+                .draft
+                .saved_config
+                .appearance
+                .move_preview_arrow_opacity;
             state.play_sounds = self.draft.saved_config.general.play_sounds;
             if let Some(path) = &self.persist_path {
                 state.save_debounced(path);
@@ -1796,6 +1866,7 @@ impl Render for SettingsDialogView {
             SettingsCategory::Board => render_board_section(
                 &self.draft.draft_config.appearance,
                 &self.preview_board,
+                &self.arrow_opacity_slider,
                 &self.bgblitz_themes,
                 &self.bgblitz_scan_warnings,
                 disabled,
@@ -1825,6 +1896,20 @@ impl Render for SettingsDialogView {
                                     appearance_to_board_config(&v.draft.draft_config.appearance);
                                 v.preview_board
                                     .update(cx, |b, cx| b.set_theme_config(cfg, cx));
+                                cx.notify();
+                            });
+                        }
+                    }),
+                    on_arrow_color: Rc::new({
+                        let ent = entity.clone();
+                        move |color, _, cx| {
+                            ent.update(cx, |v, cx| {
+                                v.draft.draft_config.appearance.move_preview_arrow_color = color;
+                                let cfg =
+                                    appearance_to_board_config(&v.draft.draft_config.appearance);
+                                v.preview_board
+                                    .update(cx, |b, cx| b.set_theme_config(cfg, cx));
+                                v.save_error = None;
                                 cx.notify();
                             });
                         }

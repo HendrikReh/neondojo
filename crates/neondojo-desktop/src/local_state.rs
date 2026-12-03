@@ -235,6 +235,10 @@ pub struct LocalUiState {
     pub locale: String,
     #[serde(default = "default_board_theme")]
     pub board_theme: String,
+    #[serde(default = "default_move_preview_arrow_color")]
+    pub move_preview_arrow_color: String,
+    #[serde(default = "default_move_preview_arrow_opacity")]
+    pub move_preview_arrow_opacity: i32,
     #[serde(default)]
     pub archive_themes_preload: bool,
     #[serde(default = "default_true")]
@@ -274,6 +278,8 @@ impl Default for LocalUiState {
             appearance: CachedAppearance::default(),
             locale: default_locale(),
             board_theme: default_board_theme(),
+            move_preview_arrow_color: default_move_preview_arrow_color(),
+            move_preview_arrow_opacity: default_move_preview_arrow_opacity(),
             archive_themes_preload: false,
             play_sounds: true,
             workspace_selection: None,
@@ -333,6 +339,15 @@ impl LocalUiState {
         if self.board_theme.trim().is_empty() {
             self.board_theme = default_board_theme();
         }
+        if !neondojo_rules::options::valid_move_preview_arrow_color(&self.move_preview_arrow_color)
+        {
+            self.move_preview_arrow_color = default_move_preview_arrow_color();
+        }
+        let (min_opacity, max_opacity, _) =
+            neondojo_rules::options::move_preview_arrow_opacity_bounds();
+        self.move_preview_arrow_opacity = self
+            .move_preview_arrow_opacity
+            .clamp(min_opacity, max_opacity);
         if let Some(sel) = &self.workspace_selection
             && sel.game_no < 1
         {
@@ -514,6 +529,14 @@ fn default_locale() -> String {
 
 fn default_board_theme() -> String {
     DEFAULT_BOARD_THEME.to_string()
+}
+
+fn default_move_preview_arrow_color() -> String {
+    neondojo_rules::options::default_move_preview_arrow_color().to_string()
+}
+
+fn default_move_preview_arrow_opacity() -> i32 {
+    neondojo_rules::options::move_preview_arrow_opacity_bounds().2
 }
 
 fn default_extras_tool() -> String {
