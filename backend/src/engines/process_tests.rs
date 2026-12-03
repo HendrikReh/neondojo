@@ -8,6 +8,50 @@ async fn request(profile: &SageSnapshot, payload: Value, timeout: Duration) -> R
 
 static TEST_LOCK: Mutex<()> = Mutex::const_new(());
 
+/// Serializes tests that use the process-global workers. A test must leave
+/// every worker slot empty: tests run on separate runtimes in a nondeterministic
+/// order, so a cached worker would otherwise reach whichever test runs next.
+/// A leak fails the test that caused it. A failing test's workers are
+/// discarded so the failure does not spread.
+struct Serial {
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl Drop for Serial {
+    fn drop(&mut self) {
+        let mut leaked = Vec::new();
+        for (name, slot) in [
+            ("general", &GENERAL),
+            ("play", &PLAY),
+            ("interactive", &INTERACTIVE),
+        ] {
+            match slot.try_lock() {
+                Ok(mut worker) => {
+                    if worker.take().is_some() {
+                        leaked.push(name);
+                    }
+                }
+                Err(_) => leaked.push(name),
+            }
+        }
+        if !leaked.is_empty() && !std::thread::panicking() {
+            panic!("The test left NeonGammon worker slots occupied: {leaked:?}");
+        }
+    }
+}
+
+async fn serial() -> Serial {
+    Serial {
+        _lock: TEST_LOCK.lock().await,
+    }
+}
+
+fn serial_blocking() -> Serial {
+    Serial {
+        _lock: TEST_LOCK.blocking_lock(),
+    }
+}
+
 /// A NeonGammon engine that passes validation but whose process cannot start.
 pub(crate) fn unstartable_engine(plies: i32) -> crate::settings::EngineSnapshot {
     crate::settings::EngineSnapshot {
@@ -33,11 +77,11 @@ pub(crate) fn unstartable_engine(plies: i32) -> crate::settings::EngineSnapshot 
 /// Occupies the general worker, as a game analysis does, until dropped.
 pub(crate) struct GeneralWorkerHeld {
     _general: MutexGuard<'static, Option<Worker>>,
-    _serial: MutexGuard<'static, ()>,
+    _serial: Serial,
 }
 
 pub(crate) async fn hold_general_worker() -> GeneralWorkerHeld {
-    let serial = TEST_LOCK.lock().await;
+    let serial = serial().await;
     GeneralWorkerHeld {
         _general: GENERAL.lock().await,
         _serial: serial,
@@ -315,7 +359,7 @@ async fn duel_workers_reuse_across_swapped_series_matches_and_shutdown_cleanly()
 
 #[tokio::test]
 async fn shutdown_workers_drains_and_reaps_cached_slots() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let general = FakeWorker::new("healthy");
     let play = FakeWorker::new("healthy");
     let interactive = FakeWorker::new("healthy");
@@ -346,7 +390,7 @@ async fn shutdown_workers_drains_and_reaps_cached_slots() {
 
 #[tokio::test]
 async fn ordinary_requests_cannot_cache_worker_with_open_batch() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let fake = FakeWorker::new("batch_healthy");
     let result = request(
         &fake.profile,
@@ -369,7 +413,7 @@ async fn ordinary_requests_cannot_cache_worker_with_open_batch() {
 
 #[tokio::test]
 async fn game_rejects_final_integrity_failure_without_caching_worker() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     for mode in ["batch_bad_begin", "batch_bad_end"] {
         let fake = FakeWorker::new(mode);
         let engine = super::super::SageEngine::new(fake.profile.clone()).unwrap();
@@ -391,7 +435,7 @@ async fn game_rejects_final_integrity_failure_without_caching_worker() {
 
 #[tokio::test]
 async fn complete_games_have_exclusive_integrity_boundaries() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let fake = FakeWorker::new("batch_healthy");
     let engine = super::super::SageEngine::new(fake.profile.clone()).unwrap();
     let (first, second) = tokio::join!(
@@ -412,7 +456,7 @@ async fn complete_games_have_exclusive_integrity_boundaries() {
 
 #[tokio::test]
 async fn rolls_preserve_order_and_progress_with_bounded_batch_frames() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let rolls: Vec<_> = (1..=6).flat_map(|a| (a..=6).map(move |b| [a, b])).collect();
     for (mode, frames) in [("batch_healthy", 1), ("batch_split", 3)] {
         let fake = FakeWorker::new(mode);
@@ -448,7 +492,7 @@ async fn rolls_preserve_order_and_progress_with_bounded_batch_frames() {
 
 #[tokio::test]
 async fn invalid_batch_frames_and_typed_results_discard_worker() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     for mode in ["batch_bad_checker", "batch_bad_json", "batch_short"] {
         let fake = FakeWorker::new(mode);
         let engine = super::super::SageEngine::new(fake.profile.clone()).unwrap();
@@ -460,7 +504,7 @@ async fn invalid_batch_frames_and_typed_results_discard_worker() {
 
 #[tokio::test]
 async fn cancelling_game_discards_active_batch() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let fake = FakeWorker::new("batch_block");
     let engine = super::super::SageEngine::new(fake.profile.clone()).unwrap();
     let task = tokio::spawn(async move { engine.analyze_game(SINGLE_GAME, 1, 2).await });
@@ -479,7 +523,7 @@ async fn cancelling_game_discards_active_batch() {
 
 #[tokio::test]
 async fn game_timeout_discards_active_batch() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     for mode in ["batch_block", "batch_end_block"] {
         let fake = FakeWorker::new(mode);
         let engine = super::super::SageEngine::new(fake.profile.clone()).unwrap();
@@ -505,7 +549,7 @@ async fn game_timeout_discards_active_batch() {
 
 #[tokio::test]
 async fn cancelling_one_request_prevents_finishing_retained_batch() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let fake = FakeWorker::new("batch_block");
     let mut batch = VerifiedBatch::begin(&fake.profile).await.unwrap();
     let cancelled = tokio::time::timeout(
@@ -524,7 +568,7 @@ async fn cancelling_one_request_prevents_finishing_retained_batch() {
 
 #[tokio::test]
 async fn invalid_typed_payload_is_rejected_and_worker_reaped() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     for (mode, operation) in [
         ("bad_checker", "checker"),
         ("bad_cube", "cube"),
@@ -578,7 +622,7 @@ fn only_decision_only_cube_responses_may_omit_probabilities() {
 
 #[tokio::test]
 async fn framing_faults_discard_and_reap_worker() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     for mode in ["wrong_id", "bad_json", "oversize"] {
         let fake = FakeWorker::new(mode);
         assert!(
@@ -597,7 +641,7 @@ async fn framing_faults_discard_and_reap_worker() {
 
 #[tokio::test]
 async fn timeout_discards_and_reaps_active_worker() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let fake = FakeWorker::new("block");
     let result = request(
         &fake.profile,
@@ -612,7 +656,7 @@ async fn timeout_discards_and_reaps_active_worker() {
 
 #[tokio::test]
 async fn cancelled_request_discards_and_reaps_active_worker() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let fake = FakeWorker::new("block");
     let profile = fake.profile.clone();
     let task = tokio::spawn(async move {
@@ -632,7 +676,7 @@ async fn cancelled_request_discards_and_reaps_active_worker() {
 
 #[tokio::test]
 async fn healthy_worker_is_reused_for_matching_snapshot() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let fake = FakeWorker::new("healthy");
     request(
         &fake.profile,
@@ -671,7 +715,7 @@ fn diagnostic_probe_starts_its_worker_with_the_same_math_threads() {
 
 #[tokio::test]
 async fn workers_and_probes_disable_native_math_thread_pools() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let single = json!({"OMP_NUM_THREADS":"1","OPENBLAS_NUM_THREADS":"1",
                         "VECLIB_MAXIMUM_THREADS":"1"});
     let worker = FakeWorker::new("healthy");
@@ -698,7 +742,7 @@ async fn workers_and_probes_disable_native_math_thread_pools() {
 
 #[tokio::test]
 async fn installation_probe_leaves_verified_worker_available() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let cached = FakeWorker::new("healthy");
     let check = FakeWorker::new("healthy");
     let payload = json!({"operation":"identity"});
@@ -719,7 +763,7 @@ async fn installation_probe_leaves_verified_worker_available() {
 
 #[tokio::test]
 async fn warm_play_survives_probes_analysis_profiles_and_cold_benchmark() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let game = FakeWorker::new("healthy");
     let analysis = FakeWorker::new("healthy");
     let check = FakeWorker::new("healthy");
@@ -755,7 +799,7 @@ async fn warm_play_survives_probes_analysis_profiles_and_cold_benchmark() {
 
 #[tokio::test]
 async fn invalid_play_response_is_reaped_without_losing_analysis_worker() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let game = FakeWorker::new("bad_identity");
     let analysis = FakeWorker::new("healthy");
     let payload = json!({"operation":"identity"});
@@ -780,7 +824,7 @@ async fn invalid_play_response_is_reaped_without_losing_analysis_worker() {
 
 #[tokio::test]
 async fn restart_reaps_cached_worker_and_handshakes_a_fresh_process() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let fake = FakeWorker::new("healthy");
     request(
         &fake.profile,
@@ -808,7 +852,7 @@ async fn restart_reaps_cached_worker_and_handshakes_a_fresh_process() {
 }
 #[test]
 fn cached_worker_is_replaced_after_originating_runtime_shuts_down() {
-    let _serial = TEST_LOCK.blocking_lock();
+    let _serial = serial_blocking();
     let fake = FakeWorker::new("healthy");
     let first = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -847,7 +891,7 @@ fn cached_worker_is_replaced_after_originating_runtime_shuts_down() {
 
 #[test]
 fn restart_reaps_worker_from_a_stopped_runtime() {
-    let _serial = TEST_LOCK.blocking_lock();
+    let _serial = serial_blocking();
     let fake = FakeWorker::new("healthy");
     let first = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -882,7 +926,7 @@ fn restart_reaps_worker_from_a_stopped_runtime() {
 
 #[tokio::test]
 async fn installation_checks_finish_while_an_analysis_block_holds_the_general_worker() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let analysis = FakeWorker::new("batch_healthy");
     let check = FakeWorker::new("healthy");
     let batch = VerifiedBatch::begin(&analysis.profile).await.unwrap();
@@ -905,7 +949,7 @@ async fn installation_checks_finish_while_an_analysis_block_holds_the_general_wo
 
 #[tokio::test]
 async fn interactive_requests_keep_their_worker_beside_an_analysis_and_a_game() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let analysis = FakeWorker::new("batch_healthy");
     let game = FakeWorker::new("healthy");
     let hint = FakeWorker::new("healthy");
@@ -942,7 +986,7 @@ async fn interactive_requests_keep_their_worker_beside_an_analysis_and_a_game() 
 
 #[tokio::test]
 async fn interactive_requests_wait_for_an_exclusive_benchmark() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let hint = FakeWorker::new("healthy");
     let identity = json!({"operation":"identity"});
     let limit = Duration::from_millis(300);
@@ -966,7 +1010,7 @@ async fn interactive_requests_wait_for_an_exclusive_benchmark() {
 
 #[tokio::test]
 async fn moves_finish_while_an_analysis_block_holds_the_general_worker() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let analysis = FakeWorker::new("batch_healthy");
     let game = FakeWorker::new("healthy");
     let identity = json!({"operation":"identity"});
@@ -1002,7 +1046,7 @@ async fn moves_finish_while_an_analysis_block_holds_the_general_worker() {
 
 #[tokio::test]
 async fn a_move_ends_at_its_deadline_including_the_wait_for_the_play_worker() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let game = FakeWorker::new("healthy");
     // Another move owns the play worker for longer than this move's deadline.
     let held = PLAY.lock().await;
@@ -1033,7 +1077,7 @@ async fn a_move_ends_at_its_deadline_including_the_wait_for_the_play_worker() {
 
 #[tokio::test]
 async fn play_request_deadline_includes_exclusive_benchmark_wait() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let game = FakeWorker::new("healthy");
     let identity = json!({"operation":"identity"});
     warm_play(&game.profile).await.unwrap();
@@ -1081,7 +1125,7 @@ async fn play_request_deadline_includes_exclusive_benchmark_wait() {
 #[tokio::test]
 #[ignore = "requires isolated timing of an exclusive benchmark with a synthetic worker"]
 async fn benchmark_play_request_gate_wait() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let game = FakeWorker::new("healthy");
     let identity = json!({"operation":"identity"});
     let deadline = Duration::from_millis(60);
@@ -1132,7 +1176,7 @@ async fn benchmark_play_request_gate_wait() {
 
 #[tokio::test]
 async fn gnubg_calculation_leaves_foreground_reserve_for_sage_probe() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let work = tempfile::tempdir().unwrap();
     let binary = work.path().join("blocking-gnubg");
     let budget = HostCpuBudget::host().await;
@@ -1187,7 +1231,7 @@ async fn gnubg_calculation_leaves_foreground_reserve_for_sage_probe() {
 
 #[tokio::test]
 async fn waiting_requests_share_budget_between_verified_evaluations() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let capacity = HostCpuBudget::host().await.capacity();
     let waits = capacity < 2;
     crate::engine::with_shared_access(async {
@@ -1284,7 +1328,7 @@ async fn benchmark_play_with_analysis_thread_budget() {
     use super::super::SageEngine;
     use sha2::{Digest, Sha256};
 
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
     let capacity = HostCpuBudget::host().await.capacity();
     assert!(capacity >= 6, "Benchmark needs at least six logical CPUs");
@@ -1355,7 +1399,7 @@ async fn benchmark_play_with_analysis_thread_budget() {
 
 #[tokio::test]
 async fn rollout_rejects_malformed_progress_and_missing_final_result() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     for mode in [
         "rollout_duplicate",
         "rollout_bad_total",
@@ -1377,7 +1421,7 @@ async fn rollout_rejects_malformed_progress_and_missing_final_result() {
 
 #[tokio::test]
 async fn cancelled_rollout_reaps_its_process_and_play_can_continue() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let fake = FakeWorker::new("rollout_block");
     let profile = fake.profile.clone();
     let work = tokio::spawn(async move {
@@ -1401,11 +1445,13 @@ async fn cancelled_rollout_reaps_its_process_and_play_can_continue() {
     )
     .await
     .unwrap();
+    drop(PLAY.lock().await.take());
+    assert_reaped(&healthy.pid()).await;
 }
 
 #[tokio::test]
 async fn foreground_play_and_interactive_admitted_during_wide_rollout() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let budget = HostCpuBudget::host().await;
     let fake = FakeWorker::new("rollout_block");
     let mut wide_profile = fake.profile.clone();
@@ -1449,6 +1495,10 @@ async fn foreground_play_and_interactive_admitted_during_wide_rollout() {
                 started.elapsed() < Duration::from_secs(2),
                 "foreground request starved behind active rollout"
             );
+            // Each slot starts its own process; the fake records the latest.
+            let pid = healthy.pid();
+            drop(slot.worker().lock().await.take());
+            assert_reaped(&pid).await;
         }
     }
 
@@ -1460,7 +1510,7 @@ async fn foreground_play_and_interactive_admitted_during_wide_rollout() {
 #[tokio::test]
 #[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON"]
 async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
-    let _serial = TEST_LOCK.lock().await;
+    let _serial = serial().await;
     let snapshot = SageEngine::probe_profile(std::env::var("NEONDOJO_SAGE_PYTHON").unwrap(), 1, 2)
         .await
         .unwrap();
