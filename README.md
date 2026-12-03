@@ -13,7 +13,9 @@ NeonDojo is a local backgammon study app for Apple Silicon Macs. Import a match,
 
 “Neon” is a nod to Arm’s Neon SIMD instructions, which let Apple Silicon apply one operation to several values at once.
 
-The native macOS app uses GPUI and runs its Rust backend in-process. It is NeonDojo’s only user interface; the former React browser client has been removed. Matches, analyses, and study history live in PostgreSQL. [Client comparison and maintenance decision](docs/reviews/gpui-client-retirement.md)
+The native macOS app uses GPUI and runs its Rust backend in-process. It is NeonDojo’s only user interface; the former React browser client has been removed. [Client comparison and maintenance decision](docs/reviews/gpui-client-retirement.md)
+
+NeonDojo is moving its library from PostgreSQL to an embedded SQLite file. Today the main app keeps matches, analyses, and study history in PostgreSQL. [NeonDojo Standalone](#standalone-sqlite-decision-review) already runs its decision review on SQLite and needs no database server. The main app follows area by area; [PR #449](https://github.com/HendrikReh/neondojo/pull/449) adds the store and the plan for that port. When the main app switches, a one-way transfer carries an existing PostgreSQL library into the new SQLite library. [Storage migration](docs/development/architecture.md#storage-migration) · [Port plan](https://github.com/HendrikReh/neondojo/blob/8b7714b3d312508eacc5f4299fccfde9acc37c83/docs/superpowers/plans/2026-12-03-sqlite-main-port.md)
 
 [Quick start](#quick-start) · [Analyze your first match](#analyze-your-first-match) · [Features](#features) · [User guide](docs/user-guide/README.md) · [Developer documentation](#documentation) · [Changelog](CHANGELOG.md)
 
@@ -24,13 +26,13 @@ Run the following commands from the repository root on your Mac.
 ### Requirements
 
 - An Apple Silicon Mac running macOS 14 or later, Rust (tested with 1.100.1), and Xcode with the Metal toolchain for the release app bundle.
-- Docker Compose for the bundled PostgreSQL 17 database, or an existing PostgreSQL database for your library.
+- Docker Compose for the bundled PostgreSQL 17 database, or an existing PostgreSQL database for your library. The main app needs PostgreSQL until it has moved to SQLite. NeonDojo Standalone runs without it.
 - GNUbg with its neural-network weights for analysis. Playing with GNUbg also requires its embedded Python module. Analysis and play have been tested with GNUbg 1.08.003.
 - Optional NeonGammon engine. Install the locked ARM64 Python 3.12 environment. After launching the native app, enter the full path to that environment’s Python interpreter in **Settings → Engines → NeonGammon** and choose **Verify and save**. [Local NeonGammon installation](docs/open-sage-local.md#reproducible-installation)
 
 ### Database and engine
 
-For the bundled database, start PostgreSQL and wait for its health check. Compose publishes it on `127.0.0.1:54329` by default and keeps the library in the `neondojo_postgres_data` volume. On first launch, NeonDojo initializes the schema in an empty database. Future releases may require a fresh database.
+The main app stores its library in PostgreSQL. For the bundled database, start PostgreSQL and wait for its health check. Compose publishes it on `127.0.0.1:54329` by default and keeps the library in the `neondojo_postgres_data` volume. On first launch, NeonDojo initializes the schema in an empty database. Future releases may require a fresh database.
 
 ```sh
 docker compose up -d --wait db
@@ -51,14 +53,14 @@ In **Settings → Engines**, choose **Check installation**. It evaluates a real 
 
 ### Standalone SQLite decision review
 
-Build the standalone review bundle and launch it from Finder or the terminal.
+NeonDojo Standalone is the first part of NeonDojo on SQLite. It reviews imported XG matches from one library file and needs neither PostgreSQL nor Docker. Build the standalone review bundle and launch it from Finder or the terminal.
 
 ```sh
 ./tools/build_local_desktop.sh --standalone-sqlite --locked
 open "target/local-desktop/NeonDojo Standalone.app"
 ```
 
-Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg). Choose **Last** to jump to game 10, ply 65, inspect the imported 3-ply bearoff evaluation, enter a decision note, and click **Save note**. After quitting and relaunching, the reviewer opens the most recently saved note and its board. The standalone app keeps its library under `~/Library/Application Support/NeonDojo Standalone/`. [SQLite and native PostgreSQL catalog comparison](docs/reviews/sqlite-gpui-import-catalogs.md)
+Choose **Import XG…** and select [WC2014.xg](backend/tests/fixtures/WC2014.xg). Choose **Last** to jump to game 10, ply 65, inspect the imported 3-ply bearoff evaluation, enter a decision note, and click **Save note**. After quitting and relaunching, the reviewer opens the most recently saved note and its board. The standalone app keeps its library in `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. To open another library file, start the app’s executable with `--sqlite-library /path/to/library.sqlite3`. [SQLite and native PostgreSQL catalog comparison](docs/reviews/sqlite-gpui-import-catalogs.md)
 
 **Next cube** and **Previous cube** step through played cube actions across games. From the first WC2014 position, **Next cube** opens Douglas Mayfield’s game 1 double. The next cube action is Akiko Yazawa’s drop. Each has its own note and imported analysis. Saving a cube note makes that action the one the reviewer reopens on launch. [Cube decision and restart comparison](docs/reviews/sqlite-gpui-cube-review.md)
 
@@ -113,7 +115,7 @@ The command-line backend reads its process environment and the `.env` in its wor
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | `postgres://neondojo:neondojo_local@127.0.0.1:54329/neondojo` | PostgreSQL library connection |
+| `DATABASE_URL` | `postgres://neondojo:neondojo_local@127.0.0.1:54329/neondojo` | PostgreSQL library connection of the main app |
 | `NEONDOJO_DB_MAX_CONNECTIONS` | `32` | Connection pool limit per backend (1–1000). Allow room for all clients within the server’s `max_connections`. |
 | `GNUBG_BIN` | `gnubg` | GNUbg executable until a path is saved in Settings. The native app also checks standard macOS binary directories. |
 | `NEONDOJO_ANKI_PYTHON` | Anki Desktop’s Python on macOS when available, otherwise `python3` | Interpreter for third-party Anki deck imports |
@@ -126,7 +128,7 @@ Set `NEONDOJO_DB_PORT` to change the Compose host port (default `54329`), then u
 
 ## Command-line backend and REST API
 
-The native app is NeonDojo’s only user interface. The command-line backend `neondojo` serves the REST API, server-sent events, and the OpenAPI document on a loopback address for local tools and scripts. It does not serve a web interface. [Health](http://127.0.0.1:8787/api/health) · [OpenAPI](http://127.0.0.1:8787/api/openapi.json) · [API reference](docs/development/api.md) · [Local access](docs/development/api.md#local-access)
+The native app is NeonDojo’s only user interface. The command-line backend `neondojo` serves the REST API, server-sent events, and the OpenAPI document on a loopback address for local tools and scripts. It does not serve a web interface. The storage migration retires the REST API when the main app switches to SQLite. [Health](http://127.0.0.1:8787/api/health) · [OpenAPI](http://127.0.0.1:8787/api/openapi.json) · [API reference](docs/development/api.md) · [Local access](docs/development/api.md#local-access)
 
 ### Restart NeonDojo locally on port 8787
 
@@ -156,8 +158,8 @@ Read the [NeonDojo user guide](docs/user-guide/README.md) in this repository. [L
 | | [Extras](docs/reference/extras.md) | Version information, engine benchmark, engine duels and database backup |
 | | [HedgeHog comparison](docs/reference/hedgehog-comparison.md) | Feature comparison with HedgeHog |
 | Developers | [API reference](docs/development/api.md) | Common REST endpoints, other endpoint groups and OpenAPI generation |
-| | [Verification and tests](docs/development/testing.md) | Quality checks, PostgreSQL and GNUbg integration tests, import corpus and native play tests |
-| | [Architecture and data](docs/development/architecture.md) | Repository layout, schema baseline, storage of matches and positions, private demo data |
+| | [Verification and tests](docs/development/testing.md) | Quality checks, local verification, SQLite tests, PostgreSQL and GNUbg integration tests, import corpus and native play tests |
+| | [Architecture and data](docs/development/architecture.md) | Repository layout, storage migration from PostgreSQL to SQLite, SQLite stores, PostgreSQL schema baseline, storage of matches and positions, private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md) and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens and Lucide action icons for interface changes |
 | | [Local NeonGammon setup](docs/open-sage-local.md) | Installing and verifying the pinned NeonGammon release, measurements and limits |
 | | [Engine duel CPU budget](docs/engine-duel-cpu-budget.md) | Concept for comparing engines with the same computing budget |
