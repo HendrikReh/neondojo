@@ -52,6 +52,8 @@ fi
 
 database_url="${NEONDOJO_TEST_DATABASE_URL:-postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres}"
 checkout="$(git rev-parse --show-toplevel)"
+# The main checkout holds local-data/, also when this runs from a worktree.
+main_checkout="$(dirname "$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)")"
 
 if [ "$in_place" = 1 ]; then
   root="$checkout"
@@ -62,7 +64,7 @@ else
     echo "Note: uncommitted changes in $checkout are not part of this run. Commit them, or use --in-place."
   fi
   # The verification worktree keeps its build cache between runs.
-  main="$(dirname "$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)")"
+  main="$main_checkout"
   root="$main/target/worktrees/verify-local"
   lock="$main/target/worktrees/verify-local.lock"
   mkdir -p "$main/target/worktrees"
@@ -152,6 +154,37 @@ standalone_gpui() {
     decision_review::tests:: -- --test-threads=1
 }
 
+# Installs the hash-locked wheels into a reusable environment under target/.
+# The release wheel lives in the private NeonGammon repository, which pip
+# cannot read. The wheels come from the local installation in
+# local-data/neongammon-<version>/wheels or, failing that, from the
+# authenticated GitHub CLI. Pip installs offline and checks every hash.
+install_neongammon() {
+  local requirements="$1" venv="$2" pin="$3" wheels local_lock
+  wheels="$main_checkout/local-data/neongammon-$pin/wheels"
+  if ! ls "$wheels"/neongammon-"$pin"-cp312-*.whl >/dev/null 2>&1; then
+    wheels="$venv.wheels"
+    mkdir -p "$wheels"
+    if ! gh release download "v$pin" --repo HendrikReh/neongammon \
+        --pattern '*-cp312-cp312-*_arm64.whl' --dir "$wheels" --skip-existing; then
+      echo "No NeonGammon $pin wheel in $main_checkout/local-data/neongammon-$pin/wheels, and gh could not download it." >&2
+      echo "Install it as described in docs/open-sage-local.md, or set NEONDOJO_SAGE_PYTHON." >&2
+      return 1
+    fi
+  fi
+  local_lock="$(mktemp)"
+  sed '/^--find-links /d' "$requirements" > "$local_lock"
+  rm -rf "$venv"
+  python3.12 -m venv "$venv"
+  if ! "$venv/bin/python" -m pip install --quiet --only-binary=:all: --require-hashes \
+      --find-links "$wheels" -r "$local_lock"; then
+    rm -rf "$venv" "$local_lock"
+    return 1
+  fi
+  rm -f "$local_lock"
+  cp "$requirements" "$venv/verified-requirements"
+}
+
 check_neongammon() {
   local requirements=tools/open-sage/requirements-macos-arm64.lock
   local sage_python="${NEONDOJO_SAGE_PYTHON:-}"
@@ -161,10 +194,8 @@ check_neongammon() {
     key=$(shasum -a 256 "$requirements" | cut -c 1-12)
     venv="$root/target/neongammon-$key"
     sage_python="$venv/bin/python"
-    if [ ! -f "$venv/verified-requirements" ]; then
-      python3.12 -m venv "$venv"
-      "$sage_python" -m pip install --only-binary=:all: --require-hashes -r "$requirements"
-      cp "$requirements" "$venv/verified-requirements"
+    if ! cmp -s "$requirements" "$venv/verified-requirements"; then
+      install_neongammon "$requirements" "$venv" "$pin"
     fi
   fi
   "$sage_python" -c 'from importlib.metadata import version; import sys; assert version("neongammon") == sys.argv[1]' "$pin"
