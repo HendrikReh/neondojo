@@ -751,6 +751,17 @@ fn run(
         "PRAGMA synchronous = OFF; PRAGMA foreign_keys = OFF; PRAGMA cache_size = -{LOAD_CACHE_KIB};"
     ))?;
     target.execute_batch("BEGIN")?;
+    // Rows arrive as PostgreSQL holds them, derived rows included, so no
+    // trigger may guard or derive anything while they load.
+    let triggers = target
+        .prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' ORDER BY name")?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (name, _) in &triggers {
+        target.execute(&format!("DROP TRIGGER \"{name}\""), [])?;
+    }
     for table in &tables {
         // Rows a new library starts with come from the source instead.
         target.execute(&format!("DELETE FROM \"{}\"", table.name), [])?;
@@ -786,6 +797,9 @@ fn run(
     }
     target.execute_batch("BEGIN")?;
     let counters = carry_sequences(runtime, &mut snapshot, &target, &tables)?;
+    for (_, sql) in &triggers {
+        target.execute(sql, [])?;
+    }
     target.execute_batch("COMMIT")?;
     runtime.block_on(snapshot.rollback())?;
     set_journal_mode(&target, "wal")?;

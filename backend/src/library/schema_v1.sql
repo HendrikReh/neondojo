@@ -358,6 +358,13 @@ CREATE TABLE databases (
     CONSTRAINT databases_version_check CHECK (version > 0)
 ) STRICT;
 CREATE UNIQUE INDEX databases_single_default ON databases (is_default) WHERE is_default;
+-- databases_protect_system: the built-in collections keep their identity.
+CREATE TRIGGER databases_protect_system_delete BEFORE DELETE ON databases
+    WHEN OLD.is_system
+    BEGIN SELECT RAISE(ABORT, 'System databases cannot be deleted'); END;
+CREATE TRIGGER databases_protect_system_update BEFORE UPDATE OF id, is_default ON databases
+    WHEN OLD.is_system AND (NEW.id <> OLD.id OR NEW.is_default <> OLD.is_default)
+    BEGIN SELECT RAISE(ABORT, 'System database identities cannot be changed'); END;
 
 CREATE TABLE decision_index (
     match_id BLOB NOT NULL CHECK (length(match_id) = 16),

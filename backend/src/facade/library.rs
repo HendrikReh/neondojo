@@ -17,21 +17,21 @@ impl BackendFacade {
     pub fn list_databases(&self) -> FacadeFuture<'_, Vec<Database>> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            databases::list_databases_service(&self.state.pool).await
+            databases::list_databases_service(&self.state).await
         })
     }
 
     pub fn create_database(&self, input: DatabaseWrite) -> FacadeFuture<'_, Database> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            databases::create_database_service(&self.state.pool, input).await
+            databases::create_database_service(&self.state, input).await
         })
     }
 
     pub fn rename_database(&self, id: Uuid, input: DatabaseWrite) -> FacadeFuture<'_, Database> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            databases::update_database_service(&self.state.pool, id, input).await
+            databases::update_database_service(&self.state, id, input).await
         })
     }
 
@@ -43,14 +43,14 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, ()> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            databases::delete_database_service(&self.state.pool, id, version, delete_matches).await
+            databases::delete_database_service(&self.state, id, version, delete_matches).await
         })
     }
 
     pub fn empty_database(&self, id: Uuid, version: i64) -> FacadeFuture<'_, ()> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            databases::clear_database_service(&self.state.pool, id, version).await
+            databases::clear_database_service(&self.state, id, version).await
         })
     }
 

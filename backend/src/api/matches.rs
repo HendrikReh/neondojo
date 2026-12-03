@@ -83,13 +83,11 @@ async fn import_match_bytes(
     }
     let database_id = match database_id {
         Some(id) => id,
-        None => crate::databases::default_database_id(&state.pool)
-            .await
-            .map_err(anyhow::Error::from)?,
+        None => crate::databases::default_collection(state).await?,
     };
-    crate::databases::require_library_destination(&state.pool, database_id).await?;
-    let mut result = store::import_source_in_database(
-        &state.pool,
+    crate::databases::require_destination(state, database_id).await?;
+    let mut result = store::import_source(
+        state,
         &filename,
         format.id(),
         &bytes,
@@ -259,8 +257,8 @@ pub(crate) async fn get_match_by_id(
     state: &AppState,
     id: Uuid,
 ) -> Result<MatchSummary, DomainError> {
-    crate::play::require_review_available(&state.pool, id).await?;
-    store::get_match(&state.pool, id)
+    crate::play::require_review_available_in(state, id).await?;
+    store::get_match_on(state, id)
         .await?
         .ok_or_else(DomainError::missing)
 }

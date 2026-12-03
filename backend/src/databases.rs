@@ -28,6 +28,7 @@ mod browse;
 mod repo;
 mod routes;
 mod source_metadata;
+mod sqlite;
 #[doc(hidden)]
 pub use actions::explain_any_active;
 use actions::*;
@@ -48,6 +49,32 @@ pub(crate) use routes::{
     update_database_service, update_metadata_service,
 };
 pub use source_metadata::{SourceMetadata, backfill_source_metadata, source_metadata};
+
+/// The collection that receives imports when the caller names none.
+pub(crate) async fn default_collection(state: &AppState) -> anyhow::Result<Uuid> {
+    match state.library() {
+        Some(library) => {
+            library
+                .read(crate::store::matches_sqlite::default_database_id)
+                .await
+        }
+        None => Ok(default_database_id(&state.pool).await?),
+    }
+}
+
+/// [`require_library_destination`] on the store `state` runs on.
+pub(crate) async fn require_destination(state: &AppState, id: Uuid) -> ApiResult<()> {
+    let Some(library) = state.library() else {
+        return require_library_destination(&state.pool, id).await;
+    };
+    match library
+        .read(move |db| Ok::<_, anyhow::Error>(sqlite::destination_refusal(db, id)?))
+        .await?
+    {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
 
 pub(crate) async fn default_database_id(pool: &PgPool) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar("SELECT id FROM databases WHERE is_default")
