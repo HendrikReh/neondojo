@@ -1022,8 +1022,53 @@ pub fn move_preview_steps_from_pairs(
     out
 }
 
-/// Computes quadratic Bézier curve and arrowhead points matching
-/// `web/src/shared/board/MoveArrows.tsx`.
+/// Arrowhead tip-to-base length in logical units (before `arrow_scale`).
+pub const ARROW_HEAD_LENGTH: f32 = 15.0;
+/// Arrowhead half-width at the base in logical units (before `arrow_scale`).
+pub const ARROW_HEAD_WING: f32 = 7.0;
+
+/// Evaluates a quadratic Bézier curve `B(t)` at `t in [0, 1]`.
+#[inline]
+pub fn quad_bezier_point(
+    p0: LogicalPoint,
+    ctrl: LogicalPoint,
+    p1: LogicalPoint,
+    t: f32,
+) -> LogicalPoint {
+    let u = 1.0 - t;
+    LogicalPoint::new(
+        u * u * p0.x + 2.0 * u * t * ctrl.x + t * t * p1.x,
+        u * u * p0.y + 2.0 * u * t * ctrl.y + t * t * p1.y,
+    )
+}
+
+/// Finds `t in (0, 1)` where the quadratic Bézier `(p0, ctrl, p1)` is at Euclidean
+/// distance `head_len` from `p1`. Returns `None` when `p0` is already within
+/// `head_len` of `p1`.
+pub fn arrow_neck_param(
+    p0: LogicalPoint,
+    ctrl: LogicalPoint,
+    p1: LogicalPoint,
+    head_len: f32,
+) -> Option<f32> {
+    if (p1.x - p0.x).hypot(p1.y - p0.y) <= head_len {
+        return None;
+    }
+    let mut lo = 0.0_f32;
+    let mut hi = 1.0_f32;
+    for _ in 0..18 {
+        let mid = 0.5 * (lo + hi);
+        let q = quad_bezier_point(p0, ctrl, p1, mid);
+        if (p1.x - q.x).hypot(p1.y - q.y) > head_len {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(0.5 * (lo + hi))
+}
+
+/// Computes quadratic Bézier curve and arrowhead points for move preview steps.
 pub fn move_arrow_geometry(
     original: &[i32; 26],
     player: u8,
@@ -1035,6 +1080,8 @@ pub fn move_arrow_geometry(
     let opp_bar = if player == 0 { 0usize } else { 25usize };
     let (_, height) = geom.dimensions();
     let scale = geom.arrow_scale();
+    let head_len = ARROW_HEAD_LENGTH * scale;
+    let wing = ARROW_HEAD_WING * scale;
 
     steps
         .iter()
@@ -1072,14 +1119,24 @@ pub fn move_arrow_geometry(
                         0.0
                     },
             );
-            let dx = end.x - control.x;
-            let dy = end.y - control.y;
-            let len = dx.hypot(dy).max(1e-6);
-            let ux = dx / len;
-            let uy = dy / len;
-            let back_x = end.x - ux * 15.0 * scale;
-            let back_y = end.y - uy * 15.0 * scale;
-            let wing = 7.0 * scale;
+            // Align the arrowhead along the chord from the curve neck (15*scale
+            // back from `end`) to `end` so the curved shaft meets the arrowhead
+            // base dead-center instead of entering off-axis.
+            let (ux, uy, back_x, back_y) =
+                if let Some(t_neck) = arrow_neck_param(start, control, end, head_len) {
+                    let neck = quad_bezier_point(start, control, end, t_neck);
+                    let dx = end.x - neck.x;
+                    let dy = end.y - neck.y;
+                    let len = dx.hypot(dy).max(1e-6);
+                    (dx / len, dy / len, neck.x, neck.y)
+                } else {
+                    let dx = end.x - start.x;
+                    let dy = end.y - start.y;
+                    let len = dx.hypot(dy).max(1e-6);
+                    let ux = dx / len;
+                    let uy = dy / len;
+                    (ux, uy, end.x - ux * head_len, end.y - uy * head_len)
+                };
 
             ArrowGeometry {
                 start,
@@ -1274,14 +1331,6 @@ pub fn interactive_point_rects(geom: &BoardGeometry) -> Vec<(i32, LogicalRect)> 
     rects.push((-1, LogicalRect::new(off_x, bottom_y, off_w, target_h)));
 
     rects
-}
-
-/// Destination indicator dot center in logical coordinates (`BoardPlayTargets.tsx:118`).
-pub fn destination_dot_center(rect: LogicalRect, bottom: bool) -> LogicalPoint {
-    LogicalPoint::new(
-        rect.x + rect.width / 2.0,
-        rect.y + rect.height * if bottom { 0.45 } else { 0.55 },
-    )
 }
 
 /// Screen-space prepaint hitboxes computed once per frame in `canvas()` prepaint

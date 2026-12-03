@@ -1393,3 +1393,181 @@ fn tutor_threshold_keeps_the_draft_until_commit(cx: &mut TestAppContext) {
     .unwrap();
     assert_eq!(commits.borrow().as_slice(), ["0.075"]);
 }
+
+#[gpui_kit::test]
+async fn space_swaps_dice_and_preserves_hover_preview_chain(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let mut session = super::tests::make_session(PlayPhase::Move, PlayMode::Competition);
+    session.position.dice = vec![5, 3];
+    let board_arr = crate::workspaces::play::interruption::board_array(&session.position.board);
+    session.legal_turns = Some(crate::workspaces::play::turn::synchronous_checker_turns(
+        &board_arr,
+        0,
+        [5, 3],
+    ));
+
+    let (board, focus) = cx.update(|cx| {
+        let sessions = play.read(cx).session_entity().clone();
+        sessions.update(cx, |se, cx| se.set_session_for_test(session, false, cx));
+        (
+            play.read(cx).board_stage.read(cx).board_view().clone(),
+            play.read(cx).focus_handle(cx),
+        )
+    });
+
+    cx.update_window(window, |_, window, cx| {
+        window.focus(&focus, cx);
+        window.render_frame(cx);
+        board.update(cx, |_, cx| {
+            cx.emit(neondojo_board::BoardEvent::SourceHovered(Some(13)));
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            play.read(cx).board_stage.read(cx).hovered_source(),
+            Some(13)
+        );
+        assert_eq!(
+            play.read(cx).turn_entity().read(cx).checker().dice(),
+            vec![5, 3]
+        );
+        assert_eq!(
+            play.read(cx)
+                .turn_entity()
+                .read(cx)
+                .checker()
+                .preview_chain_for(13),
+            vec![(13, 8), (8, 5)]
+        );
+
+        // Pressing Space swaps dice order and keeps the hovered source so arrows flip live.
+        window.press("space", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            play.read(cx).board_stage.read(cx).hovered_source(),
+            Some(13)
+        );
+        assert_eq!(
+            play.read(cx).turn_entity().read(cx).checker().dice(),
+            vec![3, 5]
+        );
+        assert_eq!(
+            play.read(cx)
+                .turn_entity()
+                .read(cx)
+                .checker()
+                .preview_chain_for(13),
+            vec![(13, 10), (10, 5)]
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn right_click_on_board_undoes_last_checker_step(cx: &mut TestAppContext) {
+    let (window, play) = open_play(cx);
+    let mut session = super::tests::make_session(PlayPhase::Move, PlayMode::Competition);
+    session.position.dice = vec![5, 3];
+    let board_arr = crate::workspaces::play::interruption::board_array(&session.position.board);
+    session.legal_turns = Some(crate::workspaces::play::turn::synchronous_checker_turns(
+        &board_arr,
+        0,
+        [5, 3],
+    ));
+
+    let board = cx.update(|cx| {
+        let sessions = play.read(cx).session_entity().clone();
+        sessions.update(cx, |se, cx| se.set_session_for_test(session, false, cx));
+        play.read(cx).board_stage.read(cx).board_view().clone()
+    });
+
+    // Stage one step directly (without flight animation so undo is immediately allowed).
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let turn = play.read(cx).turn_entity().clone();
+        turn.update(cx, |t, cx| {
+            assert!(t.click_point(13, &board_arr, 0, true, false, cx).is_some());
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let (board_bounds, outside_point) = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                play.read(cx).turn_entity().read(cx).checker().step_pairs(),
+                vec![(13, 8)]
+            );
+            let bounds = board.read(cx).last_hitboxes().board_bounds;
+            let outside = gpui_kit::point(
+                bounds.origin.x + bounds.size.width + px(24.0),
+                bounds.center().y,
+            );
+            (bounds, outside)
+        })
+        .unwrap();
+
+    // Right-clicking outside the board does not undo the staged step.
+    cx.update_window(window, |_, window, cx| {
+        use gpui_kit::InputEvent;
+        window.dispatch_event(
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Right,
+                position: outside_point,
+                modifiers: gpui_kit::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert_eq!(
+            play.read(cx).turn_entity().read(cx).checker().step_pairs(),
+            vec![(13, 8)]
+        );
+    });
+
+    // Right-clicking on the board undoes the staged step, matching the 'z' key.
+    cx.update_window(window, |_, window, cx| {
+        use gpui_kit::InputEvent;
+        window.dispatch_event(
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Right,
+                position: board_bounds.center(),
+                modifiers: gpui_kit::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(
+            play.read(cx)
+                .turn_entity()
+                .read(cx)
+                .checker()
+                .steps()
+                .is_empty()
+        );
+    });
+}

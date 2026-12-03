@@ -252,12 +252,17 @@ impl InteractiveCheckerTurn {
     }
 
     /// Swaps the priority order of two non-double dice before any step is played.
+    /// Keeps any hovered source that remains legal so live hover preview arrows flip in place.
     pub fn swap_dice(&mut self, interactive: bool) -> bool {
         if !self.can_swap(interactive) {
             return false;
         }
         self.swapped = !self.swapped;
-        self.hovered = None;
+        if let Some(src) = self.hovered
+            && !self.choices().contains_key(&src)
+        {
+            self.hovered = None;
+        }
         true
     }
 

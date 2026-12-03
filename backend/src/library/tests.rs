@@ -19,7 +19,7 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("library.neondojo-sqlite");
+    let path = directory.path().join("library.sqlite3");
     Fixture {
         _directory: directory,
         path,
@@ -254,7 +254,7 @@ async fn another_process_cannot_open_an_open_library() -> Result<()> {
 async fn a_library_needs_an_existing_folder_and_a_file_name() {
     let fixture = fixture();
     let folder = fixture.path.parent().unwrap();
-    let missing = folder.join("missing").join("library.neondojo-sqlite");
+    let missing = folder.join("missing").join("library.sqlite3");
     let refused = Library::open(missing).await.err().unwrap();
     assert!(
         refused.to_string().contains("Open the library folder"),

@@ -8,7 +8,7 @@
 //! - Owns the primary `Entity<BoardView>` (with `audio = None`, since
 //!   `PlayAnimationEntity` is the single audio owner).
 //! - Wires `BoardEvent::{PointClicked, SourceHovered, DiceClicked, CubeClicked}`
-//!   for single-click-to-move (never drag-and-drop), hover destination dots,
+//!   for single-click-to-move (never drag-and-drop), hover move-preview arrows,
 //!   die swap/confirm/roll/pass, and cube doubling.
 
 use crate::i18n::current_locale;
@@ -216,6 +216,7 @@ pub struct PlayBoardStage {
     turn: Entity<PlayTurnEntity>,
     snapshot: PlayStageSnapshot,
     hovered_source: Option<i32>,
+    last_turn_context: (Vec<u8>, Vec<(i32, i32)>),
     last_forwarded_batch_seq: u64,
     last_anim_stage_key: AnimationStageKey,
     side_counts: Option<SideCounts>,
@@ -269,8 +270,17 @@ impl PlayBoardStage {
             }
         });
 
-        let sub_turn = cx.observe(&turn, |this, _turn, cx| {
-            this.hovered_source = None;
+        let sub_turn = cx.observe(&turn, |this, turn, cx| {
+            let turn_context = {
+                let checker = turn.read(cx).checker();
+                (checker.saved_dice().to_vec(), checker.step_pairs())
+            };
+            // Preserve hover across dice-order swaps so move-preview arrows flip
+            // live under the cursor; clear hover on step play/undo or new rolls.
+            if this.last_turn_context != turn_context {
+                this.last_turn_context = turn_context;
+                this.hovered_source = None;
+            }
             this.sync_board_view(cx);
             cx.notify();
         });
@@ -293,12 +303,17 @@ impl PlayBoardStage {
 
         let initial_seq = animation.read(cx).batch_seq();
         let initial_key = animation.read(cx).stage_key();
+        let initial_turn_context = {
+            let checker = turn.read(cx).checker();
+            (checker.saved_dice().to_vec(), checker.step_pairs())
+        };
         let mut stage = Self {
             board_view,
             animation,
             turn,
             snapshot: PlayStageSnapshot::default(),
             hovered_source: None,
+            last_turn_context: initial_turn_context,
             last_forwarded_batch_seq: initial_seq,
             last_anim_stage_key: initial_key,
             side_counts: None,
@@ -420,6 +435,11 @@ impl PlayBoardStage {
                 self.turn.update(cx, |t, cx| {
                     t.swap_dice(can_move, animating, false, cx);
                 });
+            }
+            BoardEvent::RightClicked => {
+                if !ui_busy {
+                    cx.emit(PlayStageEvent::Undo);
+                }
             }
         }
     }

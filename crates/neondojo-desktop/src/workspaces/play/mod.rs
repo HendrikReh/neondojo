@@ -6,7 +6,7 @@
 //! - Single-flight `PlaySessionEntity` (abortable `InitialLoad` via `ReadTask`,
 //!   non-abortable `Mutation` via `TokioBridge::spawn_write`).
 //! - Synchronous `PlayTurnEntity` (`neondojo_rules::backgammon::checker_paths`)
-//!   for hover destination dots, single-click step execution, dice swap,
+//!   for hover move-preview arrows, single-click step execution, dice swap,
 //!   half-used doubles die masks, `Z` undo with silent reverse animation, and
 //!   forced passes.
 //! - Isolated `PlayAnimationEntity` & `PlayAudioEngine` observed ONLY by
@@ -1282,6 +1282,9 @@ impl PlayWorkspace {
     }
 
     fn undo_checker_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible || self.setup_open {
+            return;
+        }
         let Some(session) = self.session(cx).cloned() else {
             return;
         };
@@ -1756,7 +1759,7 @@ impl PlayWorkspace {
         }
     }
 
-    fn handle_manual_dice_key(
+    fn handle_play_key_down(
         &mut self,
         event: &gpui_kit::KeyDownEvent,
         window: &mut Window,
@@ -1782,11 +1785,26 @@ impl PlayWorkspace {
         let Some(session) = self.session(cx) else {
             return;
         };
-        if !session.manual_dice
-            || session.paused
+        if session.paused
             || self.review.is_active(Some(session))
-            || !matches!(session.phase, PlayPhase::OpeningRoll | PlayPhase::Roll)
             || play_feedback_state(Some(session)).awaiting
+        {
+            return;
+        }
+        if event.keystroke.key == "space" && !mods.shift {
+            if matches!(session.phase, PlayPhase::Move) && session.is_human_turn() {
+                let animating = self.animation_entity.read(cx).is_animating();
+                if self
+                    .turn_entity
+                    .update(cx, |t, cx| t.swap_dice(true, animating, false, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }
+            return;
+        }
+        if !session.manual_dice
+            || !matches!(session.phase, PlayPhase::OpeningRoll | PlayPhase::Roll)
         {
             return;
         }
@@ -2389,7 +2407,7 @@ impl Render for PlayWorkspace {
             .on_action(cx.listener(Self::handle_return_to_live))
             .on_action(cx.listener(Self::handle_show_initial))
             .on_action(cx.listener(Self::handle_show_final))
-            .on_key_down(cx.listener(Self::handle_manual_dice_key))
+            .on_key_down(cx.listener(Self::handle_play_key_down))
             .v_flex()
             .flex_1()
             .size_full()
