@@ -1,4 +1,4 @@
-use super::{APP_ID, BUSY_TIMEOUT_MS, SCHEMA_VERSION, identity, open_reader};
+use super::{APP_ID, BUSY_TIMEOUT_MS, SCHEMA_VERSION, identity, lock::LibraryLock, open_reader};
 use crate::untrusted_sqlite::is_regular_table;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{
@@ -7,7 +7,7 @@ use rusqlite::{
     params,
 };
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
@@ -22,7 +22,7 @@ const MAX_OLDER_GENERATIONS: usize = 2;
 
 pub(super) struct Session {
     root: PathBuf,
-    _lock: File,
+    _lock: LibraryLock,
     publication: Mutex<()>,
 }
 
@@ -37,14 +37,7 @@ impl Session {
             root.file_name()
                 .context("Choose a standalone library file")?,
         );
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(sibling(&root, ".lock"))?;
-        lock.try_lock()
-            .context("This standalone library is already open")?;
+        let lock = LibraryLock::acquire(sibling(&root, ".lock"))?;
         let selected = read_selection(&root)?;
         let session = Self {
             root,
@@ -949,6 +942,68 @@ mod tests {
         assert!(active_dir.is_dir());
         assert!(!abandoned_dir.exists());
         assert!(fs::read_dir(markers)?.next().is_none());
+        Ok(())
+    }
+
+    /// Child processes started on other threads briefly share every open file
+    /// description, close-on-exec ones included. A closed library must still
+    /// reopen at once while engines start.
+    #[cfg(unix)]
+    #[test]
+    fn closed_library_reopens_while_other_threads_start_processes() -> Result<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("library.sqlite3");
+        let stop = Arc::new(AtomicBool::new(false));
+        let spawners = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = std::process::Command::new("/usr/bin/true").status();
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        let reopened = (0..200).try_for_each(|_| Session::open(root.clone()).map(drop));
+        stop.store(true, Ordering::Relaxed);
+        for spawner in spawners {
+            spawner.join().expect("process spawner panicked");
+        }
+        reopened
+    }
+
+    const LOCK_PROBE: &str = "NEONDOJO_TEST_LOCK_PROBE";
+
+    /// Runs in a child process of `another_process_cannot_open_an_open_library`.
+    #[test]
+    #[ignore = "helper process for another_process_cannot_open_an_open_library"]
+    fn lock_probe() -> Result<()> {
+        match std::env::var_os(LOCK_PROBE) {
+            Some(root) => Session::open(PathBuf::from(root)).map(drop),
+            None => Ok(()),
+        }
+    }
+
+    #[test]
+    fn another_process_cannot_open_an_open_library() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path().join("library.sqlite3");
+        let module = module_path!().split_once("::").map_or("", |(_, path)| path);
+        let probe = || -> Result<bool> {
+            Ok(std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", &format!("{module}::lock_probe"), "--ignored"])
+                .env(LOCK_PROBE, &root)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()?
+                .success())
+        };
+        let session = Session::open(root.clone())?;
+        assert!(!probe()?, "another process opened a library this one holds");
+        drop(session);
+        assert!(probe()?, "another process could not open a closed library");
         Ok(())
     }
 
