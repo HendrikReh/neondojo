@@ -50,7 +50,7 @@ New storage is designed for SQLite. The main application is ported area by area 
 
 The desktop binary selects the store at launch in [`main.rs`](https://github.com/HendrikReh/neondojo/blob/main/crates/neondojo-desktop/src/main.rs). Built with the `standalone-sqlite` feature (`./tools/build_local_desktop.sh --standalone-sqlite --locked`), it is **NeonDojo Standalone** and opens `~/Library/Application Support/NeonDojo Standalone/library.sqlite3`. `--sqlite-library <path>` opens another library file. `--postgres-review` runs the same reviewer on PostgreSQL, which makes side-by-side comparisons possible. Without these, the binary starts the main application on PostgreSQL. The reviewer reaches both stores through [`DecisionLibrary`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/decision_library/mod.rs), an enum of the SQLite `Library` and a `CoreRuntime`.
 
-The [standalone workflow](https://github.com/HendrikReh/neondojo/blob/main/.github/workflows/standalone-sqlite.yml) packages the standalone app and compares its decision rows with a PostgreSQL library. [Continuous integration](testing.md#continuous-integration)
+Local verification packages the standalone app and compares its decision rows with a native PostgreSQL library on the Mac. [Local verification](testing.md#local-verification)
 
 ### SQLite library
 
