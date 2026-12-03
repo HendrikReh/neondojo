@@ -15,6 +15,17 @@ fn main() -> anyhow::Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("--sqlite-library requires a database path"))?
                 .into(),
         )),
+        Some("--main-library") if !cfg!(feature = "standalone-sqlite") => {
+            // The main app on a SQLite library, for the areas already ported.
+            let library: std::path::PathBuf = args
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("--main-library requires a library path"))?
+                .into();
+            anyhow::ensure!(args.next().is_none(), "Expected one library path");
+            neondojo::sqlite_store::ensure_supported_sqlite()?;
+            neondojo_desktop::app_context::open_main_library(library);
+            None
+        }
         Some("--postgres-review") => Some(Storage::Postgres),
         None if cfg!(feature = "standalone-sqlite") => {
             let directory = dirs::data_dir()

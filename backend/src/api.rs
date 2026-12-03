@@ -44,7 +44,10 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct AppState {
+    /// The PostgreSQL store. On a SQLite library it is closed: an area that
+    /// has not moved to the library yet fails at once with [`STORE_CLOSED`].
     pub pool: PgPool,
+    library: Option<crate::library::Library>,
     pub engine: Engine,
     pub wake: Arc<Notify>,
     pub(crate) browse_wake: Arc<Notify>,
@@ -75,6 +78,9 @@ pub struct AppState {
     environment_provider: Arc<AssessmentProvider>,
     desktop_provider: Arc<std::sync::RwLock<Option<Arc<AssessmentProvider>>>>,
     pub(crate) review_hit_queue: Arc<crate::review_decisions::HitRefreshQueue>,
+    /// Tests of what a configuration write stores skip the engine and book checks.
+    #[cfg(test)]
+    pub(crate) resources_assumed: bool,
 }
 
 impl AppState {
@@ -99,6 +105,7 @@ impl AppState {
     ) -> Self {
         Self {
             pool,
+            library: None,
             engine,
             wake: Arc::new(Notify::new()),
             browse_wake: Arc::default(),
@@ -127,6 +134,39 @@ impl AppState {
             environment_provider: Arc::new(openai),
             desktop_provider: Default::default(),
             review_hit_queue: Arc::default(),
+            #[cfg(test)]
+            resources_assumed: false,
+        }
+    }
+
+    /// A state on a SQLite library that this process owns.
+    pub(crate) async fn on_library(
+        library: crate::library::Library,
+        engine: Engine,
+        openai: AssessmentProvider,
+        anki_connect_key: Option<String>,
+        anki_python: Option<std::ffi::OsString>,
+    ) -> anyhow::Result<Self> {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy_with(sqlx::postgres::PgConnectOptions::new());
+        pool.close().await;
+        crate::configuration::sqlite::ensure_rows(library.store(), engine.binary()).await?;
+        let mut state = Self::new_with_config(pool, engine, openai, anki_connect_key, anki_python);
+        state.library = Some(library);
+        Ok(state)
+    }
+
+    /// The SQLite library, when this state runs on one. An area that has
+    /// moved to the library branches on it; the others use `pool`.
+    pub(crate) fn library(&self) -> Option<&crate::sqlite_store::Store> {
+        self.library.as_ref().map(crate::library::Library::store)
+    }
+
+    /// Close the SQLite library and release its lock for other processes.
+    pub(crate) async fn close_library(&self) -> anyhow::Result<()> {
+        match &self.library {
+            Some(library) => library.close().await,
+            None => Ok(()),
         }
     }
 
@@ -268,6 +308,12 @@ impl AppState {
     /// stop (`preflight`) and then for running requests and stopped analysis
     /// jobs to release the database (`drain`). Call it before sharing the state.
     #[cfg(test)]
+    pub(crate) fn assuming_resources(mut self) -> Self {
+        self.resources_assumed = true;
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_restore_waits(mut self, preflight: Duration, drain: Duration) -> Self {
         self.backup = Arc::new(crate::database_backup::Access::with_waits(preflight, drain));
         self
@@ -310,13 +356,35 @@ impl ApiError {
         Self(StatusCode::NOT_FOUND, "Not found".into())
     }
 }
+/// The answer to a call that needs PostgreSQL while the pool is closed: on a
+/// SQLite library, for an area that has not moved to it yet, or during shutdown.
+pub(crate) const STORE_CLOSED: &str =
+    "The PostgreSQL store is closed. A SQLite library does not provide this operation yet.";
+
+pub(crate) fn store_closed(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<sqlx::Error>(),
+            Some(sqlx::Error::PoolClosed)
+        )
+    })
+}
+
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
+        if store_closed(&error) {
+            return Self(StatusCode::SERVICE_UNAVAILABLE, STORE_CLOSED.into());
+        }
         tracing::error!(error=?error, "Request failed");
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Internal server error; see backend log".into(),
         )
+    }
+}
+impl From<rusqlite::Error> for ApiError {
+    fn from(error: rusqlite::Error) -> Self {
+        anyhow::Error::from(error).into()
     }
 }
 impl IntoResponse for ApiError {
@@ -463,8 +531,16 @@ pub struct Health {
 }
 
 pub async fn check_health(state: &AppState) -> (bool, Health) {
-    let database = sqlx::query("SELECT 1").execute(&state.pool).await.is_ok();
+    let database = match state.library() {
+        Some(library) => library
+            .read(|db| Ok::<i64, anyhow::Error>(db.query_row("SELECT 1", [], |row| row.get(0))?))
+            .await
+            .is_ok(),
+        None => sqlx::query("SELECT 1").execute(&state.pool).await.is_ok(),
+    };
     let gnubg = match crate::settings::load(state).await {
+        // Benchmarks have not moved to the library, so none holds the engine there.
+        Ok(settings) if state.library().is_some() => settings.gnubg().health_version().await.ok(),
         Ok(settings) => {
             match crate::benchmarks::running_engine_version(&state.pool, &settings.gnubg_path).await
             {

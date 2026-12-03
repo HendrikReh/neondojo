@@ -15,6 +15,7 @@ dotenvy = "0.15"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures-util = "0.3"
 fsrs = { version = "=6.6.2", default-features = false }
+libc = "0.2"
 neondojo-rules = { path = "../crates/neondojo-rules" }
 rusqlite = { version = "0.32", features = ["bundled", "backup", "functions"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
@@ -29,6 +30,7 @@ tokio-util = { version = "0.7", features = ["io", "rt"] }
 tower-http = { version = "0.6", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
 url = "2"
 utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono"] }
 uuid = { version = "1", features = ["v4", "serde"] }

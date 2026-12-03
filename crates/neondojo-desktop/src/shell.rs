@@ -3514,12 +3514,40 @@ mod tests {
 
     #[sqlx::test(migrations = false)]
     async fn first_run_persists_language_changes_across_native_restarts(pool: sqlx::PgPool) {
+        language_survives_restarts(|| CoreConfig::new((*pool.connect_options()).clone())).await;
+    }
+
+    #[tokio::test]
+    async fn first_run_persists_language_changes_across_restarts_on_a_library() {
+        let folder = tempfile::tempdir().unwrap();
+        let bootstrap = crate::app_context::ResolvedBootstrap {
+            library: Some(folder.path().join("library.neondojo-sqlite")),
+            ..crate::app_context::resolve_bootstrap_from_path(
+                &LocalUiState::default(),
+                &folder.path().join("bootstrap.json"),
+                &[],
+            )
+        };
+        assert_eq!(
+            bootstrap.redacted_database_url(),
+            folder
+                .path()
+                .join("library.neondojo-sqlite")
+                .display()
+                .to_string()
+        );
+        language_survives_restarts(|| bootstrap.to_core_config().unwrap()).await;
+    }
+
+    /// Start the core twice the way the app does: the first start creates the
+    /// configuration, the second finds the language chosen in the first.
+    async fn language_survives_restarts(core: impl Fn() -> CoreConfig) {
         let mut profile_id = None;
         for (expected, selected) in [
             (ConfigurationLocale::En, ConfigurationLocale::De),
             (ConfigurationLocale::De, ConfigurationLocale::En),
         ] {
-            let core = CoreConfig::new((*pool.connect_options()).clone());
+            let core = core();
             let local = LocalUiState {
                 board_theme: "retired-board".into(),
                 ..LocalUiState::default()

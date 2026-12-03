@@ -13,10 +13,18 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// Configuration for the transport-agnostic NeonDojo core runtime (database
-/// pool, migrations, backfills, engines, and background workers).
+/// Where a core runtime keeps the library.
+pub enum Storage {
+    /// The PostgreSQL database every area still runs on.
+    Postgres(Box<PgConnectOptions>),
+    /// A SQLite library file. Only the areas already ported work on it.
+    Library(PathBuf),
+}
+
+/// Configuration for the transport-agnostic NeonDojo core runtime (storage,
+/// migrations, backfills, engines, and background workers).
 pub struct CoreConfig {
-    pub database: PgConnectOptions,
+    pub storage: Storage,
     pub gnubg_binary: String,
     /// Explicit host-local provider loaded from the desktop credential store.
     pub desktop_provider: Option<AssessmentProvider>,
@@ -31,8 +39,18 @@ pub struct CoreConfig {
 
 impl CoreConfig {
     pub fn new(database: PgConnectOptions) -> Self {
+        Self::on(Storage::Postgres(Box::new(database)))
+    }
+
+    /// A runtime on the SQLite library at `path`. The file is created when it
+    /// does not exist and belongs to this process until shutdown.
+    pub fn on_library(path: PathBuf) -> Self {
+        Self::on(Storage::Library(path))
+    }
+
+    fn on(storage: Storage) -> Self {
         Self {
-            database,
+            storage,
             gnubg_binary: "gnubg".into(),
             desktop_provider: None,
             assessment_dotenv_paths: Vec::new(),
@@ -50,7 +68,8 @@ impl CoreConfig {
 
 /// Owns the initialized [`api::AppState`] and all five background workers
 /// without binding an HTTP socket. Dropping it requests shutdown; call
-/// [`Self::shutdown`] to drain workers, engine sidecars, and the pool cleanly.
+/// [`Self::shutdown`] to drain workers, engine sidecars, and the store cleanly.
+/// A SQLite library stays locked for other processes until that has finished.
 pub struct CoreRuntime {
     state: api::AppState,
     stop: CancellationToken,
@@ -118,7 +137,7 @@ impl RuntimeConfig {
 
     fn into_core_and_http(self) -> (CoreConfig, String) {
         let core = CoreConfig {
-            database: self.database,
+            storage: Storage::Postgres(Box::new(self.database)),
             gnubg_binary: self.gnubg_binary,
             desktop_provider: None,
             assessment_dotenv_paths: Vec::new(),
@@ -166,17 +185,34 @@ impl Drop for RunningServer {
     }
 }
 
+/// The storage a runtime starts on, opened and brought up to date.
+enum Opened {
+    Postgres(sqlx::PgPool),
+    Library(crate::library::Library),
+}
+
+async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> {
+    match storage {
+        Storage::Postgres(database) => {
+            let pool = database_pool::options()
+                .max_connections(max_connections)
+                .acquire_timeout(database_pool::ACQUIRE_TIMEOUT)
+                .connect_with(*database)
+                .await?;
+            crate::schema_migrations::run(&pool).await?;
+            crate::benchmarks::recover_interrupted(&pool).await?;
+            crate::jobs::recover_expired(&pool).await?;
+            while crate::databases::backfill_source_metadata(&pool).await? > 0 {}
+            while crate::play::backfill_library_matches(&pool).await? > 0 {}
+            Ok(Opened::Postgres(pool))
+        }
+        // Recovery of interrupted work moves here with the areas that own it.
+        Storage::Library(path) => Ok(Opened::Library(crate::library::Library::open(path).await?)),
+    }
+}
+
 async fn init_state(config: CoreConfig) -> Result<api::AppState> {
-    let pool = database_pool::options()
-        .max_connections(config.max_connections)
-        .acquire_timeout(database_pool::ACQUIRE_TIMEOUT)
-        .connect_with(config.database)
-        .await?;
-    crate::schema_migrations::run(&pool).await?;
-    crate::benchmarks::recover_interrupted(&pool).await?;
-    crate::jobs::recover_expired(&pool).await?;
-    while crate::databases::backfill_source_metadata(&pool).await? > 0 {}
-    while crate::play::backfill_library_matches(&pool).await? > 0 {}
+    let storage = open_storage(config.storage, config.max_connections).await?;
     let engine = Engine::new(config.gnubg_binary);
     match engine.version().await {
         Ok(version) => tracing::info!(%version, "Local engine ready"),
@@ -198,19 +234,46 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
             }
         }
     }
-    let state = api::AppState::new_with_config(
-        pool,
-        engine,
-        AssessmentProvider::from_env_layers(&dotenv_layers),
-        config.anki_connect_key,
-        config.anki_python.map(PathBuf::into_os_string),
-    );
+    let provider = AssessmentProvider::from_env_layers(&dotenv_layers);
+    let anki_python = config.anki_python.map(PathBuf::into_os_string);
+    let state = match storage {
+        Opened::Postgres(pool) => api::AppState::new_with_config(
+            pool,
+            engine,
+            provider,
+            config.anki_connect_key,
+            anki_python,
+        ),
+        Opened::Library(library) => {
+            let state = api::AppState::on_library(
+                library.clone(),
+                engine,
+                provider,
+                config.anki_connect_key,
+                anki_python,
+            )
+            .await;
+            match state {
+                Ok(state) => state,
+                Err(error) => {
+                    // Without a state nothing else releases the library.
+                    library.close().await?;
+                    return Err(error);
+                }
+            }
+        }
+    };
     state.set_desktop_assessment_provider(config.desktop_provider);
     Ok(state)
 }
 
 fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()> {
     let mut workers = JoinSet::new();
+    // Every worker reads its queue from PostgreSQL. Each one starts on a
+    // library once its area has moved there.
+    if state.library().is_some() {
+        return workers;
+    }
     workers.spawn(crate::jobs::worker(state.clone(), stop.clone()));
     workers.spawn(crate::browse_indexes::worker(state.clone()));
     workers.spawn(crate::match_assessment::worker(state.clone()));
@@ -232,18 +295,23 @@ async fn drain_runtime(
     state.background_tasks.wait().await;
     crate::engines::shutdown_workers().await;
     state.pool.close().await;
-    result
+    result.and(state.close_library().await.context("Close the library"))
 }
 
 async fn supervise_core(state: api::AppState, mut workers: JoinSet<()>) -> Result<()> {
     let stop = state.shutdown.clone();
-    let result = tokio::select! {
-        () = stop.cancelled() => Ok(()),
-        worker = workers.join_next() => match worker {
-            Some(Err(error)) => Err(error).context("NeonDojo worker failed"),
-            _ if stop.is_cancelled() => Ok(()),
-            _ => Err(anyhow::anyhow!("NeonDojo worker exited before shutdown")),
-        },
+    let result = if workers.is_empty() {
+        stop.cancelled().await;
+        Ok(())
+    } else {
+        tokio::select! {
+            () = stop.cancelled() => Ok(()),
+            worker = workers.join_next() => match worker {
+                Some(Err(error)) => Err(error).context("NeonDojo worker failed"),
+                _ if stop.is_cancelled() => Ok(()),
+                _ => Err(anyhow::anyhow!("NeonDojo worker exited before shutdown")),
+            },
+        }
     };
     drain_runtime(&state, workers, result).await
 }
@@ -305,6 +373,45 @@ mod tests {
                 .await
                 .expect("all background workers should stop")
                 .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn core_runtime_starts_and_stops_twice_on_a_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library.neondojo-sqlite");
+        let config = || {
+            let mut config = CoreConfig::on_library(library.clone());
+            config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
+            config
+        };
+        for _ in 0..2 {
+            let runtime = CoreRuntime::start(config()).await.unwrap();
+            let facade = runtime.facade();
+            let health = facade.health().await.unwrap();
+            assert!(health.database);
+            assert!(health.gnubg.is_none());
+            // The settings area runs on the library.
+            let settings = facade.get_settings().await.unwrap();
+            assert_eq!(settings.gnubg_path, config().gnubg_binary);
+            // An area that has not moved there says so.
+            let unported = facade.get_job(uuid::Uuid::nil()).await.unwrap_err();
+            assert_eq!(
+                unported.kind,
+                crate::domain_error::ErrorKind::ServiceUnavailable
+            );
+            assert_eq!(unported.body.error, api::STORE_CLOSED);
+
+            // While it runs, the library belongs to this runtime.
+            let second = CoreRuntime::start(config()).await.err().unwrap();
+            assert!(second.to_string().contains("already open"), "{second:#}");
+
+            tokio::time::timeout(std::time::Duration::from_secs(5), runtime.shutdown())
+                .await
+                .expect("the library should close")
+                .unwrap();
+            let closed = facade.get_settings().await.unwrap_err();
+            assert_eq!(closed.kind, crate::domain_error::ErrorKind::Internal);
         }
     }
 

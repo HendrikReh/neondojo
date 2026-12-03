@@ -20,22 +20,28 @@ pub(super) fn routes() -> Router<AppState> {
         get(get_installation).put(put_installation),
     )
 }
-pub(crate) async fn load(pool: &sqlx::PgPool) -> anyhow::Result<Installation> {
+pub(crate) async fn load(state: &AppState) -> anyhow::Result<Installation> {
+    match state.library() {
+        Some(library) => library.read(|db| Ok(sqlite::installation(db)?)).await,
+        None => load_postgres(&state.pool).await,
+    }
+}
+pub(crate) async fn load_postgres(pool: &sqlx::PgPool) -> anyhow::Result<Installation> {
     Ok(sqlx::query_as(
         "SELECT version,python_path,snapshot FROM engine_installations WHERE engine_id='bgsage'",
     )
     .fetch_one(pool)
     .await?)
 }
-pub(crate) async fn verified(pool: &sqlx::PgPool, threads: u32) -> anyhow::Result<SageSnapshot> {
-    verified_profile(pool, 2, threads).await
+pub(crate) async fn verified(state: &AppState, threads: u32) -> anyhow::Result<SageSnapshot> {
+    verified_profile(state, 2, threads).await
 }
 pub(crate) async fn verified_profile(
-    pool: &sqlx::PgPool,
+    state: &AppState,
     plies: i32,
     threads: u32,
 ) -> anyhow::Result<SageSnapshot> {
-    let saved = load(pool)
+    let saved = load(state)
         .await?
         .snapshot
         .ok_or_else(|| anyhow::anyhow!("NeonGammon has not been installed and verified"))?;
@@ -53,7 +59,7 @@ pub(crate) async fn verified_profile(
     Ok(current)
 }
 pub(super) async fn verify_settings(
-    pool: &sqlx::PgPool,
+    state: &AppState,
     current: &AppSettings,
     proposed: &AppSettings,
 ) -> anyhow::Result<()> {
@@ -90,7 +96,7 @@ pub(super) async fn verify_settings(
     .map(|threads| sage_threads(Some(threads), sage_default_analysis_threads()))
     .collect();
     if !changed.is_empty()
-        && let Some(installation) = load(pool).await?.snapshot
+        && let Some(installation) = load(state).await?.snapshot
     {
         for threads in changed {
             profiles.push((2, threads));
@@ -102,7 +108,7 @@ pub(super) async fn verify_settings(
     profiles.sort_unstable();
     profiles.dedup();
     for (plies, threads) in profiles {
-        verified_profile(pool, plies, threads).await?;
+        verified_profile(state, plies, threads).await?;
     }
     Ok(())
 }
@@ -115,7 +121,7 @@ pub(crate) async fn verify_installation(
     if version < 0 || version == i64::MAX {
         return Err(DomainError::invalid("Invalid installation revision"));
     }
-    if load(&state.pool).await?.version != version {
+    if load(state).await?.version != version {
         return Err(conflict().into());
     }
     validate_path(&path)?;
@@ -124,6 +130,23 @@ pub(crate) async fn verify_installation(
         .map_err(|e| {
             DomainError::invalid(format!("NeonGammon installation check failed: {e:#}"))
         })?;
+    store_installation(state, version, snapshot).await
+}
+
+/// Record a checked installation over revision `version`.
+pub(crate) async fn store_installation(
+    state: &AppState,
+    version: i64,
+    snapshot: SageSnapshot,
+) -> Result<Installation, DomainError> {
+    if let Some(library) = state.library() {
+        let saved = library
+            .write(move |tx| {
+                Ok::<_, anyhow::Error>(sqlite::save_installation(tx, version, &snapshot)?)
+            })
+            .await?;
+        return saved.ok_or_else(|| conflict().into());
+    }
     let saved = sqlx::query_as("UPDATE engine_installations SET version=version+1,python_path=$2,snapshot=$3 WHERE engine_id='bgsage' AND version=$1 RETURNING version,python_path,snapshot")
         .bind(version).bind(&snapshot.python).bind(sqlx::types::Json(&snapshot)).fetch_optional(&state.pool).await.map_err(anyhow::Error::from)?;
     saved.ok_or_else(|| conflict().into())
@@ -131,7 +154,7 @@ pub(crate) async fn verify_installation(
 
 #[utoipa::path(get,path="/api/engines/bgsage",responses((status=200,body=Installation)),tag="Settings")]
 async fn get_installation(State(state): State<AppState>) -> ApiResult<Json<Installation>> {
-    Ok(Json(load(&state.pool).await?))
+    Ok(Json(load(&state).await?))
 }
 #[utoipa::path(put,path="/api/engines/bgsage",request_body=InstallationRequest,responses((status=200,body=Installation),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Settings")]
 async fn put_installation(

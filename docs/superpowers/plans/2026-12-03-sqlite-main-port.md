@@ -52,7 +52,7 @@ The standalone library and the main schema model matches differently. The main l
 
 ### SQLite version
 
-Shipped builds must link SQLite 3.51.3 or later. `sqlx-sqlite` 0.8.6 in the lockfile pins `libsqlite3-sys` 0.30, which bundles 3.46.0. Until SQLx is removed, every packaged build links the pinned archive through [`with_standalone_sqlite.sh`](../../../tools/with_standalone_sqlite.sh) and calls `sqlite_store::ensure_supported_sqlite()` at startup. After cutover, `rusqlite` moves to 0.39 with its bundled 3.51.3 and the wrapper is deleted.
+Shipped builds must link SQLite 3.51.3 or later. `sqlx-sqlite` 0.8.6 in the lockfile pins `libsqlite3-sys` 0.30, which bundles 3.46.0. Until SQLx is removed, a build that opens a library links the pinned archive through [`with_standalone_sqlite.sh`](../../../tools/with_standalone_sqlite.sh) and calls `sqlite_store::ensure_supported_sqlite()` before it opens one: the Standalone build at startup, the main app when it is started with `--main-library`. The main packaged build gets the wrapper when the library becomes its default ([step 9](#9-cutover)). After cutover, `rusqlite` moves to 0.39 with its bundled 3.51.3 and the wrapper is deleted.
 
 ## Steps
 
@@ -72,7 +72,7 @@ Version 1 holds tables and B-tree indexes. Each area adds the objects below to v
 
 | Object | PostgreSQL | Step |
 | --- | --- | --- |
-| Job event notification | `job_events_notify` | 2 |
+| Job event notification | `job_events_notify` | 4, as a [post-commit hook](#runtime-as-built) of the job writes |
 | Player catalog and source platform | `catalog_match_players`, `set_match_player_platform`, views `player_match_sides`, `virtual_player_sides` | 3 |
 | Played-record fingerprint | `positions_played_record_insert`, `_update`, `_delete` | 3 |
 | System collections | `databases_protect_system` | 3 |
@@ -114,10 +114,31 @@ Aggregates computed separately on both sides agree: reviewable imported analyses
 
 ### 2. Runtime on SQLite
 
-- [ ] `AppState` storage dispatch and `CoreRuntime` start on a library file (`--sqlite-library <path>` during the port).
-- [ ] One process owns the library: lockfile under the support directory, refusal of non-local volumes, complete shutdown before exit.
-- [ ] Job and restore notifications fed from `after_commit`. They already travel over in-process broadcast channels since the issue 440 refactor.
-- [ ] Settings, configuration profiles, engine installations and opening-book settings (38 statements). The main window opens on SQLite.
+- [x] `AppState` storage dispatch and `CoreRuntime` start on a library file (`--main-library <path>` during the port; `--sqlite-library` already starts the Standalone review).
+- [x] One process owns the library: a lock on the sibling file `<library>.lock`, refusal of network volumes, complete shutdown before the lock is released.
+- [x] Notifications leave a library from `after_commit`. They already travel over in-process broadcast channels since the issue 440 refactor. The job writes that publish them move in step 4, the restore in step 8.
+- [x] Settings, configuration profiles, engine installations and opening-book settings. The core starts and the desktop reads and saves its configuration on SQLite.
+
+#### Runtime as built
+
+**Start.** `CoreConfig::on_library(path)` starts the core on a library file; `CoreConfig::new(options)` still starts it on PostgreSQL. The desktop takes the path from `--main-library <path>` and refuses a build that links SQLite older than 3.51.3:
+
+```sh
+tools/with_standalone_sqlite.sh cargo run --locked -p neondojo-desktop -- \
+    --main-library /path/to/library.neondojo-sqlite
+```
+
+**Dispatch.** `AppState::library()` returns the `Store` when the state runs on a library. A ported service function starts with `if let Some(library) = state.library() { return sqlite::…(…).await; }`. On a library `AppState.pool` is a closed pool, so an operation that still needs PostgreSQL fails at once with HTTP 503 and "The PostgreSQL store is closed. A SQLite library does not provide this operation yet." No worker starts on a library until its area has moved; recovery of interrupted work moves with it.
+
+**Ownership.** [`library::Library`](../../../backend/src/library/mod.rs) opens the file for one process: it resolves the folder, refuses a volume without `MNT_LOCAL`, and takes an exclusive lock on `<library>.lock`. A second start on the same file, from the same or another process, fails with "already open". `CoreRuntime::shutdown` drains workers and engine sidecars, closes every connection and only then releases the lock. The transfer and the unit tests open a file through `library::open`, which takes no lock.
+
+**Checks between snapshot and commit.** PostgreSQL held a transaction and an advisory lock across the engine and book checks of a configuration write. On a library such an operation reads a snapshot, checks without a transaction, and commits only if the state revision and the settings version are still the ones it read; otherwise it answers with the usual `revision_conflict`. A settings save that lands during another operation's engine check therefore costs that operation a reload, where PostgreSQL made it wait.
+
+**Notifications.** A ported write clones the `AppState` into `WriteTx::after_commit` and calls the existing `notify_job_status`, `notify_job_progress` or `notify_database_restored` there. Subscribers hear about a change after its commit and never about a rolled-back write.
+
+**Parity harness.** [`library::parity`](../../../backend/src/library/parity.rs) runs one scenario through `BackendFacade` on PostgreSQL and on a new library and compares the recorded answers step by step, with new ids numbered by first appearance and times blanked. The same scenario runs on a library alone without a database server. The settings area has three scenarios in [`configuration/sqlite_tests.rs`](../../../backend/src/configuration/sqlite_tests.rs): initialization, saves and checks with a GNUbg that cannot start; the profile lifecycle with the checks skipped; and what a settings save and an installation check store. A fourth, opt-in scenario repeats the profile lifecycle and a settings save with the real GNUbg checks. The router-driven tests of the area stay as they are until the REST API is retired.
+
+**Known differences.** Profile name keys are NFC-normalized and lowercased in Rust (`unicode-normalization`, `str::to_lowercase`) instead of by PostgreSQL's `normalize` and `lower`. Both stores order profiles by the bytes of that key.
 
 ### 3. Library
 

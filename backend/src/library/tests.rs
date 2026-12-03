@@ -1,4 +1,5 @@
 use super::{
+    Library,
     functions::{analysis_has_values, checker_pips, match_context},
     open,
 };
@@ -72,6 +73,57 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
     );
     assert!(dangling.is_empty());
     library.close().await
+}
+
+#[tokio::test]
+async fn one_owner_holds_a_library_until_it_closes_it() -> Result<()> {
+    let fixture = fixture();
+    let owner = Library::open(fixture.path.clone()).await?;
+    let counted = owner
+        .store()
+        .read(|db| -> Result<i64> {
+            Ok(db.query_row("SELECT count(*) FROM databases", [], |row| row.get(0))?)
+        })
+        .await?;
+    assert_eq!(counted, 6);
+
+    // The same file under another spelling of its path is still the same library.
+    let folder = fixture.path.parent().unwrap();
+    let respelled = folder.join(".").join(fixture.path.file_name().unwrap());
+    for path in [fixture.path.clone(), respelled] {
+        let refused = Library::open(path).await.err().expect("a second owner");
+        assert!(refused.to_string().contains("already open"), "{refused:#}");
+    }
+    // A refused owner must not have closed or unlocked the library.
+    owner
+        .store()
+        .write(|tx| -> Result<usize> {
+            Ok(tx.execute("UPDATE counters SET value = value + 1", [])?)
+        })
+        .await?;
+
+    owner.close().await?;
+    let next = Library::open(fixture.path.clone()).await?;
+    next.close().await?;
+
+    // A clone that outlives `close` keeps neither the store nor the lock.
+    let dropped = Library::open(fixture.path.clone()).await?;
+    drop(dropped.clone());
+    drop(dropped);
+    Library::open(fixture.path.clone()).await?.close().await
+}
+
+#[tokio::test]
+async fn a_library_needs_an_existing_folder_and_a_file_name() {
+    let fixture = fixture();
+    let folder = fixture.path.parent().unwrap();
+    let missing = folder.join("missing").join("library.neondojo-sqlite");
+    let refused = Library::open(missing).await.err().unwrap();
+    assert!(
+        refused.to_string().contains("Open the library folder"),
+        "{refused:#}"
+    );
+    assert!(Library::open(folder.join("..")).await.is_err());
 }
 
 #[tokio::test]
@@ -266,4 +318,69 @@ fn analysis_has_values_needs_a_number_in_a_known_place() {
     for (document, expected) in analysis_documents() {
         assert_eq!(analysis_has_values(&document), expected, "{document}");
     }
+}
+
+/// How a ported write publishes: it clones the state into a post-commit hook.
+/// Subscribers hear about a change once it is committed, and never about one
+/// that was rolled back.
+#[tokio::test]
+async fn notifications_leave_a_library_only_after_the_commit() -> Result<()> {
+    use super::parity::{MISSING_GNUBG, OnLibrary};
+    use crate::job_events::{JobEventKind, JobNotification};
+
+    let on_library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let state = on_library.facade.state().clone();
+    let library = state.library().unwrap().clone();
+    let mut jobs = state.subscribe_job_updates();
+    let restores = state.subscribe_database_restores();
+    let job = Uuid::new_v4();
+    const BUMP: &str = "UPDATE counters SET value = value + 1 WHERE name = 'matches.match_no'";
+    let counter = |db: &rusqlite::Connection| -> Result<i64> {
+        Ok(db.query_row(
+            "SELECT value FROM counters WHERE name = 'matches.match_no'",
+            [],
+            |row| row.get(0),
+        )?)
+    };
+
+    let publisher = state.clone();
+    let rolled_back = library
+        .write(move |tx| -> Result<()> {
+            tx.execute(BUMP, [])?;
+            tx.after_commit(move || publisher.notify_job_status(job));
+            anyhow::bail!("the write fails after it registered its notification")
+        })
+        .await;
+    assert!(rolled_back.is_err());
+    assert!(jobs.try_recv().is_err());
+    assert_eq!(library.read(counter).await?, 0);
+
+    let publisher = state.clone();
+    library
+        .write(move |tx| -> Result<()> {
+            tx.execute(BUMP, [])?;
+            tx.after_commit(move || {
+                publisher.notify_job_progress(job);
+                publisher.notify_database_restored();
+            });
+            Ok(())
+        })
+        .await?;
+    // Whoever is woken reads the committed change.
+    assert_eq!(
+        jobs.try_recv()?,
+        Some(JobNotification {
+            job_id: job,
+            kind: JobEventKind::Progress
+        })
+    );
+    assert_eq!(library.read(counter).await?, 1);
+    assert_eq!(
+        jobs.try_recv()?,
+        None,
+        "a restore asks every stream to recheck"
+    );
+    assert!(restores.has_changed()?);
+    on_library.close().await;
+    Ok(())
 }

@@ -148,7 +148,7 @@ async fn verify_host_paths(pool: &PgPool, series: &Series, default_gnubg: &str) 
     }
     let needs_sage = series.engines.a.open_sage.is_some() || series.engines.b.open_sage.is_some();
     if needs_sage {
-        let installation = crate::settings::open_sage::load(pool)
+        let installation = crate::settings::open_sage::load_postgres(pool)
             .await
             .context("Loading verified host NeonGammon installation")?;
         let verified = installation

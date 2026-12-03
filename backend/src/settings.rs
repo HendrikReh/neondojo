@@ -1,5 +1,6 @@
 //! Persisted preferences and immutable engine configuration for new work.
 pub(crate) mod open_sage;
+use crate::configuration::sqlite;
 use crate::domain_error::DomainError;
 use crate::engines::{AnalysisEngine, EngineFork, EngineId, SageEngine, SageSnapshot};
 use crate::json_errors::Json;
@@ -231,6 +232,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/engines/gnubg/check", post(check_engine))
 }
 
+/// PostgreSQL creates the settings row on first use. A library gets it at startup.
 async fn ensure_settings(state: &AppState) -> anyhow::Result<()> {
     sqlx::query("INSERT INTO app_settings(singleton,gnubg_path) VALUES(true,$1) ON CONFLICT(singleton) DO NOTHING")
         .bind(state.engine.binary()).execute(&state.pool).await?;
@@ -238,6 +240,15 @@ async fn ensure_settings(state: &AppState) -> anyhow::Result<()> {
 }
 
 async fn load_row(state: &AppState) -> anyhow::Result<SavedSettings> {
+    if let Some(library) = state.library() {
+        let (settings, gnubg_version) = library
+            .read(|db| Ok::<_, anyhow::Error>(sqlite::settings(db)?))
+            .await?;
+        return Ok(SavedSettings {
+            settings,
+            _gnubg_version: gnubg_version,
+        });
+    }
     ensure_settings(state).await?;
     Ok(
         sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
@@ -252,6 +263,11 @@ pub(crate) async fn load(state: &AppState) -> anyhow::Result<AppSettings> {
 pub(crate) async fn load_play_settings(
     state: &AppState,
 ) -> anyhow::Result<(AppSettings, crate::configuration::ErrorThresholds)> {
+    if let Some(library) = state.library() {
+        return library
+            .read(|db| Ok((sqlite::settings(db)?.0, sqlite::error_thresholds(db)?)))
+            .await;
+    }
     ensure_settings(state).await?;
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     let settings = sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
@@ -368,7 +384,7 @@ pub(crate) async fn snapshot_for(
 ) -> anyhow::Result<EngineSnapshot> {
     let provider = EngineId::parse(id).ok_or_else(|| anyhow::anyhow!("Unsupported engine"))?;
     let open_sage = if provider.requires_verified_profile() {
-        Some(open_sage::verified_profile(&state.pool, plies, sage_threads).await?)
+        Some(open_sage::verified_profile(state, plies, sage_threads).await?)
     } else {
         None
     };
@@ -601,11 +617,33 @@ async fn save_settings_update(
             .await
             .map_err(|e| DomainError::invalid(format!("GNUbg installation check failed: {e:#}")))?;
     }
-    open_sage::verify_settings(&state.pool, &current, &settings)
+    open_sage::verify_settings(state, &current, &settings)
         .await
         .map_err(|e| {
             DomainError::invalid(format!("NeonGammon installation check failed: {e:#}"))
         })?;
+    store_settings(state, settings, version).await
+}
+
+/// Save checked settings as the revision after `settings.version`, together
+/// with the GNUbg version the check found.
+pub(crate) async fn store_settings(
+    state: &AppState,
+    settings: AppSettings,
+    version: String,
+) -> Result<AppSettings, DomainError> {
+    if let Some(library) = state.library() {
+        return library
+            .write(move |tx| {
+                if sqlite::settings(tx)?.0.version != settings.version {
+                    return Err(conflict().into());
+                }
+                sqlite::save_app(tx, &settings)?;
+                sqlite::save_host_settings(tx, &settings, &version)?;
+                Ok(sqlite::settings(tx)?.0)
+            })
+            .await;
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     crate::configuration::store::lock(&mut tx)
         .await
@@ -653,31 +691,30 @@ fn conflict() -> ApiError {
 pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, DomainError> {
     let saved = load_row(state).await?;
     let settings = saved.settings;
-    let running = crate::benchmarks::has_live_run(&state.pool).await?;
-    let version = if running {
-        saved
-            ._gnubg_version
-            .or(
-                crate::benchmarks::running_engine_version(&state.pool, &settings.gnubg_path)
-                    .await?,
-            )
+    // Benchmarks have not moved to the library, so none runs on one.
+    let on_postgres = state.library().is_none();
+    let running = on_postgres && crate::benchmarks::has_live_run(&state.pool).await?;
+    let benchmarked = if on_postgres {
+        crate::benchmarks::running_engine_version(&state.pool, &settings.gnubg_path).await?
     } else {
-        match crate::benchmarks::running_engine_version(&state.pool, &settings.gnubg_path).await? {
+        None
+    };
+    let version = if running {
+        saved._gnubg_version.or(benchmarked)
+    } else {
+        match benchmarked {
             Some(version) => Some(version),
             None => settings.gnubg().check_installation().await.ok(),
         }
     };
     let threads = settings.sage_analysis_threads();
     let sage = if running {
-        open_sage::load(&state.pool)
-            .await?
-            .snapshot
-            .map(|mut snapshot| {
-                snapshot.threads = threads;
-                snapshot
-            })
+        open_sage::load(state).await?.snapshot.map(|mut snapshot| {
+            snapshot.threads = threads;
+            snapshot
+        })
     } else {
-        open_sage::verified(&state.pool, threads).await.ok()
+        open_sage::verified(state, threads).await.ok()
     };
     // During a benchmark the saved snapshot is not probed again. One this release
     // cannot run counts as unavailable, as a failed probe does when idle.

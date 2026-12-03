@@ -20,7 +20,7 @@ impl BackendFacade {
     pub fn get_configuration(&self) -> FacadeFuture<'_, ConfigurationState> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(configuration::store::read(&self.state.pool).await?)
+            Ok(configuration::store::read(&self.state).await?)
         })
     }
 
@@ -31,7 +31,7 @@ impl BackendFacade {
     ) -> FacadeFuture<'_, ConfigurationState> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            match configuration::store::read(&self.state.pool).await {
+            match configuration::store::read(&self.state).await {
                 Err(error)
                     if error.0 == axum::http::StatusCode::CONFLICT
                         && error.1.code.as_deref() == Some("configuration_not_initialized") =>
@@ -117,7 +117,7 @@ impl BackendFacade {
     pub fn get_open_sage(&self) -> FacadeFuture<'_, OpenSageInstallation> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(settings::open_sage::load(&self.state.pool).await?)
+            Ok(settings::open_sage::load(&self.state).await?)
         })
     }
 

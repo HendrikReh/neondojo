@@ -543,13 +543,30 @@ pub(crate) async fn changed_resources(
     old: &ProfileConfiguration,
     new: &ProfileConfiguration,
 ) -> Result<Vec<ConfigurationIssue>> {
+    let (engine, book) = changed(old, new);
+    resources(state, tx, new, engine, book).await
+}
+
+/// [`changed_resources`] against installation settings that were already read.
+pub(crate) async fn changed_resources_with(
+    state: &AppState,
+    host: &crate::settings::AppSettings,
+    old: &ProfileConfiguration,
+    new: &ProfileConfiguration,
+) -> Result<Vec<ConfigurationIssue>> {
+    let (engine, book) = changed(old, new);
+    resources_with(state, host, new, engine, book).await
+}
+
+/// Whether `new` relies on another engine profile or another opening book than `old`.
+fn changed(old: &ProfileConfiguration, new: &ProfileConfiguration) -> (bool, bool) {
     let engine = new.analysis.engine != old.analysis.engine
         || new.analysis.plies != old.analysis.plies
         || new.play.engine != old.play.engine
         || new.play.plies != old.play.plies
         || new.play.top_two != old.play.top_two;
     let book = super::store::value(new)["opening_book"] != super::store::value(old)["opening_book"];
-    resources(state, tx, new, engine, book).await
+    (engine, book)
 }
 
 pub(crate) async fn resources(
@@ -559,12 +576,41 @@ pub(crate) async fn resources(
     engine: bool,
     book: bool,
 ) -> Result<Vec<ConfigurationIssue>> {
+    if !engine {
+        return unavailable(state, None, config, book).await;
+    }
+    let settings: crate::settings::AppSettings =
+        sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
+            .fetch_one(&mut **tx)
+            .await?;
+    unavailable(state, Some(&settings), config, book).await
+}
+
+/// [`resources`] against installation settings that were already read.
+pub(crate) async fn resources_with(
+    state: &AppState,
+    host: &crate::settings::AppSettings,
+    config: &ProfileConfiguration,
+    engine: bool,
+    book: bool,
+) -> Result<Vec<ConfigurationIssue>> {
+    unavailable(state, engine.then_some(host), config, book).await
+}
+
+/// The engines (checked when `host` is given) and the opening book (when
+/// `book` is set) that `config` relies on and that cannot be used.
+async fn unavailable(
+    state: &AppState,
+    host: Option<&crate::settings::AppSettings>,
+    config: &ProfileConfiguration,
+    book: bool,
+) -> Result<Vec<ConfigurationIssue>> {
+    #[cfg(test)]
+    if state.resources_assumed {
+        return Ok(vec![]);
+    }
     let mut issues = vec![];
-    if engine {
-        let settings: crate::settings::AppSettings =
-            sqlx::query_as("SELECT * FROM app_settings WHERE singleton=true")
-                .fetch_one(&mut **tx)
-                .await?;
+    if let Some(settings) = host {
         if settings.gnubg().check_installation().await.is_err() {
             issues.push(ConfigurationIssue {
                 path: "analysis.engine".into(),
@@ -588,7 +634,7 @@ pub(crate) async fn resources(
             ),
         ] {
             if crate::engines::EngineId::from(selected).requires_verified_profile()
-                && crate::settings::open_sage::verified_profile(&state.pool, plies, threads)
+                && crate::settings::open_sage::verified_profile(state, plies, threads)
                     .await
                     .is_err()
             {

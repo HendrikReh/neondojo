@@ -195,7 +195,7 @@ pub(crate) async fn estimate_match_analysis(
     }
     let identity = match provider {
         EngineId::NeonGammon => {
-            if let Some(engine) = crate::settings::open_sage::load(&state.pool)
+            if let Some(engine) = crate::settings::open_sage::load(state)
                 .await
                 .ok()
                 .and_then(|i| i.snapshot)
