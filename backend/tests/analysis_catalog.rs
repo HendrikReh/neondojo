@@ -1036,20 +1036,15 @@ mod library_job_watcher {
                     .unwrap();
                 sqlx::query("INSERT INTO match_analysis_games(job_id,game_no,summary) VALUES($1,1,'{\"completed_games\":1,\"total_games\":1}')")
                     .bind(job.id).execute(&mut *tx).await.unwrap();
-                // The connection misses the terminal notification. Its new LISTEN
-                // must reconcile the committed result even without another event.
-                sqlx::query("ALTER TABLE job_events DISABLE TRIGGER job_events_notify")
-                    .execute(&mut *tx)
-                    .await
-                    .unwrap();
             }
             sqlx::query("INSERT INTO job_events(job_id,event,data) VALUES($1,$2,jsonb_build_object('status',$3::text,'progress',$4::int))")
                 .bind(job.id).bind(event).bind(status).bind(progress).execute(&mut *tx).await.unwrap();
             tx.commit().await.unwrap();
-            if status == "completed" {
-                let stopped: Vec<bool> = sqlx::query_scalar("SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE datname=current_database() AND application_name='neondojo-job-events'")
-                    .fetch_all(&pool).await.unwrap();
-                assert_eq!(stopped, [true]);
+            match event {
+                "progress" => facade.state().notify_job_progress(job.id),
+                // Exercise the generic recheck hint on terminal reconciliation.
+                "completed" => facade.state().notify_job_events_recheck(),
+                _ => facade.state().notify_job_status(job.id),
             }
             expect_snapshot(&mut rx, match_id, job.id, status, progress).await;
         }

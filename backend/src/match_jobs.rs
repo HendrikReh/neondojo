@@ -82,12 +82,14 @@ pub(crate) async fn execute(
         summary.analyzed_moves,
     )
     .await?;
+    state.notify_job_progress(job.id);
     if !remaining.is_empty() {
         let prepared = crate::engines::replay::MatchEvaluator::prepare(engine, source).await?;
         for &game_no in remaining {
             // Keep the per-game analysis and checkpoint state out of the gate future.
             let game = Box::pin(async {
                 crate::analysis_timing::start_game(&state.pool, &job, token).await?;
+                state.notify_job_progress(job.id);
                 let started = Instant::now();
                 let work = async {
                     let analyzed = prepared
@@ -108,7 +110,9 @@ pub(crate) async fn execute(
                         &mut summary,
                         Some(started),
                     )
-                    .await
+                    .await?;
+                    state.notify_job_progress(job.id);
+                    Ok(())
                 };
                 let samples = crate::analysis_timing::sample_until_lease_lost(
                     &state.pool,

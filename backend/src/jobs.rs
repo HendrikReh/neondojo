@@ -160,6 +160,7 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    state.notify_job_status(id);
     state.running_jobs.cancel(id);
     state.wake.notify_one();
     if let Some(match_id) = job.match_uuid {
@@ -220,8 +221,14 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
         match tokio::time::timeout(Duration::from_secs(5), release_leases(&state.pool, &claims))
             .await
         {
-            Ok(Ok(released)) if released > 0 => {
-                tracing::info!(released, "Released running analysis job leases on shutdown");
+            Ok(Ok(released)) if !released.is_empty() => {
+                for job_id in &released {
+                    state.notify_job_status(*job_id);
+                }
+                tracing::info!(
+                    released = released.len(),
+                    "Released running analysis job leases on shutdown"
+                );
             }
             Ok(Ok(_)) => {}
             Ok(Err(error)) => {
@@ -366,12 +373,12 @@ async fn recover_expired_in_tx(
 /// shutdown. Each release is fenced by `(id, lease_token)` so other processes'
 /// leases and finished/cancelled jobs are untouched, and decrements `attempts`
 /// so clean restarts do not count against the crash retry budget.
-pub(crate) async fn release_leases(pool: &PgPool, claims: &[(Uuid, Uuid)]) -> Result<usize> {
+pub(crate) async fn release_leases(pool: &PgPool, claims: &[(Uuid, Uuid)]) -> Result<Vec<Uuid>> {
     if claims.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     let mut tx = pool.begin().await?;
-    let mut released = 0;
+    let mut released = Vec::new();
     for &(id, token) in claims {
         let updated: Option<Uuid> = sqlx::query_scalar(
             "UPDATE jobs
@@ -411,7 +418,7 @@ pub(crate) async fn release_leases(pool: &PgPool, claims: &[(Uuid, Uuid)]) -> Re
             .bind(id)
             .execute(&mut *tx)
             .await?;
-            released += 1;
+            released.push(id);
         }
     }
     tx.commit().await?;
@@ -447,6 +454,12 @@ async fn claim(state: &AppState) -> Result<Option<Claimed>> {
             .await?;
     }
     tx.commit().await?;
+    for &id in &expired {
+        state.notify_job_status(id);
+    }
+    if let Some(ref job) = job {
+        state.notify_job_status(job.id);
+    }
     if recovered {
         state.wake_browse_full();
     }
@@ -476,6 +489,9 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
             .bind(job.id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
+    if changed.rows_affected() == 1 {
+        state.notify_job_status(job.id);
+    }
     if job.kind == "match" && changed.rows_affected() == 1 {
         if let Some(match_id) = job.match_uuid {
             state.wake_browse_match(match_id);
@@ -605,7 +621,7 @@ async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
             &position.gnubg_match_id,
             job.plies,
             &dice,
-            |evaluated| progress(&state.pool, job.id, token, (evaluated * 100 / total) as i32),
+            |evaluated| progress(state, job.id, token, (evaluated * 100 / total) as i32),
         )
         .await?;
     let mut engine = String::new();
@@ -639,9 +655,12 @@ pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {
     error.downcast_ref::<sqlx::Error>().is_some_and(transient)
 }
 
-pub(crate) async fn progress(pool: &PgPool, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
-    match progress_once(pool, id, token, progress).await {
-        Ok(()) => Ok(()),
+pub(crate) async fn progress(state: &AppState, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
+    match progress_once(&state.pool, id, token, progress).await {
+        Ok(()) => {
+            state.notify_job_progress(id);
+            Ok(())
+        }
         Err(error) if is_transient_error(&error) => {
             tracing::warn!(
                 job = %id,

@@ -300,7 +300,14 @@ impl PlaySessionEntity {
 
         let observer = cx.spawn_in(window, async move |this, cx| {
             let Ok(result) = rx.await else {
-                // Aborted because a newer load replaced this ReadTask.
+                // Either a newer load replaced this ReadTask (generation moved on)
+                // or the background read task panicked/cancelled unexpectedly.
+                let _ = this.update_in(cx, |entity, _window, cx| {
+                    if entity.generation == token {
+                        entity.in_flight = InFlight::None;
+                        cx.notify();
+                    }
+                });
                 return;
             };
             match result {
@@ -384,14 +391,16 @@ impl PlaySessionEntity {
             f.resume_play_session(session_id, version).await
         });
         let observer = cx.spawn_in(window, async move |this, cx| {
-            let Ok(result) = write_task.await else {
-                return;
-            };
+            let result = write_task.await;
             let _ = this.update_in(cx, |entity, window, cx| {
                 if entity.generation != token {
                     return;
                 }
                 entity.in_flight = InFlight::None;
+                let Ok(result) = result else {
+                    cx.notify();
+                    return;
+                };
                 match result {
                     Ok(resumed) => {
                         entity.accept_session(
@@ -570,7 +579,7 @@ impl PlaySessionEntity {
     ) -> bool
     where
         F: FnOnce(BackendFacade) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<PlaySession, DomainError>> + 'static,
+        Fut: Future<Output = Result<PlaySession, DomainError>> + Send + 'static,
     {
         if !self.can_start_mutation() {
             return false;
@@ -582,20 +591,42 @@ impl PlaySessionEntity {
             return false;
         };
 
+        let write_task = TokioBridge::write(cx, move || work(facade));
+        self.observe_mutation_task(
+            action,
+            preserve_steps,
+            emit_competition_switch,
+            write_task,
+            window,
+            cx,
+        );
+        true
+    }
+
+    fn observe_mutation_task(
+        &mut self,
+        action: Option<PlayActionKind>,
+        preserve_steps: bool,
+        emit_competition_switch: bool,
+        write_task: Task<Result<Result<PlaySession, DomainError>, tokio::task::JoinError>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.error = None;
         self.generation = self.generation.wrapping_add(1);
         let token = self.generation;
 
-        let write_task = TokioBridge::write(cx, move || work(facade));
         let observer = cx.spawn_in(window, async move |this, cx| {
-            let Ok(result) = write_task.await else {
-                return;
-            };
+            let result = write_task.await;
             let _ = this.update_in(cx, |entity, window, cx| {
                 if entity.generation != token {
                     return;
                 }
                 entity.in_flight = InFlight::None;
+                let Ok(result) = result else {
+                    cx.notify();
+                    return;
+                };
                 match result {
                     Ok(updated) => {
                         let competition_match_id = if emit_competition_switch
@@ -621,7 +652,6 @@ impl PlaySessionEntity {
             _observer: observer,
         };
         cx.notify();
-        true
     }
 
     fn handle_mutation_error(
@@ -705,5 +735,64 @@ impl PlaySessionEntity {
         if matches_stored {
             self.persist_session_id(None, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{AppContext, Entity, IntoElement, Render, TestAppContext, WindowOptions, div};
+
+    struct TestHost {
+        session: Entity<PlaySessionEntity>,
+    }
+
+    impl Render for TestHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui_kit::test]
+    async fn mutation_join_error_releases_single_flight_busy_lock(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.background_executor().allow_parking();
+            gpui_kit::init(cx);
+            TokioBridge::init(cx).unwrap();
+        });
+
+        let (window, host) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |_window, cx| {
+                    let session = cx.new(|_| PlaySessionEntity::new(None));
+                    cx.new(|_| TestHost { session })
+                })
+            })
+            .unwrap();
+        let entity = host.read_with(cx, |host, _| host.session.clone());
+
+        let observer = cx
+            .update_window(window, |_, window, cx| {
+                entity.update(cx, |ent, cx| {
+                    let panicking = TokioBridge::spawn_write(cx, async move {
+                        panic!("simulated play mutation panic");
+                    });
+                    ent.observe_mutation_task(None, false, false, panicking, window, cx);
+                    assert!(ent.is_busy() && ent.is_mutation_in_flight());
+                    match std::mem::replace(&mut ent.in_flight, InFlight::TestMutationLock) {
+                        InFlight::Mutation { _observer } => _observer,
+                        _ => unreachable!("expected InFlight::Mutation"),
+                    }
+                })
+            })
+            .unwrap();
+
+        observer.await;
+
+        entity.read_with(cx, |ent, _| {
+            assert!(!ent.is_busy());
+            assert!(!ent.is_mutation_in_flight());
+            assert!(ent.can_start_mutation());
+        });
     }
 }

@@ -1,9 +1,9 @@
 name: CI
 
-# Covers the default test tier: everything that needs at most PostgreSQL.
-# GNUbg, NeonGammon, import corpora, and the BGBlitz theme archives are not
-# available here; run the tests that need them locally
-# (docs/development/testing.md#verification).
+# Covers the default test tier: PostgreSQL, GPUI desktop, Python tools, and the
+# pinned macOS ARM64 NeonGammon wheel roundtrip. GNUbg, import corpora, and the
+# BGBlitz theme archives are not available here; run the tests that need them
+# locally (docs/development/testing.md#verification).
 #
 # Pull requests and pushes to main do not trigger a run; main is checked once a
 # night. Run the checks locally before merging, or start a run by hand:
@@ -103,3 +103,36 @@ jobs:
         with:
           python-version: '3.12'
       - run: python3 -m unittest discover -s tools -p 'test_*.py'
+
+  neongammon-wheel:
+    name: NeonGammon wheel (macOS ARM64)
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned NeonGammon wheel
+        run: |
+          python3 -m venv "$RUNNER_TEMP/neongammon-venv"
+          "$RUNNER_TEMP/neongammon-venv/bin/python" -m pip install \
+            --only-binary=:all: --require-hashes \
+            -r tools/open-sage/requirements-macos-arm64.lock
+      - name: Verify NeonGammon probe (1-ply and 2-ply)
+        run: |
+          "$RUNNER_TEMP/neongammon-venv/bin/python" tools/probe_open_sage.py \
+            --levels 1ply 2ply --output "$RUNNER_TEMP/probe.json"
+      - name: Run live worker.py + open_sage roundtrip test
+        env:
+          NEONDOJO_SAGE_PYTHON: ${{ runner.temp }}/neongammon-venv/bin/python
+        run: |
+          cargo test --locked -p neondojo --test integration -- \
+            open_sage::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1

@@ -55,12 +55,16 @@ jobs:
             cat "$run_dir/parity/comparison.log" "$run_dir/parity/postgres.log" 2>/dev/null || true
             exit 1
           fi
-      - name: Reopen saved checker and cube decisions after deletion, backup, and restore
+      - name: Run full SQLite decision library suite
         run: |
           ./tools/with_standalone_sqlite.sh cargo test --locked --release \
             --target-dir target/local-desktop -p neondojo --lib \
-            decision_library::sqlite::tests::deleted_match_reopens_its_bookmarked_checker_and_cube_after_restart \
-            -- --exact
+            decision_library::sqlite
+      - name: Run live-SQLite GPUI decision review test
+        run: |
+          ./tools/with_standalone_sqlite.sh cargo test --locked --release \
+            --target-dir target/local-desktop -p neondojo-desktop --lib \
+            decision_review::tests::
       - name: Archive the tested standalone preview
         if: github.event_name == 'workflow_dispatch'
         id: preview

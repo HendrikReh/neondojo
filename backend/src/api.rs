@@ -161,16 +161,29 @@ impl AppState {
     pub(crate) fn subscribe_job_updates(
         &self,
     ) -> broadcast::Receiver<Option<crate::job_events::JobNotification>> {
-        self.job_notifications
-            .subscribe(&self.pool, &self.shutdown, &self.background_tasks)
+        self.job_notifications.subscribe()
     }
 
     pub fn subscribe_database_restores(&self) -> tokio::sync::watch::Receiver<()> {
-        self.job_notifications.subscribe_restores(
-            &self.pool,
-            &self.shutdown,
-            &self.background_tasks,
-        )
+        self.job_notifications.subscribe_restores()
+    }
+
+    pub fn notify_job_status(&self, job_id: Uuid) {
+        self.job_notifications
+            .notify(job_id, crate::job_events::JobEventKind::Status);
+    }
+
+    pub fn notify_job_progress(&self, job_id: Uuid) {
+        self.job_notifications
+            .notify(job_id, crate::job_events::JobEventKind::Progress);
+    }
+
+    pub fn notify_job_events_recheck(&self) {
+        self.job_notifications.notify_recheck();
+    }
+
+    pub(crate) fn notify_database_restored(&self) {
+        self.job_notifications.notify_restored();
     }
 
     pub(crate) fn wake_browse_match(&self, match_id: Uuid) {

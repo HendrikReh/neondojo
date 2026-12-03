@@ -228,10 +228,11 @@ fn parameters_are_documented_where_they_are_sent() {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn unknown_paths_and_methods_return_the_json_error_body(pool: PgPool) {
-    // The backend serves the web client as the fallback for every other path.
-    let app = support::app(&pool, "/unavailable").fallback(|| async { "web client" });
+    let app = support::app(&pool, "/unavailable");
     for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
         for uri in [
+            "/",
+            "/apiary",
             "/api",
             "/api/",
             "/api/unknown",
@@ -243,13 +244,6 @@ async fn unknown_paths_and_methods_return_the_json_error_body(pool: PgPool) {
             assert_eq!(status, 404, "{method} {uri}");
         }
     }
-    let page = app
-        .clone()
-        .oneshot(Request::get("/apiary").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    let page = page.into_body().collect().await.unwrap().to_bytes();
-    assert_eq!(&page[..], b"web client");
 
     for operation in operations() {
         // No endpoint has this method.

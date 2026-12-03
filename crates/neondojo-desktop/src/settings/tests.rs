@@ -1184,3 +1184,105 @@ async fn apply_draft_rebases_partial_commit_revision_and_retry_avoids_409(cx: &m
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+
+    let (window, settings) = open_settings(cx, SettingsCategory::Engines);
+    cx.update(|cx| {
+        cx.background_executor().allow_parking();
+        TokioBridge::init(cx).unwrap();
+    });
+
+    // 1. run_profile_mutation clears `saving` and `busy` when its Tokio task panics.
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |view, cx| {
+            view.run_profile_mutation(window, cx, async move {
+                panic!("simulated profile mutation panic");
+            });
+            assert!(view.saving);
+            assert!(view.busy.is_busy_cx(cx));
+        });
+    })
+    .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while settings.read_with(cx, |view, cx| view.saving || view.busy.is_busy_cx(cx)) {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for profile mutation busy lock to clear after JoinError"
+        );
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // 2. verify_sage clears `verifying_sage` and `busy` on JoinError.
+    let verify_task = cx
+        .update_window(window, |_, window, cx| {
+            settings.update(cx, |view, cx| {
+                view.verify_sage_generation = view.verify_sage_generation.wrapping_add(1);
+                let generation = view.verify_sage_generation;
+                view.verifying_sage = true;
+                view.busy.set_busy_cx(true, cx);
+                let panicking = TokioBridge::spawn_write(cx, async move {
+                    panic!("simulated open_sage verify panic");
+                });
+                view.observe_verify_sage(generation, panicking, window, cx);
+                view._verify_sage_task.take().unwrap()
+            })
+        })
+        .unwrap();
+    verify_task.await;
+    settings.read_with(cx, |view, cx| {
+        assert!(!view.verifying_sage);
+        assert!(!view.busy.is_busy_cx(cx));
+    });
+
+    // 3. check_gnubg clears `checking_gnubg` on JoinError.
+    let gnubg_task = cx
+        .update_window(window, |_, window, cx| {
+            settings.update(cx, |view, cx| {
+                view.gnubg_check_generation = view.gnubg_check_generation.wrapping_add(1);
+                let generation = view.gnubg_check_generation;
+                view.checking_gnubg = true;
+                let panicking = TokioBridge::spawn_read(cx, async move {
+                    panic!("simulated gnubg check panic");
+                });
+                view.observe_check_gnubg(
+                    generation,
+                    view.draft.draft_host.gnubg_path.clone(),
+                    view.draft.draft_host.gnubg_threads,
+                    panicking,
+                    window,
+                    cx,
+                );
+                view._gnubg_check_task.take().unwrap()
+            })
+        })
+        .unwrap();
+    gnubg_task.await;
+    settings.read_with(cx, |view, _| {
+        assert!(!view.checking_gnubg);
+    });
+
+    // 4. load_from_backend clears `loading` on JoinError.
+    let load_task = cx
+        .update_window(window, |_, window, cx| {
+            settings.update(cx, |view, cx| {
+                view.load_generation = view.load_generation.wrapping_add(1);
+                let generation = view.load_generation;
+                view.loading = true;
+                let panicking = TokioBridge::spawn_read(cx, async move {
+                    panic!("simulated settings load panic");
+                });
+                view.observe_load_from_backend(generation, panicking, window, cx);
+                view._load_task.take().unwrap()
+            })
+        })
+        .unwrap();
+    load_task.await;
+    settings.read_with(cx, |view, _| {
+        assert!(!view.loading);
+    });
+}

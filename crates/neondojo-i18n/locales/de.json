@@ -1463,6 +1463,7 @@
     "importCounts": "Importiert: {imported} · Duplikate: {duplicates} · Fehlgeschlagen: {failed}",
     "importSkipped": "{count, plural, one {# Datei} other {# Dateien}} ohne unterstütztes Matchformat übersprungen, einschließlich versteckter Dateien.",
     "importFolderEmpty": "Der Ordner enthält keine unterstützten Matchdateien.",
+    "importDatabaseNotReady": "Datenbankverbindung ist noch nicht bereit.",
     "importStop": "Import anhalten",
     "importStopping": "Wird nach der aktuellen Datei angehalten …",
     "importedFile": "Importiert",
