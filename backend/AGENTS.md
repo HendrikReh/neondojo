@@ -25,12 +25,12 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the SQLite libra
 
 ## Main-app SQLite store
 
-[src/sqlite_store/](src/sqlite_store/) is the store the main app moves onto. The [port plan](../docs/superpowers/plans/2026-12-03-sqlite-main-port.md) lists the steps and the SQLite form of each PostgreSQL construct.
+[PR #449](https://github.com/HendrikReh/neondojo/pull/449) proposes `src/sqlite_store/` for the main app. Apply these rules when working on that store. The [port plan](https://github.com/HendrikReh/neondojo/blob/8b7714b3d312508eacc5f4299fccfde9acc37c83/docs/superpowers/plans/2026-12-03-sqlite-main-port.md) lists the steps and SQLite equivalents for PostgreSQL constructs.
 
 - **Writes and reads.** A write is a closure passed to `Store::write`. It runs inside `BEGIN IMMEDIATE` on the writer thread, commits on `Ok`, and rolls back on an error, a panic, or a cancelled caller. Read every precondition inside the closure. A read is a closure passed to `Store::read` and sees one snapshot. Never hold a transaction across an `.await`: call engines, parse files, and do other slow work between closures, then compare and commit. Use `Priority::Background` for import and worker commits so edits overtake them.
 - **Time and events.** Bind `WriteTx::now()` where PostgreSQL used `now()`. Publish notifications from `WriteTx::after_commit`, so no subscriber sees an uncommitted change.
-- **Columns.** Use the codecs in [codec.rs](src/sqlite_store/codec.rs): 16-byte UUIDs, UTC microseconds, checked booleans, JSON text, 26-byte boards. Reject non-finite numbers with `codec::finite`.
-- **Schema functions.** `lower()` in SQLite folds ASCII only. Use `nd_lower` and the other functions registered in [functions.rs](src/sqlite_store/functions.rs) in indexes, generated columns, and queries. A registered function is part of the file format: keep its results stable once a released schema version uses it.
+- **Columns.** Use the codecs in [codec.rs](https://github.com/HendrikReh/neondojo/blob/8b7714b3d312508eacc5f4299fccfde9acc37c83/backend/src/sqlite_store/codec.rs): 16-byte UUIDs, UTC microseconds, checked booleans, JSON text, 26-byte boards. Reject non-finite numbers with `codec::finite`.
+- **Schema functions.** `lower()` in SQLite folds ASCII only. Use `nd_lower` and the other functions registered in [functions.rs](https://github.com/HendrikReh/neondojo/blob/8b7714b3d312508eacc5f4299fccfde9acc37c83/backend/src/sqlite_store/functions.rs) in indexes, generated columns, and queries. A registered function is part of the file format: keep its results stable once a released schema version uses it.
 - **Tests.** Unit tests on a temporary library file: `cargo test -p neondojo --lib sqlite_store::`.
 
 ## SQLite library
@@ -57,7 +57,7 @@ The SQLite library in [src/decision_library/](src/decision_library/) backs NeonD
 
 ## PostgreSQL migrations and backups
 
-These apply to the areas still on PostgreSQL. New schema belongs in the [SQLite library](#sqlite-library).
+These rules apply to areas still on PostgreSQL. Put new schema in the SQLite store that owns the workflow. [Main-app store](#main-app-sqlite-store) · [Standalone library](#sqlite-library)
 
 - [backend/migrations/0001_schema.sql](migrations/0001_schema.sql) is the immutable schema baseline consolidating former migrations 0001–0084; [backend/src/schema_migrations.rs](src/schema_migrations.rs) adopts older databases automatically. Never edit `0001_schema.sql` or already-applied migrations.
 - Add new schema changes as sequential migrations after the latest file in `backend/migrations/`. Remember that every migration changes the backup schema fingerprint — verify backup/restore impact in [backend/src/database_backup.rs](src/database_backup.rs).
