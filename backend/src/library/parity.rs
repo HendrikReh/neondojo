@@ -102,6 +102,34 @@ impl OnLibrary {
         }
     }
 
+    /// A facade on a library transferred from the PostgreSQL database `pool`.
+    pub(crate) async fn transferred(
+        pool: &PgPool,
+        gnubg: &str,
+        configure: impl FnOnce(AppState) -> AppState,
+    ) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("library.neondojo-sqlite");
+        super::transfer::transfer(pool, &path, |_| {})
+            .await
+            .unwrap();
+        let library = Library::open(path).await.unwrap();
+        let state = AppState::on_library(
+            library.clone(),
+            Engine::new(gnubg.into()),
+            AssessmentProvider::from_env(&[]),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        Self {
+            facade: BackendFacade::new(configure(state)),
+            library,
+            _folder: folder,
+        }
+    }
+
     pub(crate) fn store(&self) -> &crate::sqlite_store::Store {
         self.library.store()
     }
@@ -140,7 +168,30 @@ pub(crate) async fn compare(
     let mut found = Transcript::default();
     Box::pin(scenario(&library.facade, &mut found)).await;
     library.close().await;
+    require_same(&found, &expected);
+}
 
+/// Transfer the PostgreSQL database `pool` into a new library, run
+/// `scenario` on both, and require the same answers from both. Rows the
+/// caller seeded arrive in the library with their ids.
+pub(crate) async fn compare_transferred(
+    pool: PgPool,
+    gnubg: &str,
+    configure: impl Fn(AppState) -> AppState,
+    scenario: impl AsyncFn(&BackendFacade, &mut Transcript),
+) {
+    let library = OnLibrary::transferred(&pool, gnubg, &configure).await;
+    let postgres = BackendFacade::new(configure(AppState::new(pool, Engine::new(gnubg.into()))));
+    let mut expected = Transcript::default();
+    Box::pin(scenario(&postgres, &mut expected)).await;
+
+    let mut found = Transcript::default();
+    Box::pin(scenario(&library.facade, &mut found)).await;
+    library.close().await;
+    require_same(&found, &expected);
+}
+
+fn require_same(found: &Transcript, expected: &Transcript) {
     assert_eq!(found.steps.len(), expected.steps.len());
     for (found, expected) in found.steps.iter().zip(&expected.steps) {
         assert_eq!(

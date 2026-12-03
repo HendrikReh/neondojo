@@ -18,12 +18,39 @@ pub(crate) async fn require_review_available_in(state: &AppState, match_id: Uuid
     Ok(())
 }
 
-/// [`active_competition_sql`] on a library, for a `play_sessions` row named
-/// `live`. SQLite's `->>` keeps a JSON number a number, so `match_length` is
-/// compared as text the way PostgreSQL reads it.
-pub(crate) const ACTIVE_COMPETITION_SQLITE: &str = "(coalesce(live.state->>'play_mode', 'competition') = 'competition'
-    AND NOT (live.state->>'phase' = 'match_over'
-        OR (CAST(live.state->>'match_length' AS TEXT) = '0' AND live.state->>'phase' = 'game_over')))";
+/// [`finished_session_sql`] on a library. SQLite's `->>` keeps a JSON number
+/// a number, so `match_length` is compared as text the way PostgreSQL reads it.
+macro_rules! finished_session_sqlite {
+    ($session:literal) => {
+        concat!(
+            "(",
+            $session,
+            ".state->>'phase' = 'match_over' OR (CAST(",
+            $session,
+            ".state->>'match_length' AS TEXT) = '0' AND ",
+            $session,
+            ".state->>'phase' = 'game_over'))"
+        )
+    };
+}
+pub(crate) use finished_session_sqlite;
+
+/// [`active_competition_sql`] on a library.
+macro_rules! active_competition_sqlite {
+    ($session:literal) => {
+        concat!(
+            "(coalesce(",
+            $session,
+            ".state->>'play_mode', 'competition') = 'competition' AND NOT ",
+            $crate::play::finished_session_sqlite!($session),
+            ")"
+        )
+    };
+}
+pub(crate) use active_competition_sqlite;
+
+/// [`active_competition_sqlite`] for a `play_sessions` row named `live`.
+pub(crate) const ACTIVE_COMPETITION_SQLITE: &str = active_competition_sqlite!("live");
 
 /// [`review_blocked_sql`] on a library.
 pub(crate) fn review_blocked(db: &rusqlite::Connection, match_id: Uuid) -> anyhow::Result<bool> {

@@ -7,6 +7,7 @@
 //! | `catalog_match_players` and `resolve_imported_player` | [`catalog_match_players`] |
 //! | `positions_played_record_*` | [`store_played_record_fingerprints`] |
 //! | `imported_analyses_revision_*` | [`mark_imported_analysis_rows`] |
+//! | `matches_invalidate_decision_index` | [`forget_decision_index_match`] |
 //!
 //! Each caller runs the function after every statement that would have fired
 //! the trigger, so a library holds the same derived rows as PostgreSQL.
@@ -214,5 +215,15 @@ pub(crate) fn mark_imported_analysis_rows(db: &Connection, match_ids: &[Uuid]) -
             params![Id(id), revision],
         )?;
     }
+    Ok(())
+}
+
+/// Drop the decision search's cached rows of a match whose players, played
+/// date or import instant changed; a search rebuilds them.
+pub(crate) fn forget_decision_index_match(db: &Connection, match_id: Uuid) -> Result<()> {
+    db.execute(
+        "DELETE FROM decision_index_matches WHERE match_id = ?1",
+        [Id(match_id)],
+    )?;
     Ok(())
 }

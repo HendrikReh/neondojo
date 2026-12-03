@@ -560,7 +560,6 @@ CREATE TABLE jobs (
     plies INTEGER NOT NULL,
     status TEXT NOT NULL,
     progress INTEGER NOT NULL DEFAULT 0,
-    result TEXT CHECK (json_valid(result)),
     error TEXT,
     attempts INTEGER NOT NULL DEFAULT 0,
     lease_token BLOB CHECK (length(lease_token) = 16),
@@ -574,6 +573,8 @@ CREATE TABLE jobs (
     engine_config TEXT NOT NULL DEFAULT 'legacy',
     engine_snapshot TEXT CHECK (json_valid(engine_snapshot)),
     source_revision INTEGER NOT NULL DEFAULT -1,
+    -- Large values last, as in matches.
+    result TEXT CHECK (json_valid(result)),
     PRIMARY KEY (id),
     CONSTRAINT jobs_match_uuid_fkey FOREIGN KEY (match_uuid) REFERENCES matches(id) ON DELETE CASCADE,
     CONSTRAINT jobs_position_uuid_fkey FOREIGN KEY (position_uuid) REFERENCES positions(id) ON DELETE CASCADE,
@@ -777,8 +778,6 @@ CREATE TABLE matches (
     black TEXT NOT NULL,
     match_length INTEGER NOT NULL,
     position_count INTEGER NOT NULL,
-    original BLOB NOT NULL,
-    sgf TEXT NOT NULL,
     search_text TEXT GENERATED ALWAYS AS (nd_lower(((((white || ' ') || black) || ' ') || filename))) STORED,
     created_at INTEGER NOT NULL,
     database_id BLOB NOT NULL DEFAULT x'81a18d0f38c14db881c0a743adbc4480' CHECK (length(database_id) = 16),
@@ -811,6 +810,10 @@ CREATE TABLE matches (
     games_cataloged INTEGER NOT NULL DEFAULT 0 CHECK (games_cataloged IN (0, 1)),
     beaver_enabled INTEGER CHECK (beaver_enabled IN (0, 1)),
     max_cube_value INTEGER,
+    -- Large values last: SQLite walks a row's overflow pages to reach any
+    -- column stored after them.
+    original BLOB NOT NULL,
+    sgf TEXT NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT matches_database_sha256_key UNIQUE (database_id, sha256),
     CONSTRAINT matches_match_no_key UNIQUE (match_no),
@@ -912,15 +915,16 @@ CREATE TABLE opening_book_settings (
 CREATE TABLE play_sessions (
     id BLOB NOT NULL CHECK (length(id) = 16),
     version INTEGER NOT NULL DEFAULT 0,
-    state TEXT NOT NULL CHECK (json_valid(state)),
     gnubg_path TEXT NOT NULL,
-    sgf TEXT NOT NULL,
     native_id TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     library_match_id BLOB CHECK (length(library_match_id) = 16),
     library_archived INTEGER NOT NULL DEFAULT 0 CHECK (library_archived IN (0, 1)),
     paused_from_database_id BLOB CHECK (length(paused_from_database_id) = 16),
+    -- Large values last, as in matches.
+    state TEXT NOT NULL CHECK (json_valid(state)),
+    sgf TEXT NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT play_sessions_library_match_id_key UNIQUE (library_match_id),
     CONSTRAINT play_sessions_library_match_id_fkey FOREIGN KEY (library_match_id) REFERENCES matches(id) ON DELETE SET NULL,
@@ -1125,3 +1129,214 @@ CREATE TABLE virtual_player_profiles (
 ) STRICT;
 CREATE UNIQUE INDEX virtual_player_profiles_me ON virtual_player_profiles (is_me) WHERE is_me;
 CREATE UNIQUE INDEX virtual_player_profiles_name ON virtual_player_profiles (nd_lower(name));
+
+-- Views. PostgreSQL's `->>` always yields text; SQLite's yields a JSON number
+-- as a number, so comparisons and text output cast it.
+
+-- One imported analysis per decision: the first row with values in source order.
+CREATE VIEW primary_imported_analyses AS
+SELECT id, match_uuid, position_uuid, source_ordinal, game_no, source_move_no, kind, data
+FROM (
+    SELECT a.*, row_number() OVER (
+        PARTITION BY match_uuid, position_uuid, game_no, source_move_no, kind
+        ORDER BY nd_analysis_has_values(data) DESC, source_ordinal, id
+    ) AS nd_rank
+    FROM imported_analyses a
+)
+WHERE nd_rank = 1;
+
+-- Every analysis a match can be reviewed with, none while a competition on
+-- the match is still running. One view per kind of analysis, so a lookup for
+-- one match reads only that match's rows: SQLite does not push a correlated
+-- `match_id` into a compound view. `analysis_catalog_sources` is their union.
+
+-- Whole-match and game analyses.
+CREATE VIEW analysis_catalog_match_jobs AS
+SELECT m.id AS match_id,
+    'job:' || nd_uuid(j.id) AS analysis_id,
+    'native' AS source,
+    CASE WHEN j.game_no IS NULL THEN 'match' ELSE 'game' END AS scope,
+    j.id AS job_id,
+    j.created_at AS created_at,
+    j.status AS status,
+    j.status = 'completed' AND j.completed_games = j.total_games
+        AND (SELECT count(*) FROM match_analysis_games c
+             WHERE c.job_id = j.id AND (j.game_no IS NULL OR c.game_no = j.game_no)) >= j.total_games
+        AND NOT m.collection_only AS complete,
+    (SELECT count(*) FROM move_analyses a
+     JOIN match_analysis_games c ON c.job_id = a.job_id AND c.game_no = a.game_no
+     WHERE a.job_id = j.id AND (j.game_no IS NULL OR a.game_no = j.game_no) AND a.kind = 'checker') AS checker_count,
+    (SELECT count(*) FROM move_analyses a
+     JOIN match_analysis_games c ON c.job_id = a.job_id AND c.game_no = a.game_no
+     WHERE a.job_id = j.id AND (j.game_no IS NULL OR a.game_no = j.game_no) AND a.kind = 'cube') AS cube_count,
+    coalesce(nullif(CAST(j.result ->> 'engine' AS TEXT), ''),
+        CASE WHEN j.engine_snapshot ->> 'engine_id' = 'bgsage' THEN 'NeonGammon' ELSE 'GNU Backgammon' END) AS engine,
+    j.plies || '-ply cubeful' AS depth,
+    j.game_no AS game_no,
+    NULL AS position_id
+FROM matches m
+JOIN jobs j ON j.match_uuid = m.id AND j.source_revision = m.source_revision AND j.kind = 'match'
+WHERE j.status IN ('completed', 'running', 'failed')
+  AND EXISTS (SELECT 1 FROM match_analysis_games c
+              WHERE c.job_id = j.id AND (j.game_no IS NULL OR c.game_no = j.game_no))
+  AND (EXISTS (SELECT 1 FROM move_analyses a
+               JOIN match_analysis_games c ON c.job_id = a.job_id AND c.game_no = a.game_no
+               WHERE a.job_id = j.id AND (j.game_no IS NULL OR a.game_no = j.game_no))
+       OR EXISTS (SELECT 1 FROM match_analysis_games c
+                  WHERE c.job_id = j.id AND (j.game_no IS NULL OR c.game_no = j.game_no)
+                    AND CAST(c.summary ->> 'completed_games' AS TEXT) = '1'
+                    AND CAST(c.summary ->> 'total_games' AS TEXT) = '1'))
+  AND NOT EXISTS (SELECT 1 FROM play_sessions live
+                  WHERE live.library_match_id = m.id
+                    AND coalesce(live.state ->> 'play_mode', 'competition') = 'competition'
+                    AND live.state ->> 'phase' <> 'match_over'
+                    AND NOT (CAST(live.state ->> 'match_length' AS TEXT) = '0'
+                             AND live.state ->> 'phase' = 'game_over'));
+
+-- Position analyses with candidates.
+CREATE VIEW analysis_catalog_position_jobs AS
+SELECT m.id AS match_id,
+    'job:' || nd_uuid(j.id) AS analysis_id,
+    'native' AS source,
+    'position' AS scope,
+    j.id AS job_id,
+    j.created_at AS created_at,
+    j.status AS status,
+    1 AS complete,
+    1 AS checker_count,
+    0 AS cube_count,
+    coalesce(nullif(CAST(j.result ->> 'engine' AS TEXT), ''),
+        CASE WHEN j.engine_snapshot ->> 'engine_id' = 'bgsage' THEN 'NeonGammon' ELSE 'GNU Backgammon' END) AS engine,
+    j.plies || '-ply' AS depth,
+    p.game_no AS game_no,
+    p.id AS position_id
+FROM matches m
+JOIN positions p ON p.match_uuid = m.id
+JOIN jobs j ON j.position_uuid = p.id AND j.kind = 'analysis' AND j.source_revision = m.source_revision
+WHERE j.status = 'completed'
+  -- Implied by the next line; stated so jobs_catalog_position applies.
+  AND j.result IS NOT NULL
+  AND json_type(j.result, '$.candidates') = 'array'
+  AND json_array_length(j.result, '$.candidates') > 0
+  AND NOT EXISTS (SELECT 1 FROM play_sessions live
+                  WHERE live.library_match_id = m.id
+                    AND coalesce(live.state ->> 'play_mode', 'competition') = 'competition'
+                    AND live.state ->> 'phase' <> 'match_over'
+                    AND NOT (CAST(live.state ->> 'match_length' AS TEXT) = '0'
+                             AND live.state ->> 'phase' = 'game_over'));
+
+-- The analysis imported with the source file.
+CREATE VIEW analysis_catalog_imported AS
+SELECT m.id AS match_id,
+    'imported:' || nd_uuid(m.id) AS analysis_id,
+    'imported' AS source,
+    'match' AS scope,
+    NULL AS job_id,
+    m.created_at AS created_at,
+    'completed' AS status,
+    0 AS complete,
+    (SELECT count(*) FROM primary_imported_analyses a
+     WHERE a.match_uuid = m.id AND a.kind = 'checker' AND nd_analysis_has_values(a.data)) AS checker_count,
+    (SELECT count(*) FROM primary_imported_analyses a
+     WHERE a.match_uuid = m.id AND a.kind = 'cube' AND nd_analysis_has_values(a.data)) AS cube_count,
+    coalesce((SELECT group_concat(engine, ', ' ORDER BY engine) FROM (
+        SELECT DISTINCT nullif(concat_ws(' ', CAST(a.data ->> 'engine' AS TEXT),
+                                         CAST(a.data ->> 'engine_version' AS TEXT)), '') AS engine
+        FROM primary_imported_analyses a
+        WHERE a.match_uuid = m.id AND a.kind IN ('checker', 'cube') AND nd_analysis_has_values(a.data))),
+        'Imported') AS engine,
+    (SELECT group_concat(depth, ', ' ORDER BY depth) FROM (
+        SELECT DISTINCT CAST(a.data ->> 'depth' AS TEXT) AS depth
+        FROM primary_imported_analyses a
+        WHERE a.match_uuid = m.id AND a.kind IN ('checker', 'cube') AND nd_analysis_has_values(a.data))) AS depth,
+    NULL AS game_no,
+    NULL AS position_id
+FROM matches m
+WHERE EXISTS (SELECT 1 FROM imported_analyses a
+              WHERE a.match_uuid = m.id AND a.kind IN ('checker', 'cube')
+                AND nd_analysis_has_values(a.data))
+  AND NOT EXISTS (SELECT 1 FROM play_sessions live
+                  WHERE live.library_match_id = m.id
+                    AND coalesce(live.state ->> 'play_mode', 'competition') = 'competition'
+                    AND live.state ->> 'phase' <> 'match_over'
+                    AND NOT (CAST(live.state ->> 'match_length' AS TEXT) = '0'
+                             AND live.state ->> 'phase' = 'game_over'));
+
+CREATE VIEW analysis_catalog_sources AS
+SELECT * FROM analysis_catalog_match_jobs
+UNION ALL
+SELECT * FROM analysis_catalog_position_jobs
+UNION ALL
+SELECT * FROM analysis_catalog_imported;
+
+-- The analysis a match is reviewed with: the stored selection while it still
+-- names a catalog entry of the current source revision, otherwise the newest
+-- complete match analysis, the imported analysis, or the newest other
+-- completed analysis. Among equally new entries the greater analysis id
+-- wins; a 20-digit instant before the id makes one text order both. An
+-- analysis id names its source and job.
+CREATE VIEW effective_analysis_selections AS
+SELECT match_id, analysis_id,
+    CASE WHEN analysis_id LIKE 'job:%' THEN unhex(replace(substr(analysis_id, 5), '-', '')) END AS job_id,
+    CASE WHEN analysis_id LIKE 'imported:%' THEN 'imported' ELSE 'native' END AS source
+FROM (
+    SELECT m.id AS match_id,
+        CASE WHEN selected.analysis_id IS NOT NULL THEN
+            CASE WHEN selected.source_revision <> m.source_revision THEN NULL
+                 WHEN selected.analysis_id LIKE 'imported:%' THEN (
+                     SELECT a.analysis_id FROM analysis_catalog_imported a
+                     WHERE a.match_id = m.id AND a.analysis_id = selected.analysis_id)
+                 ELSE coalesce((
+                     SELECT a.analysis_id FROM analysis_catalog_match_jobs a
+                     WHERE a.match_id = m.id AND a.analysis_id = selected.analysis_id), (
+                     SELECT a.analysis_id FROM analysis_catalog_position_jobs a
+                     WHERE a.match_id = m.id AND a.analysis_id = selected.analysis_id))
+            END
+        ELSE coalesce((
+            SELECT a.analysis_id FROM analysis_catalog_match_jobs a
+            WHERE a.match_id = m.id AND a.status = 'completed' AND a.scope = 'match' AND a.complete
+            ORDER BY a.created_at DESC, a.analysis_id DESC
+            LIMIT 1
+        ), (
+            SELECT a.analysis_id FROM analysis_catalog_imported a WHERE a.match_id = m.id
+        ), nullif(substr(max(coalesce((
+            SELECT printf('%020d', a.created_at) || a.analysis_id FROM analysis_catalog_match_jobs a
+            WHERE a.match_id = m.id AND a.status = 'completed'
+              AND (a.scope <> 'match' OR a.complete OR m.collection_only)
+              AND NOT (a.scope = 'match' AND a.complete)
+            ORDER BY a.created_at DESC, a.analysis_id DESC
+            LIMIT 1
+        ), ''), coalesce((
+            SELECT printf('%020d', a.created_at) || a.analysis_id FROM analysis_catalog_position_jobs a
+            WHERE a.match_id = m.id
+            ORDER BY a.created_at DESC, a.analysis_id DESC
+            LIMIT 1
+        ), '')), 21), '')) END AS analysis_id
+    FROM matches m
+    LEFT JOIN analysis_selections selected ON selected.match_id = m.id
+)
+WHERE analysis_id IS NOT NULL;
+
+-- Each catalogued side of a match with the profile it belongs to. A side is
+-- rated unless the match was played with assistance or is a competition
+-- still running.
+CREATE VIEW player_match_sides AS
+SELECT a.profile_id, mp.match_id, mp.side,
+    NOT m.play_assisted AND (m.play_mode IS NULL OR (
+        m.play_mode = 'competition'
+        AND NOT EXISTS (
+            SELECT 1 FROM play_sessions s
+            WHERE s.library_match_id = m.id
+              AND s.state ->> 'phase' <> 'match_over'
+              AND NOT (CAST(s.state ->> 'match_length' AS TEXT) = '0'
+                       AND s.state ->> 'phase' = 'game_over')
+        ))) AS rated
+FROM match_players mp
+JOIN player_aliases a ON a.id = mp.alias_id
+JOIN matches m ON m.id = mp.match_id;
+
+-- A virtual profile's sides are exactly its members' sides.
+CREATE VIEW virtual_player_sides AS
+SELECT v.virtual_id, s.match_id, s.side, s.rated
+FROM virtual_player_members v
+JOIN player_match_sides s ON s.profile_id = v.profile_id;

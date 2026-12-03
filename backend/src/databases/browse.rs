@@ -1,5 +1,8 @@
 use super::*;
 
+mod sqlite;
+pub(crate) use sqlite::{browse_library, library_analysis_statuses_on_library, library_match};
+
 pub(super) const MATCH_PLAY_JOIN: &str = " LEFT JOIN play_sessions ps ON ps.library_match_id=m.id";
 
 pub(super) const MATCH_NOTE_JOIN: &str = " LEFT JOIN annotations a ON a.match_uuid=m.id";
@@ -450,11 +453,27 @@ fn prepare_browse_plan(p: &mut LibraryQuery) -> ApiResult<(BrowsePlan, Option<St
     ))
 }
 
-async fn resolve_browse_cursor(
-    pool: &PgPool,
+/// Sorts whose value may be missing, so a cursor may carry no key.
+const NULLABLE_SORTS: &[&str] = &[
+    "played_at",
+    "white_pr",
+    "black_pr",
+    "tournament",
+    "analysis_status",
+    "tags",
+    "comment",
+    "score",
+    "play_mode",
+    "opponent",
+    "player_score",
+    "player_pr",
+];
+
+/// The cursor in `after`, checked against the plan of the page it continues.
+/// An anchor cursor still needs its key read from the anchor row.
+fn decode_browse_cursor(
     after: Option<String>,
     plan: &BrowsePlan,
-    p: &LibraryQuery,
 ) -> ApiResult<Option<LibraryCursor>> {
     let Some(raw) = after else {
         return Ok(None);
@@ -462,7 +481,7 @@ async fn resolve_browse_cursor(
     if raw.len() > crate::cursor::DEFAULT_MAX_LEN {
         return Err(ApiError::invalid("Cursor is too long"));
     }
-    let mut c: LibraryCursor = crate::cursor::decode(
+    let c: LibraryCursor = crate::cursor::decode(
         &raw,
         crate::cursor::DEFAULT_MAX_LEN,
         "Cursor is invalid or belongs to different filters",
@@ -479,6 +498,38 @@ async fn resolve_browse_cursor(
     {
         return Err(ApiError::invalid("Cursor contains an invalid anchor"));
     }
+    Ok(Some(c))
+}
+
+/// Refuse a cursor key that the sort cannot produce.
+fn check_cursor_key(c: &LibraryCursor, plan: &BrowsePlan) -> ApiResult<()> {
+    let valid = match c.key.as_deref() {
+        None => NULLABLE_SORTS.contains(&plan.sort.as_str()),
+        Some(key) => match plan.cast {
+            "integer" => key.parse::<i32>().is_ok(),
+            "bigint" => key.parse::<i64>().is_ok(),
+            "integer[]" => valid_score_key(key),
+            "float8" => key.parse::<f64>().is_ok_and(f64::is_finite),
+            "date" => NaiveDate::parse_from_str(key, "%Y-%m-%d").is_ok(),
+            "timestamptz" => DateTime::parse_from_str(key, "%Y-%m-%d %H:%M:%S%.f%#z").is_ok(),
+            _ => c.anchor || key.chars().count() <= 2048,
+        },
+    };
+    if !valid {
+        return Err(ApiError::invalid("Cursor contains an invalid sort value"));
+    }
+    Ok(())
+}
+
+async fn resolve_browse_cursor(
+    pool: &PgPool,
+    after: Option<String>,
+    plan: &BrowsePlan,
+    p: &LibraryQuery,
+) -> ApiResult<Option<LibraryCursor>> {
+    let Some(mut c) = decode_browse_cursor(after, plan)? else {
+        return Ok(None);
+    };
     if c.anchor {
         // Use the same filters as the page, so a deleted anchor or one that
         // has left the current scope produces a validation error.
@@ -511,35 +562,7 @@ async fn resolve_browse_cursor(
             })?;
         c.key = row.try_get("cursor_key").map_err(anyhow::Error::from)?;
     }
-    let valid = match c.key.as_deref() {
-        None => [
-            "played_at",
-            "white_pr",
-            "black_pr",
-            "tournament",
-            "analysis_status",
-            "tags",
-            "comment",
-            "score",
-            "play_mode",
-            "opponent",
-            "player_score",
-            "player_pr",
-        ]
-        .contains(&plan.sort.as_str()),
-        Some(key) => match plan.cast {
-            "integer" => key.parse::<i32>().is_ok(),
-            "bigint" => key.parse::<i64>().is_ok(),
-            "integer[]" => valid_score_key(key),
-            "float8" => key.parse::<f64>().is_ok_and(f64::is_finite),
-            "date" => NaiveDate::parse_from_str(key, "%Y-%m-%d").is_ok(),
-            "timestamptz" => DateTime::parse_from_str(key, "%Y-%m-%d %H:%M:%S%.f%#z").is_ok(),
-            _ => c.anchor || key.chars().count() <= 2048,
-        },
-    };
-    if !valid {
-        return Err(ApiError::invalid("Cursor contains an invalid sort value"));
-    }
+    check_cursor_key(&c, plan)?;
     Ok(Some(c))
 }
 
@@ -656,6 +679,45 @@ fn push_browse_query<'a>(
     Ok(())
 }
 
+/// One row of a browse page with what its cursor needs.
+struct BrowseRow {
+    item: DatabaseMatch,
+    occurrence: Option<OccurrenceCursor>,
+    /// The sort value as cursor text; unused by anchor cursors.
+    key: Option<String>,
+}
+
+/// The page of `rows`, which hold up to one row more than the plan's limit.
+fn assemble_page(
+    rows: Vec<BrowseRow>,
+    plan: &BrowsePlan,
+    total: Option<i64>,
+) -> ApiResult<LibraryPage> {
+    let more = rows.len() > plan.limit as usize;
+    let mut items = Vec::new();
+    let mut last = None;
+    for row in rows.into_iter().take(plan.limit as usize) {
+        last = Some(LibraryCursor {
+            occurrence: row.occurrence,
+            scope: plan.scope.clone(),
+            key: if plan.compact { None } else { row.key },
+            id: row.item.id,
+            anchor: plan.compact,
+        });
+        items.push(row.item);
+    }
+    let next_cursor = if more {
+        last.map(|c| crate::cursor::encode(&c)).transpose()?
+    } else {
+        None
+    };
+    Ok(LibraryPage {
+        items,
+        next_cursor,
+        total,
+    })
+}
+
 fn map_browse_rows(
     mut rows: Vec<sqlx::postgres::PgRow>,
     plan: &BrowsePlan,
@@ -668,10 +730,8 @@ fn map_browse_rows(
     } else {
         None
     };
-    let more = rows.len() > plan.limit as usize;
-    let mut items = Vec::new();
-    let mut last = None;
-    for row in rows.iter().take(plan.limit as usize) {
+    let mut page = Vec::with_capacity(rows.len());
+    for row in rows.iter().take(plan.limit as usize + 1) {
         let mut m = <DatabaseMatch as sqlx::FromRow<sqlx::postgres::PgRow>>::from_row(row)
             .map_err(anyhow::Error::from)?;
         if p.player_scope().is_some() {
@@ -703,29 +763,18 @@ fn map_browse_rows(
         } else {
             None
         };
-        last = Some(LibraryCursor {
+        let key = if plan.compact {
+            None
+        } else {
+            row.try_get("cursor_key").map_err(anyhow::Error::from)?
+        };
+        page.push(BrowseRow {
+            item: m,
             occurrence,
-            scope: plan.scope.clone(),
-            key: if plan.compact {
-                None
-            } else {
-                row.try_get("cursor_key").map_err(anyhow::Error::from)?
-            },
-            id: m.id,
-            anchor: plan.compact,
+            key,
         });
-        items.push(m);
     }
-    let next_cursor = if more {
-        last.map(|c| crate::cursor::encode(&c)).transpose()?
-    } else {
-        None
-    };
-    Ok(LibraryPage {
-        items,
-        next_cursor,
-        total,
-    })
+    assemble_page(page, plan, total)
 }
 
 pub async fn browse(pool: &PgPool, mut p: LibraryQuery) -> ApiResult<LibraryPage> {

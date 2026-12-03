@@ -1,7 +1,8 @@
 //! SQL functions used by the main library schema.
 //!
 //! They replace the PostgreSQL functions `position_browser_context`,
-//! `checker_pips` and `imported_analysis_has_values`. Generated columns and
+//! `checker_pips` and `imported_analysis_has_values`; `nd_uuid` prints a
+//! UUID the way PostgreSQL's `::text` does, for the analysis ids of views. Generated columns and
 //! indexes store their results, so a change in behavior needs a schema
 //! version that rebuilds those columns and indexes.
 
@@ -211,6 +212,15 @@ pub fn register(db: &Connection) -> rusqlite::Result<()> {
             (ValueRef::Blob(board), ValueRef::Integer(side)) if board.len() == 26 => {
                 Some(checker_pips(board, side))
             }
+            _ => None,
+        })
+    })?;
+    // nd_uuid(blob) -> the UUID as PostgreSQL prints it; NULL for anything else.
+    db.create_scalar_function("nd_uuid", 1, SCHEMA_FUNCTION, |context| {
+        Ok(match context.get_raw(0) {
+            ValueRef::Blob(bytes) => uuid::Uuid::from_slice(bytes)
+                .ok()
+                .map(|id| id.hyphenated().to_string()),
             _ => None,
         })
     })?;

@@ -93,10 +93,10 @@ async fn remove(
 }
 
 pub(crate) async fn get_metadata_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
 ) -> Result<DatabaseMatch, DomainError> {
-    Ok(database_match(pool, id).await?)
+    Ok(match_row(state, id).await?)
 }
 
 pub(crate) async fn update_metadata_service(
@@ -117,9 +117,12 @@ pub(crate) async fn update_metadata_service(
     {
         return Err(DomainError::invalid("Invalid match metadata"));
     }
-    write_match_metadata(&state.pool, id, w).await?;
+    match state.library() {
+        Some(library) => sqlite::write_match_metadata(library, id, w).await?,
+        None => write_match_metadata(&state.pool, id, w).await?,
+    }
     state.wake_browse_match(id);
-    Ok(database_match(&state.pool, id).await?)
+    Ok(match_row(state, id).await?)
 }
 
 pub(crate) async fn apply_actions_service(
@@ -355,7 +358,7 @@ pub(super) async fn library_matches(
     State(s): State<AppState>,
     Query(q): Query<LibraryQuery>,
 ) -> ApiResult<Json<LibraryPage>> {
-    Ok(Json(browse(&s.pool, q).await?))
+    Ok(Json(browse_in(&s, q).await?))
 }
 
 #[utoipa::path(get,path="/api/matches/{id}/metadata",params(("id"=Uuid,Path)),responses((status=200,body=DatabaseMatch),(status=404,body=ErrorBody)),tag="Databases")]
@@ -363,7 +366,7 @@ pub(super) async fn get_metadata(
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<DatabaseMatch>> {
-    Ok(Json(get_metadata_service(&s.pool, id).await?))
+    Ok(Json(get_metadata_service(&s, id).await?))
 }
 
 #[utoipa::path(put,path="/api/matches/{id}/metadata",params(("id"=Uuid,Path)),request_body=MetadataWrite,responses((status=200,body=DatabaseMatch),(status=409,body=ErrorBody)),tag="Databases")]

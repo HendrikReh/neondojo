@@ -11,6 +11,8 @@ pub mod functions;
 pub mod transfer;
 
 #[cfg(test)]
+mod browse_tests;
+#[cfg(test)]
 mod import_tests;
 #[cfg(test)]
 pub(crate) mod parity;

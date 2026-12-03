@@ -50,6 +50,36 @@ pub(crate) use routes::{
 };
 pub use source_metadata::{SourceMetadata, backfill_source_metadata, source_metadata};
 
+/// [`browse`] on the store `state` runs on.
+pub async fn browse_in(state: &AppState, query: LibraryQuery) -> ApiResult<LibraryPage> {
+    match state.library() {
+        Some(library) => browse_library(library, query).await,
+        None => browse(&state.pool, query).await,
+    }
+}
+
+/// [`library_analysis_statuses`] on the store `state` runs on.
+pub(crate) async fn library_analysis_statuses_in(
+    state: &AppState,
+    match_ids: &[Uuid],
+    changed_job: Option<Uuid>,
+) -> anyhow::Result<Vec<(Uuid, Option<String>)>> {
+    match state.library() {
+        Some(library) => {
+            library_analysis_statuses_on_library(library, match_ids.to_vec(), changed_job).await
+        }
+        None => library_analysis_statuses(&state.pool, match_ids, changed_job).await,
+    }
+}
+
+/// The library row of one match on the store `state` runs on.
+async fn match_row(state: &AppState, id: Uuid) -> ApiResult<DatabaseMatch> {
+    match state.library() {
+        Some(library) => library_match(library, id).await,
+        None => database_match(&state.pool, id).await,
+    }
+}
+
 /// The collection that receives imports when the caller names none.
 pub(crate) async fn default_collection(state: &AppState) -> anyhow::Result<Uuid> {
     match state.library() {

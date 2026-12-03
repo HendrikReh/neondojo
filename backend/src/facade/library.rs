@@ -57,7 +57,7 @@ impl BackendFacade {
     pub fn search_matches(&self, query: LibraryQuery) -> FacadeFuture<'_, LibraryPage> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            Ok(databases::browse(&self.state.pool, query).await?)
+            Ok(databases::browse_in(&self.state, query).await?)
         })
     }
 
@@ -69,7 +69,7 @@ impl BackendFacade {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
             Ok(
-                databases::library_analysis_statuses(&self.state.pool, match_ids, changed_job)
+                databases::library_analysis_statuses_in(&self.state, match_ids, changed_job)
                     .await?,
             )
         })
@@ -95,7 +95,7 @@ impl BackendFacade {
     pub fn get_match_metadata(&self, id: Uuid) -> FacadeFuture<'_, DatabaseMatch> {
         Box::pin(async move {
             let _guard = self.db_access_guard()?;
-            databases::get_metadata_service(&self.state.pool, id).await
+            databases::get_metadata_service(&self.state, id).await
         })
     }
 
