@@ -703,9 +703,42 @@ async fn board_import_installs_valid_selection_and_keeps_existing_files(cx: &mut
         std::fs::read(good).unwrap()
     );
     assert_eq!(
-        discover_bgblitz_themes(&installed).unwrap()[0].id,
+        discover_bgblitz_themes(&installed).unwrap().entries[0].id,
         "bgblitz:synthetic-board"
     );
+}
+
+#[gpui_kit::test]
+async fn board_settings_keeps_valid_bgblitz_theme_and_shows_warning_on_corrupt_zip(
+    cx: &mut TestAppContext,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let themes_dir = tmp.path().join("themes");
+    std::fs::create_dir_all(&themes_dir).unwrap();
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/synthetic-board.zip");
+    std::fs::copy(&fixture, themes_dir.join("synthetic-board.zip")).unwrap();
+    std::fs::write(themes_dir.join("aaa_corrupt.zip"), b"not a zip").unwrap();
+
+    let mut state = LocalUiState::default();
+    state.bootstrap.custom_themes_dir = Some(themes_dir);
+    let (window, settings) = open_settings_with_state(cx, SettingsCategory::Board, state);
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let view = settings.read(cx);
+        assert_eq!(view.bgblitz_themes.len(), 1);
+        assert_eq!(view.bgblitz_themes[0].id, "bgblitz:synthetic-board");
+        assert_eq!(view.bgblitz_scan_warnings.len(), 1);
+        assert_eq!(view.bgblitz_scan_warnings[0].filename, "aaa_corrupt.zip");
+        assert!(
+            window
+                .find("settings-board-tile-wrap-bgblitz:synthetic-board")
+                .visible()
+        );
+        assert!(window.find("settings-board-scan-warnings").visible());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

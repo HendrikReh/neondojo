@@ -20,6 +20,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// Default local PostgreSQL connection string used only when no `DATABASE_URL`,
@@ -209,24 +210,7 @@ fn assessment_dotenv_paths_from(
 
 /// Redacts any password segment in a PostgreSQL URI before surfacing it in UI banners.
 pub fn redact_database_url(url: &str) -> String {
-    let Some(scheme_end) = url.find("://") else {
-        return url.to_string();
-    };
-    let rest = &url[scheme_end + 3..];
-    let Some(at_pos) = rest.find('@') else {
-        return url.to_string();
-    };
-    let userinfo = &rest[..at_pos];
-    let host_and_path = &rest[at_pos..];
-    match userinfo.find(':') {
-        Some(colon) => format!(
-            "{}://{}:***{}",
-            &url[..scheme_end],
-            &userinfo[..colon],
-            host_and_path
-        ),
-        None => url.to_string(),
-    }
+    crate::diagnostics::redact_postgres_uri(url)
 }
 
 /// Parses a single `KEY=VALUE` entry from `.env` content via `dotenvy`.
@@ -453,6 +437,121 @@ impl BackendConnectionState {
     }
 }
 
+const SELF_RESTORE_DEDUP_WINDOW: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Default)]
+struct RestoreSyncInner {
+    in_flight: usize,
+    observed_during_in_flight: bool,
+    pending_self_until: Option<Instant>,
+    restore_epoch: u64,
+}
+
+/// Coordinates in-app backup restores with PostgreSQL `subscribe_database_restores()`
+/// notifications so out-of-band restores reset the shell while in-app restores
+/// never double-reset.
+#[derive(Debug, Default)]
+pub struct RestoreSyncState {
+    inner: Mutex<RestoreSyncInner>,
+}
+
+/// RAII guard tracking an active in-app `restore_backup_path` call.
+pub struct InAppRestoreGuard {
+    state: Arc<RestoreSyncState>,
+    finished: bool,
+}
+
+impl RestoreSyncState {
+    pub fn begin_in_app_restore(self: &Arc<Self>) -> InAppRestoreGuard {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.in_flight += 1;
+        }
+        InAppRestoreGuard {
+            state: Arc::clone(self),
+            finished: false,
+        }
+    }
+
+    /// Marks an in-app restore as completed so a matching PG `NOTIFY` arriving
+    /// shortly afterward is deduplicated instead of triggering a second reset.
+    pub fn mark_self_restore_completed(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.restore_epoch = guard.restore_epoch.wrapping_add(1);
+            guard.pending_self_until = Some(Instant::now() + SELF_RESTORE_DEDUP_WINDOW);
+        }
+    }
+
+    /// Evaluates an incoming `subscribe_database_restores()` notification.
+    ///
+    /// Returns `true` only for out-of-band restores that should trigger
+    /// `AppShell::trigger_app_reset("backup_restore")`.
+    pub fn should_trigger_out_of_band_reset(&self) -> bool {
+        let Ok(mut guard) = self.inner.lock() else {
+            return true;
+        };
+        if guard.in_flight > 0 {
+            guard.observed_during_in_flight = true;
+            return false;
+        }
+        if let Some(deadline) = guard.pending_self_until {
+            if Instant::now() <= deadline {
+                guard.pending_self_until = None;
+                return false;
+            }
+            guard.pending_self_until = None;
+        }
+        guard.restore_epoch = guard.restore_epoch.wrapping_add(1);
+        true
+    }
+
+    pub fn restore_epoch(&self) -> u64 {
+        self.inner
+            .lock()
+            .map(|guard| guard.restore_epoch)
+            .unwrap_or(0)
+    }
+
+    fn complete_in_app_restore(&self, succeeded: bool) -> bool {
+        let Ok(mut guard) = self.inner.lock() else {
+            return succeeded;
+        };
+        guard.in_flight = guard.in_flight.saturating_sub(1);
+        let observed = std::mem::take(&mut guard.observed_during_in_flight);
+        if succeeded {
+            guard.restore_epoch = guard.restore_epoch.wrapping_add(1);
+            guard.pending_self_until = if observed {
+                None
+            } else {
+                Some(Instant::now() + SELF_RESTORE_DEDUP_WINDOW)
+            };
+            true
+        } else {
+            if observed {
+                guard.restore_epoch = guard.restore_epoch.wrapping_add(1);
+            }
+            observed
+        }
+    }
+}
+
+impl InAppRestoreGuard {
+    /// Finishes the in-app restore and returns `true` when the caller should
+    /// trigger an app reset (either because restore succeeded or because a DB
+    /// restore notification arrived while it was running).
+    pub fn finish(mut self, succeeded: bool) -> bool {
+        self.finished = true;
+        self.state.complete_in_app_restore(succeeded)
+    }
+}
+
+impl Drop for InAppRestoreGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.state.complete_in_app_restore(false);
+        }
+    }
+}
+
 /// Shared desktop application services stored as a GPUI [`Global`].
 #[derive(Clone)]
 pub struct DesktopAppContext {
@@ -461,6 +560,7 @@ pub struct DesktopAppContext {
     pub board_atlas: Arc<Mutex<ThemeAtlasCache>>,
     pub board_config: BoardThemeConfig,
     pub reset_generation: u64,
+    pub restore_sync: Arc<RestoreSyncState>,
 }
 
 impl Global for DesktopAppContext {}
@@ -474,6 +574,7 @@ impl DesktopAppContext {
             board_atlas: Arc::new(Mutex::new(ThemeAtlasCache::new(themes_dir, 4))),
             board_config: BoardThemeConfig::default(),
             reset_generation: 0,
+            restore_sync: Arc::new(RestoreSyncState::default()),
         }
     }
 
