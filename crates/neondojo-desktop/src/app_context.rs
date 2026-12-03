@@ -19,7 +19,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -91,9 +91,19 @@ impl BootstrapConfig {
     }
 }
 
+static MAIN_LIBRARY: OnceLock<PathBuf> = OnceLock::new();
+
+/// Run this process on the SQLite library at `path` instead of PostgreSQL.
+/// Call it before the app starts. Only the areas already ported work there.
+pub fn open_main_library(path: PathBuf) {
+    MAIN_LIBRARY.get_or_init(|| path);
+}
+
 /// Resolved concrete startup settings ready for [`CoreRuntime::start`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedBootstrap {
+    /// The SQLite library chosen with `--main-library`. `database_url` is unused then.
+    pub library: Option<PathBuf>,
     pub database_url: String,
     pub gnubg_binary: String,
     pub custom_themes_dir: Option<PathBuf>,
@@ -106,8 +116,10 @@ pub struct ResolvedBootstrap {
 impl ResolvedBootstrap {
     /// Builds a [`CoreConfig`] from this resolved bootstrap specification.
     pub fn to_core_config(&self) -> anyhow::Result<CoreConfig> {
-        let options = PgConnectOptions::from_str(&self.database_url)?;
-        let mut config = CoreConfig::new(options);
+        let mut config = match &self.library {
+            Some(library) => CoreConfig::on_library(library.clone()),
+            None => CoreConfig::new(PgConnectOptions::from_str(&self.database_url)?),
+        };
         config.gnubg_binary = self.gnubg_binary.clone();
         let app_support = LocalUiState::app_support_dir();
         let exe = std::env::current_exe().ok();
@@ -122,9 +134,13 @@ impl ResolvedBootstrap {
         Ok(config)
     }
 
-    /// Returns a display-safe URL with any password replaced by `***`.
+    /// Returns the library path, or a display-safe URL with any password
+    /// replaced by `***`.
     pub fn redacted_database_url(&self) -> String {
-        redact_database_url(&self.database_url)
+        match &self.library {
+            Some(library) => library.display().to_string(),
+            None => redact_database_url(&self.database_url),
+        }
     }
 }
 
@@ -381,6 +397,7 @@ fn resolve_bootstrap_with_lookups(
         .or_else(|| bootstrap_file.parent().map(|dir| dir.join("themes")));
 
     ResolvedBootstrap {
+        library: MAIN_LIBRARY.get().cloned(),
         database_url,
         gnubg_binary,
         custom_themes_dir,

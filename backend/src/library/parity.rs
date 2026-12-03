@@ -1,0 +1,147 @@
+//! Runs one scenario through [`BackendFacade`] on PostgreSQL and on a new
+//! SQLite library, and compares what the two stores answered.
+//!
+//! A scenario records each answer in a [`Transcript`] and asserts what it
+//! expects. On its own it tests the library; [`compare`] also requires the
+//! PostgreSQL transcript to be the same, which is the parity check an area
+//! needs before it switches.
+
+use super::Library;
+use crate::{
+    api::AppState, domain_error::DomainError, engine::Engine, facade::BackendFacade,
+    match_assessment::AssessmentProvider,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+/// An executable path that cannot be started.
+pub(crate) const MISSING_GNUBG: &str = "/missing/gnubg";
+
+/// What a scenario was answered, step by step, without the values that
+/// legitimately differ between two runs: new ids are numbered in the order
+/// they appear, and times are blanked.
+#[derive(Default)]
+pub(crate) struct Transcript {
+    steps: Vec<Value>,
+    ids: Vec<String>,
+}
+
+impl Transcript {
+    /// Record `outcome` under `name` and hand it back.
+    pub(crate) fn step<T: Serialize>(
+        &mut self,
+        name: &str,
+        outcome: Result<T, DomainError>,
+    ) -> Result<T, DomainError> {
+        let mut answer = match &outcome {
+            Ok(value) => json!({ "ok": value }),
+            Err(error) => json!({ "error": format!("{:?}", error.kind), "body": error.body }),
+        };
+        self.neutralize(&mut answer);
+        self.steps.push(json!({ "step": name, "answer": answer }));
+        outcome
+    }
+
+    fn neutralize(&mut self, value: &mut Value) {
+        match value {
+            Value::String(text) if Uuid::try_parse(text).is_ok() => {
+                // The ids a new library starts with are the same everywhere.
+                if text.starts_with("00000000-0000-0000-0000-") {
+                    return;
+                }
+                let known = self.ids.iter().position(|id| id == text);
+                let number = known.unwrap_or_else(|| {
+                    self.ids.push(text.clone());
+                    self.ids.len() - 1
+                });
+                *text = format!("id {}", number + 1);
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| self.neutralize(item)),
+            Value::Object(fields) => {
+                for (key, field) in fields {
+                    if matches!(key.as_str(), "created_at" | "updated_at") && field.is_string() {
+                        *field = json!("time");
+                    } else {
+                        self.neutralize(field);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A facade on a new library in a temporary folder.
+pub(crate) struct OnLibrary {
+    pub(crate) facade: BackendFacade,
+    library: Library,
+    _folder: tempfile::TempDir,
+}
+
+impl OnLibrary {
+    pub(crate) async fn open(gnubg: &str, configure: impl FnOnce(AppState) -> AppState) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path().join("library.neondojo-sqlite"))
+            .await
+            .unwrap();
+        let state = AppState::on_library(
+            library.clone(),
+            Engine::new(gnubg.into()),
+            AssessmentProvider::from_env(&[]),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        Self {
+            facade: BackendFacade::new(configure(state)),
+            library,
+            _folder: folder,
+        }
+    }
+
+    pub(crate) async fn close(self) {
+        self.library.close().await.unwrap();
+    }
+}
+
+/// Run `scenario` on a new library alone. `gnubg` is the engine path a new
+/// installation starts with.
+pub(crate) async fn on_library(
+    gnubg: &str,
+    configure: impl FnOnce(AppState) -> AppState,
+    scenario: impl AsyncFn(&BackendFacade, &mut Transcript),
+) {
+    let library = OnLibrary::open(gnubg, configure).await;
+    // A scenario keeps many configurations alive: too large for the test stack.
+    Box::pin(scenario(&library.facade, &mut Transcript::default())).await;
+    library.close().await;
+}
+
+/// Run `scenario` on PostgreSQL and on a new library, and require the same
+/// answers from both.
+pub(crate) async fn compare(
+    pool: PgPool,
+    gnubg: &str,
+    configure: impl Fn(AppState) -> AppState,
+    scenario: impl AsyncFn(&BackendFacade, &mut Transcript),
+) {
+    let postgres = BackendFacade::new(configure(AppState::new(pool, Engine::new(gnubg.into()))));
+    let mut expected = Transcript::default();
+    Box::pin(scenario(&postgres, &mut expected)).await;
+
+    let library = OnLibrary::open(gnubg, configure).await;
+    let mut found = Transcript::default();
+    Box::pin(scenario(&library.facade, &mut found)).await;
+    library.close().await;
+
+    assert_eq!(found.steps.len(), expected.steps.len());
+    for (found, expected) in found.steps.iter().zip(&expected.steps) {
+        assert_eq!(
+            found, expected,
+            "the library (left) answered differently from PostgreSQL (right)"
+        );
+    }
+}

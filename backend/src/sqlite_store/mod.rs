@@ -10,6 +10,7 @@
 
 pub mod codec;
 pub mod functions;
+pub(crate) mod lock;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};

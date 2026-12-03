@@ -1,4 +1,4 @@
-//! Exclusive ownership of a standalone library.
+//! Exclusive ownership of a library file, held through a lock file beside it.
 //!
 //! The lock is a POSIX record lock (`fcntl`), not `flock`. A child process that
 //! another thread starts briefly shares every open file description of this
@@ -19,22 +19,21 @@ use std::{
     sync::Mutex,
 };
 
-const ALREADY_OPEN: &str = "This standalone library is already open";
-
 static OPEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-pub(super) struct LibraryLock {
+pub(crate) struct FileLock {
     path: PathBuf,
     file: Option<File>,
 }
 
-impl LibraryLock {
+impl FileLock {
     /// Locks `path`, creating it if needed. `path` must be derived from the
     /// library's canonical path so every open of one library uses the same key.
-    pub(super) fn acquire(path: PathBuf) -> Result<Self> {
+    /// A lock that is already held fails with `already_open`.
+    pub(crate) fn acquire(path: PathBuf, already_open: &str) -> Result<Self> {
         let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
         if open.contains(&path) {
-            bail!(ALREADY_OPEN);
+            bail!("{already_open}");
         }
         let file = OpenOptions::new()
             .create(true)
@@ -42,7 +41,7 @@ impl LibraryLock {
             .read(true)
             .write(true)
             .open(&path)?;
-        lock_exclusive(&file).context(ALREADY_OPEN)?;
+        lock_exclusive(&file).with_context(|| already_open.to_owned())?;
         open.insert(path.clone());
         Ok(Self {
             path,
@@ -51,7 +50,7 @@ impl LibraryLock {
     }
 }
 
-impl Drop for LibraryLock {
+impl Drop for FileLock {
     fn drop(&mut self) {
         let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
         // Closing the only descriptor releases the record lock.

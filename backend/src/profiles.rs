@@ -87,6 +87,9 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 pub(crate) async fn list(app: &AppState) -> Result<Vec<ConfigurationProfile>> {
+    if let Some(library) = app.library() {
+        return sqlite::list_profiles(library).await;
+    }
     let mut tx = app.pool.begin().await?;
     store::lock(&mut tx).await?;
     let result = store::profiles(&mut tx).await?;
@@ -95,6 +98,9 @@ pub(crate) async fn list(app: &AppState) -> Result<Vec<ConfigurationProfile>> {
 }
 
 pub(crate) async fn get_by_id(app: &AppState, id: Uuid) -> Result<ConfigurationProfile> {
+    if let Some(library) = app.library() {
+        return sqlite::get_profile(library, id).await;
+    }
     let mut tx = app.pool.begin().await?;
     let result = store::profile(&mut tx, id).await?;
     tx.commit().await?;
@@ -105,6 +111,9 @@ pub(crate) async fn create(
     app: &AppState,
     input: CreateConfigurationProfile,
 ) -> Result<ConfigurationState> {
+    if let Some(library) = app.library() {
+        return sqlite::create_profile(app, library, input).await;
+    }
     let config = normalize(input.configuration)?;
     let mut tx = store::begin(app).await?;
     let before = store::state(&mut tx).await?;
@@ -136,6 +145,9 @@ pub(crate) async fn rename(
     id: Uuid,
     input: RenameConfigurationProfile,
 ) -> Result<ConfigurationState> {
+    if let Some(library) = app.library() {
+        return sqlite::rename_profile(library, id, input).await;
+    }
     let mut tx = store::begin(app).await?;
     let before = store::state(&mut tx).await?;
     store::revision(input.expected_state_revision, before.revision)?;
@@ -157,6 +169,9 @@ pub(crate) async fn save_snapshot(
     id: Uuid,
     input: SaveConfigurationProfile,
 ) -> Result<ConfigurationState> {
+    if let Some(library) = app.library() {
+        return sqlite::save_profile_snapshot(app, library, id, input).await;
+    }
     let config = normalize(input.configuration)?;
     let mut tx = store::begin(app).await?;
     let before = store::state(&mut tx).await?;
@@ -191,6 +206,9 @@ pub(crate) async fn delete(
     id: Uuid,
     input: DeleteConfigurationProfile,
 ) -> Result<ConfigurationState> {
+    if let Some(library) = app.library() {
+        return sqlite::delete_profile(library, id, input).await;
+    }
     let mut tx = store::begin(app).await?;
     let before = store::state(&mut tx).await?;
     store::revision(input.expected_state_revision, before.revision)?;
@@ -218,6 +236,9 @@ pub(crate) async fn validate(
     id: Uuid,
     input: ValidateConfigurationProfile,
 ) -> Result<ConfigurationValidation> {
+    if let Some(library) = app.library() {
+        return sqlite::validate_profile(app, library, id, input).await;
+    }
     let mut tx = store::begin(app).await?;
     let target = store::profile(&mut tx, id).await?;
     store::revision(input.expected_profile_revision, target.revision)?;
@@ -235,6 +256,9 @@ pub(crate) async fn activate(
     id: Uuid,
     input: ActivateConfigurationProfile,
 ) -> Result<ConfigurationState> {
+    if let Some(library) = app.library() {
+        return sqlite::activate_profile(app, library, id, input).await;
+    }
     let current = normalize(input.current_configuration)?;
     let mut tx = store::begin(app).await?;
     let before = store::state(&mut tx).await?;
