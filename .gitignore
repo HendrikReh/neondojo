@@ -7,6 +7,8 @@
 
 # Local third-party theme packages.
 /themes/*.zip
+# Local third-party Anki decks used as the import reference corpus.
+/assets/anki decks/
 # Untracked leftovers of the removed React client in older checkouts.
 /web/
 /tools/__pycache__/
