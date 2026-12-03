@@ -18,15 +18,15 @@ pub use geometry::{
     MovePreview, MovePreviewStep, NumberOrientation, PlayOrientation, StackGeometry,
     apply_absolute_steps, board_flips, borne_off_counts, checker_center, cube_rect,
     decode_match_context, default_analysis_board_width, dice_placements, move_arrow_geometry,
-    pip_counts, point_stack_geometry, project_move, relative_point, tray_counts_for_frame,
-    underlay_board,
+    move_preview_steps_from_pairs, pip_counts, point_stack_geometry, project_move, relative_point,
+    tray_counts_for_frame, underlay_board,
 };
 pub use themes::{
     BgBlitzGpuTheme, BgBlitzThemeDiscovery, BgBlitzThemeEntry, BgBlitzThemeScanWarning,
     BgBlitzThemeScanWarningKind, BoardThemeConfig, BuiltInBoardPalette, BuiltInThemeId,
-    DecodedBgBlitzTheme, MATCH_BOARD_DICE, ThemeAtlasCache, discover_bgblitz_themes,
-    import_bgblitz_theme, load_bgblitz_zip, mean_opaque_luminance, quantize_surface_dim,
-    rasterize_surface_svg, rgba_to_bgra, warm_builtin_surface_trees,
+    DecodedBgBlitzTheme, MATCH_BOARD_DICE, MovePreviewArrowColor, ThemeAtlasCache,
+    discover_bgblitz_themes, import_bgblitz_theme, load_bgblitz_zip, mean_opaque_luminance,
+    quantize_surface_dim, rasterize_surface_svg, rgba_to_bgra, warm_builtin_surface_trees,
 };
 pub use view::{
     BoardAtlasGeneration, BoardDiceInteraction, BoardEvent, BoardGalleryTile,

@@ -13,15 +13,16 @@ use crate::theme::{NeonPalette, NeonTypographyExt};
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::searchable_select::searchable_select;
 use gpui_kit::component::searchable_list::SearchableListItem;
+use gpui_kit::component::slider::{Slider, SliderState};
 use gpui_kit::{
     App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, TestSupportExt, Window, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    prelude::FluentBuilder, px, rgb,
 };
 use neondojo::configuration::ConfigurationAppearance;
 use neondojo_board::{
     BgBlitzThemeEntry, BgBlitzThemeScanWarning, BoardGalleryTile, BoardPosition, BoardThemeConfig,
-    BoardView, BuiltInThemeId, MATCH_BOARD_DICE,
+    BoardView, BuiltInThemeId, MATCH_BOARD_DICE, MovePreviewArrowColor, MovePreviewStep,
 };
 use neondojo_i18n::{I18n, Param};
 use std::rc::Rc;
@@ -36,6 +37,7 @@ pub struct BoardSectionCallbacks {
     pub theme_file_status: Option<String>,
     pub changing_theme_files: bool,
     pub on_board_theme: BoardThemeHandler,
+    pub on_arrow_color: BoardThemeHandler,
 }
 
 /// Converts [`ConfigurationAppearance`] into [`neondojo_board::BoardThemeConfig`].
@@ -45,6 +47,8 @@ pub fn appearance_to_board_config(appearance: &ConfigurationAppearance) -> Board
         checker_theme: appearance.checker_theme.clone(),
         cube_theme: appearance.cube_theme.clone(),
         dice_theme: appearance.dice_theme.clone(),
+        move_preview_arrow_color: appearance.move_preview_arrow_color.clone(),
+        move_preview_arrow_opacity: appearance.move_preview_arrow_opacity,
     }
 }
 
@@ -59,6 +63,25 @@ pub fn preview_board_position() -> BoardPosition {
         gnubg_match_id: "EYHpACAAGAAE".to_string(),
         ..BoardPosition::default()
     }
+}
+
+/// Two-step chained move preview (`13 → 10` and `10 → 8` for dice `3, 2`) displayed
+/// on the Settings → Board preview board to demonstrate arrow color and opacity live.
+pub fn preview_arrow_demo_steps() -> Vec<MovePreviewStep> {
+    vec![
+        MovePreviewStep {
+            from: 13,
+            to: 10,
+            die: 3,
+            hit: false,
+        },
+        MovePreviewStep {
+            from: 10,
+            to: 8,
+            die: 2,
+            hit: false,
+        },
+    ]
 }
 
 #[derive(Clone, Hash)]
@@ -84,6 +107,7 @@ impl SearchableListItem for ArtworkOption {
 pub fn render_board_section(
     appearance: &ConfigurationAppearance,
     preview_board: &Entity<BoardView>,
+    arrow_opacity_slider: &Entity<SliderState>,
     bgblitz_themes: &[BgBlitzThemeEntry],
     scan_warnings: &[BgBlitzThemeScanWarning],
     disabled: bool,
@@ -331,6 +355,117 @@ pub fn render_board_section(
             |a, v| a.dice_theme = v,
         ));
 
+    let selected_arrow_color =
+        MovePreviewArrowColor::parse(&appearance.move_preview_arrow_color).unwrap_or_default();
+    let mut color_swatches = div()
+        .id("settings-arrow-color-group")
+        .role(gpui_kit::Role::Group)
+        .aria_label(I18n::t(locale, "profile", "move_preview_arrow_color"))
+        .test_support()
+        .h_flex()
+        .items_center()
+        .gap(px(6.));
+    for color in MovePreviewArrowColor::ALL {
+        let id = color.as_str();
+        let selected = color == selected_arrow_color;
+        let label = I18n::t(locale, "profile", id);
+        let on_color = cb.on_arrow_color.clone();
+        color_swatches = color_swatches.child(
+            gpui_kit::base::Button::new(SharedString::from(format!("settings-arrow-color-{id}")))
+                .selected(selected)
+                .disabled(disabled)
+                .accessibility_label(label)
+                .w(px(26.))
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .border_2()
+                .border_color(if selected {
+                    palette.accent
+                } else {
+                    palette.border
+                })
+                .bg(if selected {
+                    palette.selected
+                } else {
+                    palette.surface
+                })
+                .cursor_pointer()
+                .on_click(move |_, window, cx| on_color(id.to_string(), window, cx))
+                .child(
+                    div()
+                        .w(px(16.))
+                        .h(px(16.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(color.outline_rgb()))
+                        .bg(rgb(color.fill_rgb())),
+                ),
+        );
+    }
+
+    let opacity_pct = appearance.move_preview_arrow_opacity;
+    let arrow_controls_row = div()
+        .h_flex()
+        .w_full()
+        .items_end()
+        .gap(px(16.))
+        .child(
+            div()
+                .v_flex()
+                .gap(px(4.))
+                .child(div().text_meta().text_color(palette.muted).child(I18n::t(
+                    locale,
+                    "profile",
+                    "move_preview_arrow_color",
+                )))
+                .child(color_swatches),
+        )
+        .child(
+            div()
+                .v_flex()
+                .flex_1()
+                .min_w(px(120.))
+                .max_w(px(220.))
+                .gap(px(4.))
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(div().text_meta().text_color(palette.muted).child(I18n::t(
+                            locale,
+                            "settings",
+                            "arrowOpacity",
+                        )))
+                        .child(
+                            div()
+                                .id("settings-arrow-opacity-value")
+                                .aria_label(format!("{opacity_pct}%"))
+                                .test_support()
+                                .text_meta()
+                                .tabular_nums()
+                                .text_color(palette.text)
+                                .child(format!("{opacity_pct}%")),
+                        ),
+                )
+                .child(
+                    div().h(px(26.)).flex().items_center().child(
+                        Slider::new(arrow_opacity_slider)
+                            .horizontal()
+                            .disabled(disabled)
+                            .accessibility_label(I18n::t(
+                                locale,
+                                "profile",
+                                "move_preview_arrow_opacity",
+                            )),
+                    ),
+                ),
+        );
+
     let right_preview = div()
         .id("settings-board-preview-pane")
         .role(gpui_kit::Role::Group)
@@ -355,6 +490,7 @@ pub fn render_board_section(
                 .child(preview_title),
         )
         .child(picker_row)
+        .child(arrow_controls_row)
         .child(
             div()
                 .flex_1()

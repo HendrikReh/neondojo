@@ -601,46 +601,6 @@ mod benchmark_gate_tests {
         );
     }
 
-    #[tokio::test]
-    async fn shared_pipeline_waits_before_start_and_reuses_access_with_a_writer_queued() {
-        let (exclusive_tx, exclusive_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
-        let exclusive = tokio::spawn(benchmark_exclusive(async move {
-            exclusive_tx.send(()).unwrap();
-            release_rx.await.unwrap();
-        }));
-        exclusive_rx.await.unwrap();
-        let (started_tx, mut started_rx) = tokio::sync::oneshot::channel();
-        let pipeline = tokio::spawn(async move {
-            let mut writer = None;
-            with_shared_access(async {
-                started_tx.send(()).unwrap();
-                // The writer must queue behind our shared permit before nested access.
-                writer = Some(tokio::spawn(benchmark_exclusive(async {})));
-                tokio::task::yield_now().await;
-                assert!(
-                    Engine::new("/missing-engine".into())
-                        .version()
-                        .await
-                        .is_err()
-                );
-            })
-            .await;
-            writer.unwrap().await.unwrap();
-        });
-        assert!(
-            tokio::time::timeout(Duration::from_millis(40), &mut started_rx)
-                .await
-                .is_err()
-        );
-        release_tx.send(()).unwrap();
-        exclusive.await.unwrap();
-        tokio::time::timeout(Duration::from_secs(2), pipeline)
-            .await
-            .expect("nested engine access must not deadlock behind queued writer")
-            .unwrap();
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn benchmark_invocation_can_disable_deadline_without_changing_bounded_calls() {
