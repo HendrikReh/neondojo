@@ -1,4 +1,7 @@
 //! Complete, versioned personal configuration. Runtime work keeps its own snapshots.
+pub(crate) mod sqlite;
+#[cfg(test)]
+mod sqlite_tests;
 pub(crate) mod store;
 pub(crate) mod validation;
 
@@ -451,8 +454,37 @@ impl From<sqlx::Error> for ConfigurationError {
         }
     }
 }
+impl From<rusqlite::Error> for ConfigurationError {
+    fn from(error: rusqlite::Error) -> Self {
+        let duplicate = matches!(
+            &error,
+            rusqlite::Error::SqliteFailure(failure, _)
+                if failure.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+        );
+        if duplicate {
+            Self::new(
+                StatusCode::CONFLICT,
+                "duplicate_name",
+                "A profile with this name already exists",
+            )
+        } else {
+            tracing::error!(?error, "Configuration database operation failed");
+            Self::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "Configuration could not be saved",
+            )
+        }
+    }
+}
 impl From<anyhow::Error> for ConfigurationError {
     fn from(error: anyhow::Error) -> Self {
+        if crate::api::store_closed(&error) {
+            return Self(
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::api::STORE_CLOSED.into(),
+            );
+        }
         tracing::error!(?error, "Configuration operation failed");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -523,6 +555,9 @@ pub(crate) fn routes() -> Router<AppState> {
         )
 }
 pub(crate) async fn availability(app: &AppState) -> Result<ConfigurationAvailability> {
+    if let Some(library) = app.library() {
+        return sqlite::availability(app, library).await;
+    }
     let mut tx = store::begin(app).await?;
     let current = store::state(&mut tx).await?;
     let issues =
@@ -543,7 +578,7 @@ async fn configuration_availability(
 }
 #[utoipa::path(get,path="/api/configuration",responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody)),tag="Configuration")]
 async fn get_configuration(State(state): State<AppState>) -> Result<Json<ConfigurationState>> {
-    Ok(Json(store::read(&state.pool).await?))
+    Ok(Json(store::read(&state).await?))
 }
 #[utoipa::path(post,path="/api/configuration/initialize",request_body=InitializeConfiguration,responses((status=200,body=ConfigurationState),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Configuration")]
 async fn initialize_configuration(

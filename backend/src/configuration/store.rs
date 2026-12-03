@@ -1,6 +1,6 @@
 use super::validation::{changed_resources, enum_string, normalize, resources, upgrade_columns};
 use super::*;
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{Postgres, Row, Transaction};
 
 pub(crate) async fn error_thresholds<'e>(
     executor: impl sqlx::PgExecutor<'e>,
@@ -27,12 +27,12 @@ pub(crate) async fn lock(
 }
 pub(crate) async fn begin(state: &AppState) -> Result<Transaction<'_, Postgres>> {
     crate::settings::load(state).await?;
-    crate::opening_book::load(&state.pool).await?;
+    crate::opening_book::load(state).await?;
     let mut tx = state.pool.begin().await?;
     lock(&mut tx).await?;
     Ok(tx)
 }
-fn configuration(mut value: Value) -> Result<ProfileConfiguration> {
+pub(super) fn configuration(mut value: Value) -> Result<ProfileConfiguration> {
     if let Some(locale) = value.pointer_mut("/general/locale")
         && matches!(locale.as_str(), Some("es" | "fr" | "it" | "pl"))
     {
@@ -101,8 +101,11 @@ pub(crate) async fn state(tx: &mut Transaction<'_, Postgres>) -> Result<Configur
         initialization_warnings: vec![],
     })
 }
-pub(crate) async fn read(pool: &PgPool) -> Result<ConfigurationState> {
-    let mut tx = pool.begin().await?;
+pub(crate) async fn read(app: &AppState) -> Result<ConfigurationState> {
+    if let Some(library) = app.library() {
+        return super::sqlite::read(library).await;
+    }
+    let mut tx = app.pool.begin().await?;
     lock(&mut tx).await?;
     let result = state(&mut tx).await?;
     tx.commit().await?;
@@ -156,6 +159,9 @@ pub(crate) async fn initialize_from_legacy(
     mut config: ProfileConfiguration,
     expected_versions: Option<(i64, i64)>,
 ) -> Result<ConfigurationState> {
+    if let Some(library) = state_ref.library() {
+        return super::sqlite::initialize_from_legacy(library, config, expected_versions).await;
+    }
     let mut tx = begin(state_ref).await?;
     if initialized(&mut tx).await? {
         let result = state(&mut tx).await?;
@@ -217,17 +223,17 @@ async fn exists(tx: &mut Transaction<'_, Postgres>, table: &str, id: &str) -> Re
 }
 /// The profile settings that `app_settings` repeats for engine and job code.
 /// The other columns of that table belong to the installation.
-struct ProfileSettings {
-    player_name: String,
-    analysis_engine: ConfigurationEngine,
-    analysis_plies: i32,
-    play_engine: ConfigurationEngine,
-    play_plies: i32,
-    play_top_two: bool,
-    bearoff_direction: ConfigurationDirection,
-    default_play_mode: crate::play::PlayMode,
-    tutor_threshold: f64,
-    training_auto_analysis: bool,
+pub(super) struct ProfileSettings {
+    pub(super) player_name: String,
+    pub(super) analysis_engine: ConfigurationEngine,
+    pub(super) analysis_plies: i32,
+    pub(super) play_engine: ConfigurationEngine,
+    pub(super) play_plies: i32,
+    pub(super) play_top_two: bool,
+    pub(super) bearoff_direction: ConfigurationDirection,
+    pub(super) default_play_mode: crate::play::PlayMode,
+    pub(super) tutor_threshold: f64,
+    pub(super) training_auto_analysis: bool,
 }
 impl From<&crate::settings::AppSettings> for ProfileSettings {
     fn from(app: &crate::settings::AppSettings) -> Self {
@@ -272,7 +278,7 @@ impl From<&ProfileConfiguration> for ProfileSettings {
     }
 }
 impl ProfileSettings {
-    fn apply(self, config: &mut ProfileConfiguration) {
+    pub(super) fn apply(self, config: &mut ProfileConfiguration) {
         config.general.player_name = self.player_name;
         config.analysis.engine = self.analysis_engine;
         config.analysis.plies = self.analysis_plies;
@@ -361,6 +367,9 @@ pub(crate) async fn update(
     state_ref: &AppState,
     input: UpdateConfiguration,
 ) -> Result<ConfigurationState> {
+    if let Some(library) = state_ref.library() {
+        return super::sqlite::update(state_ref, library, input).await;
+    }
     let config = normalize(input.configuration)?;
     let mut tx = begin(state_ref).await?;
     let before = state(&mut tx).await?;
@@ -381,6 +390,9 @@ pub(crate) async fn restore(
     state_ref: &AppState,
     input: RestoreConfiguration,
 ) -> Result<ConfigurationState> {
+    if let Some(library) = state_ref.library() {
+        return super::sqlite::restore(state_ref, library, input).await;
+    }
     let mut tx = begin(state_ref).await?;
     let before = state(&mut tx).await?;
     revision(input.expected_state_revision, before.revision)?;
@@ -452,6 +464,12 @@ pub(crate) async fn save_book(
 mod tests {
     use super::*;
     use crate::{engine::Engine, opening_book::BookConfig, settings::AppSettings};
+    use sqlx::PgPool;
+
+    async fn read(pool: &PgPool) -> Result<ConfigurationState> {
+        let state = AppState::new(pool.clone(), Engine::new("/missing/gnubg".into()));
+        super::read(&state).await
+    }
 
     fn base() -> ProfileConfiguration {
         let fixture: Value = serde_json::from_str(include_str!(

@@ -19,9 +19,9 @@ The standalone library and the main schema model matches differently. The main l
 
 **Storage.** [`sqlite_store`](../../../backend/src/sqlite_store/mod.rs) owns one writer thread and four read-only connections. A write is a closure that runs inside `BEGIN IMMEDIATE` and commits when it returns `Ok`. A read is a closure inside one snapshot. Nothing holds a transaction across an `.await`. Engine calls, parsing and file work happen between closures: read a versioned snapshot, compute, then compare and commit in one write.
 
-**One function per storage operation, twice until cutover.** A ported module keeps its PostgreSQL functions and gains `<module>/sqlite.rs` with the same operations over `&Store`. `AppState` carries the active storage. Its service functions dispatch on it. An operation that is not ported yet fails in SQLite mode with a clear "not available on SQLite yet" error. At cutover the PostgreSQL arm and `AppState.pool` are deleted, and the compiler lists every leftover.
+**One function per storage operation, twice until cutover.** A ported module keeps its PostgreSQL functions and gains `<module>/sqlite.rs` with the same operations over `&Store`. `AppState` carries the active storage: `AppState::library()` returns the `Store` on a library, and a ported service function starts with `if let Some(library) = state.library()`. On a library `AppState.pool` is closed, so an operation that is not ported yet fails at once with HTTP 503 and `api::STORE_CLOSED`. At cutover the PostgreSQL arm and `AppState.pool` are deleted, and the compiler lists every leftover.
 
-**Tests.** When an area is ported, its router-driven test file is rewritten to call `BackendFacade` on a backend-neutral harness and runs against both stores. The same assertions on both stores are the parity check the area needs before it switches. Raw `INSERT` seeding moves into harness helpers with one implementation per store.
+**Tests.** A ported area writes its behavior as scenarios over `BackendFacade` and runs them through the [parity harness](#runtime-as-built), on a library alone and against PostgreSQL. The same recorded answers from both stores are the parity check the area needs before it switches. The router-driven test files keep testing the REST API on PostgreSQL until it is retired at cutover.
 
 ### PostgreSQL constructs and their SQLite form
 
@@ -39,7 +39,8 @@ The standalone library and the main schema model matches differently. The main l
 | `lower(...)` search and unique keys, `COLLATE "C"` | 90 + 12 | `nd_lower(...)`, a deterministic Unicode lowercase registered on every connection, so expression indexes and generated columns keep their shape; `BINARY` collation |
 | Trigram GIN indexes | 8 | FTS5 trigram index for three or more characters, scoped scan for shorter terms |
 | Array columns (`board`, `dice`, `tags`) | 7 columns | `board` as a 26-byte BLOB, `dice` as two integers, tags as JSON text plus an indexed tag table |
-| Triggers and PL/pgSQL functions | 23 + 25 | Pure functions used by the schema (decoded match context, pips, `has_values`) become registered SQL functions in [`sqlite_store::functions`](../../../backend/src/sqlite_store/functions.rs). Row triggers with plain SQL bodies stay triggers. Statement-level work (fingerprints, analysis revisions, player catalog) runs in Rust inside the same write closure. |
+| Triggers and PL/pgSQL functions | 23 + 25 | Pure functions used by the schema become registered SQL functions: `nd_lower` in [`sqlite_store::functions`](../../../backend/src/sqlite_store/functions.rs), `nd_match_context`, `nd_checker_pips` and `nd_analysis_has_values` in [`library::functions`](../../../backend/src/library/functions.rs). Row triggers with plain SQL bodies stay triggers. Statement-level work (fingerprints, analysis revisions, player catalog) runs in Rust inside the same write closure. [Objects owed by the area ports](#schema-objects-owed-by-the-area-ports) |
+| Sequences | 4 | `job_events.id` and `move_analyses.id` are `AUTOINCREMENT` rowids. `matches.match_no` and `benchmark_runs.queue_no` draw from the `counters` table inside the write closure. |
 | `LISTEN`/`NOTIFY` | 2 channels | `WriteTx::after_commit` publishing to in-process broadcast channels |
 | `COPY`, `pg_dump`-style archive | backup | `.neondojo-sqlite` snapshots and generations from `decision_library/sqlite/backup.rs` |
 
@@ -51,7 +52,7 @@ The standalone library and the main schema model matches differently. The main l
 
 ### SQLite version
 
-Shipped builds must link SQLite 3.51.3 or later. `sqlx-sqlite` 0.8.6 in the lockfile pins `libsqlite3-sys` 0.30, which bundles 3.46.0. Until SQLx is removed, every packaged build links the pinned archive through [`with_standalone_sqlite.sh`](../../../tools/with_standalone_sqlite.sh) and calls `sqlite_store::ensure_supported_sqlite()` at startup. After cutover, `rusqlite` moves to 0.39 with its bundled 3.51.3 and the wrapper is deleted.
+Shipped builds must link SQLite 3.51.3 or later. `sqlx-sqlite` 0.8.6 in the lockfile pins `libsqlite3-sys` 0.30, which bundles 3.46.0. Until SQLx is removed, a build that opens a library links the pinned archive through [`with_standalone_sqlite.sh`](../../../tools/with_standalone_sqlite.sh) and calls `sqlite_store::ensure_supported_sqlite()` before it opens one: the Standalone build at startup, the main app when it is started with `--main-library`. The main packaged build gets the wrapper when the library becomes its default ([step 9](#9-cutover)). After cutover, `rusqlite` moves to 0.39 with its bundled 3.51.3 and the wrapper is deleted.
 
 ## Steps
 
@@ -62,15 +63,82 @@ Each step lands as its own pull requests on `main`. Steps 3 to 7 can run in para
 - [x] `sqlite_store`: writer thread with foreground and background lanes, snapshot reads, interruption of cancelled reads, rollback on error, panic and cancellation, post-commit hooks, passive checkpoints, schema versions with atomic upgrade and refusal of foreign or newer files.
 - [x] Column codecs.
 - [x] Schema functions registered on every connection, starting with `nd_lower`. A file that uses them cannot be written by a connection without them.
-- [ ] Main schema version 1: all 64 tables, views, indexes and constraints. A test compares table and column names with the PostgreSQL catalog while PostgreSQL exists. Version 1 stays editable until the cutover release; from then on released versions are immutable.
-- [ ] One-way transfer from a selected PostgreSQL database inside one `REPEATABLE READ READ ONLY` snapshot into a fresh SQLite file. Derived indexes are rebuilt. The transfer reports row counts and a content hash per table and fails on any difference. Rehearse it on a copy of the real library and keep the timings.
+- [x] Main schema version 1 in [`library/schema_v1.sql`](../../../backend/src/library/schema_v1.sql): all 64 tables with their columns, keys, check constraints, generated columns and 87 B-tree indexes, the `counters` table, and the rows a new PostgreSQL database starts with. Tests compare tables, columns, types, nullability, generated columns and sequences with the PostgreSQL catalog, and the three ported functions with their PL/pgSQL originals. Version 1 stays editable until the cutover release; from then on released versions are immutable. Views, triggers and search indexes follow with [their areas](#schema-objects-owed-by-the-area-ports).
+- [x] [One-way transfer](#transfer-from-postgresql) from a PostgreSQL database inside one `REPEATABLE READ READ ONLY` snapshot into a new SQLite file, with row counts and a content hash per table. Rehearsed on the real library.
+
+#### Schema objects owed by the area ports
+
+Version 1 holds tables and B-tree indexes. Each area adds the objects below to version 1 together with the code that depends on them, as a trigger, a view, or Rust in the write closure.
+
+| Object | PostgreSQL | Step |
+| --- | --- | --- |
+| Job event notification | `job_events_notify` | 4, as a [post-commit hook](#runtime-as-built) of the job writes |
+| Player catalog and source platform | `catalog_match_players`, `set_match_player_platform`, views `player_match_sides`, `virtual_player_sides` | 3 |
+| Played-record fingerprint | `positions_played_record_insert`, `_update`, `_delete` | 3 |
+| System collections | `databases_protect_system` | 3 |
+| Note search text | `annotations_search_text` | 3 |
+| Name and note search | 8 trigram indexes on `matches` and `annotations` | 3 |
+| Tag lookup | `annotations_tags`, `learning_cards_tags` | 3 and 5 |
+| Either-die filter | `positions_browser_dice_any` | 3 |
+| Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update` | 4 |
+| Analysis revisions and review hits | `imported_analyses_revision_*`, `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*`, `move_analyses_revision_*`, `move_analyses_drop_review_hits` | 4 |
+| Decision index invalidation | `matches_invalidate_decision_index` | 4 |
+| Analysis catalog | views `primary_imported_analyses`, `analysis_catalog_sources`, `effective_analysis_selections` | 4 |
+
+The transfer writes rows as they are. Once version 1 has triggers that derive data, the transfer must load with those triggers dropped and restore them afterwards.
+
+#### Transfer from PostgreSQL
+
+```sh
+DATABASE_URL=postgres://user:password@host:port/database \
+    tools/with_standalone_sqlite.sh cargo run --release --locked -p neondojo \
+    --example transfer_postgres_library -- /path/to/library.neondojo-sqlite
+```
+
+[`library::transfer`](../../../backend/src/library/transfer.rs) reads PostgreSQL only. It refuses a database at another migration than the build's, and a schema that differs from `schema_v1.sql` in any table or column. All 64 tables are copied, derived ones included, so the SQLite library starts in the state PostgreSQL was in. Sequence positions carry over: a deleted match number or event id is not handed out again. JSON keeps the text PostgreSQL prints.
+
+The destination appears only after reconciliation: PostgreSQL's row count, the rows it delivered and the rows SQLite stores agree for every table; an order-independent SHA-256 content hash of the delivered rows equals the hash of the rows read back; generated columns computed by SQLite equal PostgreSQL's; `foreign_key_check` and `integrity_check` pass; and the file opens as a library. A failed transfer leaves no file.
+
+Rehearsal on 3 December 2026 against the live library (PostgreSQL 17, 1,271 MB, migration 108, Mac mini M4 Pro, SQLite 3.51.3):
+
+| | |
+| --- | --- |
+| Tables and rows | 64 tables, 595,126 rows, all reconciled |
+| Largest tables | `decision_index` 143,016 · `match_moves` 138,950 · `positions` 136,859 · `imported_analyses` 116,682 · `move_analyses` 47,092 |
+| Time | 12.4 s copy, 7.1 s verification, 19.7 s wall clock |
+| Peak memory | 832 MB |
+| File | 1,486 MiB. PostgreSQL compresses large JSON and SGF values; SQLite stores them as text. |
+| Sequences | `matches.match_no` 330, `benchmark_runs.queue_no` 39, `job_events.id` 2,936, `move_analyses.id` 52,149 |
+
+Aggregates computed separately on both sides agree: reviewable imported analyses (114,410), pip sums, dice sums, decoded match contexts, source bytes, first and last import instant, and the summed equity loss.
 
 ### 2. Runtime on SQLite
 
-- [ ] `AppState` storage dispatch and `CoreRuntime` start on a library file (`--sqlite-library <path>` during the port).
-- [ ] One process owns the library: lockfile under the support directory, refusal of non-local volumes, complete shutdown before exit.
-- [ ] Job and restore notifications fed from `after_commit`. They already travel over in-process broadcast channels since the issue 440 refactor.
-- [ ] Settings, configuration profiles, engine installations and opening-book settings (38 statements). The main window opens on SQLite.
+- [x] `AppState` storage dispatch and `CoreRuntime` start on a library file (`--main-library <path>` during the port; `--sqlite-library` already starts the Standalone review).
+- [x] One process owns the library: a lock on the sibling file `<library>.lock`, refusal of network volumes, complete shutdown before the lock is released.
+- [x] Notifications leave a library from `after_commit`. They already travel over in-process broadcast channels since the issue 440 refactor. The job writes that publish them move in step 4, the restore in step 8.
+- [x] Settings, configuration profiles, engine installations and opening-book settings. The core starts and the desktop reads and saves its configuration on SQLite.
+
+#### Runtime as built
+
+**Start.** `CoreConfig::on_library(path)` starts the core on a library file; `CoreConfig::new(options)` still starts it on PostgreSQL. The desktop takes the path from `--main-library <path>` and refuses a build that links SQLite older than 3.51.3:
+
+```sh
+tools/with_standalone_sqlite.sh cargo run --locked -p neondojo-desktop -- \
+    --main-library /path/to/library.neondojo-sqlite
+```
+
+**Dispatch.** `AppState::library()` returns the `Store` when the state runs on a library. A ported service function starts with `if let Some(library) = state.library() { return sqlite::…(…).await; }`. On a library `AppState.pool` is a closed pool, so an operation that still needs PostgreSQL fails at once with HTTP 503 and "The PostgreSQL store is closed. A SQLite library does not provide this operation yet." No worker starts on a library until its area has moved; recovery of interrupted work moves with it.
+
+**Ownership.** [`library::Library`](../../../backend/src/library/mod.rs) opens the file for one process: it resolves the folder, refuses a volume without `MNT_LOCAL`, and takes an exclusive lock on `<library>.lock`. A second start on the same file, from the same or another process, fails with "already open". `CoreRuntime::shutdown` drains workers and engine sidecars, closes every connection and only then releases the lock. The transfer and the unit tests open a file through `library::open`, which takes no lock. The lock is the POSIX record lock (`fcntl`) of [`sqlite_store::lock`](../../../backend/src/sqlite_store/lock.rs), shared with the Standalone library: a child process never inherits it, and an in-process registry refuses a second open in the same process.
+
+**Checks between snapshot and commit.** PostgreSQL held a transaction and an advisory lock across the engine and book checks of a configuration write. On a library such an operation reads a snapshot, checks without a transaction, and commits only if the state revision and the settings version are still the ones it read; otherwise it answers with the usual `revision_conflict`. A settings save that lands during another operation's engine check therefore costs that operation a reload, where PostgreSQL made it wait.
+
+**Notifications.** A ported write clones the `AppState` into `WriteTx::after_commit` and calls the existing `notify_job_status`, `notify_job_progress` or `notify_database_restored` there. Subscribers hear about a change after its commit and never about a rolled-back write.
+
+**Parity harness.** [`library::parity`](../../../backend/src/library/parity.rs) runs one scenario through `BackendFacade` on PostgreSQL and on a new library and compares the recorded answers step by step, with new ids numbered by first appearance and times blanked. The same scenario runs on a library alone without a database server. The settings area has three scenarios in [`configuration/sqlite_tests.rs`](../../../backend/src/configuration/sqlite_tests.rs): initialization, saves and checks with a GNUbg that cannot start; the profile lifecycle with the checks skipped; and what a settings save and an installation check store. A fourth, opt-in scenario repeats the profile lifecycle and a settings save with the real GNUbg checks. The router-driven tests of the area stay as they are until the REST API is retired.
+
+**Known differences.** Profile name keys are NFC-normalized and lowercased in Rust (`unicode-normalization`, `str::to_lowercase`) instead of by PostgreSQL's `normalize` and `lower`. Both stores order profiles by the bytes of that key.
 
 ### 3. Library
 
@@ -90,13 +158,13 @@ Play sessions, pause and feedback, play library, engine match series, progress a
 
 ### 7. Desktop
 
-Replace the PostgreSQL URL in `app_context.rs` with the library path, move the desktop's `sqlx` tests to the harness, and localize library file and upgrade errors.
+Replace the PostgreSQL URL in `app_context.rs` with the library path, move the desktop's `sqlx` tests onto a library, and localize library file and upgrade errors.
 
 ### 8. Backup, standalone libraries and first launch
 
 - [ ] `.neondojo-sqlite` backup and restore for the main schema. Restore keeps host paths and engine installations, retires running work and requires a new opt-in for Anki sync.
 - [ ] Import of a standalone library: original match bytes, match details, notes and saved positions.
-- [ ] First launch: create a library, or offer the transfer when a PostgreSQL library is configured.
+- [ ] First launch: create a library, or offer the [transfer](#transfer-from-postgresql) when a PostgreSQL library is configured. The desktop calls `library::transfer::transfer` and needs progress, cancellation and localized errors.
 
 ### 9. Cutover
 

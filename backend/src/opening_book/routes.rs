@@ -25,7 +25,7 @@ pub(super) fn validate_path(path: &str) -> ApiResult<()> {
 }
 
 pub(crate) async fn read_settings(state: &AppState) -> Result<BookSettings, DomainError> {
-    let config = load(&state.pool).await?;
+    let config = load(state).await?;
     let status = status(&config).await;
     let xg_status = state.opening_books.xg.status(&config.xg_path).await;
     Ok(BookSettings {
@@ -53,7 +53,36 @@ pub(crate) async fn write_settings(
     if let Some(path) = &config.xg_path {
         validate_path(path)?;
     }
-    load(&state.pool).await?;
+    if let Some(library) = state.library() {
+        use crate::configuration::sqlite;
+        let config = library
+            .write(move |tx| {
+                let latest = sqlite::book(tx)?;
+                if latest.version != config.version {
+                    return Err(DomainError::conflict(
+                        "Opening book settings changed; reload before saving",
+                    ));
+                }
+                let config = BookConfig {
+                    version: config.version,
+                    provider: config.provider,
+                    path: config.path,
+                    xg_path: config.xg_path.unwrap_or(latest.xg_path),
+                };
+                sqlite::save_book(tx, &config)?;
+                sqlite::raise_book_version(tx, config.version)?;
+                Ok(sqlite::book(tx)?)
+            })
+            .await?;
+        let status = status(&config).await;
+        let xg_status = state.opening_books.xg.status(&config.xg_path).await;
+        return Ok(BookSettings {
+            config,
+            status,
+            xg_status,
+        });
+    }
+    load(state).await?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     crate::configuration::store::lock(&mut tx)
         .await
@@ -110,7 +139,7 @@ pub(crate) async fn install_book_path(
     path: String,
 ) -> Result<BookStatus, DomainError> {
     validate_path(&path)?;
-    let config = load(&state.pool).await?;
+    let config = load(state).await?;
     install_from_path(&config, &path)
         .await
         .map_err(|error| DomainError::invalid(format!("Cannot install opening book: {error:#}")))
@@ -129,7 +158,7 @@ pub(crate) async fn install_xg_book_path(
     path: String,
 ) -> Result<xg_book::XgBookStatus, DomainError> {
     validate_path(&path)?;
-    let config = load(&state.pool).await?;
+    let config = load(state).await?;
     state
         .opening_books
         .xg
@@ -190,7 +219,7 @@ pub(crate) async fn lookup_position_book(
     let position = crate::store::get_position(&state.pool, id)
         .await?
         .ok_or_else(DomainError::missing)?;
-    let config = load(&state.pool).await?;
+    let config = load(state).await?;
     if config.provider == "off"
         || crate::backgammon::ids::MatchId::decode(&position.gnubg_match_id).is_none()
     {

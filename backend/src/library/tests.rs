@@ -1,0 +1,457 @@
+use super::{
+    Library,
+    functions::{analysis_has_values, checker_pips, match_context},
+    open,
+};
+use crate::{
+    backgammon::ids::match_id,
+    sqlite_store::codec::{Board, Id},
+};
+use anyhow::Result;
+use serde_json::json;
+use std::path::PathBuf;
+use uuid::Uuid;
+
+struct Fixture {
+    _directory: tempfile::TempDir,
+    path: PathBuf,
+}
+
+fn fixture() -> Fixture {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("library.neondojo-sqlite");
+    Fixture {
+        _directory: directory,
+        path,
+    }
+}
+
+#[tokio::test]
+async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
+    let fixture = fixture();
+    let library = open(fixture.path.clone()).await?;
+    library.close().await?;
+    // The second open finds the finished schema.
+    let library = open(fixture.path.clone()).await?;
+    let (tables, collections, counters, dangling) = library
+        .read(|db| -> Result<_> {
+            let texts = |sql: &str| -> Result<Vec<String>> {
+                let mut statement = db.prepare(sql)?;
+                let rows = statement.query_map([], |row| row.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            };
+            Ok((
+                texts(
+                    "SELECT name FROM sqlite_schema
+                     WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+                )?,
+                texts(
+                    "SELECT name || CASE WHEN is_system THEN ' (system)' ELSE '' END
+                     FROM databases ORDER BY id",
+                )?,
+                texts("SELECT name || ' = ' || value FROM counters ORDER BY name")?,
+                texts("SELECT \"table\" FROM pragma_foreign_key_check")?,
+            ))
+        })
+        .await?;
+    // 64 PostgreSQL tables and the counters.
+    assert_eq!(tables.len(), 65);
+    assert_eq!(
+        collections,
+        [
+            "My matches",
+            "Saved positions",
+            "Bot Matches (system)",
+            "Paused Matches (system)",
+            "Engine Duels (system)",
+            "Unsorted (system)",
+        ]
+    );
+    assert_eq!(
+        counters,
+        ["benchmark_runs.queue_no = 0", "matches.match_no = 0"]
+    );
+    assert!(dangling.is_empty());
+    library.close().await
+}
+
+#[tokio::test]
+async fn one_owner_holds_a_library_until_it_closes_it() -> Result<()> {
+    let fixture = fixture();
+    let owner = Library::open(fixture.path.clone()).await?;
+    let counted = owner
+        .store()
+        .read(|db| -> Result<i64> {
+            Ok(db.query_row("SELECT count(*) FROM databases", [], |row| row.get(0))?)
+        })
+        .await?;
+    assert_eq!(counted, 6);
+
+    // The same file under another spelling of its path is still the same library.
+    let folder = fixture.path.parent().unwrap();
+    let respelled = folder.join(".").join(fixture.path.file_name().unwrap());
+    for path in [fixture.path.clone(), respelled] {
+        let refused = Library::open(path).await.err().expect("a second owner");
+        assert!(refused.to_string().contains("already open"), "{refused:#}");
+    }
+    // A refused owner must not have closed or unlocked the library.
+    owner
+        .store()
+        .write(|tx| -> Result<usize> {
+            Ok(tx.execute("UPDATE counters SET value = value + 1", [])?)
+        })
+        .await?;
+
+    owner.close().await?;
+    let next = Library::open(fixture.path.clone()).await?;
+    next.close().await?;
+
+    // A clone that outlives `close` keeps neither the store nor the lock.
+    let dropped = Library::open(fixture.path.clone()).await?;
+    drop(dropped.clone());
+    drop(dropped);
+    Library::open(fixture.path.clone()).await?.close().await
+}
+
+/// Child processes started on other threads briefly share every open file
+/// description. A closed library must still reopen at once while engines
+/// start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_library_reopens_while_other_threads_start_processes() -> Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let fixture = fixture();
+    let stop = Arc::new(AtomicBool::new(false));
+    let spawners = (0..4)
+        .map(|_| {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = std::process::Command::new("/usr/bin/true").status();
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut reopened = Ok(());
+    for _ in 0..100 {
+        reopened = match Library::open(fixture.path.clone()).await {
+            Ok(library) => library.close().await,
+            Err(error) => Err(error),
+        };
+        if reopened.is_err() {
+            break;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for spawner in spawners {
+        spawner.join().expect("process spawner panicked");
+    }
+    reopened
+}
+
+const LOCK_PROBE: &str = "NEONDOJO_TEST_MAIN_LIBRARY_LOCK_PROBE";
+
+/// Runs in a child process of `another_process_cannot_open_an_open_library`.
+#[tokio::test]
+#[ignore = "helper process for another_process_cannot_open_an_open_library"]
+async fn lock_probe() -> Result<()> {
+    match std::env::var_os(LOCK_PROBE) {
+        Some(path) => Library::open(PathBuf::from(path)).await?.close().await,
+        None => Ok(()),
+    }
+}
+
+#[tokio::test]
+async fn another_process_cannot_open_an_open_library() -> Result<()> {
+    let fixture = fixture();
+    let module = module_path!().split_once("::").map_or("", |(_, path)| path);
+    let probe = || -> Result<bool> {
+        Ok(std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", &format!("{module}::lock_probe"), "--ignored"])
+            .env(LOCK_PROBE, &fixture.path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?
+            .success())
+    };
+    let owner = Library::open(fixture.path.clone()).await?;
+    assert!(!probe()?, "another process opened a library this one holds");
+    owner.close().await?;
+    assert!(probe()?, "another process could not open a closed library");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_library_needs_an_existing_folder_and_a_file_name() {
+    let fixture = fixture();
+    let folder = fixture.path.parent().unwrap();
+    let missing = folder.join("missing").join("library.neondojo-sqlite");
+    let refused = Library::open(missing).await.err().unwrap();
+    assert!(
+        refused.to_string().contains("Open the library folder"),
+        "{refused:#}"
+    );
+    assert!(Library::open(folder.join("..")).await.is_err());
+}
+
+#[tokio::test]
+async fn generated_columns_and_checks_follow_the_schema_functions() -> Result<()> {
+    let fixture = fixture();
+    let library = open(fixture.path.clone()).await?;
+    let (match_uuid, position) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut points = [0; 26];
+    points[6] = 2;
+    points[19] = -3;
+    library
+        .write(move |tx| -> Result<()> {
+            let now = tx.now().timestamp_micros();
+            tx.execute(
+                "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
+                     position_count, original, sgf, created_at, match_no, played_on)
+                 VALUES (?1, 'Finale.SGF', 'sgf', 'abc', 'MÜLLER', 'Zoë', 7, 1, x'00', '(;)', ?2, 1,
+                     '2014-08-03')",
+                (Id(match_uuid), now),
+            )?;
+            tx.execute(
+                "INSERT INTO positions (id, match_uuid, ordinal, game_no, ply, player, die1, die2,
+                     board, position_id, gnubg_match_id, notation)
+                 VALUES (?1, ?2, 0, 1, 0, 0, 3, 1, ?3, 'position', ?4, '')",
+                (
+                    Id(position),
+                    Id(match_uuid),
+                    Board::from_points(&points).unwrap(),
+                    match_id(7, [3, 5], 2, 1, false, false, 0, [3, 1]),
+                ),
+            )?;
+            Ok(())
+        })
+        .await?;
+    let (search_text, context, pips) = library
+        .read(|db| -> Result<_> {
+            Ok((
+                db.query_row("SELECT search_text FROM matches", [], |row| {
+                    row.get::<_, String>(0)
+                })?,
+                db.query_row(
+                    "SELECT source_white_score, source_black_score, source_crawford,
+                            source_cube_value, source_cube_owner FROM positions",
+                    [],
+                    |row| <(i64, i64, i64, i64, i64)>::try_from(row),
+                )?,
+                db.query_row(
+                    "SELECT nd_checker_pips(board, 0), nd_checker_pips(board, 1) FROM positions",
+                    [],
+                    |row| <(i64, i64)>::try_from(row),
+                )?,
+            ))
+        })
+        .await?;
+    assert_eq!(search_text, "müller zoë finale.sgf");
+    assert_eq!(context, (3, 5, 0, 2, 1));
+    assert_eq!(pips, (12, 18));
+
+    // An impossible calendar date, an oversized board and a dangling
+    // reference are each refused.
+    for statement in [
+        "UPDATE matches SET played_on = '2014-02-30'",
+        "UPDATE matches SET played_on = '3 August 2014'",
+        "UPDATE positions SET board = zeroblob(25)",
+        "UPDATE positions SET match_uuid = zeroblob(16)",
+        "UPDATE matches SET import_warnings = '{}'",
+    ] {
+        let refused = library
+            .write(move |tx| -> Result<usize> { Ok(tx.execute(statement, [])?) })
+            .await;
+        assert!(refused.is_err(), "{statement}");
+    }
+    library.close().await
+}
+
+#[test]
+fn match_context_reads_scores_crawford_and_cube() {
+    assert_eq!(
+        match_context(&match_id(7, [3, 5], 2, 1, false, false, 0, [3, 1])),
+        Some([3, 5, 0, 2, 1])
+    );
+    // Centered cube, Crawford game, the other player on roll.
+    assert_eq!(
+        match_context(&match_id(5, [4, 2], 1, 3, true, false, 1, [6, 6])),
+        Some([4, 2, 1, 1, -1])
+    );
+    assert_eq!(
+        match_context(&match_id(0, [0, 0], 64, 0, false, true, 1, [2, 5])),
+        Some([0, 0, 0, 64, 0])
+    );
+    // Without rolled dice there is no checker decision to browse.
+    assert_eq!(
+        match_context(&match_id(7, [0, 1], 2, 0, false, false, 0, [0, 0])),
+        None
+    );
+    for junk in [
+        "",
+        "synthetic",
+        "cAkAAAAAAAA",
+        "cAkAAAAAAAAAA",
+        "cAkA AAAAAAA",
+        "cAkAAAAAAA==",
+    ] {
+        assert_eq!(match_context(junk), None, "{junk:?}");
+    }
+}
+
+#[test]
+fn checker_pips_counts_each_side_from_its_own_end() {
+    let board = |points: [i32; 26]| -> Vec<u8> {
+        let board = Board::from_points(&points).unwrap();
+        board.0.iter().map(|count| *count as u8).collect()
+    };
+    let mut points = [0; 26];
+    assert_eq!(checker_pips(&board(points), 0), 0);
+    points[6] = 5;
+    points[25] = 1;
+    points[1] = -2;
+    points[0] = -1;
+    // 5 * 6 + 25 for the side with positive entries.
+    assert_eq!(checker_pips(&board(points), 0), 55);
+    // 2 * 24 + 25 for the other side.
+    assert_eq!(checker_pips(&board(points), 1), 73);
+}
+
+/// Imported analyses with and without usable values. The PostgreSQL parity
+/// test runs the same documents through `imported_analysis_has_values`.
+pub(super) fn analysis_documents() -> Vec<(serde_json::Value, bool)> {
+    let placeholder = json!({
+        "engine": "Unknown", "method": "unknown", "depth": null,
+        "raw": {
+            "analysis_id": "b86cd1b0-4d12-80e6-86ba-511a59c022f0",
+            "currency": null, "best_equity": 0, "equity_loss": 0.0
+        }
+    });
+    let mut analysed = placeholder.clone();
+    analysed["raw"]["best_equity"] = json!(0.25);
+    let mut other_engine = placeholder.clone();
+    other_engine["engine"] = json!("XG");
+    vec![
+        (
+            json!({"candidates": [{"move": "24/20"}, {"equity": -0.125}]}),
+            true,
+        ),
+        (
+            json!({"candidates": [{"equity": "0.5"}, {"equity": null}]}),
+            false,
+        ),
+        (
+            json!({"candidates": [{"probabilities": {"win": 0.5}}]}),
+            true,
+        ),
+        (
+            json!({"candidates": [{"probabilities": {"win": null}}]}),
+            false,
+        ),
+        (json!({"candidates": {"equity": 1}}), true),
+        (json!({"candidates": [[{"equity": 1}]]}), true),
+        (json!({"candidates": [{"equity": [0.5]}]}), true),
+        (json!({"candidates": [{"equity": [[0.5]]}]}), false),
+        (json!({"raw": {"best_equity": 0}}), true),
+        (json!({"raw": {"equity_loss": 0}}), true),
+        (json!({"raw": {"equity_loss": -0.01}}), false),
+        (json!({"raw": [{"equity_loss": 0.01}]}), true),
+        (json!({"cube": {"no_double": 0.1}}), true),
+        (json!({"cube": {"double_take": -0.2}}), true),
+        (json!({"cube": {"double_pass": 1}}), true),
+        (json!({"cube": {"cubeful_take_value": 0}}), true),
+        (json!({"cube": {"equity_loss": -1}}), false),
+        (json!({"cube": {"probabilities": {"gammon": 0.1}}}), true),
+        (json!({"cube": {"probabilities": [{"gammon": 0.1}]}}), true),
+        (json!({"cube": {"probabilities": {"all": [0.1]}}}), true),
+        (
+            json!({"cube": {"source": {"a": {"b": [null, {"c": 3}]}}}}),
+            true,
+        ),
+        (json!({"cube": {"source": 3}}), true),
+        (json!({"cube": {"source": {"a": "3", "b": [true]}}}), false),
+        (json!({"cube": {"take": 0.5}, "note": 1}), false),
+        (json!([{"raw": {"best_equity": 1}}]), true),
+        (json!({}), false),
+        (json!(null), false),
+        (json!(1), false),
+        (placeholder, false),
+        (analysed, true),
+        (other_engine, true),
+    ]
+}
+
+#[test]
+fn analysis_has_values_needs_a_number_in_a_known_place() {
+    for (document, expected) in analysis_documents() {
+        assert_eq!(analysis_has_values(&document), expected, "{document}");
+    }
+}
+
+/// How a ported write publishes: it clones the state into a post-commit hook.
+/// Subscribers hear about a change once it is committed, and never about one
+/// that was rolled back.
+#[tokio::test]
+async fn notifications_leave_a_library_only_after_the_commit() -> Result<()> {
+    use super::parity::{MISSING_GNUBG, OnLibrary};
+    use crate::job_events::{JobEventKind, JobNotification};
+
+    let on_library = OnLibrary::open(MISSING_GNUBG, |state| state).await;
+    let state = on_library.facade.state().clone();
+    let library = state.library().unwrap().clone();
+    let mut jobs = state.subscribe_job_updates();
+    let restores = state.subscribe_database_restores();
+    let job = Uuid::new_v4();
+    const BUMP: &str = "UPDATE counters SET value = value + 1 WHERE name = 'matches.match_no'";
+    let counter = |db: &rusqlite::Connection| -> Result<i64> {
+        Ok(db.query_row(
+            "SELECT value FROM counters WHERE name = 'matches.match_no'",
+            [],
+            |row| row.get(0),
+        )?)
+    };
+
+    let publisher = state.clone();
+    let rolled_back = library
+        .write(move |tx| -> Result<()> {
+            tx.execute(BUMP, [])?;
+            tx.after_commit(move || publisher.notify_job_status(job));
+            anyhow::bail!("the write fails after it registered its notification")
+        })
+        .await;
+    assert!(rolled_back.is_err());
+    assert!(jobs.try_recv().is_err());
+    assert_eq!(library.read(counter).await?, 0);
+
+    let publisher = state.clone();
+    library
+        .write(move |tx| -> Result<()> {
+            tx.execute(BUMP, [])?;
+            tx.after_commit(move || {
+                publisher.notify_job_progress(job);
+                publisher.notify_database_restored();
+            });
+            Ok(())
+        })
+        .await?;
+    // Whoever is woken reads the committed change.
+    assert_eq!(
+        jobs.try_recv()?,
+        Some(JobNotification {
+            job_id: job,
+            kind: JobEventKind::Progress
+        })
+    );
+    assert_eq!(library.read(counter).await?, 1);
+    assert_eq!(
+        jobs.try_recv()?,
+        None,
+        "a restore asks every stream to recheck"
+    );
+    assert!(restores.has_changed()?);
+    on_library.close().await;
+    Ok(())
+}

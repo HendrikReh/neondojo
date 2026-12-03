@@ -1,4 +1,5 @@
-use super::{APP_ID, BUSY_TIMEOUT_MS, SCHEMA_VERSION, identity, lock::LibraryLock, open_reader};
+use super::{APP_ID, BUSY_TIMEOUT_MS, SCHEMA_VERSION, identity, open_reader};
+use crate::sqlite_store::lock::FileLock;
 use crate::untrusted_sqlite::is_regular_table;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{
@@ -22,7 +23,7 @@ const MAX_OLDER_GENERATIONS: usize = 2;
 
 pub(super) struct Session {
     root: PathBuf,
-    _lock: LibraryLock,
+    _lock: FileLock,
     publication: Mutex<()>,
 }
 
@@ -37,7 +38,10 @@ impl Session {
             root.file_name()
                 .context("Choose a standalone library file")?,
         );
-        let lock = LibraryLock::acquire(sibling(&root, ".lock"))?;
+        let lock = FileLock::acquire(
+            sibling(&root, ".lock"),
+            "This standalone library is already open",
+        )?;
         let selected = read_selection(&root)?;
         let session = Self {
             root,

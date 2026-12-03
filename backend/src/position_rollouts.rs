@@ -213,9 +213,7 @@ pub(crate) async fn submit(
     sage.threads = crate::engine::cpu::HostCpuBudget::host()
         .await
         .clamp_background_threads(sage.threads, min_threads);
-    let installed = crate::settings::open_sage::load(&state.pool)
-        .await?
-        .snapshot;
+    let installed = crate::settings::open_sage::load(state).await?.snapshot;
     let verified = cached_rollout_capabilities(installed.as_ref(), sage);
     let capabilities = match verified {
         Some(known) => known,

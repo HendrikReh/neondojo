@@ -145,7 +145,14 @@ pub struct BookPathRequest {
     pub path: String,
 }
 
-pub(crate) async fn load(pool: &sqlx::PgPool) -> Result<BookConfig> {
+pub(crate) async fn load(state: &AppState) -> Result<BookConfig> {
+    // A library gets its row and default paths at startup.
+    if let Some(library) = state.library() {
+        return library
+            .read(|db| Ok(crate::configuration::sqlite::book(db)?))
+            .await;
+    }
+    let pool = &state.pool;
     sqlx::query("INSERT INTO opening_book_settings(singleton,path) VALUES(true,$1) ON CONFLICT(singleton) DO NOTHING")
         .bind(default_path()).execute(pool).await?;
     sqlx::query("UPDATE opening_book_settings SET xg_path=$1 WHERE singleton=true AND xg_path=''")
