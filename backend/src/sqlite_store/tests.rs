@@ -29,18 +29,22 @@ fn failing(_: &Transaction<'_>) -> Result<()> {
 static V1: Schema = Schema {
     application_id: APP,
     steps: &[v1],
+    functions: functions::register,
 };
 static V2: Schema = Schema {
     application_id: APP,
     steps: &[v1, v2],
+    functions: functions::register,
 };
 static V2_BROKEN: Schema = Schema {
     application_id: APP,
     steps: &[v1, v2, failing],
+    functions: functions::register,
 };
 static OTHER_APP: Schema = Schema {
     application_id: 0x4e44_4a31,
     steps: &[v1],
+    functions: functions::register,
 };
 
 struct Fixture {
@@ -223,7 +227,7 @@ async fn after_commit_hooks_run_in_order_only_for_committed_writes() -> Result<(
             let first = events.clone();
             tx.after_commit(move || {
                 // The commit is durable and visible to a fresh connection here.
-                let db = open_reader(reader.path()).unwrap();
+                let db = open_reader(reader.path(), &V1).unwrap();
                 let n: i64 = db
                     .query_row("SELECT count(*) FROM notes", [], |row| row.get(0))
                     .unwrap();
@@ -573,6 +577,74 @@ async fn dropping_the_last_handle_stops_the_writer_and_closes_the_file() -> Resu
     let store = Store::open(f.path.clone(), &V1).await?;
     assert_eq!(count(&store).await, 1);
     store.close().await
+}
+
+fn folded(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE players (
+             name TEXT NOT NULL,
+             name_key TEXT GENERATED ALWAYS AS (nd_lower(name)) STORED
+         ) STRICT;
+         CREATE UNIQUE INDEX players_name ON players (nd_lower(name));",
+    )?;
+    Ok(())
+}
+
+static FOLDED: Schema = Schema {
+    application_id: APP,
+    steps: &[folded],
+    functions: functions::register,
+};
+
+#[tokio::test]
+async fn schema_functions_back_indexes_and_generated_columns_on_every_connection() -> Result<()> {
+    let f = fixture();
+    let store = Store::open(f.path.clone(), &FOLDED).await?;
+    let insert = |name: &'static str| {
+        let store = store.clone();
+        async move {
+            store
+                .write(move |tx| -> Result<()> {
+                    tx.execute("INSERT INTO players (name) VALUES (?1)", [name])?;
+                    Ok(())
+                })
+                .await
+        }
+    };
+    insert("Jörg MÜLLER").await?;
+    // SQLite's own lower() only folds ASCII and would accept this duplicate.
+    assert!(insert("jörg müller").await.is_err());
+    insert("Jorg Muller").await?;
+    let (key, uses_index) = store
+        .read(|db| -> Result<(String, bool)> {
+            let key = db.query_row(
+                "SELECT name_key FROM players WHERE nd_lower(name)=nd_lower(?1)",
+                ["JÖRG müller"],
+                |row| row.get(0),
+            )?;
+            let plan: String = db.query_row(
+                "EXPLAIN QUERY PLAN SELECT name FROM players WHERE nd_lower(name)=?1",
+                ["x"],
+                |row| row.get(3),
+            )?;
+            Ok((key, plan.contains("players_name")))
+        })
+        .await?;
+    assert_eq!(key, "jörg müller");
+    assert!(
+        uses_index,
+        "the folded lookup must use the expression index"
+    );
+    store.close().await?;
+
+    // A connection without the functions cannot write through the index.
+    let plain = Connection::open(&f.path)?;
+    assert!(
+        plain
+            .execute("INSERT INTO players (name) VALUES ('Ada')", [])
+            .is_err()
+    );
+    Ok(())
 }
 
 #[test]

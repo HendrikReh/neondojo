@@ -9,6 +9,7 @@
 //! move onto it are tracked in `docs/superpowers/plans/2026-12-03-sqlite-main-port.md`.
 
 pub mod codec;
+pub mod functions;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
@@ -46,6 +47,10 @@ pub type SchemaStep = fn(&Transaction<'_>) -> Result<()>;
 pub struct Schema {
     pub application_id: i32,
     pub steps: &'static [SchemaStep],
+    /// Registers the SQL functions the schema uses in indexes, generated
+    /// columns, triggers and queries. Runs on every connection before any
+    /// statement touches the schema. See [`functions::register`].
+    pub functions: fn(&Connection) -> rusqlite::Result<()>,
 }
 
 /// Which lane a write waits in. Foreground writes overtake queued background
@@ -111,6 +116,7 @@ impl Queue {
 
 struct Readers {
     path: PathBuf,
+    schema: &'static Schema,
     permits: Arc<Semaphore>,
     idle: Mutex<Vec<Connection>>,
     closed: AtomicBool,
@@ -164,6 +170,7 @@ fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
     db.execute_batch(&format!(
         "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA trusted_schema=OFF;"
     ))?;
+    (schema.functions)(&db)?;
     let latest = i32::try_from(schema.steps.len())?;
     // Decide before any pragma that would rewrite a foreign or newer file.
     let found = identity(&db)?;
@@ -209,11 +216,12 @@ fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
     Ok(db)
 }
 
-fn open_reader(path: &Path) -> Result<Connection> {
+fn open_reader(path: &Path, schema: &Schema) -> Result<Connection> {
     let db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
+    (schema.functions)(&db)?;
     db.execute_batch(&format!(
         "PRAGMA busy_timeout={BUSY_TIMEOUT_MS}; PRAGMA trusted_schema=OFF; \
          PRAGMA query_only=ON; PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY;"
@@ -341,6 +349,7 @@ impl Store {
             writer: Mutex::new(None),
             readers: Readers {
                 path: path.clone(),
+                schema,
                 permits: Arc::new(Semaphore::new(READ_POOL_SIZE as usize)),
                 idle: Mutex::new(Vec::with_capacity(READ_POOL_SIZE as usize)),
                 closed: AtomicBool::new(false),
@@ -468,7 +477,7 @@ impl Store {
             }
             let db = match lock(&readers.idle).pop() {
                 Some(db) => db,
-                None => open_reader(&readers.path)?,
+                None => open_reader(&readers.path, readers.schema)?,
             };
             {
                 let mut slot = lock(&interrupt);

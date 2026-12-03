@@ -36,10 +36,10 @@ The standalone library and the main schema model matches differently. The main l
 | `LATERAL` | 30 | Correlated subqueries or window functions; compare plans with `EXPLAIN QUERY PLAN` |
 | `DISTINCT ON` | 3 | `row_number() OVER` |
 | Data-modifying CTEs | 7 | Ordered statements in the same write closure |
-| `lower(...)` search and unique keys, `COLLATE "C"` | 90 + 12 | Unicode-folded key columns written in Rust; `BINARY` collation |
+| `lower(...)` search and unique keys, `COLLATE "C"` | 90 + 12 | `nd_lower(...)`, a deterministic Unicode lowercase registered on every connection, so expression indexes and generated columns keep their shape; `BINARY` collation |
 | Trigram GIN indexes | 8 | FTS5 trigram index for three or more characters, scoped scan for shorter terms |
 | Array columns (`board`, `dice`, `tags`) | 7 columns | `board` as a 26-byte BLOB, `dice` as two integers, tags as JSON text plus an indexed tag table |
-| Triggers and PL/pgSQL functions | 23 + 25 | SQL triggers where the body is plain SQL; Rust in the writer for fingerprints, search text, player catalog and decoded match context |
+| Triggers and PL/pgSQL functions | 23 + 25 | Pure functions used by the schema (decoded match context, pips, `has_values`) become registered SQL functions in [`sqlite_store::functions`](../../../backend/src/sqlite_store/functions.rs). Row triggers with plain SQL bodies stay triggers. Statement-level work (fingerprints, analysis revisions, player catalog) runs in Rust inside the same write closure. |
 | `LISTEN`/`NOTIFY` | 2 channels | `WriteTx::after_commit` publishing to in-process broadcast channels |
 | `COPY`, `pg_dump`-style archive | backup | `.neondojo-sqlite` snapshots and generations from `decision_library/sqlite/backup.rs` |
 
@@ -61,7 +61,8 @@ Each step lands as its own pull requests on `main`. Steps 3 to 7 can run in para
 
 - [x] `sqlite_store`: writer thread with foreground and background lanes, snapshot reads, interruption of cancelled reads, rollback on error, panic and cancellation, post-commit hooks, passive checkpoints, schema versions with atomic upgrade and refusal of foreign or newer files.
 - [x] Column codecs.
-- [ ] Main schema version 1: all 64 tables, views, indexes and constraints. A test compares table and column names with the PostgreSQL catalog while PostgreSQL exists.
+- [x] Schema functions registered on every connection, starting with `nd_lower`. A file that uses them cannot be written by a connection without them.
+- [ ] Main schema version 1: all 64 tables, views, indexes and constraints. A test compares table and column names with the PostgreSQL catalog while PostgreSQL exists. Version 1 stays editable until the cutover release; from then on released versions are immutable.
 - [ ] One-way transfer from a selected PostgreSQL database inside one `REPEATABLE READ READ ONLY` snapshot into a fresh SQLite file. Derived indexes are rebuilt. The transfer reports row counts and a content hash per table and fails on any difference. Rehearse it on a copy of the real library and keep the timings.
 
 ### 2. Runtime on SQLite
