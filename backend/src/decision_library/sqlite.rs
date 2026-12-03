@@ -7,6 +7,7 @@ use super::{
     SavedPosition,
     catalog::{self, Catalog},
     error_search::{self, ErrorProjection},
+    practice::{PracticeAttempt, PracticeHistoryDay},
 };
 use crate::{
     annotations::AnnotationUpdate,
@@ -145,6 +146,7 @@ enum Edit {
     SavedPosition(Uuid, bool, oneshot::Sender<Result<()>>),
     MatchDetails(Uuid, MatchDetails, oneshot::Sender<Result<MatchDetails>>),
     DeleteMatch(Uuid, oneshot::Sender<Result<()>>),
+    PracticeAttempt(PracticeAttempt, oneshot::Sender<Result<bool>>),
 }
 
 struct WriterChannels {
@@ -299,7 +301,7 @@ pub struct Library {
 }
 
 const APP_ID: i32 = 0x4e444a31;
-const SCHEMA_VERSION: i32 = 8;
+const SCHEMA_VERSION: i32 = 9;
 const BUSY_TIMEOUT_MS: u32 = 5_000;
 const READ_POOL_SIZE: usize = 4;
 const WAL_AUTOCHECKPOINT_PAGES: u32 = 2_000;
@@ -394,6 +396,9 @@ fn configure_writer(mut db: Connection, initialize: bool) -> Result<Connection> 
         }
         if current.1 < 8 {
             error_search::migrate(&tx)?;
+        }
+        if current.1 < 9 {
+            tx.execute_batch(include_str!("practice_history.sql"))?;
         }
         tx.commit()?;
     }
@@ -698,6 +703,37 @@ impl Library {
             .await
             .map_err(|_| anyhow!("SQLite writer stopped"))?;
         result.await?
+    }
+
+    pub(super) async fn record_practice_attempt(&self, attempt: PracticeAttempt) -> Result<bool> {
+        let (reply, result) = oneshot::channel();
+        self.edit_sender()?
+            .send(Edit::PracticeAttempt(attempt, reply))
+            .await
+            .map_err(|_| anyhow!("SQLite writer stopped"))?;
+        result.await?
+    }
+
+    pub(super) async fn practice_history(&self) -> Result<Vec<PracticeHistoryDay>> {
+        self.read(|db| {
+            let mut statement = db.prepare(
+                "SELECT day,player,count(*),sum(best),avg(equity_loss)
+                 FROM practice_attempts GROUP BY day,player ORDER BY day DESC,player LIMIT 500",
+            )?;
+            let mut rows = statement.query([])?;
+            let mut days = Vec::new();
+            while let Some(row) = rows.next()? {
+                days.push(PracticeHistoryDay {
+                    day: row.get::<_, String>(0)?.parse()?,
+                    player: row.get(1)?,
+                    attempts: row.get(2)?,
+                    best: row.get(3)?,
+                    average_equity_loss: row.get(4)?,
+                });
+            }
+            Ok(days)
+        })
+        .await
     }
 
     pub(super) async fn match_details(&self, id: Uuid) -> Result<MatchDetails> {
@@ -1033,6 +1069,7 @@ fn write_group(
     let mut saved = None;
     let mut details = None;
     let mut deleted = false;
+    let mut practice_saved = false;
     let result: Result<()> = (|| {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some((data, _)) = &job {
@@ -1089,6 +1126,33 @@ fn write_group(
         if let Some(Edit::DeleteMatch(id, _)) = &edit {
             deleted = deletion::delete_match(&tx, *id)?;
         }
+        if let Some(Edit::PracticeAttempt(attempt, _)) = &edit {
+            let inserted = tx.execute(
+                "INSERT INTO practice_attempts(id,day,player,answer,best,equity_loss)
+                 VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                params![
+                    attempt.id.as_bytes(),
+                    attempt.day.to_string(),
+                    attempt.player,
+                    attempt.answer,
+                    attempt.best,
+                    attempt.equity_loss,
+                ],
+            )?;
+            practice_saved = inserted == 1
+                || tx.query_row(
+                    "SELECT player=?2 AND answer=?3 AND best=?4 AND equity_loss=?5
+                     FROM practice_attempts WHERE id=?1",
+                    params![
+                        attempt.id.as_bytes(),
+                        attempt.player,
+                        attempt.answer,
+                        attempt.best,
+                        attempt.equity_loss,
+                    ],
+                    |row| row.get::<_, bool>(0),
+                )?;
+        }
         tx.commit()?;
         Ok(())
     })();
@@ -1112,6 +1176,9 @@ fn write_group(
         }
         Some(Edit::SavedPosition(_, _, reply)) => {
             let _ = reply.send(committed().map(|_| ()));
+        }
+        Some(Edit::PracticeAttempt(_, reply)) => {
+            let _ = reply.send(committed().map(|_| practice_saved));
         }
         Some(Edit::MatchDetails(_, _, reply)) => {
             let _ = reply.send(
@@ -1147,6 +1214,23 @@ mod tests {
 
     fn wc2014() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/WC2014.xg")
+    }
+
+    #[test]
+    fn version_eight_library_gains_an_empty_practice_history() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("library.sqlite3");
+        let db = writer(&path)?;
+        db.execute_batch("DROP TABLE IF EXISTS practice_attempts; PRAGMA user_version=8;")?;
+        drop(db);
+
+        let db = writer(&path)?;
+        assert_eq!(identity(&db)?.1, 9);
+        let attempts: i64 = db.query_row("SELECT count(*) FROM practice_attempts", [], |row| {
+            row.get(0)
+        })?;
+        assert_eq!(attempts, 0);
+        Ok(())
     }
 
     #[tokio::test]
@@ -1349,7 +1433,8 @@ mod tests {
                     .into_iter()
                     .map(|(from, to)| PlayStep { from, to })
                     .collect();
-                let result = question.check(&PracticeAnswer::Checker { steps })?;
+                let answer = PracticeAnswer::Checker { steps };
+                let result = question.check(&answer)?;
                 if path.board == best_board {
                     let result = result.context("Best play is covered")?;
                     assert_eq!(result.verdict, PracticeVerdict::Best);
@@ -1358,12 +1443,124 @@ mod tests {
                 } else if let Some(result) = result {
                     saw_comparable_error |= result.equity_loss > 0.0;
                 } else {
+                    assert!(
+                        db.check_practice_answer(&question, &answer)
+                            .await?
+                            .is_none()
+                    );
                     saw_uncovered = true;
                 }
             }
             assert!(saw_best);
         }
         assert!(saw_uncovered && saw_comparable_error);
+        assert!(db.practice_history().await?.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn scored_practice_attempts_commit_once_and_survive_restore() -> Result<()> {
+        use crate::decision_library::ReviewKind;
+        use crate::practice::evaluation::{CubeOfferAction, PracticeAnswer};
+
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("library.sqlite3");
+        let archive = directory.path().join("practice.neondojo-sqlite");
+        let library = Arc::new(DecisionLibrary::sqlite(path.clone()).await?);
+        let checker = library.import(wc2014()).await?;
+        let cube = library
+            .event(checker.neighbors.next_cube.context("WC2014 cube action")?)
+            .await?;
+        library.save(&checker, "Checker note".into()).await?;
+        library.save(&cube, "Cube note".into()).await?;
+        assert!(library.practice_history().await?.is_empty());
+
+        let page = library
+            .search_errors("Douglas Mayfield".into(), Some(ReviewKind::Cube), None)
+            .await?;
+        let hit = page
+            .items
+            .iter()
+            .find(|hit| hit.row.target.is_before_roll() && hit.row.game_no == 6)
+            .context("WC2014 missed double")?;
+        let question = library
+            .practice_question(hit.row.target)
+            .await?
+            .context("Cube question")?;
+        let answer = PracticeAnswer::CubeOffer {
+            action: CubeOfferAction::NoDouble,
+        };
+        let start_day = chrono::Local::now().date_naive();
+        let (first, retry) = tokio::join!(
+            library.check_practice_answer(&question, &answer),
+            library.check_practice_answer(&question, &answer),
+        );
+        let loss = first?.context("Scored no-double")?.equity_loss;
+        assert_eq!(retry?.context("Scored retry")?.equity_loss, loss);
+        let best = PracticeAnswer::CubeOffer {
+            action: CubeOfferAction::Double,
+        };
+        let conflict = library
+            .check_practice_answer(&question, &best)
+            .await
+            .expect_err("A different answer cannot reuse a committed attempt");
+        assert_eq!(conflict.kind, crate::domain_error::ErrorKind::Conflict);
+        let history = library.practice_history().await?;
+        assert_eq!(history.len(), 1);
+        assert!((start_day..=chrono::Local::now().date_naive()).contains(&history[0].day));
+        assert_eq!(history[0].player, "Douglas Mayfield");
+        assert_eq!((history[0].attempts, history[0].best), (1, 0));
+        assert_eq!(history[0].average_equity_loss, loss);
+        library.backup(archive.clone()).await?;
+
+        let again = library
+            .practice_question(hit.row.target)
+            .await?
+            .context("New question")?;
+        assert_eq!(
+            library
+                .check_practice_answer(&again, &best)
+                .await?
+                .context("Scored double")?
+                .equity_loss,
+            0.0
+        );
+        assert_eq!(
+            library
+                .practice_history()
+                .await?
+                .iter()
+                .map(|day| day.attempts)
+                .sum::<i64>(),
+            2
+        );
+        let (restored, _) = library.restore(archive).await?;
+        assert!(library.practice_history().await.is_err());
+        assert_eq!(restored.practice_history().await?, history);
+        let (previous, _) = restored.switch_previous().await?;
+        assert_eq!(
+            previous
+                .practice_history()
+                .await?
+                .iter()
+                .map(|day| day.attempts)
+                .sum::<i64>(),
+            2
+        );
+        let (snapshot, _) = previous.switch_previous().await?;
+        assert_eq!(snapshot.practice_history().await?, history);
+        drop((library, restored, previous, snapshot));
+
+        let reopened = DecisionLibrary::sqlite(path).await?;
+        assert_eq!(reopened.practice_history().await?, history);
+        for (original, note) in [(checker, "Checker note"), (cube, "Cube note")] {
+            let actual = reopened.event(original.played.id).await?;
+            assert_eq!(actual.comment, note);
+            assert_eq!(
+                serde_json::to_value(actual.analysis)?,
+                serde_json::to_value(original.analysis)?
+            );
+        }
         Ok(())
     }
 

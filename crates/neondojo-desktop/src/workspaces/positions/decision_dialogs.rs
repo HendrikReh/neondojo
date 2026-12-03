@@ -9,6 +9,7 @@ use crate::app_context::themed_board;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::review::cube_details::{CubeDecisionDetailsView, CubeEquityUnit, CubeEvaluationData};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
+use crate::tokio_bridge::TokioBridge;
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::deck_picker::deck_picker;
@@ -24,7 +25,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::decision_library::ImportedPracticeQuestion;
+use neondojo::decision_library::{DecisionLibrary, ImportedPracticeQuestion};
 use neondojo::facade::BackendFacade;
 use neondojo::learning::{AddDecisionsResult, DecisionAddStatus, Deck};
 use neondojo::match_analysis::CubeEquityUnit as BackendCubeEquityUnit;
@@ -318,7 +319,10 @@ enum DecisionPracticeOutcome {
 #[derive(Clone)]
 enum PracticeSource {
     Native(MistakeReference),
-    Imported(Arc<ImportedPracticeQuestion>),
+    Imported {
+        question: Arc<ImportedPracticeQuestion>,
+        library: Arc<DecisionLibrary>,
+    },
 }
 
 #[derive(Clone)]
@@ -335,6 +339,7 @@ pub(crate) fn open_imported_practice(
     window: &mut Window,
     cx: &mut App,
     questions: Vec<ImportedPracticeQuestion>,
+    library: Arc<DecisionLibrary>,
 ) {
     let title = I18n::t(current_locale(cx), "recurring-mistakes", "practiceTitle");
     let busy = ModalBusyLock::new_entity(false, cx);
@@ -349,7 +354,10 @@ pub(crate) fn open_imported_practice(
                     players: question.players.clone(),
                     game_no: question.game_no,
                     event: question.event,
-                    source: PracticeSource::Imported(Arc::new(question)),
+                    source: PracticeSource::Imported {
+                        question: Arc::new(question),
+                        library: library.clone(),
+                    },
                 })
                 .collect(),
             busy.clone(),
@@ -525,54 +533,52 @@ impl DecisionPracticeDialogView {
             return;
         }
         self.error = None;
-        let reference = match q.source {
-            PracticeSource::Imported(question) => {
-                match question.check(&answer) {
-                    Ok(Some(evaluation)) => {
-                        self.outcome =
-                            Some(DecisionPracticeOutcome::Attempt(Box::new(MistakeAttempt {
+        let task = match q.source {
+            PracticeSource::Imported { question, library } => {
+                Some(TokioBridge::write(cx, move || async move {
+                    let evaluation = library.check_practice_answer(&question, &answer).await?;
+                    let original = question.original.clone();
+                    Ok(match evaluation {
+                        Some(evaluation) => {
+                            DecisionPracticeOutcome::Attempt(Box::new(MistakeAttempt {
                                 evaluation,
-                                original: question.original.clone(),
-                            })))
-                    }
-                    Ok(None) => {
-                        self.outcome = Some(DecisionPracticeOutcome::NotEvaluated(
-                            question.original.clone(),
-                        ))
-                    }
-                    Err(err) => {
-                        self.error = Some(format_domain_error(current_locale(cx), &err).into())
-                    }
-                }
-                self.sync_board(cx);
-                return;
+                                original,
+                            }))
+                        }
+                        None => DecisionPracticeOutcome::NotEvaluated(original),
+                    })
+                }))
             }
-            PracticeSource::Native(reference) => reference,
+            PracticeSource::Native(reference) => {
+                let Some(facade) = self.facade.clone() else {
+                    return;
+                };
+                spawn_facade_write(cx, move || async move {
+                    let attempt = facade
+                        .attempt_recurring_mistake(MistakeAttemptRequest { reference, answer })
+                        .await?;
+                    Ok(DecisionPracticeOutcome::Attempt(Box::new(attempt)))
+                })
+            }
         };
-        let Some(facade) = self.facade.clone() else {
+        let Some(task) = task else {
             return;
         };
         self.submitting = true;
         self.busy.set_busy_cx(true, cx);
-        let req = MistakeAttemptRequest { reference, answer };
-        let Some(task) = spawn_facade_write(cx, move || async move {
-            facade.attempt_recurring_mistake(req).await
-        }) else {
-            self.submitting = false;
-            self.busy.set_busy_cx(false, cx);
-            return;
-        };
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_this, cx| {
-            let Ok(res) = task.await else {
-                return;
-            };
-            let _ = weak.update(cx, |v, cx| {
+        cx.spawn(async move |this, cx| {
+            let result = task
+                .await
+                .map_err(|error| {
+                    neondojo::domain_error::DomainError::from(anyhow::Error::from(error))
+                })
+                .and_then(|result| result);
+            let _ = this.update(cx, |v, cx| {
                 v.submitting = false;
                 v.busy.set_busy_cx(false, cx);
-                match res {
-                    Ok(attempt) => {
-                        v.outcome = Some(DecisionPracticeOutcome::Attempt(Box::new(attempt)));
+                match result {
+                    Ok(outcome) => {
+                        v.outcome = Some(outcome);
                         v.sync_board(cx);
                     }
                     Err(err) => {
@@ -595,7 +601,7 @@ impl DecisionPracticeDialogView {
         }
         self.error = None;
         let reference = match q.source {
-            PracticeSource::Imported(question) => {
+            PracticeSource::Imported { question, .. } => {
                 self.outcome = Some(DecisionPracticeOutcome::Revealed(question.original.clone()));
                 self.sync_board(cx);
                 return;
@@ -909,7 +915,7 @@ impl Render for DecisionPracticeDialogView {
                             .text_meta()
                             .text_color(p.muted)
                             .child(match &q.source {
-                                PracticeSource::Imported(_) => rm("xgSource"),
+                                PracticeSource::Imported { .. } => rm("xgSource"),
                                 PracticeSource::Native(_) => rm("practiceHelp"),
                             }),
                     ),
@@ -921,7 +927,7 @@ impl Render for DecisionPracticeDialogView {
             .when_some(feedback, |this, fb| this.child(fb))
             .when_some(
                 self.outcome.as_ref().and_then(|_| match &q.source {
-                    PracticeSource::Imported(question) => Some(&question.original),
+                    PracticeSource::Imported { question, .. } => Some(&question.original),
                     PracticeSource::Native(_) => None,
                 }),
                 |this, original| {

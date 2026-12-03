@@ -30,6 +30,8 @@ def main():
                                if line.startswith("Verified WC2014 imported practice results in PID")), None)
             require(completion, f"{engine} never finished the GPUI round. See practice-{engine}.log")
             print(engine, completion, flush=True)
+        print(phase(args.driver, "practice-history-compare", libraries.sqlite, url,
+                    libraries.directory / "practice-history.log").strip(), flush=True)
 
 
 if __name__ == "__main__":

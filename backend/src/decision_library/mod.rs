@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 pub use error_search::{ErrorSearchCursor, ErrorSearchHit, ErrorSearchPage};
 pub use metadata::MatchDetails;
-pub use practice::ImportedPracticeQuestion;
+pub use practice::{ImportedPracticeQuestion, PracticeHistoryDay};
 pub use review::{ReviewCursor, ReviewFilter, ReviewKind, ReviewPage, ReviewRow, ReviewTarget};
 
 pub fn sqlite_version() -> &'static str {

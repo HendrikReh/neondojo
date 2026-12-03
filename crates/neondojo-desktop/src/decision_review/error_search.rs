@@ -64,6 +64,7 @@ impl ErrorSearchView {
         &self,
         busy: bool,
         can_return: bool,
+        standalone: bool,
         cx: &mut Context<Review>,
     ) -> impl IntoElement {
         let locale = current_locale(cx);
@@ -135,7 +136,15 @@ impl ErrorSearchView {
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.perform(Operation::PracticeResults(practice.clone()), window, cx);
                     })),
-            );
+            )
+            .children(standalone.then(|| {
+                ActionButton::new("errors-practice-history")
+                    .label(I18n::t(locale, "position-browser", "practiceHistory"))
+                    .disabled(busy)
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.perform(Operation::PracticeHistory, window, cx);
+                    }))
+            }));
         let rows = div()
             .id(("errors-rows", page_index))
             .flex_1()

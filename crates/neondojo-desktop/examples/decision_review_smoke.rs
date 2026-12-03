@@ -71,6 +71,16 @@ fn main() -> Result<()> {
         Storage::Sqlite(PathBuf::from(&args[1]))
     };
     match args[0].to_str() {
+        Some("practice-history-compare") => {
+            ensure!(
+                args.len() == 2,
+                "Usage: decision_review_smoke practice-history-compare SQLITE_PATH"
+            );
+            let Storage::Sqlite(sqlite) = storage else {
+                anyhow::bail!("History comparison needs a disposable SQLite library");
+            };
+            return practice::compare_history(sqlite);
+        }
         Some("practice-compare" | "practice-native") => {
             ensure!(
                 args.len() == 3,
@@ -86,11 +96,12 @@ fn main() -> Result<()> {
             let cases: Vec<practice::Case> = serde_json::from_slice(&std::fs::read(path)?)?;
             ensure!(!cases.is_empty(), "No practice cases");
             let mut round = practice::NativeRound::default();
+            let expect_history = matches!(storage, Storage::Sqlite(_));
             return run_smoke(
                 storage,
                 None,
                 0,
-                move |stage, window, cx| round.advance(&cases, stage, window, cx),
+                move |stage, window, cx| round.advance(&cases, expect_history, stage, window, cx),
                 launch,
                 "WC2014 imported practice results",
             );

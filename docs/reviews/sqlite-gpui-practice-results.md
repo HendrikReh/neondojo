@@ -16,6 +16,14 @@ On the same Mac, the comparison imported WC2014 into standalone SQLite 3.51.3 an
 
 Release GPUI smoke runs used the visible controls to play the checker move, select each cube action, and inspect the feedback. They also submitted an uncovered legal checker move and verified **Not evaluated**. Each run finished its rounds and returned to the original search result page.
 
+## Practice history
+
+Open **Practice history** from Error search to see answer counts, best-answer counts, and mean equity loss for the latest 500 day-and-player groups. The app uses the Mac’s local date at the time of each check. A scored check commits before feedback appears. **Reveal answer** and **Not evaluated** leave the totals unchanged.
+
+The packaged standalone app reopened a saved missed-double attempt after restart. The WC2014 GPUI comparison recorded three scored answers for Douglas Mayfield, with one best answer and a mean equity loss of 0.069164333. Native PostgreSQL 16.13 produced the same totals. The SQLite backup test also verified that a restored snapshot recovered the history it contained at backup time.
+
+SQLite schema version 9 adds the history. A copy of the earlier 112-match library upgraded from version 4, and both saved decisions reopened with their notes and imported analysis.
+
 ## Reproduce
 
 ```sh

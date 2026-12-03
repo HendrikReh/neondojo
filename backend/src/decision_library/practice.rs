@@ -1,4 +1,4 @@
-//! Read-only practice questions from the standalone reviewer's XG sources.
+//! Practice questions and scored attempts from the standalone reviewer's XG sources.
 use super::{DecisionLibrary, ReviewTarget};
 use crate::{
     domain_error::DomainError,
@@ -12,7 +12,28 @@ use crate::{
     },
     recurring_mistakes::{MistakeAnswer, MistakeSource, imported_projection},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+use chrono::{Local, NaiveDate};
+use serde::Serialize;
+use uuid::Uuid;
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct PracticeHistoryDay {
+    pub day: NaiveDate,
+    pub player: String,
+    pub attempts: i64,
+    pub best: i64,
+    pub average_equity_loss: f64,
+}
+
+pub(super) struct PracticeAttempt {
+    pub id: Uuid,
+    pub day: NaiveDate,
+    pub player: String,
+    pub answer: String,
+    pub best: bool,
+    pub equity_loss: f64,
+}
 
 pub struct ImportedPracticeQuestion {
     pub position: Position,
@@ -21,6 +42,7 @@ pub struct ImportedPracticeQuestion {
     pub game_no: i32,
     pub event: i32,
     pub original: MistakeAnswer,
+    attempt_id: Uuid,
     decision: EvaluationDecision,
     record: ImportedAnalysisData,
 }
@@ -147,9 +169,52 @@ impl DecisionLibrary {
             game_no,
             event: played.move_no,
             original,
+            attempt_id: Uuid::new_v4(),
             decision: d,
             record,
         }))
+    }
+
+    /// In SQLite a scored answer is acknowledged after commit. Reusing the
+    /// loaded question for a retry keeps the same attempt identity.
+    pub async fn check_practice_answer(
+        &self,
+        question: &ImportedPracticeQuestion,
+        answer: &PracticeAnswer,
+    ) -> Result<Option<PracticeEvaluation>, DomainError> {
+        let day = Local::now().date_naive();
+        let evaluation = question.check(answer)?;
+        if let (Self::Sqlite(db), Some(evaluation)) = (self, &evaluation) {
+            let player = usize::try_from(question.position.player)
+                .ok()
+                .and_then(|index| question.players.get(index))
+                .context("Invalid practice player")?;
+            let (verdict, equity_loss) = evaluation.outcome();
+            let saved = db
+                .record_practice_attempt(PracticeAttempt {
+                    id: question.attempt_id,
+                    day,
+                    player: player.trim().to_owned(),
+                    answer: evaluation.chosen().to_owned(),
+                    best: verdict == "best",
+                    equity_loss: equity_loss.max(0.0),
+                })
+                .await?;
+            if !saved {
+                return Err(DomainError::conflict(
+                    "A different answer was already saved for this practice question",
+                ));
+            }
+        }
+        Ok(evaluation)
+    }
+
+    /// The latest 500 day-and-player groups, ordered newest day first.
+    pub async fn practice_history(&self) -> Result<Vec<PracticeHistoryDay>> {
+        let Self::Sqlite(db) = self else {
+            anyhow::bail!("Practice history in the reviewer requires standalone SQLite");
+        };
+        db.practice_history().await
     }
 
     /// Error search returns up to fifteen rows. Preserve its order for practice.

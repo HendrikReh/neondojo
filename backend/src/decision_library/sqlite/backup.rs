@@ -414,6 +414,9 @@ fn validate_schema(db: &Connection) -> Result<()> {
     if version >= 8 {
         expected.execute_batch(include_str!("../error_search.sql"))?;
     }
+    if version >= 9 {
+        expected.execute_batch(include_str!("../practice_history.sql"))?;
+    }
     let schema = |db: &Connection| -> rusqlite::Result<Vec<_>> {
         db.prepare(
             "SELECT sql FROM sqlite_schema
