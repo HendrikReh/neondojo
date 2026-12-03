@@ -954,3 +954,200 @@ echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
         });
     }
 }
+
+#[gpui_kit::test]
+async fn apply_draft_rebases_partial_commit_revision_and_retry_avoids_409(cx: &mut TestAppContext) {
+    use chrono::Utc;
+    use neondojo::configuration::{ConfigurationLocale, ConfigurationProfile, ConfigurationState};
+    use neondojo::domain_error::DomainError;
+    use std::cell::RefCell;
+
+    let applied_events: Rc<RefCell<Vec<AppliedSettingsEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let applied_capture = Rc::clone(&applied_events);
+
+    let (window, settings) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::configure_app(LocalUiState::default(), false, cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                SettingsDialogView::new(
+                    SettingsCategory::General,
+                    None,
+                    None,
+                    ModalBusyLock::new_entity(false, cx),
+                    Some(Rc::new(move |ev, _, _| {
+                        applied_capture.borrow_mut().push(ev);
+                    })),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+
+    let profile_id = Uuid::new_v4();
+    let server_revision = Rc::new(std::cell::Cell::new(1i64));
+    let expected_revisions_seen: Rc<RefCell<Vec<i64>>> = Rc::new(RefCell::new(Vec::new()));
+
+    // Edit both profile config (player_name + locale) and host settings (invalid gnubg_path).
+    let (update_cfg_1, host_payload_1) = cx
+        .update_window(window, |_, _, cx| {
+            settings.update(cx, |view, cx| {
+                assert_eq!(view.draft.config_revision, 1);
+                view.draft.draft_config.general.player_name = "Alice".into();
+                view.draft.draft_config.general.locale = ConfigurationLocale::De;
+                view.draft.draft_host.gnubg_path = "/invalid/gnubg".into();
+                cx.notify();
+                (
+                    Some(UpdateConfiguration {
+                        expected_revision: view.draft.config_revision,
+                        configuration: view.draft.draft_config.clone(),
+                    }),
+                    Some(view.draft.host_settings_payload()),
+                )
+            })
+        })
+        .unwrap();
+
+    // Step 1 (save_configuration) succeeds (rev 1 -> 2), Step 2 (save_settings) fails.
+    let seen_1 = Rc::clone(&expected_revisions_seen);
+    let rev_1 = Rc::clone(&server_revision);
+    let partial_outcome = execute_apply_draft_steps(
+        update_cfg_1,
+        host_payload_1,
+        None,
+        None,
+        move |input| async move {
+            seen_1.borrow_mut().push(input.expected_revision);
+            if input.expected_revision != rev_1.get() {
+                return Err(DomainError::conflict("revision conflict"));
+            }
+            let next_rev = rev_1.get() + 1;
+            rev_1.set(next_rev);
+            let now = Utc::now();
+            Ok(ConfigurationState {
+                revision: next_rev,
+                active_profile: ConfigurationProfile {
+                    id: profile_id,
+                    name: "Standard".into(),
+                    revision: next_rev,
+                    configuration: input.configuration.clone(),
+                    created_at: now,
+                    updated_at: now,
+                },
+                current_configuration: input.configuration,
+                dirty: false,
+                differences: vec![],
+                profile: None,
+                initialization_warnings: vec![],
+            })
+        },
+        |_settings| async { Err(DomainError::invalid("GNUbg binary not found")) },
+        |_, _| async { unreachable!("open_sage step should not run after host failure") },
+        |_| async { unreachable!("my_profile step should not run after host failure") },
+    )
+    .await;
+
+    assert!(partial_outcome.saved_cfg.is_some());
+    assert!(partial_outcome.saved_host.is_none());
+    assert_eq!(
+        partial_outcome.failed_step,
+        Some(ApplyDraftStep::HostSettings)
+    );
+    assert!(partial_outcome.error.is_some());
+
+    // Apply partial outcome: config_revision must advance to 2, profile config is no longer dirty,
+    // host_engines remains dirty, live UI/shell gets the committed profile, and error is shown.
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |view, cx| {
+            view.apply_draft_outcome(partial_outcome, Some(GuardedDestination::Close), window, cx);
+        });
+        let view = settings.read(cx);
+        assert_eq!(view.draft.config_revision, 2);
+        assert_eq!(view.draft.saved_config.general.player_name, "Alice");
+        assert!(!view.draft.dirty_destinations().profile_config);
+        assert!(view.draft.dirty_destinations().host_engines);
+        assert!(!view.conflict);
+        assert!(view.save_error.is_some());
+    })
+    .unwrap();
+
+    assert_eq!(applied_events.borrow().len(), 1);
+    assert_eq!(applied_events.borrow()[0].play_defaults.revision, 2);
+    assert_eq!(applied_events.borrow()[0].locale, Locale::De);
+
+    // Fix the failed host field and also modify another profile setting, then retry:
+    // expected_revision must be 2 (not stale 1), succeeding without 409 Conflict!
+    let (update_cfg_2, host_payload_2) = cx
+        .update_window(window, |_, _, cx| {
+            settings.update(cx, |view, cx| {
+                view.draft.draft_host.gnubg_path = "/valid/gnubg".into();
+                view.draft.draft_config.general.play_sounds = false;
+                cx.notify();
+                (
+                    Some(UpdateConfiguration {
+                        expected_revision: view.draft.config_revision,
+                        configuration: view.draft.draft_config.clone(),
+                    }),
+                    Some(view.draft.host_settings_payload()),
+                )
+            })
+        })
+        .unwrap();
+
+    let seen_2 = Rc::clone(&expected_revisions_seen);
+    let rev_2 = Rc::clone(&server_revision);
+    let retry_outcome = execute_apply_draft_steps(
+        update_cfg_2,
+        host_payload_2,
+        None,
+        None,
+        move |input| async move {
+            seen_2.borrow_mut().push(input.expected_revision);
+            if input.expected_revision != rev_2.get() {
+                return Err(DomainError::conflict("revision conflict"));
+            }
+            let next_rev = rev_2.get() + 1;
+            rev_2.set(next_rev);
+            let now = Utc::now();
+            Ok(ConfigurationState {
+                revision: next_rev,
+                active_profile: ConfigurationProfile {
+                    id: profile_id,
+                    name: "Standard".into(),
+                    revision: next_rev,
+                    configuration: input.configuration.clone(),
+                    created_at: now,
+                    updated_at: now,
+                },
+                current_configuration: input.configuration,
+                dirty: false,
+                differences: vec![],
+                profile: None,
+                initialization_warnings: vec![],
+            })
+        },
+        |settings| async move { Ok(settings) },
+        |_, _| async { unreachable!("open_sage not dirty") },
+        |_| async { unreachable!("my_profile not dirty") },
+    )
+    .await;
+
+    assert!(retry_outcome.error.is_none());
+    assert_eq!(expected_revisions_seen.borrow().as_slice(), &[1, 2]);
+
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |view, cx| {
+            view.apply_draft_outcome(retry_outcome, None, window, cx);
+        });
+        let view = settings.read(cx);
+        assert_eq!(view.draft.config_revision, 3);
+        assert!(!view.conflict);
+        assert!(view.save_error.is_none());
+        assert!(!view.draft.is_dirty());
+        assert_eq!(view.draft.saved_host.gnubg_path, "/valid/gnubg");
+        assert!(!view.draft.saved_config.general.play_sounds);
+    })
+    .unwrap();
+}

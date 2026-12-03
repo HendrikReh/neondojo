@@ -2218,6 +2218,7 @@
     "title": "Analysestatistik",
     "coverage": "{completed} von {total, plural, one {# Spiel} other {# Spielen}} vollständig analysiert",
     "decisionsCoverage": "{analyzed} von {total, plural, one {# Checkerzug} other {# Checkerzügen}} analysiert",
+    "partialCoverage": "Teilweise Abdeckung",
     "noSummary": "Noch keine vollständige Spielstatistik.",
     "loading": "Statistik wird geladen …",
     "games": "Spielübersicht",

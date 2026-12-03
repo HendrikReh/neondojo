@@ -2218,6 +2218,7 @@
     "title": "Analysis statistics",
     "coverage": "{completed} of {total, plural, one {# game} other {# games}} fully analyzed",
     "decisionsCoverage": "{analyzed} of {total, plural, one {# checker move} other {# checker moves}} analyzed",
+    "partialCoverage": "Partial coverage",
     "noSummary": "No complete game statistics yet.",
     "loading": "Loading statistics…",
     "games": "Games",

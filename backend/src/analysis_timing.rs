@@ -292,7 +292,7 @@ pub(crate) async fn sample_game(
     Ok(true)
 }
 async fn touch(tx: &mut Transaction<'_, Postgres>, id: Uuid, token: Uuid) -> Result<()> {
-    sqlx::query("UPDATE jobs SET updated_at=clock_timestamp() WHERE id=$1 AND lease_token=$2")
+    sqlx::query("UPDATE jobs SET updated_at=now() WHERE id=$1 AND lease_token=$2")
         .bind(id)
         .bind(token)
         .execute(&mut **tx)
