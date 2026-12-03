@@ -1,6 +1,6 @@
 # Backend guidance (`backend/`)
 
-These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the SQLite library, SQLx and PostgreSQL migrations, and engine integration under `backend/`.
+These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the two SQLite stores, the PostgreSQL code they replace (SQLx, migrations, backups), and engine integration under `backend/`.
 
 ## Rust and Tokio
 
@@ -22,6 +22,7 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the SQLite libra
   Watch for substring overlaps: `play::` also selects `open_sage_play::`, and `settings::` also selects `open_sage_settings::`. Exclude overlaps with `-- --skip open_sage_play::` (or use `cargo nextest run -E 'binary(integration) & test(/^play::/)'`).
 - Because all integration test modules share one process, pass `-- --test-threads=1` when running tests that need exclusive access to a process-wide resource (such as the NeonGammon worker).
 - Reuse shared HTTP helpers from [backend/tests/support/mod.rs](tests/support/mod.rs) (`use crate::support;`).
+- These tests drive the Axum router on PostgreSQL. Porting an area to SQLite rewrites its test file onto `BackendFacade`. [Porting an area](#main-app-sqlite-store)
 
 ## Main-app SQLite store
 
@@ -31,6 +32,7 @@ These rules extend the root [AGENTS.md](../AGENTS.md) for Rust, the SQLite libra
 - **Time and events.** Bind `WriteTx::now()` where PostgreSQL used `now()`. Publish notifications from `WriteTx::after_commit`, so no subscriber sees an uncommitted change.
 - **Columns.** Use the codecs in [codec.rs](https://github.com/HendrikReh/neondojo/blob/8b7714b3d312508eacc5f4299fccfde9acc37c83/backend/src/sqlite_store/codec.rs): 16-byte UUIDs, UTC microseconds, checked booleans, JSON text, 26-byte boards. Reject non-finite numbers with `codec::finite`.
 - **Schema functions.** `lower()` in SQLite folds ASCII only. Use `nd_lower` and the other functions registered in [functions.rs](https://github.com/HendrikReh/neondojo/blob/8b7714b3d312508eacc5f4299fccfde9acc37c83/backend/src/sqlite_store/functions.rs) in indexes, generated columns, and queries. A registered function is part of the file format: keep its results stable once a released schema version uses it.
+- **Porting an area.** Keep the module's PostgreSQL functions and add `<module>/sqlite.rs` with the same operations over `&Store`. The service functions dispatch on the storage `AppState` carries, and an operation that is not ported fails in SQLite mode with a "not available on SQLite yet" error. Rewrite the area's router-driven test file to call `BackendFacade` on the backend-neutral harness, so the same assertions run against both stores: that is the parity check the area needs before it switches. Move raw `INSERT` seeding into harness helpers, one implementation per store.
 - **Tests.** Unit tests on a temporary library file: `cargo test -p neondojo --lib sqlite_store::`.
 
 ## SQLite library
@@ -41,8 +43,11 @@ The SQLite library in [src/decision_library/](src/decision_library/) backs NeonD
 - **Schema versions.** A library identifies itself by `application_id` and `user_version`. Released versions are immutable. Add a schema change as the next version: its own `.sql` file or migration function, the next `if current.1 < N` step in `configure_writer`, a raised `SCHEMA_VERSION`, and the same step in the expected-schema check of [sqlite/backup.rs](src/decision_library/sqlite/backup.rs), which otherwise rejects backups of the new version. Follow the existing table conventions: `STRICT` tables and 16-byte BLOB UUIDs.
 - **Backup and restore.** A backup is a `.neondojo-sqlite` snapshot. Restore validates it, stages it as a new generation under `.generations/`, and keeps the previous library for switching back. Restore already keeps the destination's host paths and retires restored running work and Anki auto-sync (`sanitize_staged_restore`, modeled on the [PostgreSQL restore](src/database_backup/restore.rs)); it acts on the settings, job, play, and Anki tables once they exist in SQLite. Extend it when a ported table carries host paths or running work.
 - **Tests.** Write them as unit tests on a temporary library file, next to the code (`#[test]` or `#[tokio::test]`, never `#[sqlx::test]`). They need neither `DATABASE_URL` nor a server: `cargo test -p neondojo --lib decision_library::`.
+- **SQLite version.** Plain Cargo links the SQLite 3.46.0 bundled with `rusqlite`; the packaged app links 3.51.3 and `DecisionLibrary::sqlite` rejects anything older. Open a library through `sqlite_unchecked` only in tests. Test against the shipped SQLite, and compare with PostgreSQL, through `tools/verify_local.sh --standalone`. [SQLite tests](../docs/development/testing.md#sqlite-tests)
 
 ## SQLx and test isolation
+
+These rules apply to the tests of areas still on PostgreSQL.
 
 - `cargo test --workspace` runs all PostgreSQL-only `#[sqlx::test]` cases by default. Always export a maintenance `DATABASE_URL` with `CREATEDB` before running it:
 
@@ -50,8 +55,8 @@ The SQLite library in [src/decision_library/](src/decision_library/) backs NeonD
   export DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres
   ```
 
-  Without an exported value, tests read `.env`, which points at the local user library (`.../neondojo`). Use `cargo test --workspace --lib` for pure Rust library tests without PostgreSQL.
-- Mark a test `#[ignore = "requires …"]` **only** when it needs an external resource beyond PostgreSQL (GNUbg, NeonGammon, Anki, opening books, local corpora, or large synthetic datasets), and name that resource in the reason. Keep long waits out of the default suite by injecting short intervals (as `AppState::with_job_heartbeat` does).
+  Without an exported value, tests read `.env`, which points at the local user library (`.../neondojo`). The library sources hold `#[sqlx::test]` cases too, so `cargo test --workspace --lib` needs the same export. Only a filter that selects no SQLx case, such as `decision_library::`, runs without PostgreSQL.
+- Mark a test `#[ignore = "requires …"]` **only** when it needs an external resource beyond a SQLite library file or PostgreSQL (GNUbg, NeonGammon, Anki, opening books, local corpora, or large synthetic datasets), and name that resource in the reason. Keep long waits out of the default suite by injecting short intervals (as `AppState::with_job_heartbeat` does).
 - Pure OpenAPI or fixed-reference checks need no database; write them as `#[test]` using `api::ApiDoc::openapi()`.
 - Do not run two test processes against the same PostgreSQL test server simultaneously for the same test paths — SQLx derives database names from test paths and will collide on `_sqlx_test.databases`.
 
