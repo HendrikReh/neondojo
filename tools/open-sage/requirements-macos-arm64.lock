@@ -1,10 +1,10 @@
 # CPython 3.12, native Apple Silicon; macOS >= 14 (NumPy wheel minimum).
 # Install with --only-binary=:all: --require-hashes. No source builds.
 # NeonGammon is published only as GitHub release assets, not on PyPI:
-# HendrikReh/neongammon v4.0.1, tag commit 92bc8ce09671dd80d625d8a3eea77b4b7aa3ee17.
---find-links https://github.com/HendrikReh/neongammon/releases/expanded_assets/v4.0.1
-neongammon==4.0.1 \
-    --hash=sha256:c0d0d47b24b6221180fecf31563ee3066ca3116f66dc6d0dda4bc735fd97deff
+# HendrikReh/neongammon v4.1.0, tag commit 913890d1f8f7acc5cc45aafba1acae7997780be9.
+--find-links https://github.com/HendrikReh/neongammon/releases/expanded_assets/v4.1.0
+neongammon==4.1.0 \
+    --hash=sha256:f0a331fe59fcc7042f4d0072a6d9759c780bf90f90bba4e5fc9594073e52ff9c
 # numpy-2.5.4-cp312-cp312-macosx_14_0_arm64.whl
 numpy==2.5.4 \
     --hash=sha256:9cb18a327b49c5c337f972b03682f6a49855525faaf3c0d3e9c96cd0fd8880a8
