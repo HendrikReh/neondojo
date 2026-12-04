@@ -15863,7 +15863,8 @@
         "type": "string",
         "enum": [
           "gnubg",
-          "bgsage"
+          "bgsage",
+          "neongammon"
         ]
       },
       "ConfigurationGeneral": {
@@ -16403,7 +16404,7 @@
               "string",
               "null"
             ],
-            "description": "Bot engine for this match only (`gnubg` or `bgsage`); defaults to the saved play engine."
+            "description": "Bot engine for this match only (`gnubg`, `bgsage` or `neongammon`); defaults to the saved play engine."
           },
           "play_mode": {
             "oneOf": [
@@ -19703,7 +19704,8 @@
         "type": "string",
         "enum": [
           "gnubg",
-          "bgsage"
+          "bgsage",
+          "neongammon"
         ]
       },
       "MatchAnalysisRequest": {
@@ -24165,6 +24167,10 @@
           "cubeless": {
             "type": "boolean",
             "description": "Cubeless evaluation for cubeless money duels; absent means cubeful."
+          },
+          "native": {
+            "type": "boolean",
+            "description": "The Rust port in process (`neongammon`) instead of the Python wheel;\nabsent means the wheel. A native profile has no Python path."
           },
           "one_ply_verified": {
             "type": "boolean",

@@ -267,6 +267,7 @@ pub fn render_analysis_header(props: HeaderProps<'_>, cx: &App) -> impl IntoElem
                 let engine = match launch_opts.engine {
                     MatchAnalysisEngine::Gnubg => "GNUbg",
                     MatchAnalysisEngine::Bgsage => "NeonGammon",
+                    MatchAnalysisEngine::NeonGammonNative => "NeonGammon (native)",
                 };
                 I18n::format(
                     locale,
@@ -991,10 +992,10 @@ fn render_active_jobs_strip(
                 .engine_snapshot
                 .as_ref()
                 .map(|s| {
-                    if s.engine_id == "bgsage" {
-                        "NeonGammon"
-                    } else {
+                    if s.engine_id == "gnubg" {
                         "GNUbg"
+                    } else {
+                        crate::review::engine_display_name(&s.engine_id)
                     }
                 })
                 .unwrap_or("GNUbg");

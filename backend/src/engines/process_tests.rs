@@ -70,6 +70,7 @@ pub(crate) fn unstartable_engine(plies: i32) -> crate::settings::EngineSnapshot 
             one_ply_verified: false,
             rollouts: None,
             cubeless: false,
+            native: false,
         }),
     }
 }
@@ -219,6 +220,7 @@ for line in sys.stdin:
                 one_ply_verified: false,
                 rollouts: None,
                 cubeless: false,
+                native: false,
             },
             directory,
         }
