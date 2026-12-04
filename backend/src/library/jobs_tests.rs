@@ -345,6 +345,25 @@ async fn jobs(facade: &BackendFacade, t: &mut Transcript, at: &Positions) {
         watched(facade, shallow.id, 0).await,
     )
     .unwrap();
+    // A cancelled job does not count as the active one.
+    let resubmitted = t
+        .step(
+            "resubmit the cancelled analysis",
+            facade
+                .create_position_job(request(at.second, PositionJobKind::Analysis, None))
+                .await,
+        )
+        .unwrap();
+    let active = t
+        .step(
+            "resubmit it again",
+            facade
+                .create_position_job(request(at.second, PositionJobKind::Analysis, None))
+                .await,
+        )
+        .unwrap();
+    assert_ne!(resubmitted.id, shallow.id);
+    assert_eq!(active.id, resubmitted.id);
 
     // The first claim recovers expired leases and takes the oldest job.
     let (first, token) = crate::jobs::claim_for_test(state)
@@ -384,6 +403,12 @@ async fn jobs(facade: &BackendFacade, t: &mut Transcript, at: &Positions) {
         .expect("a queued job");
     t.step("second claim", Ok::<_, DomainError>(&second))
         .unwrap();
+    // Released with a progress event, which the job keeps until it finishes.
+    t.step(
+        "progress of the second claim",
+        outcome(crate::jobs::progress(state, second.id, token, 20).await),
+    )
+    .unwrap();
     t.step(
         "release",
         outcome(
@@ -397,7 +422,7 @@ async fn jobs(facade: &BackendFacade, t: &mut Transcript, at: &Positions) {
     .unwrap();
 
     // Run the rest; GNU Backgammon cannot start, so each job fails.
-    for round in 1..=4 {
+    for round in 1..=5 {
         t.step(
             &format!("run {round}"),
             outcome(crate::jobs::run_one(state).await),
@@ -415,6 +440,13 @@ async fn jobs(facade: &BackendFacade, t: &mut Transcript, at: &Positions) {
     t.step(
         "events after the first",
         watched(facade, analysis.id, after).await,
+    )
+    .unwrap();
+    // Later jobs have newer events; the stream of a finished job still ends.
+    let last = last_event_id(facade, analysis.id).await;
+    t.step(
+        "events after the last",
+        watched(facade, analysis.id, last).await,
     )
     .unwrap();
     t.step(
@@ -440,6 +472,13 @@ async fn jobs(facade: &BackendFacade, t: &mut Transcript, at: &Positions) {
 async fn first_event_id(facade: &BackendFacade, id: Uuid) -> i64 {
     let mut stream = facade.watch_job_events(id, 0).await.unwrap();
     stream.next().await.expect("an event").id
+}
+
+/// The id of a finished job's last event, its terminal one.
+async fn last_event_id(facade: &BackendFacade, id: Uuid) -> i64 {
+    let stream = facade.watch_job_events(id, 0).await.unwrap();
+    let events: Vec<_> = stream.collect().await;
+    events.last().expect("an event").id
 }
 
 /// Jobs, their events, timings and revisions, in an order both stores share.
@@ -559,6 +598,13 @@ fn covered(found: &Transcript) {
             .any(|row| row[0] == named(2).as_str() && row[1] == "progress"),
         "a failed job keeps no progress events"
     );
+    assert!(
+        !events
+            .iter()
+            .any(|row| row[0] == named(10).as_str() && row[1] == "progress"),
+        "a released job's progress events go when it finishes"
+    );
+    assert_eq!(step("events after the last")["ok"], json!(["end"]));
     assert!(
         rows("native revisions")
             .iter()
