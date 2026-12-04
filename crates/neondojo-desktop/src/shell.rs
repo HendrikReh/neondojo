@@ -2288,8 +2288,7 @@ impl AppShell {
             | PaletteCommand::ToggleDiceEquity
             | PaletteCommand::RolloutChecker
             | PaletteCommand::RolloutCube
-            | PaletteCommand::CopyPositionId
-            | PaletteCommand::ResetPaneWidths => {
+            | PaletteCommand::CopyPositionId => {
                 if self.view != AppView::Workspace(WorkspaceId::Analysis) {
                     self.select_workspace(WorkspaceId::Analysis, window, cx);
                 }
@@ -2317,11 +2316,24 @@ impl AppShell {
                         PaletteCommand::CopyPositionId => {
                             ws.on_copy_position_id(&CopyPositionId, window, cx)
                         }
-                        PaletteCommand::ResetPaneWidths => {
-                            ws.on_reset_pane_widths(&ResetPaneWidths, window, cx)
-                        }
                         _ => {}
                     });
+                }
+            }
+            PaletteCommand::ResetPaneWidths => {
+                if self.view == AppView::Workspace(WorkspaceId::Study)
+                    && let Some(study) = self.workspaces.study.clone()
+                {
+                    study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+                } else {
+                    if self.view != AppView::Workspace(WorkspaceId::Analysis) {
+                        self.select_workspace(WorkspaceId::Analysis, window, cx);
+                    }
+                    if let Some(analysis) = self.workspaces.analysis.clone() {
+                        analysis.update(cx, |ws, cx| {
+                            ws.on_reset_pane_widths(&ResetPaneWidths, window, cx)
+                        });
+                    }
                 }
             }
         }
@@ -3563,6 +3575,13 @@ impl Render for AppShell {
                 });
             }))
             .on_action(cx.listener(|this, action: &ResetPaneWidths, window, cx| {
+                if this.view == AppView::Workspace(WorkspaceId::Study)
+                    && !window.has_active_dialog(cx)
+                    && let Some(study) = this.workspaces.study.clone()
+                {
+                    study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+                    return;
+                }
                 this.forward_analysis_action(window, cx, |ws, window, cx| {
                     ws.on_reset_pane_widths(action, window, cx);
                 });
