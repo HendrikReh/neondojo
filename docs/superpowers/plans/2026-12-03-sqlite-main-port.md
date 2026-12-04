@@ -43,6 +43,7 @@ The standalone library and the main schema model matches differently. The main l
 | Sequences | 4 | `job_events.id` and `move_analyses.id` are `AUTOINCREMENT` rowids. `matches.match_no` and `benchmark_runs.queue_no` draw from the `counters` table inside the write closure. |
 | `LISTEN`/`NOTIFY` | 2 channels | `WriteTx::after_commit` publishing to in-process broadcast channels |
 | `COPY`, `pg_dump`-style archive | backup | `.neondojo-sqlite` snapshots and generations from `decision_library/sqlite/backup.rs` |
+| `concat_ws` | | PostgreSQL skips NULL arguments and keeps empty strings. The SQLite 3.46.0 that `libsqlite3-sys` 0.30 bundles, which the tests link, drops empty strings too; 3.53.1 keeps them. Where the joined text is stored or compared, select the parts and join them in Rust, as `review_decisions::sqlite::hits_fingerprint` does. |
 | `sum` of `double precision` | | SQLite's `sum` of `REAL` compensates for rounding, PostgreSQL's does not, and neither fixes the order it adds in. Where an answer shows a sum of values saved at fixed precision, round the sum to that precision in code both stores share, as `analysis_statistics::summed_loss` does. |
 
 `FILTER (WHERE …)`, window functions, `RETURNING`, `ON CONFLICT`, `UPDATE … FROM`, `IS DISTINCT FROM`, `NULLS FIRST|LAST` and row-value comparisons work unchanged.
@@ -333,8 +334,8 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 - [x] **Match analysis.** Match job submission with its game scope, checkpoints, move analyses and game summaries, timing, remaining time and estimates, the latest analysis and the comparison runs. The worker then claims match jobs.
 - [x] **Analysis catalog and imported analyses.** The catalog with its selection and deletion, the position jobs it lists, imported analysis reads and position analysis results.
 - [x] **Statistics and assessments.** Match and job statistics, move assessments, and the batch review of one analysis they read. The match assessment worker moves to [step 5](#5-study): it reports through `study::report_checkpoint`.
-- [ ] **Review decisions and browse indexes.** Numbered review pages and hits, the browse index worker and similar positions.
-- [ ] **Recurring mistakes.** The index and its search, with the player scope's names and choices.
+- [x] **Review decisions and similar positions.** Review pages by cursor and by number, their hit sets, similar positions and the similar-practice history. The browse index worker does not start on a library: hit sets are built by the page that finds them missing, and catalogs are filled in by their first read. Its recurring-mistake index moves with the next slice.
+- [ ] **Recurring mistakes.** The index and its search, with the player scope's names and choices. The index is kept current by the browse index worker on PostgreSQL; on a library it has to be refreshed by the writes that change a match's analysis, or by its first read.
 - [ ] **Position rollouts.** Rollout targets, submission and execution. The worker then claims rollouts.
 - [ ] **Benchmarks.** Benchmark runs and their worker, which takes priority over analysis jobs.
 
@@ -388,7 +389,7 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 
 #### Statistics and assessments as built
 
-**Batch review.** [`review_decisions::sqlite`](../../../backend/src/review_decisions/sqlite.rs) reads every decision of one analysis, of a game or a kind, as statistics and move assessments read them: PostgreSQL's `load_all_review_on`. `REVIEW_SQL` keeps its shape; the source move and the position travel as columns and become the same JSON the projection reads, and the lateral next checker play becomes a correlated subquery. Both stores share the scope, the single-position review and the scan's projection, grading and filters in `review_decisions` (`SelectedScope`, `ScanSpec`, `scan_batch`, `finish_scan`), so the library port is the SQL and the reads. Numbered review pages and their hit sets stay on PostgreSQL until the review slice.
+**Batch review.** [`review_decisions::sqlite`](../../../backend/src/review_decisions/sqlite.rs) reads every decision of one analysis, of a game or a kind, as statistics and move assessments read them: PostgreSQL's `load_all_review_on`. `REVIEW_SQL` keeps its shape; the source move and the position travel as columns and become the same JSON the projection reads, and the lateral next checker play becomes a correlated subquery. Both stores share the scope, the single-position review and the scan's projection, grading and filters in `review_decisions` (`SelectedScope`, `ScanSpec`, `scan_batch`, `finish_scan`), so the library port is the SQL and the reads. Numbered review pages and their hit sets came with the [next slice](#review-pages-and-similar-positions-as-built).
 
 **Statistics.** [`analysis_statistics::sqlite`](../../../backend/src/analysis_statistics/sqlite.rs) reads a whole-match job's statistics: the job and its source checks, the game rows with their checkpoints, and the decision totals with the grades they were saved with and the grades the current thresholds give them, as one read. A match without a game catalog takes its games from its source, as on PostgreSQL. [`analysis_statistics::catalog::sqlite`](../../../backend/src/analysis_statistics/catalog/sqlite.rs) reads the statistics of a match's chosen analysis: a whole-match job's through the job statistics, imported ones from the batch review, the positions and the explicit cube actions. Both stores share the summaries in `analysis_statistics` (`assemble`, `summarize_imported_entry`). [`move_assessments::sqlite`](../../../backend/src/move_assessments/sqlite.rs) reads the checker marks of a game from the batch review; `checker_marks` is shared.
 
@@ -407,6 +408,29 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 - the marks' order of `analysis_id` and `job_id` follows the handler, which refuses the two when they differ.
 
 The tenth, the slice's `kind = 'checker'` order, changes an answer only when a scan batch ends between a cube and a checker record of the same imported move. That needs an imported analysis longer than one batch, and the corpus has none.
+
+#### Review pages and similar positions as built
+
+**Review pages.** [`review_decisions::sqlite`](../../../backend/src/review_decisions/sqlite.rs) answers `load_review` on a library: pages by cursor from the scan the [batch review](#statistics-and-assessments-as-built) already reads, and numbered pages of up to 100 decisions from the analysis's hit set. Both stores share the scope, the projection of a row into a hit (`hits::hit_of`) and the numbering of a page from the hits with the current thresholds (`hits::hit_page_ids`). A hit set is current while its fingerprint matches the one computed from the match's source revision, format, catalog flags, the analysis's native and imported revision tokens and every game's cube rule. A page reads its hits, then reads and projects its decisions by id; if they no longer project as the set recorded, the page is scanned.
+
+**Building hit sets.** PostgreSQL answers a numbered page whose hit set is missing or stale with a scan and queues the set for the browse index worker. A library answers with the same scan, then builds the set before returning: the analysis is projected in a read and stored in a write only if its fingerprint is unchanged, so a concurrent change leaves the set to the next numbered page. A failed build is logged and the page is still returned. The first numbered page of an analysis therefore takes as long as projecting all of it; later pages read the set. This is the one known difference.
+
+**Similar positions.** [`similar_positions::sqlite`](../../../backend/src/similar_positions/sqlite.rs) finds the target, refuses a position in an unfinished competition, and widens the pip band as PostgreSQL does, sharing `next_band` and `keep`. The band condition repeats the expressions of `positions_similar_pips_idx`, so the scan reads the band from the index; the parity test checks the plan. The 50 nearest positions are read in one statement from a JSON array of ids, with the native analysis of each match chosen once in a materialized CTE.
+
+**Practice history.** Saving a round inserts it unless its id exists and reads it back; a retry with the same summary returns it, and one with another summary is a conflict, as on PostgreSQL (`history::same_round`). The list pages by completion time and id, newest first. Answering and scoring a practice position read study data and move with [step 5](#5-study).
+
+**Parity.** [`library/review_tests.rs`](../../../backend/src/library/review_tests.rs) reuses the browse, catalog and statistics seeds. For similar positions it adds positions at distance 0 from a middle-game position, each differing in one filtered field: a copy in another library from a file with the same hash, a copy in a collection, its board with an owned cube beside candidates that are the same, mirrored for the other side, at Crawford and with a higher cube, and its board in two money games at different scores. It transfers the seeds and runs one scenario on both stores. Its steps:
+- cursor walks of seven analyses (every game, a long match past one scan batch, a failed job, a job missing a decision, imported rollouts, imported analyses and a position analysis), of the errors of the long match, of the automatic choice's cubes and of a game job;
+- 14 numbered pages of each before and after its hit set is built, with page, limit, errors, severity, player, kind and game filters;
+- every refusal;
+- a stale set that also misses a hit, which a page must not read; a hit whose id no longer projects; and a deleted hit in a current set, which a page read from it counts one fewer;
+- coarser thresholds;
+- similar positions of eight targets under six filter combinations, and their refusals;
+- 30 saved rounds with ties on the completion time, retries and refusals, and the history's pages.
+
+It then compares hit sets, hits and practice summaries row by row and checks that the scenario reached its cases, including which seeded positions each filter keeps. It also checks that the pip band reads `positions_similar_pips_idx`, and that on a library a numbered page rebuilds a deleted hit set.
+
+**Mutations.** 50 mutations of the SQLite code (the page limit, the rebuild after a stale page, the hit page's fingerprint, filters, order, slice and projection check, the build's selection, fingerprint checks, delete and inserts, the batches of the full review, the ids filter, every part of the fingerprint, the target's guards, the pip band, every similar-position filter, the native analysis and loss shown, the rank order, the match name, and the history's save, conflict, cursor and order) ran against the parity test; 39 were caught. The survivors showed that the stale-set step changed nothing a hit records and that the seeds had no positions on which seven similar-position filters or the match name decide anything; the seeded variants and the stale set's missing hit then caught all nine. A tenth, keeping NULL fingerprint parts, became impossible once the parts are read as non-null text. The last survivor is equivalent: building a hit set rechecks that the match is catalogued, but every caller on a library catalogues it first.
 
 ### 5. Study
 
