@@ -58,6 +58,18 @@ pub async fn browse_in(state: &AppState, query: LibraryQuery) -> ApiResult<Libra
     }
 }
 
+/// [`unrated_match_ids`] on the store `state` runs on.
+pub(crate) async fn unrated_match_ids_in(
+    state: &AppState,
+    player_id: Uuid,
+    virtual_profile: bool,
+) -> ApiResult<Vec<Uuid>> {
+    match state.library() {
+        Some(library) => unrated_match_ids_on_library(library, player_id, virtual_profile).await,
+        None => unrated_match_ids(&state.pool, player_id, virtual_profile).await,
+    }
+}
+
 /// [`library_analysis_statuses`] on the store `state` runs on.
 pub(crate) async fn library_analysis_statuses_in(
     state: &AppState,

@@ -300,6 +300,37 @@ pub(crate) async fn library_analysis_statuses_on_library(
         .await
 }
 
+/// `unrated_match_ids` on a library.
+pub(crate) async fn unrated_match_ids_on_library(
+    library: &Store,
+    player_id: Uuid,
+    virtual_profile: bool,
+) -> ApiResult<Vec<Uuid>> {
+    library
+        .read(move |db| -> ApiResult<_> {
+            // `sides_sql` names the player as `$1`, which binds as parameter 1.
+            let sql = format!(
+                "WITH sides AS MATERIALIZED ({sides}),
+                 candidates AS MATERIALIZED (SELECT m.id AS id, m.played_on AS played_on
+                     FROM matches m
+                     WHERE NOT m.collection_only AND m.id IN (SELECT match_id FROM sides)),
+                 {analyzed}
+                 SELECT x.id FROM analyzed x
+                 WHERE coalesce(x.analysis_status, '') NOT IN ('queued', 'running', 'completed')
+                   AND EXISTS (SELECT 1 FROM sides s WHERE s.match_id = x.id AND CASE s.side
+                       WHEN 0 THEN x.pr_result->>'$.performance_rating.players[0].value'
+                       WHEN 1 THEN x.pr_result->>'$.performance_rating.players[1].value' END IS NULL)
+                 ORDER BY x.played_on DESC NULLS LAST, x.id",
+                sides = crate::player_scope::sides_sql(virtual_profile, true),
+                analyzed = analysis_ctes("candidates", "analyzed"),
+            );
+            let mut statement = db.prepare(&sql)?;
+            let rows = statement.query_map([uuid(player_id)], |row| Ok(row.get::<_, Id>(0)?.0))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+}
+
 /// The sides of the scoped player in match `m`: 1 White, 2 Black, 3 both.
 fn sides_expr(virtual_profile: bool, player: &str) -> String {
     format!(
