@@ -888,11 +888,16 @@ async fn restore_backup_file(
             DomainError::conflict("Database is busy; retry the restore when current work finishes")
         })?;
     restore::replace(state, input).await?;
-    // Release maintenance, admission, and job-drain guards before waking
-    // background browse-index maintenance so it can acquire DB access at once.
+    // The restore has committed. Release the maintenance, admission and
+    // job-drain guards before the post-restore backfill, so requests and new
+    // jobs are not turned away while it parses SGF.
     drop(maintenance);
     drop(admission);
     drop(drain);
+    restore::backfill_game_cube_rules(state).await;
+    state.notify_database_restored();
+    // Browse-index maintenance reconciles after the backfill, which drops
+    // the index rows of matches whose rules it changes.
     state.wake_browse_full();
     Ok(())
 }
