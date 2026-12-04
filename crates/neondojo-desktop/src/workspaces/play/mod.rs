@@ -857,7 +857,10 @@ impl PlayWorkspace {
                 self.manual_dice_draft = [None, None];
             }
         }
-        if !accepted.same_session || !accepted.same_game {
+        if !accepted.same_session
+            || !accepted.same_game
+            || accepted.action == Some(PlayActionKind::TakeBack)
+        {
             self.learning_review_open = false;
             self.acknowledged_match_key = None;
         }
@@ -1302,6 +1305,22 @@ impl PlayWorkspace {
                 anim.enqueue(vec![PlayFrame::Checker(frame)], Some(window), cx);
             });
         }
+    }
+
+    fn take_back_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session(cx).cloned() else {
+            return;
+        };
+        if !session.supports_take_back()
+            || !session.can_take_back
+            || session.paused
+            || session.money_session_ended
+            || self.is_ui_busy(cx)
+            || self.review.is_active(Some(&session))
+        {
+            return;
+        }
+        self.dispatch_action(PlayActionKind::TakeBack, None, None, None, window, cx);
     }
 
     fn request_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1989,6 +2008,11 @@ impl PlayWorkspace {
             cx.processor(Self::switch_mode),
         );
 
+        let show_take_back = session.supports_take_back()
+            && !paused
+            && !session.money_session_ended
+            && !review_active
+            && interruption.is_none();
         let can_resign = !paused
             && session.is_human_turn()
             && matches!(session.phase, PlayPhase::Roll | PlayPhase::Move)
@@ -2068,6 +2092,19 @@ impl PlayWorkspace {
                                 this.set_sounds_enabled(enabled, cx);
                             })),
                     )
+                    .when(show_take_back, |this| {
+                        this.child(
+                            ActionButton::new("play-header-take-back")
+                                .icon(ActionIconName::Undo)
+                                .label(I18n::t(locale, "play", "takeBack"))
+                                .tooltip(I18n::t(locale, "play", "takeBackHelp"))
+                                .disabled(ui_busy || !session.can_take_back)
+                                .palette(p)
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.take_back_turn(window, cx);
+                                })),
+                        )
+                    })
                     .when(can_resign, |this| {
                         this.child(
                             ActionButton::new("play-header-resign")
@@ -2479,6 +2516,8 @@ pub(crate) mod tests {
             opponent: neondojo::play::PlayOpponent::Bot,
             opponent_name: None,
             manual_dice: false,
+            can_take_back: false,
+            take_back_count: 0,
             paused: false,
             engine_snapshots: None,
             game_results: None,
@@ -3842,5 +3881,126 @@ pub(crate) mod tests {
             );
         })
         .expect("verify Human vs Human Black turn");
+    }
+
+    #[gpui_kit::test]
+    async fn take_back_button_visibility_across_matchups_and_dialogs(cx: &mut TestAppContext) {
+        use neondojo::play::PlayOpponent;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Club, ThemeMode::Dark, true, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let (window, play) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play workspace window");
+
+        // 1. Auto-dice Bot session hides Take back.
+        let bot_auto = make_session(PlayPhase::Roll, PlayMode::Competition);
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(bot_auto, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("play-header-take-back").is_none());
+        })
+        .expect("auto-dice bot hides take back");
+
+        // 2. Two Humans with empty stack shows disabled Take back; with stack shows enabled.
+        let mut hvh = make_session(PlayPhase::Roll, PlayMode::Competition);
+        hvh.opponent = PlayOpponent::Human;
+        hvh.opponent_name = Some("Bob".into());
+        hvh.can_take_back = false;
+        hvh.take_back_count = 0;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(hvh.clone(), false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-header-take-back").visible());
+            assert_eq!(window.find("play-header-take-back").disabled(), Some(true));
+        })
+        .expect("two humans empty stack disables take back");
+
+        hvh.can_take_back = true;
+        hvh.take_back_count = 2;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(hvh.clone(), false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-header-take-back").visible());
+            assert_ne!(window.find("play-header-take-back").disabled(), Some(true));
+        })
+        .expect("two humans with stack enables take back");
+
+        // 3. Human vs Bot + Manual Dice shows enabled Take back.
+        let mut bot_manual = make_session(PlayPhase::Roll, PlayMode::Competition);
+        bot_manual.manual_dice = true;
+        bot_manual.can_take_back = true;
+        bot_manual.take_back_count = 1;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(bot_manual, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-header-take-back").visible());
+            assert_ne!(window.find("play-header-take-back").disabled(), Some(true));
+        })
+        .expect("manual-dice bot shows enabled take back");
+
+        // 4. DoubleResponse dialog exposes play-cube-take-back.
+        let mut cube = hvh.clone();
+        cube.phase = PlayPhase::DoubleResponse;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(cube, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-cube-take-back").visible());
+            assert_ne!(window.find("play-cube-take-back").disabled(), Some(true));
+        })
+        .expect("cube dialog shows take back");
+
+        // 5. GameOver dialog exposes play-result-take-back, hidden once money session ended.
+        let mut game_over = hvh.clone();
+        game_over.phase = PlayPhase::GameOver;
+        game_over.winner = Some(0);
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(game_over, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-result-take-back").visible());
+            assert_ne!(window.find("play-result-take-back").disabled(), Some(true));
+        })
+        .expect("result dialog shows take back");
+
+        let mut money_ended = hvh;
+        money_ended.match_length = 0;
+        money_ended.phase = PlayPhase::MatchOver;
+        money_ended.money_session_ended = true;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(money_ended, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("play-result-take-back").is_none());
+        })
+        .expect("ended money session hides take back");
     }
 }

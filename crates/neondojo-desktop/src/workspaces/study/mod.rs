@@ -5471,6 +5471,8 @@ mod tests {
                     opponent: neondojo::play::PlayOpponent::Bot,
                     opponent_name: None,
                     manual_dice: false,
+                    can_take_back: false,
+                    take_back_count: 0,
                     paused: false,
                     engine_snapshots: None,
                     game_results: None,

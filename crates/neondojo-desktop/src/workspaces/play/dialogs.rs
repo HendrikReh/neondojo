@@ -937,12 +937,17 @@ pub fn render_cube_dialog_body(
     on_take: PlayVoidCallback,
     on_drop: PlayVoidCallback,
     on_hint: PlayVoidCallback,
+    on_take_back: PlayVoidCallback,
     on_pause: PlayVoidCallback,
     on_forfeit: PlayVoidCallback,
     cx: &App,
 ) -> AnyElement {
     let locale = current_locale(cx);
     let p = palette;
+    let can_take_back = session.supports_take_back()
+        && session.can_take_back
+        && !session.paused
+        && !awaiting_feedback;
     let current_cube = decode_match_context(&session.position.gnubg_match_id)
         .cube
         .max(1);
@@ -1032,6 +1037,17 @@ pub fn render_cube_dialog_body(
                 .pt(px(8.0))
                 .border_t_1()
                 .border_color(p.border)
+                .when(can_take_back, |this| {
+                    this.child(
+                        ActionButton::new("play-cube-take-back")
+                            .icon(ActionIconName::Undo)
+                            .label(I18n::t(locale, "play", "takeBack"))
+                            .tooltip(I18n::t(locale, "play", "takeBackHelp"))
+                            .disabled(busy)
+                            .palette(p)
+                            .on_click(move |_: &ClickEvent, window, cx| on_take_back(window, cx)),
+                    )
+                })
                 .child(
                     ActionButton::new("play-cube-pause")
                         .icon(ActionIconName::Pause)
@@ -1406,6 +1422,7 @@ pub fn render_pause_warning_body(
 pub struct PlayResultCallbacks {
     pub on_next_game: PlayVoidCallback,
     pub on_end_session: PlayVoidCallback,
+    pub on_take_back: PlayVoidCallback,
     pub on_pause: PlayVoidCallback,
     pub on_forfeit: PlayVoidCallback,
     pub on_new_match: PlayVoidCallback,
@@ -1545,6 +1562,23 @@ pub fn render_result_dialog_body(
                     .palette(p)
                     .on_click(move |_: &ClickEvent, window, cx| on_back(window, cx)),
             );
+    }
+
+    if session.supports_take_back()
+        && session.can_take_back
+        && !session.paused
+        && !session.money_session_ended
+    {
+        let on_take_back = cb.on_take_back.clone();
+        actions = actions.child(
+            ActionButton::new("play-result-take-back")
+                .icon(ActionIconName::Undo)
+                .label(I18n::t(locale, "play", "takeBack"))
+                .tooltip(I18n::t(locale, "play", "takeBackHelp"))
+                .disabled(busy)
+                .palette(p)
+                .on_click(move |_: &ClickEvent, window, cx| on_take_back(window, cx)),
+        );
     }
 
     if let Some(match_id) = session.library_match_id

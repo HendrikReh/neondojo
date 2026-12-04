@@ -34,7 +34,7 @@ pub(crate) async fn get_session_service(
     id: Uuid,
 ) -> Result<PlaySession, DomainError> {
     let row = saved(state, id).await?;
-    let session = present_with_results(row.state.0, row.sgf).await?;
+    let session = present_with_results(row.state, row.sgf).await?;
     open_sage::schedule_warmup(&session, state);
     Ok(session)
 }
@@ -82,7 +82,7 @@ pub(crate) async fn change_mode_service(
     request: PlayModeRequest,
 ) -> Result<PlaySession, DomainError> {
     let previous = saved(state, id).await?;
-    let mut session = previous.state.0;
+    let mut session = previous.state;
     check_session_version(
         request.version,
         session.version,
@@ -118,6 +118,7 @@ pub(crate) async fn change_mode_service(
     persist_session(
         state,
         &session,
+        &previous.undo_stack,
         &previous.sgf,
         &previous.native_id,
         request.version,
@@ -132,7 +133,7 @@ pub(crate) async fn update_feedback_service(
     request: PlayFeedbackRequest,
 ) -> Result<PlaySession, DomainError> {
     let previous = saved(state, id).await?;
-    let mut session = previous.state.0;
+    let mut session = previous.state;
     check_session_version(
         request.version,
         session.version,
@@ -208,6 +209,7 @@ pub(crate) async fn update_feedback_service(
     persist_session(
         state,
         &session,
+        &previous.undo_stack,
         &previous.sgf,
         &previous.native_id,
         request.version,
@@ -222,7 +224,7 @@ pub(crate) async fn review_session_service(
     request: PlayReviewRequest,
 ) -> Result<PlaySession, DomainError> {
     let previous = saved(state, id).await?;
-    let mut session = previous.state.0;
+    let mut session = previous.state;
     check_session_version(
         request.version,
         session.version,
@@ -245,6 +247,7 @@ pub(crate) async fn review_session_service(
     persist_session(
         state,
         &session,
+        &previous.undo_stack,
         &previous.sgf,
         &previous.native_id,
         request.version,
@@ -460,6 +463,8 @@ pub(super) async fn start_session(
         opponent: request.opponent,
         opponent_name,
         manual_dice: request.manual_dice,
+        can_take_back: false,
+        take_back_count: 0,
         paused: false,
         engine_snapshots: Some(PlayEngineSnapshots {
             rules,
@@ -552,8 +557,12 @@ pub(super) async fn perform_action(
     if matches!(request.action, PlayAction::ForfeitMatch) {
         return forfeit::finish(state, previous, &request).await;
     }
+    if matches!(request.action, PlayAction::TakeBack) {
+        return take_back(state, previous, &request).await;
+    }
     let (action, notation) = validate_action(&previous.state, &request)?;
-    let mut working = previous.state.0.clone();
+    let mut working = previous.state.clone();
+    let mut undo_stack = previous.undo_stack;
     working.learning_used |= working.play_mode != PlayMode::Competition;
     working.game_learning_used |= working.play_mode != PlayMode::Competition;
     if matches!(request.action, PlayAction::EndSession) {
@@ -568,6 +577,7 @@ pub(super) async fn perform_action(
         return persist_session(
             state,
             &working,
+            &undo_stack,
             &previous.sgf,
             &previous.native_id,
             request.version,
@@ -602,6 +612,7 @@ pub(super) async fn perform_action(
             return persist_session(
                 state,
                 &working,
+                &undo_stack,
                 &previous.sgf,
                 &previous.native_id,
                 request.version,
@@ -612,6 +623,26 @@ pub(super) async fn perform_action(
     }
     // Native action is the sole commit point. A failed process leaves the
     // original pending checkpoint and its version untouched.
+    let should_checkpoint = working.supports_take_back()
+        && match request.action {
+            PlayAction::OpeningRoll => working.manual_dice,
+            PlayAction::StartOpeningMove => false,
+            PlayAction::Roll
+            | PlayAction::Move
+            | PlayAction::Pass
+            | PlayAction::Double
+            | PlayAction::Take
+            | PlayAction::Drop
+            | PlayAction::Resign
+            | PlayAction::NextGame => true,
+            PlayAction::EndSession
+            | PlayAction::Pause
+            | PlayAction::Resume
+            | PlayAction::ForfeitMatch
+            | PlayAction::TakeBack => false,
+        };
+    let checkpoint = should_checkpoint
+        .then(|| PlayCheckpoint::capture(&previous.state, &previous.sgf, &previous.native_id));
     let mut completed_report = None;
     let (mut session, sgf, native_id) = if matches!(request.action, PlayAction::NextGame) {
         if reports::money_finished(&working) {
@@ -664,14 +695,71 @@ pub(super) async fn perform_action(
         decision.committed = true;
         session.decisions.push(decision);
     }
+    if let Some(checkpoint) = checkpoint {
+        push_take_back_checkpoint(&session, &mut undo_stack, checkpoint);
+    }
     persist_session_with_report(
         state,
         &session,
+        &undo_stack,
         &sgf,
         &native_id,
         request.version,
         true,
         completed_report.as_ref(),
+    )
+    .await
+}
+
+pub(super) fn validate_take_back(
+    session: &PlaySession,
+    undo_stack: &[PlayCheckpoint],
+    request: &PlayActionRequest,
+) -> Result<(), DomainError> {
+    if request.move_index.is_some()
+        || request.resign_level.is_some()
+        || request.decision_id.is_some()
+        || request.dice.is_some()
+    {
+        return Err(DomainError::invalid(
+            "Taking back a turn only requires a session version",
+        ));
+    }
+    pause::require_active(session)?;
+    if session.money_session_ended {
+        return Err(DomainError::invalid("This money session has ended"));
+    }
+    if !session.supports_take_back() {
+        return Err(DomainError::invalid(
+            "Take-back is only available for Two Humans or manual dice matches",
+        ));
+    }
+    if undo_stack.is_empty() {
+        return Err(DomainError::invalid("No previous turn to take back"));
+    }
+    Ok(())
+}
+
+async fn take_back(
+    state: &AppState,
+    previous: Saved,
+    request: &PlayActionRequest,
+) -> Result<PlaySession, DomainError> {
+    validate_take_back(&previous.state, &previous.undo_stack, request)?;
+    let mut session = previous.state;
+    let mut undo_stack = previous.undo_stack;
+    let checkpoint = undo_stack
+        .pop()
+        .ok_or_else(|| DomainError::invalid("No previous turn to take back"))?;
+    let (sgf, native_id) = session.restore_checkpoint(checkpoint);
+    session.version += 1;
+    persist_session_rewind(
+        state,
+        &session,
+        &undo_stack,
+        &sgf,
+        &native_id,
+        request.version,
     )
     .await
 }
@@ -1313,5 +1401,164 @@ mod tests {
         .unwrap();
         assert!(valid_hvh.apply_match_choices(&mut settings).is_ok());
         assert_eq!(settings.player_name, "Alice");
+    }
+
+    #[test]
+    fn take_back_validation_presentation_and_checkpoint_restore() {
+        let id = Uuid::new_v4();
+        let make = |opponent: PlayOpponent, manual_dice: bool| -> PlaySession {
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "version": 2,
+                "opponent": opponent,
+                "opponent_name": if opponent == PlayOpponent::Human { Some("Bob") } else { None },
+                "manual_dice": manual_dice,
+                "human_player": 0,
+                "human_name": "Alice",
+                "match_length": 5,
+                "bearoff_direction": "right",
+                "engine": {"id": "gnubg", "version": "test", "plies": 1},
+                "position": {
+                    "id": id, "match_uuid": id, "ordinal": 0, "game_no": 1, "ply": 0,
+                    "player": 0, "dice": [], "board": vec![0; 26],
+                    "position_id": "", "gnubg_match_id": "", "notation": ""
+                },
+                "phase": "roll",
+                "can_double": true,
+                "legal_moves": [],
+                "history": [],
+                "scores": [0, 0],
+                "game_no": 1,
+                "winner": null
+            }))
+            .unwrap()
+        };
+        let bare_req = PlayActionRequest {
+            decision_id: None,
+            version: 2,
+            action: PlayAction::TakeBack,
+            move_index: None,
+            resign_level: None,
+            dice: None,
+        };
+
+        // Regular auto-dice Bot session never supports take-back.
+        let bot_auto = make(PlayOpponent::Bot, false);
+        let mut bot_stack = Vec::new();
+        assert!(!bot_auto.supports_take_back());
+        let cp = PlayCheckpoint::capture(&bot_auto, "", "");
+        push_take_back_checkpoint(&bot_auto, &mut bot_stack, cp);
+        assert!(bot_stack.is_empty());
+        assert!(validate_take_back(&bot_auto, &bot_stack, &bare_req).is_err());
+
+        // Manual-dice Bot and Two Humans sessions support take-back.
+        assert!(make(PlayOpponent::Bot, true).supports_take_back());
+        let mut hvh = make(PlayOpponent::Human, false);
+        let mut hvh_stack = Vec::new();
+        assert!(hvh.supports_take_back());
+        // Empty stack rejected.
+        assert!(validate_take_back(&hvh, &hvh_stack, &bare_req).is_err());
+
+        // Extra fields rejected even when checkpoints exist.
+        let cp = PlayCheckpoint::capture(&hvh, "(;GM[6])", "native-0");
+        push_take_back_checkpoint(&hvh, &mut hvh_stack, cp);
+        hvh.project_take_back(hvh_stack.len());
+        assert!(validate_take_back(&hvh, &hvh_stack, &bare_req).is_ok());
+        assert!(
+            validate_take_back(
+                &hvh,
+                &hvh_stack,
+                &PlayActionRequest {
+                    move_index: Some(0),
+                    ..PlayActionRequest {
+                        decision_id: None,
+                        version: 2,
+                        action: PlayAction::TakeBack,
+                        move_index: None,
+                        resign_level: None,
+                        dice: None,
+                    }
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            validate_take_back(
+                &hvh,
+                &hvh_stack,
+                &PlayActionRequest {
+                    dice: Some([3, 1]),
+                    ..PlayActionRequest {
+                        decision_id: None,
+                        version: 2,
+                        action: PlayAction::TakeBack,
+                        move_index: None,
+                        resign_level: None,
+                        dice: None,
+                    }
+                }
+            )
+            .is_err()
+        );
+
+        // Paused or ended money session rejected and presented with can_take_back=false.
+        let mut paused = hvh.clone();
+        paused.paused = true;
+        assert!(validate_take_back(&paused, &hvh_stack, &bare_req).is_err());
+        let presented_paused = present(paused);
+        assert!(!presented_paused.can_take_back);
+        assert_eq!(presented_paused.take_back_count, 0);
+
+        let mut ended = hvh.clone();
+        ended.money_session_ended = true;
+        assert!(validate_take_back(&ended, &hvh_stack, &bare_req).is_err());
+        let presented_ended = present(ended);
+        assert!(!presented_ended.can_take_back);
+        assert_eq!(presented_ended.take_back_count, 0);
+
+        // Presentation exposes count and wire payload never contains undo_stack.
+        let presented = present(hvh.clone());
+        assert!(presented.can_take_back);
+        assert_eq!(presented.take_back_count, 1);
+        let wire = serde_json::to_value(&presented).unwrap();
+        assert!(wire.get("undo_stack").is_none());
+
+        // Restore resets mutated state and truncates decisions.
+        hvh.phase = PlayPhase::MatchOver;
+        hvh.scores = [5, 0];
+        hvh.winner = Some(0);
+        hvh.match_forfeited = true;
+        hvh.study_report_id = Some(Uuid::new_v4());
+        hvh.decisions
+            .push(super::super::feedback::empty_decision(vec![]));
+        let popped = hvh_stack.pop().unwrap();
+        let (sgf, native_id) = hvh.restore_checkpoint(popped);
+        assert_eq!(sgf, "(;GM[6])");
+        assert_eq!(native_id, "native-0");
+        assert!(matches!(hvh.phase, PlayPhase::Roll));
+        assert_eq!(hvh.scores, [0, 0]);
+        assert_eq!(hvh.winner, None);
+        assert!(!hvh.match_forfeited);
+        assert!(hvh.study_report_id.is_none());
+        assert!(hvh.decisions.is_empty());
+
+        // Stack depth is bounded to MAX_TAKE_BACK_DEPTH.
+        let capped = make(PlayOpponent::Human, true);
+        let mut capped_stack = Vec::new();
+        for step in 0..(MAX_TAKE_BACK_DEPTH + 10) {
+            let mut snapshot = capped.clone();
+            snapshot.scores = [step as i32, 0];
+            push_take_back_checkpoint(
+                &capped,
+                &mut capped_stack,
+                PlayCheckpoint::capture(&snapshot, "", ""),
+            );
+        }
+        assert_eq!(capped_stack.len(), MAX_TAKE_BACK_DEPTH);
+        assert_eq!(capped_stack.first().unwrap().scores, [10, 0]);
+        assert_eq!(
+            capped_stack.last().unwrap().scores,
+            [(MAX_TAKE_BACK_DEPTH + 9) as i32, 0]
+        );
     }
 }

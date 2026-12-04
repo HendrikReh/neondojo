@@ -21030,7 +21030,8 @@
           "next_game",
           "end_session",
           "pause",
-          "resume"
+          "resume",
+          "take_back"
         ]
       },
       "PlayActionRequest": {
@@ -21807,6 +21808,10 @@
           "can_double": {
             "type": "boolean"
           },
+          "can_take_back": {
+            "type": "boolean",
+            "description": "True when at least one committed turn can be undone via `take_back`."
+          },
           "decisions": {
             "type": "array",
             "items": {
@@ -21986,6 +21991,11 @@
               "null"
             ],
             "format": "int64"
+          },
+          "take_back_count": {
+            "type": "integer",
+            "description": "Number of committed turns currently available to undo via `take_back`.",
+            "minimum": 0
           },
           "training_auto_analysis": {
             "type": "boolean"
