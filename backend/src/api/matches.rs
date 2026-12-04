@@ -312,8 +312,8 @@ pub(crate) async fn get_position_by_id(
     state: &AppState,
     id: Uuid,
 ) -> Result<Position, DomainError> {
-    crate::play::require_position_review_available(&state.pool, id).await?;
-    store::get_position(&state.pool, id)
+    crate::play::require_position_review_available_in(state, id).await?;
+    super::jobs::position_in(state, id)
         .await?
         .ok_or_else(DomainError::missing)
 }

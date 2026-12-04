@@ -37,6 +37,9 @@ pub(super) fn write_error(e: sqlx::Error) -> ApiError {
 pub(crate) async fn list_saved_filters(
     s: &AppState,
 ) -> Result<Vec<SavedPositionFilter>, crate::domain_error::DomainError> {
+    if let Some(library) = s.library() {
+        return super::sqlite::list(library).await;
+    }
     let rows = sqlx::query(&format!("{SAVED_SELECT} ORDER BY lower(f.name),f.id"))
         .fetch_all(&s.pool)
         .await
@@ -57,6 +60,9 @@ pub(crate) async fn create_saved_filter(
 ) -> Result<SavedPositionFilter, crate::domain_error::DomainError> {
     let name = validate_name(input.name)?;
     let definition = input.definition.validate()?;
+    if let Some(library) = s.library() {
+        return super::sqlite::create(library, name, definition).await;
+    }
     database_exists(&s.pool, definition.database_id).await?;
     let mut tx = s.pool.begin().await.map_err(anyhow::Error::from)?;
     crate::advisory_locks::xact_lock(&mut tx, crate::advisory_locks::POSITION_FILTER_LIMIT)
@@ -113,6 +119,9 @@ pub(crate) async fn update_saved_filter(
             "expected_version must be positive",
         ));
     }
+    if let Some(library) = s.library() {
+        return super::sqlite::update(library, id, name, definition, input.expected_version).await;
+    }
     database_exists(&s.pool, definition.database_id).await?;
     let mut tx = s.pool.begin().await.map_err(anyhow::Error::from)?;
     let changed=sqlx::query("UPDATE position_filters SET name=$2,definition=$3,version=version+1,updated_at=now() WHERE id=$1 AND version=$4").bind(id).bind(name).bind(serde_json::to_value(definition).map_err(anyhow::Error::from)?).bind(input.expected_version).execute(&mut *tx).await.map_err(write_error)?.rows_affected();
@@ -150,6 +159,9 @@ pub(crate) async fn delete_saved_filter(
         return Err(crate::domain_error::DomainError::invalid(
             "expected_version must be positive",
         ));
+    }
+    if let Some(library) = s.library() {
+        return super::sqlite::delete(library, id, expected_version).await;
     }
     let changed = sqlx::query("DELETE FROM position_filters WHERE id=$1 AND version=$2")
         .bind(id)

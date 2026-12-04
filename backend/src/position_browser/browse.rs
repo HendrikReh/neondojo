@@ -1,5 +1,9 @@
 use super::*;
 
+mod sqlite;
+#[cfg(test)]
+pub(crate) use sqlite::explain;
+
 pub(super) fn text_filter(q: &mut QueryBuilder<'_, Postgres>, column: &str, text: &Option<String>) {
     if let Some(text) = text {
         q.push(" AND lower(")
@@ -112,46 +116,12 @@ pub(crate) async fn search_saved_positions(
         ));
     }
     let offset = crate::search::page_offset(page, after.is_some(), limit)?;
+    if let Some(library) = s.library() {
+        return sqlite::search(library, filters, after, limit, offset).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
     database_exists(&mut *tx, filters.database_id).await?;
-    let scope = format!(
-        "{CURSOR_SCOPE}{:x}",
-        Sha256::digest(serde_json::to_vec(&filters).map_err(anyhow::Error::from)?)
-    );
-    let legacy_order = filters.direction.is_none()
-        && matches!(
-            filters.sort,
-            PositionBrowserSort::Match | PositionBrowserSort::Loss
-        );
-    let direction = browse_direction(&filters);
-    let cursor = if let Some(after) = after {
-        let cursor: BrowserCursor = crate::cursor::decode(
-            &after,
-            crate::cursor::DEFAULT_MAX_LEN,
-            "Invalid position cursor",
-        )?;
-        let valid = match &cursor {
-            BrowserCursor::Legacy(cursor) => {
-                legacy_order
-                    && cursor.scope == scope
-                    && !cursor.loss.is_some_and(|n| !n.is_finite() || n < 0.0)
-            }
-            BrowserCursor::Table(cursor) => !legacy_order && cursor.scope == scope,
-        };
-        if !valid {
-            return Err(crate::domain_error::DomainError::invalid(
-                "Cursor does not match the position filters and sort",
-            ));
-        }
-        Some(cursor)
-    } else {
-        None
-    };
-    let anchor = match &cursor {
-        Some(BrowserCursor::Legacy(cursor)) => Some(cursor.id),
-        Some(BrowserCursor::Table(cursor)) => Some(cursor.anchor),
-        None => None,
-    };
+    let plan = BrowsePlan::new(&filters, after)?;
     if filters.game_plan.is_some()
         && crate::position_game_plans::pending(&mut tx, filters.database_id)
             .await
@@ -166,20 +136,25 @@ pub(crate) async fn search_saved_positions(
         return Err(crate::browse_indexes::preparing(s, "The saved analysis index").into());
     }
     let mut sql = QueryBuilder::<Postgres>::new("");
-    push_browse_query(&mut sql, &filters, direction, limit, offset, anchor);
+    push_browse_query(
+        &mut sql,
+        &filters,
+        plan.direction,
+        limit,
+        offset,
+        plan.anchor,
+    );
     let mut rows = sql
         .build()
         .fetch_all(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
-    if anchor.is_some() {
+    if plan.anchor.is_some() {
         if rows
             .first()
             .is_some_and(|row| !row.get::<bool, _>("anchor_exists"))
         {
-            return Err(crate::domain_error::DomainError::invalid(
-                "Position cursor anchor no longer matches the filters",
-            ));
+            return Err(anchor_missing());
         }
         rows.retain(|row| {
             row.get::<Option<serde_json::Value>, _>("position")
@@ -193,71 +168,39 @@ pub(crate) async fn search_saved_positions(
     } else {
         None
     };
-    let more = rows.len() > limit as usize;
-    rows.truncate(limit as usize);
-    let mut items = Vec::with_capacity(rows.len());
-    let mut next_cursor = None;
+    let rows = rows
+        .into_iter()
+        .map(|row| {
+            let context: serde_json::Value = row.get("position");
+            Ok(PageRow {
+                position: serde_json::from_value(context.clone()).map_err(anyhow::Error::from)?,
+                white_score: context["source_white_score"].as_i64().map(|v| v as i32),
+                black_score: context["source_black_score"].as_i64().map(|v| v as i32),
+                crawford: context["source_crawford"].as_bool(),
+                cube_value: context["source_cube_value"].as_i64().map(|v| v as i32),
+                cube_owner: context["source_cube_owner"].as_i64().map(|v| v as i32),
+                match_info: serde_json::from_value(row.get("match_info"))
+                    .map_err(anyhow::Error::from)?,
+                source_available: row.get("source_available"),
+                match_no: row.get("match_no"),
+                database_id: row.get("database_id"),
+                database_name: row.get("database_name"),
+                display_name: row.get("display_name"),
+                tournament: row.get("tournament"),
+                round: row.get("round"),
+                job_id: row.get("job_id"),
+                imported_id: row.get("imported_id"),
+                engine: row.get("engine"),
+                plies: row.get("plies"),
+                depth: row.get("depth"),
+                equity_loss: row.get("equity_loss"),
+                card_ready: row.get("card_ready"),
+                sort_name: row.get("sort_name"),
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
-    for row in rows {
-        let position: Position =
-            serde_json::from_value(row.get("position")).map_err(anyhow::Error::from)?;
-        if more {
-            let cursor_payload = if legacy_order {
-                BrowserCursor::Legacy(Cursor {
-                    scope: scope.clone(),
-                    name: row.get("sort_name"),
-                    match_id: position.match_uuid,
-                    ordinal: position.ordinal,
-                    id: position.id,
-                    loss: row.get("equity_loss"),
-                })
-            } else {
-                BrowserCursor::Table(TableCursor {
-                    scope: scope.clone(),
-                    anchor: position.id,
-                })
-            };
-            next_cursor = Some(crate::cursor::encode(&cursor_payload)?);
-        }
-        let job_id: Option<Uuid> = row.get("job_id");
-        let native_error =
-            row.get::<Option<f64>, _>("equity_loss")
-                .map(|loss| PositionNativeError {
-                    job_id,
-                    analysis_id: job_id
-                        .map(|id| format!("job:{id}"))
-                        .unwrap_or_else(|| format!("imported:{}", position.match_uuid)),
-                    imported_analysis_id: row.get("imported_id"),
-                    engine: row.get("engine"),
-                    plies: row.get("plies"),
-                    depth: row.get("depth"),
-                    equity_loss: loss,
-                    severity: thresholds.classify(loss),
-                });
-        let context: serde_json::Value = row.get("position");
-        items.push(PositionBrowserHit {
-            position,
-            source_available: row.get("source_available"),
-            match_info: serde_json::from_value(row.get("match_info"))
-                .map_err(anyhow::Error::from)?,
-            match_no: row.get("match_no"),
-            database_id: row.get("database_id"),
-            database_name: row.get("database_name"),
-            display_name: row.get("display_name"),
-            tournament: row.get("tournament"),
-            round: row.get("round"),
-            white_score: context["source_white_score"].as_i64().map(|v| v as i32),
-            black_score: context["source_black_score"].as_i64().map(|v| v as i32),
-            crawford: context["source_crawford"].as_bool(),
-            cube_value: context["source_cube_value"].as_i64().map(|v| v as i32),
-            cube_owner: context["source_cube_owner"].as_i64().map(|v| v as i32),
-            tags: Vec::new(),
-            notes: Vec::new(),
-            card_ready: row.get("card_ready"),
-            decks: Vec::new(),
-            native_error,
-        });
-    }
+    let (mut items, next_cursor) = plan.page(rows, limit, &thresholds)?;
     // Notes and deck memberships come from the same snapshot as the page.
     load_notes(&mut tx, &mut items).await?;
     load_deck_memberships(&mut tx, &mut items).await?;
@@ -267,6 +210,183 @@ pub(crate) async fn search_saved_positions(
         next_cursor,
         total,
     })
+}
+
+fn anchor_missing() -> crate::domain_error::DomainError {
+    crate::domain_error::DomainError::invalid(
+        "Position cursor anchor no longer matches the filters",
+    )
+}
+
+/// The order, cursor scope and anchor of one browse request, shared by both
+/// stores.
+pub(super) struct BrowsePlan {
+    scope: String,
+    /// The Match and Loss sorts in their default direction keep the cursors
+    /// of the first browser.
+    legacy_order: bool,
+    pub(super) direction: &'static str,
+    pub(super) anchor: Option<Uuid>,
+}
+
+impl BrowsePlan {
+    /// Check the cursor `after` against `filters`.
+    pub(super) fn new(
+        filters: &PositionFilterDefinition,
+        after: Option<String>,
+    ) -> Result<Self, crate::domain_error::DomainError> {
+        let scope = format!(
+            "{CURSOR_SCOPE}{:x}",
+            Sha256::digest(serde_json::to_vec(filters).map_err(anyhow::Error::from)?)
+        );
+        let legacy_order = filters.direction.is_none()
+            && matches!(
+                filters.sort,
+                PositionBrowserSort::Match | PositionBrowserSort::Loss
+            );
+        let anchor = match after {
+            Some(after) => {
+                let cursor: BrowserCursor = crate::cursor::decode(
+                    &after,
+                    crate::cursor::DEFAULT_MAX_LEN,
+                    "Invalid position cursor",
+                )?;
+                let valid = match &cursor {
+                    BrowserCursor::Legacy(cursor) => {
+                        legacy_order
+                            && cursor.scope == scope
+                            && !cursor.loss.is_some_and(|n| !n.is_finite() || n < 0.0)
+                    }
+                    BrowserCursor::Table(cursor) => !legacy_order && cursor.scope == scope,
+                };
+                if !valid {
+                    return Err(crate::domain_error::DomainError::invalid(
+                        "Cursor does not match the position filters and sort",
+                    ));
+                }
+                Some(match cursor {
+                    BrowserCursor::Legacy(cursor) => cursor.id,
+                    BrowserCursor::Table(cursor) => cursor.anchor,
+                })
+            }
+            None => None,
+        };
+        Ok(Self {
+            scope,
+            legacy_order,
+            direction: browse_direction(filters),
+            anchor,
+        })
+    }
+
+    /// The hits of at most `limit + 1` page rows, and the cursor after them
+    /// when there are more.
+    pub(super) fn page(
+        &self,
+        mut rows: Vec<PageRow>,
+        limit: i64,
+        thresholds: &crate::configuration::ErrorThresholds,
+    ) -> Result<(Vec<PositionBrowserHit>, Option<String>), crate::domain_error::DomainError> {
+        let more = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        let mut items = Vec::with_capacity(rows.len());
+        let mut next_cursor = None;
+        for row in rows {
+            let position = row.position;
+            if more {
+                let cursor_payload = if self.legacy_order {
+                    BrowserCursor::Legacy(Cursor {
+                        scope: self.scope.clone(),
+                        name: row.sort_name,
+                        match_id: position.match_uuid,
+                        ordinal: position.ordinal,
+                        id: position.id,
+                        loss: row.equity_loss,
+                    })
+                } else {
+                    BrowserCursor::Table(TableCursor {
+                        scope: self.scope.clone(),
+                        anchor: position.id,
+                    })
+                };
+                next_cursor = Some(crate::cursor::encode(&cursor_payload)?);
+            }
+            let job_id = row.job_id;
+            let native_error = row.equity_loss.map(|loss| PositionNativeError {
+                job_id,
+                analysis_id: job_id
+                    .map(|id| format!("job:{id}"))
+                    .unwrap_or_else(|| format!("imported:{}", position.match_uuid)),
+                imported_analysis_id: row.imported_id,
+                engine: row.engine.clone().unwrap_or_default(),
+                plies: row.plies,
+                depth: row.depth.clone(),
+                equity_loss: loss,
+                severity: thresholds.classify(loss),
+            });
+            items.push(PositionBrowserHit {
+                position,
+                source_available: row.source_available,
+                match_info: row.match_info,
+                match_no: row.match_no,
+                database_id: row.database_id,
+                database_name: row.database_name,
+                display_name: row.display_name,
+                tournament: row.tournament,
+                round: row.round,
+                white_score: row.white_score,
+                black_score: row.black_score,
+                crawford: row.crawford,
+                cube_value: row.cube_value,
+                cube_owner: row.cube_owner,
+                tags: Vec::new(),
+                notes: Vec::new(),
+                card_ready: row.card_ready,
+                decks: Vec::new(),
+                native_error,
+            });
+        }
+        Ok((items, next_cursor))
+    }
+}
+
+/// One page row as either store reads it.
+pub(super) struct PageRow {
+    pub(super) position: Position,
+    pub(super) white_score: Option<i32>,
+    pub(super) black_score: Option<i32>,
+    pub(super) crawford: Option<bool>,
+    pub(super) cube_value: Option<i32>,
+    pub(super) cube_owner: Option<i32>,
+    pub(super) match_info: MatchSummary,
+    pub(super) source_available: bool,
+    pub(super) match_no: i64,
+    pub(super) database_id: Uuid,
+    pub(super) database_name: String,
+    pub(super) display_name: String,
+    pub(super) tournament: Option<String>,
+    pub(super) round: Option<String>,
+    pub(super) job_id: Option<Uuid>,
+    pub(super) imported_id: Option<Uuid>,
+    pub(super) engine: Option<String>,
+    pub(super) plies: Option<i32>,
+    pub(super) depth: Option<String>,
+    pub(super) equity_loss: Option<f64>,
+    pub(super) card_ready: bool,
+    pub(super) sort_name: String,
+}
+
+/// Collect each hit's tags from its notes, sorted and without repeats.
+pub(super) fn collect_tags(items: &mut [PositionBrowserHit]) {
+    for hit in items {
+        hit.tags = hit
+            .notes
+            .iter()
+            .flat_map(|note| note.tags.iter().cloned())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+    }
 }
 
 #[utoipa::path(get,path="/api/position-browser",operation_id="search_position_browser",params(PositionBrowserQuery),responses((status=200,body=PositionBrowserPage),(status=422,body=ErrorBody),(status=503,body=ErrorBody,description="The saved-position index is being prepared")),tag="Positions")]
@@ -491,16 +611,10 @@ pub(super) async fn load_notes(
                 comment_excerpt: row.get("comment_excerpt"),
             });
     }
-    for hit in items {
+    for hit in items.iter_mut() {
         hit.notes = notes.remove(&hit.position.id).unwrap_or_default();
-        hit.tags = hit
-            .notes
-            .iter()
-            .flat_map(|note| note.tags.iter().cloned())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
     }
+    collect_tags(items);
     Ok(())
 }
 

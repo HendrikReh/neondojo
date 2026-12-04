@@ -1142,16 +1142,22 @@ CREATE UNIQUE INDEX virtual_player_profiles_name ON virtual_player_profiles (nd_
 -- as a number, so comparisons and text output cast it.
 
 -- One imported analysis per decision: the first row with values in source order.
+-- PostgreSQL ranks the rows of a decision in a window. Here a row is primary
+-- when no row of the same decision ranks before it, so the view flattens into
+-- the query that reads it and a correlated position or match filter reaches
+-- the indexes; SQLite would rank every imported row before filtering a window.
+-- `(match_uuid, source_ordinal)` is unique, so the window's last key, `id`,
+-- never decides.
 CREATE VIEW primary_imported_analyses AS
-SELECT id, match_uuid, position_uuid, source_ordinal, game_no, source_move_no, kind, data
-FROM (
-    SELECT a.*, row_number() OVER (
-        PARTITION BY match_uuid, position_uuid, game_no, source_move_no, kind
-        ORDER BY nd_analysis_has_values(data) DESC, source_ordinal, id
-    ) AS nd_rank
-    FROM imported_analyses a
-)
-WHERE nd_rank = 1;
+SELECT a.id, a.match_uuid, a.position_uuid, a.source_ordinal, a.game_no, a.source_move_no,
+    a.kind, a.data
+FROM imported_analyses a
+WHERE NOT EXISTS (SELECT 1 FROM imported_analyses rival
+    WHERE rival.match_uuid = a.match_uuid AND rival.game_no = a.game_no
+        AND rival.source_move_no = a.source_move_no AND rival.kind = a.kind
+        AND rival.position_uuid IS a.position_uuid AND rival.id <> a.id
+        AND (1 - nd_analysis_has_values(rival.data), rival.source_ordinal)
+            < (1 - nd_analysis_has_values(a.data), a.source_ordinal));
 
 -- Every analysis a match can be reviewed with, none while a competition on
 -- the match is still running. One view per kind of analysis, so a lookup for

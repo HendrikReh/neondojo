@@ -4,7 +4,7 @@ mod matches;
 
 pub(crate) use analysis::move_analyses_with_thresholds;
 pub use analysis::{latest_match_job_scoped, match_analysis_jobs_for_scope, move_analyses};
-pub(crate) use jobs::{claimed_job_engine, jobs_with_review_status};
+pub(crate) use jobs::{JobReviewStatus, claimed_job_engine, jobs_with_review_status};
 pub use jobs::{
     create_job, create_job_with_snapshot, create_match_job, create_match_job_scoped,
     create_match_job_scoped_with_snapshot, events, get_job,

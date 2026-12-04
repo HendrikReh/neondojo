@@ -38,7 +38,7 @@ pub(crate) async fn submit_position_job(
     state: &AppState,
     request: JobRequest,
 ) -> Result<Job, DomainError> {
-    crate::play::require_position_review_available(&state.pool, request.position_id).await?;
+    crate::play::require_position_review_available_in(state, request.position_id).await?;
     let engine_id = request.engine_id.as_ref().map(MatchAnalysisEngine::id);
     let (settings, snapshot) =
         crate::settings::snapshot_for_analysis(state, request.plies, engine_id)
@@ -50,24 +50,39 @@ pub(crate) async fn submit_position_job(
             "Depth is not verified for the selected engine",
         ));
     }
-    let position = store::get_position(&state.pool, request.position_id)
+    let position = position_in(state, request.position_id)
         .await?
         .ok_or_else(DomainError::missing)?;
     if snapshot.provider() == Some(crate::engines::EngineId::NeonGammon) {
         crate::engines::validate_match_id_away(&position.gnubg_match_id)
             .map_err(|e| DomainError::invalid(format!("{e:#}")))?;
     }
-    let job = store::create_job_with_snapshot(
-        &state.pool,
-        request.position_id,
-        match request.kind {
-            PositionJobKind::Analysis => "analysis",
-            PositionJobKind::Dice => "dice",
-        },
-        plies,
-        Some(&snapshot),
-    )
-    .await?;
+    let kind = match request.kind {
+        PositionJobKind::Analysis => "analysis",
+        PositionJobKind::Dice => "dice",
+    };
+    let job = match state.library() {
+        Some(library) => {
+            crate::jobs::sqlite::create_position_job(
+                library,
+                request.position_id,
+                kind,
+                plies,
+                Some(snapshot),
+            )
+            .await?
+        }
+        None => {
+            store::create_job_with_snapshot(
+                &state.pool,
+                request.position_id,
+                kind,
+                plies,
+                Some(&snapshot),
+            )
+            .await?
+        }
+    };
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
@@ -84,11 +99,33 @@ pub(super) async fn create_job(
     ))
 }
 
+/// A position on the store `state` runs on.
+pub(crate) async fn position_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Position>> {
+    match state.library() {
+        Some(library) => {
+            library
+                .read(move |db| store::matches_sqlite::get_position(db, id))
+                .await
+        }
+        None => store::get_position(&state.pool, id).await,
+    }
+}
+
+/// A job on the store `state` runs on.
+pub(crate) async fn job_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<Job>> {
+    match state.library() {
+        Some(library) => {
+            library
+                .read(move |db| crate::jobs::sqlite::get_job(db, id))
+                .await
+        }
+        None => store::get_job(&state.pool, id).await,
+    }
+}
+
 pub(crate) async fn get_job_by_id(state: &AppState, id: Uuid) -> Result<Job, DomainError> {
-    let job = store::get_job(&state.pool, id)
-        .await?
-        .ok_or_else(DomainError::missing)?;
-    crate::play::require_job_review_available(&state.pool, &job)
+    let job = job_in(state, id).await?.ok_or_else(DomainError::missing)?;
+    crate::play::require_job_review_available_in(state, &job)
         .await
         .map_err(DomainError::from)?;
     Ok(job)
@@ -103,12 +140,7 @@ pub(super) async fn job(
 }
 
 pub(crate) async fn cancel_job_by_id(state: &AppState, id: Uuid) -> Result<Job, DomainError> {
-    let job = store::get_job(&state.pool, id)
-        .await?
-        .ok_or_else(DomainError::missing)?;
-    crate::play::require_job_review_available(&state.pool, &job)
-        .await
-        .map_err(DomainError::from)?;
+    get_job_by_id(state, id).await?;
     match crate::jobs::cancel(state, id).await? {
         Some((true, job)) => Ok(job),
         Some((false, _)) => Err(DomainError::conflict("The job has already finished")),
@@ -152,7 +184,16 @@ pub(crate) async fn get_job_status_batch(
     let mut missing: BTreeSet<Uuid> = ids.iter().copied().collect();
     let mut jobs = Vec::new();
     let mut restricted = Vec::new();
-    for row in store::jobs_with_review_status(&state.pool, &ids).await? {
+    let rows = match state.library() {
+        Some(library) => {
+            let ids = ids.clone();
+            library
+                .read(move |db| crate::jobs::sqlite::jobs_with_review_status(db, &ids))
+                .await?
+        }
+        None => store::jobs_with_review_status(&state.pool, &ids).await?,
+    };
+    for row in rows {
         missing.remove(&row.job.id);
         if row.restricted {
             restricted.push(row.job.id);
@@ -196,7 +237,7 @@ impl AppState {
                 // The replay sees commits covered by queued hints. Keep listening
                 // for any commits made while the replay queries run.
                 notifications = notifications.resubscribe();
-                match store::events(&state.pool, id, after).await {
+                match events_in(&state, id, after).await {
                     Ok(events) => {
                         let count = events.len();
                         for event in events {
@@ -206,13 +247,11 @@ impl AppState {
                             if terminal { return; }
                         }
                         if count == 100 { continue; }
-                        match store::get_job(&state.pool, id).await {
+                        match job_in(&state, id).await {
                             Ok(None) => return,
                             Ok(Some(job)) if matches!(job.status.as_str(), "completed" | "failed") => {
                                 // Completion may have committed between the replay and status reads.
-                                let last = sqlx::query_scalar::<_, Option<i64>>(
-                                    "SELECT max(id) FROM job_events WHERE job_id=$1"
-                                ).bind(id).fetch_one(&state.pool).await;
+                                let last = last_event_in(&state, id).await;
                                 match last {
                                     Ok(Some(last)) if last > after => continue,
                                     Ok(_) => return,
@@ -232,6 +271,35 @@ impl AppState {
                 }
             }
         }
+    }
+}
+
+/// The next 100 events of a job on the store `state` runs on.
+async fn events_in(state: &AppState, id: Uuid, after: i64) -> anyhow::Result<Vec<JobEvent>> {
+    match state.library() {
+        Some(library) => {
+            library
+                .read(move |db| crate::jobs::sqlite::events(db, id, after))
+                .await
+        }
+        None => store::events(&state.pool, id, after).await,
+    }
+}
+
+/// The id of a job's last event on the store `state` runs on.
+async fn last_event_in(state: &AppState, id: Uuid) -> anyhow::Result<Option<i64>> {
+    match state.library() {
+        Some(library) => {
+            library
+                .read(move |db| crate::jobs::sqlite::last_event(db, id))
+                .await
+        }
+        None => Ok(sqlx::query_scalar::<_, Option<i64>>(
+            "SELECT max(id) FROM job_events WHERE job_id=$1",
+        )
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?),
     }
 }
 

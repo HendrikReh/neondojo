@@ -108,10 +108,9 @@ pub(super) async fn rename(
         .await
 }
 
-/// Delete a collection or empty a system collection. Removing the matches of
-/// a collection needs the deletion and retention rules of the library
-/// actions, which have not moved to SQLite yet, so only a collection without
-/// matches can be removed here.
+/// Delete a collection or empty a system collection, with the matches it
+/// holds when `removal` asks for them: each keeps its saved positions in a
+/// saved-position host, as a deleted match does.
 pub(super) async fn remove(
     library: &Store,
     id: Uuid,
@@ -237,7 +236,8 @@ pub(super) async fn write_match_metadata(
         .await
 }
 
-pub(super) fn library_database_exists(db: &Connection, id: Uuid) -> rusqlite::Result<bool> {
+/// Whether `id` is a match collection, not the saved-position store.
+pub(crate) fn library_database_exists(db: &Connection, id: Uuid) -> rusqlite::Result<bool> {
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM databases WHERE id = ?1 AND NOT collection_only)",
         [Id(id)],
@@ -266,35 +266,39 @@ pub(super) async fn bulk_job_statuses(
     library: &Store,
     ids: Vec<Uuid>,
 ) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
-    library
-        .read(move |db| {
-            let sql = format!(
-                "SELECT unhex(r.value), j.match_uuid, coalesce(j.status, 'missing'),
-                     coalesce(j.progress, 0), coalesce(j.completed_games, 0),
-                     coalesce(j.total_games, 0)
-                 FROM json_each(?1) r
-                 LEFT JOIN jobs j ON j.id = unhex(r.value) AND j.kind = 'match'
-                     AND j.game_no IS NULL
-                     AND NOT EXISTS (SELECT 1 FROM play_sessions live
-                         WHERE live.library_match_id = j.match_uuid AND {ACTIVE_COMPETITION_SQLITE})
-                 ORDER BY r.key"
-            );
-            let rows = db
-                .prepare(&sql)?
-                .query_map([Ids(&ids)], |row| {
-                    Ok(LibraryBulkJobStatus {
-                        id: row.get::<_, Id>(0)?.0,
-                        match_id: row.get::<_, Option<Id>>(1)?.map(Uuid::from),
-                        status: row.get(2)?,
-                        progress: row.get(3)?,
-                        completed_games: row.get(4)?,
-                        total_games: row.get(5)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(rows)
-        })
-        .await
+    library.read(move |db| bulk_job_statuses_in(db, &ids)).await
+}
+
+/// [`bulk_job_statuses`] inside a read the caller holds.
+pub(super) fn bulk_job_statuses_in(
+    db: &Connection,
+    ids: &[Uuid],
+) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
+    let sql = format!(
+        "SELECT unhex(r.value), j.match_uuid, coalesce(j.status, 'missing'),
+             coalesce(j.progress, 0), coalesce(j.completed_games, 0),
+             coalesce(j.total_games, 0)
+         FROM json_each(?1) r
+         LEFT JOIN jobs j ON j.id = unhex(r.value) AND j.kind = 'match'
+             AND j.game_no IS NULL
+             AND NOT EXISTS (SELECT 1 FROM play_sessions live
+                 WHERE live.library_match_id = j.match_uuid AND {ACTIVE_COMPETITION_SQLITE})
+         ORDER BY r.key"
+    );
+    let rows = db
+        .prepare(&sql)?
+        .query_map([Ids(ids)], |row| {
+            Ok(LibraryBulkJobStatus {
+                id: row.get::<_, Id>(0)?.0,
+                match_id: row.get::<_, Option<Id>>(1)?.map(Uuid::from),
+                status: row.get(2)?,
+                progress: row.get(3)?,
+                completed_games: row.get(4)?,
+                total_games: row.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
 }
 
 /// [`load_export_sources`](super::load_export_sources) on a library, from

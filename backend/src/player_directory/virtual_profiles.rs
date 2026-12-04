@@ -1,6 +1,8 @@
 //! Virtual player profiles group real profiles without changing them. Each
 //! real profile belongs to at most one virtual profile; removing a member or
 //! deleting the virtual profile leaves every real profile as it was.
+mod sqlite;
+
 use super::{DISPLAY_NAME, PlayerAlias, PlayerRating, PlayerRatingPoint, clean_name, ratings};
 use crate::domain_error::DomainError;
 use crate::json_errors::{Json, Path, Query};
@@ -135,7 +137,13 @@ pub(super) fn routes() -> Router<AppState> {
         )
 }
 
-pub(crate) async fn list_virtual_service(pool: &PgPool) -> Result<VirtualPlayerList, DomainError> {
+pub(crate) async fn list_virtual_service(
+    state: &AppState,
+) -> Result<VirtualPlayerList, DomainError> {
+    if let Some(library) = state.library() {
+        return library.read(sqlite::list).await;
+    }
+    let pool = &state.pool;
     let items = sqlx::query_as(&format!(
         "SELECT vp.id,vp.name,vp.is_me,vp.version,{MEMBER_COUNT} AS member_count,
            {MATCH_COUNT} AS match_count,{RATEABLE_MATCH_COUNT} AS rateable_match_count,
@@ -150,10 +158,14 @@ pub(crate) async fn list_virtual_service(pool: &PgPool) -> Result<VirtualPlayerL
 }
 
 pub(crate) async fn create_virtual_service(
-    pool: &PgPool,
+    state: &AppState,
     name: &str,
 ) -> Result<VirtualPlayerDetails, DomainError> {
     let name = virtual_name(name)?;
+    if let Some(library) = state.library() {
+        return sqlite::create(library, name.to_owned()).await;
+    }
+    let pool = &state.pool;
     let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO virtual_player_profiles(name) VALUES($1)
          ON CONFLICT ((lower(name))) DO NOTHING RETURNING id",
@@ -167,19 +179,26 @@ pub(crate) async fn create_virtual_service(
 }
 
 pub(crate) async fn get_virtual_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
 ) -> Result<VirtualPlayerDetails, DomainError> {
-    Ok(details(pool, id).await?)
+    if let Some(library) = state.library() {
+        return library.read(move |db| sqlite::details(db, id)).await;
+    }
+    Ok(details(&state.pool, id).await?)
 }
 
 pub(crate) async fn rename_virtual_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     name: &str,
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
     let name = virtual_name(name)?;
+    if let Some(library) = state.library() {
+        return sqlite::rename(library, id, name.to_owned(), version).await;
+    }
+    let pool = &state.pool;
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     lock(&mut tx, id, version).await?;
     let renamed =
@@ -199,10 +218,14 @@ pub(crate) async fn rename_virtual_service(
 }
 
 pub(crate) async fn delete_virtual_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     version: i64,
 ) -> Result<(), DomainError> {
+    if let Some(library) = state.library() {
+        return sqlite::delete(library, id, version).await;
+    }
+    let pool = &state.pool;
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     lock(&mut tx, id, version).await?;
     // Members cascade; the real profiles stay untouched.
@@ -216,11 +239,15 @@ pub(crate) async fn delete_virtual_service(
 }
 
 pub(crate) async fn add_virtual_member_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     profile_id: Uuid,
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
+    if let Some(library) = state.library() {
+        return sqlite::add_member(library, id, profile_id, version).await;
+    }
+    let pool = &state.pool;
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     lock(&mut tx, id, version).await?;
     // Lock the real profile so a concurrent merge cannot delete it meanwhile.
@@ -244,10 +271,7 @@ pub(crate) async fn add_virtual_member_service(
     match current {
         Some(current) if current.id == id => {}
         Some(_) => {
-            return Err(conflict(
-                "Player profile already belongs to another virtual profile; remove it there first",
-            )
-            .into());
+            return Err(already_member().into());
         }
         None => {
             let added = sqlx::query(
@@ -261,10 +285,7 @@ pub(crate) async fn add_virtual_member_service(
             .map_err(anyhow::Error::from)?
             .rows_affected();
             if added == 0 {
-                return Err(conflict(
-                    "Player profile already belongs to another virtual profile; remove it there first",
-                )
-                .into());
+                return Err(already_member().into());
             }
             bump(&mut tx, id).await?;
         }
@@ -274,11 +295,15 @@ pub(crate) async fn add_virtual_member_service(
 }
 
 pub(crate) async fn remove_virtual_member_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     profile_id: Uuid,
     version: i64,
 ) -> Result<VirtualPlayerDetails, DomainError> {
+    if let Some(library) = state.library() {
+        return sqlite::remove_member(library, id, profile_id, version).await;
+    }
+    let pool = &state.pool;
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     lock(&mut tx, id, version).await?;
     let removed =
@@ -296,17 +321,26 @@ pub(crate) async fn remove_virtual_member_service(
     Ok(details(pool, id).await?)
 }
 
-pub(crate) async fn get_my_profile_service(pool: &PgPool) -> Result<MyPlayerProfile, DomainError> {
-    let profile = crate::player_scope::my_virtual_profile(pool)
+pub(crate) async fn get_my_profile_service(
+    state: &AppState,
+) -> Result<MyPlayerProfile, DomainError> {
+    if let Some(library) = state.library() {
+        return library.read(sqlite::me).await;
+    }
+    let profile = crate::player_scope::my_virtual_profile(&state.pool)
         .await?
         .map(|(id, name)| VirtualPlayerRef { id, name });
     Ok(MyPlayerProfile { profile })
 }
 
 pub(crate) async fn set_my_profile_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Option<Uuid>,
 ) -> Result<MyPlayerProfile, DomainError> {
+    if let Some(library) = state.library() {
+        return sqlite::set_me(library, id).await;
+    }
+    let pool = &state.pool;
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     // Serializes concurrent choices, the only writers of `is_me`; the partial
     // unique index enforces one "me". Other edits lock only their own row.
@@ -353,7 +387,7 @@ pub(crate) async fn set_my_profile_service(
 
 #[utoipa::path(get,path="/api/virtual-players",operation_id="list_virtual_players",responses((status=200,body=VirtualPlayerList)),tag="Players")]
 async fn list(State(state): State<AppState>) -> ApiResult<Json<VirtualPlayerList>> {
-    Ok(Json(list_virtual_service(&state.pool).await?))
+    Ok(Json(list_virtual_service(&state).await?))
 }
 
 #[utoipa::path(post,path="/api/virtual-players",operation_id="create_virtual_player",request_body=VirtualPlayerCreate,responses((status=201,body=VirtualPlayerDetails),(status=409,body=ErrorBody),(status=422,body=ErrorBody)),tag="Players")]
@@ -363,7 +397,7 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<VirtualPlayerDetails>)> {
     Ok((
         StatusCode::CREATED,
-        Json(create_virtual_service(&state.pool, &body.name).await?),
+        Json(create_virtual_service(&state, &body.name).await?),
     ))
 }
 
@@ -372,7 +406,7 @@ async fn detail(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<VirtualPlayerDetails>> {
-    Ok(Json(get_virtual_service(&state.pool, id).await?))
+    Ok(Json(get_virtual_service(&state, id).await?))
 }
 
 async fn details(pool: &PgPool, id: Uuid) -> ApiResult<VirtualPlayerDetails> {
@@ -417,7 +451,7 @@ async fn rename(
     Json(body): Json<VirtualPlayerRename>,
 ) -> ApiResult<Json<VirtualPlayerDetails>> {
     Ok(Json(
-        rename_virtual_service(&state.pool, id, &body.name, body.version).await?,
+        rename_virtual_service(&state, id, &body.name, body.version).await?,
     ))
 }
 
@@ -427,7 +461,7 @@ async fn remove(
     Path(id): Path<Uuid>,
     Query(VirtualPlayerVersion { version }): Query<VirtualPlayerVersion>,
 ) -> ApiResult<StatusCode> {
-    delete_virtual_service(&state.pool, id, version).await?;
+    delete_virtual_service(&state, id, version).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -438,7 +472,7 @@ async fn add_member(
     Json(body): Json<VirtualPlayerMemberWrite>,
 ) -> ApiResult<Json<VirtualPlayerDetails>> {
     Ok(Json(
-        add_virtual_member_service(&state.pool, id, body.profile_id, body.version).await?,
+        add_virtual_member_service(&state, id, body.profile_id, body.version).await?,
     ))
 }
 
@@ -449,13 +483,13 @@ async fn remove_member(
     Query(VirtualPlayerVersion { version }): Query<VirtualPlayerVersion>,
 ) -> ApiResult<Json<VirtualPlayerDetails>> {
     Ok(Json(
-        remove_virtual_member_service(&state.pool, id, profile_id, version).await?,
+        remove_virtual_member_service(&state, id, profile_id, version).await?,
     ))
 }
 
 #[utoipa::path(get,path="/api/virtual-players/me",responses((status=200,body=MyPlayerProfile)),tag="Players")]
 async fn me(State(state): State<AppState>) -> ApiResult<Json<MyPlayerProfile>> {
-    Ok(Json(get_my_profile_service(&state.pool).await?))
+    Ok(Json(get_my_profile_service(&state).await?))
 }
 
 #[utoipa::path(put,path="/api/virtual-players/me",request_body=MyPlayerProfileWrite,responses((status=200,body=MyPlayerProfile),(status=422,body=ErrorBody)),tag="Players")]
@@ -463,7 +497,7 @@ async fn set_me(
     State(state): State<AppState>,
     Json(body): Json<MyPlayerProfileWrite>,
 ) -> ApiResult<Json<MyPlayerProfile>> {
-    Ok(Json(set_my_profile_service(&state.pool, body.id).await?))
+    Ok(Json(set_my_profile_service(&state, body.id).await?))
 }
 
 /// Locks the virtual profile at the expected revision.
@@ -476,9 +510,7 @@ async fn lock(tx: &mut Transaction<'_, Postgres>, id: Uuid, version: i64) -> Api
             .map_err(anyhow::Error::from)?;
     match current {
         None => Err(ApiError::missing()),
-        Some(current) if current != version => Err(conflict(
-            "Virtual player profile changed; reload before saving",
-        )),
+        Some(current) if current != version => Err(changed()),
         Some(_) => Ok(()),
     }
 }
@@ -504,6 +536,14 @@ fn virtual_name(value: &str) -> ApiResult<&str> {
 
 fn taken() -> ApiError {
     conflict("A virtual player profile with this name already exists")
+}
+
+fn changed() -> ApiError {
+    conflict("Virtual player profile changed; reload before saving")
+}
+
+fn already_member() -> ApiError {
+    conflict("Player profile already belongs to another virtual profile; remove it there first")
 }
 
 #[derive(OpenApi)]

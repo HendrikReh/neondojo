@@ -124,6 +124,26 @@ pub(crate) fn analysis_job_slots(configured: Option<i32>) -> usize {
     usize::try_from(slots).unwrap_or(1)
 }
 
+/// [`load_analysis_job_slots`] on the store `state` runs on.
+pub(crate) async fn load_analysis_job_slots_in(state: &AppState) -> anyhow::Result<usize> {
+    let Some(library) = state.library() else {
+        return load_analysis_job_slots(&state.pool).await;
+    };
+    let configured: Option<Option<i32>> = library
+        .read(|db| -> anyhow::Result<_> {
+            use rusqlite::OptionalExtension as _;
+            Ok(db
+                .query_row(
+                    "SELECT parallel_analysis_jobs FROM app_settings WHERE singleton = 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await?;
+    Ok(analysis_job_slots(configured.flatten()))
+}
+
 pub(crate) async fn load_analysis_job_slots(pool: &sqlx::PgPool) -> anyhow::Result<usize> {
     let configured: Option<Option<i32>> =
         sqlx::query_scalar("SELECT parallel_analysis_jobs FROM app_settings WHERE singleton=true")

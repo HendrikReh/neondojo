@@ -58,7 +58,7 @@ fn rated_result(engine: &str, plies: i32, profile: &str, white: f64, black: f64)
 /// What the scenario needs to know about the seeded database.
 pub(super) struct Seeded {
     pub(super) events: Uuid,
-    matches: Vec<Uuid>,
+    pub(super) matches: Vec<Uuid>,
     profile: Uuid,
     position_id: String,
 }
@@ -948,24 +948,7 @@ async fn timings_on_a_library_file() {
     // Measure the views of this build, not those the file was created with.
     library
         .store()
-        .write(|tx| -> anyhow::Result<()> {
-            let schema = include_str!("schema_v1.sql");
-            let views = &schema[schema.find("CREATE VIEW").unwrap()..];
-            for name in [
-                "virtual_player_sides",
-                "player_match_sides",
-                "effective_analysis_selections",
-                "analysis_catalog_sources",
-                "analysis_catalog_imported",
-                "analysis_catalog_position_jobs",
-                "analysis_catalog_match_jobs",
-                "primary_imported_analyses",
-            ] {
-                tx.execute_batch(&format!("DROP VIEW IF EXISTS {name}"))?;
-            }
-            tx.execute_batch(views)?;
-            Ok(())
-        })
+        .write(|tx| recreate_views(tx))
         .await
         .unwrap();
     let (matches, position_id) = library
@@ -1158,4 +1141,24 @@ async fn unrated_matches_follow_the_rating_rules(pool: PgPool) {
             .is_empty()
     );
     library.close().await;
+}
+
+/// Replace the views of a library file with those of this build.
+pub(super) fn recreate_views(tx: &rusqlite::Connection) -> anyhow::Result<()> {
+    let schema = include_str!("schema_v1.sql");
+    let views = &schema[schema.find("CREATE VIEW").unwrap()..];
+    for name in [
+        "virtual_player_sides",
+        "player_match_sides",
+        "effective_analysis_selections",
+        "analysis_catalog_sources",
+        "analysis_catalog_imported",
+        "analysis_catalog_position_jobs",
+        "analysis_catalog_match_jobs",
+        "primary_imported_analyses",
+    ] {
+        tx.execute_batch(&format!("DROP VIEW IF EXISTS {name}"))?;
+    }
+    tx.execute_batch(views)?;
+    Ok(())
 }

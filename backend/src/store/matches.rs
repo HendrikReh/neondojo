@@ -478,8 +478,6 @@ pub(crate) async fn evaluation_cube_rule(
     pool: &PgPool,
     position: &Position,
 ) -> Result<crate::import::EvaluationCubeRule> {
-    use crate::backgammon::ids::{Field, MatchId};
-    use crate::import::EvaluationCubeRule;
     let row: Option<(Option<bool>, Option<i32>)> = sqlx::query_as(
         "SELECT g.cube_enabled, CASE WHEN m.format IN ('bgf','sgf') THEN m.max_cube_value END
          FROM matches m LEFT JOIN match_games g ON g.match_uuid=m.id AND g.game_no=$2 WHERE m.id=$1",
@@ -488,19 +486,35 @@ pub(crate) async fn evaluation_cube_rule(
     .bind(position.game_no)
     .fetch_optional(pool)
     .await?;
-    let (enabled, cap) = match row {
-        None => (position.cube_enabled.unwrap_or(true), None),
-        Some((Some(enabled), cap)) => (enabled, cap),
+    let row = match row {
         Some((None, cap)) => {
             let enabled = game_catalog(pool, position.match_uuid)
                 .await?
                 .unwrap_or_default()
                 .iter()
                 .find(|g| g.game_no == position.game_no)
-                .and_then(|g| g.cube_enabled)
-                .context("The source game's cube rule is unavailable")?;
-            (enabled, cap)
+                .and_then(|g| g.cube_enabled);
+            Some((enabled, cap))
         }
+        row => row,
+    };
+    cube_rule(position, row)
+}
+
+/// The evaluation cube rule of `position` from its game's cube rule and its
+/// match's cube cap, `None` for a position without a local match.
+pub(crate) fn cube_rule(
+    position: &Position,
+    row: Option<(Option<bool>, Option<i32>)>,
+) -> Result<crate::import::EvaluationCubeRule> {
+    use crate::backgammon::ids::{Field, MatchId};
+    use crate::import::EvaluationCubeRule;
+    let (enabled, cap) = match row {
+        None => (position.cube_enabled.unwrap_or(true), None),
+        Some((enabled, cap)) => (
+            enabled.context("The source game's cube rule is unavailable")?,
+            cap,
+        ),
     };
     if !enabled {
         return Ok(EvaluationCubeRule::Cubeless);
