@@ -7,25 +7,24 @@
 //!   python3 tools/tachiai-oracle/cube_cmds.py \
 //!     local-data/tachiai-oracle/search/positions.txt \
 //!     local-data/tachiai-oracle/positions-large.txt local-data/tachiai-oracle/cube
-//!   echo 'met 25' | TACHIAI_ORACLE_MAIN=CubeOracle tools/tachiai-oracle/run.sh \
-//!     | grep '^{' > met.json
 //!   TACHIAI_ORACLE_MAIN=CubeOracle tools/tachiai-oracle/run.sh \
 //!     < cmds_X.txt | grep '^{' > ref_X.jsonl     # X = money, match, synth
 //!
 //! The oracle runs BGBlitz's evaluator with its cache off, noise 0, Bebop and
 //! its tie-break on and the plain forward pass. `ref_money` rows are checked
 //! end to end: the cubeless equity is recomputed with `evaluate_ply`, then
-//! the decision. `ref_match` rows (the match-play search is not ported yet)
-//! and the synthetic `ref_synth` rows take BGBlitz's cubeless equity as
-//! input. Every equity must match bit for bit, with the action, the response
-//! and the closeness flag. `met.json` is BGBlitz's table as the cube code
-//! reads it. In debug builds rows above 2-ply are skipped.
+//! the decision; `ref_match` rows likewise with the match-play search on
+//! BGBlitz's default table ([`Met::default`]). The synthetic `ref_synth`
+//! rows take made-up probabilities and match equities as input. Every
+//! equity must match bit for bit, with the action, the response and the
+//! closeness flag. In debug builds rows above 2-ply are skipped.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use neondojo_tachiai::{
     Board, CubeAction, CubeDecision, CubeParams, CubeResponse, CubeState, DEFAULT_BGBLITZ_HOME,
-    DEFAULT_WEIGHT_SET, Equity, Evaluator, GameState, MatchScore, Met, SearchEquity, Side,
+    DEFAULT_WEIGHT_SET, Equity, Evaluator, MatchContext, Met, SearchEquity, Side,
 };
 use serde_json::Value;
 
@@ -72,37 +71,6 @@ fn number(v: &Value) -> f64 {
     }
 }
 
-/// BGBlitz's MET as the cube code reads it, dumped by the oracle.
-struct TableMet {
-    pre: Vec<Vec<f64>>,
-    post_x1: Vec<f64>,
-    post_y1: Vec<f64>,
-}
-
-impl Met for TableMet {
-    fn pre_crawford(&self, away: i32, away_opp: i32) -> f64 {
-        self.pre[away as usize - 1][away_opp as usize - 1]
-    }
-
-    fn post_crawford(&self, away: i32, away_opp: i32) -> f64 {
-        if away_opp == 1 {
-            self.post_y1[away as usize - 1]
-        } else {
-            self.post_x1[away_opp as usize - 1]
-        }
-    }
-}
-
-fn table_met() -> Option<TableMet> {
-    let v: Value = serde_json::from_str(&read("met.json")?).expect("met.json");
-    let row = |a: &Value| a.as_array().expect("row").iter().map(number).collect();
-    Some(TableMet {
-        pre: v["pre"].as_array().expect("pre").iter().map(row).collect(),
-        post_x1: row(&v["postX1"]),
-        post_y1: row(&v["postY1"]),
-    })
-}
-
 fn board(value: &Value) -> Board {
     let counts: Vec<i32> = value
         .as_array()
@@ -125,6 +93,7 @@ fn search_equity(eq: &Value) -> SearchEquity {
             equity: number(&eq["equity"]),
         },
         std_dev: number(&eq["stdDeviation"]),
+        match_equity: (eq["useMatchEquity"] == true).then(|| number(&eq["matchEquity"])),
     }
 }
 
@@ -187,10 +156,10 @@ fn expected(cd: &Value) -> ([u64; 5], &str, &str, bool) {
 }
 
 fn check(file: &str) {
-    let (Some(mut evaluator), Some(met), Some(text)) = (evaluator(), table_met(), read(file))
-    else {
+    let (Some(mut evaluator), Some(text)) = (evaluator(), read(file)) else {
         return;
     };
+    let met = Arc::new(Met::default());
     let (mut checked, mut skipped) = (0, 0);
     for line in text.lines() {
         let row: Value = serde_json::from_str(line).expect("oracle line is JSON");
@@ -226,7 +195,7 @@ fn check(file: &str) {
         let context = format!("{} {} {}", row["cmd"], row["xgid"], line.len());
         let decision = if row["money"] == true {
             if row["cmd"] == "cube" {
-                let actual = evaluator.evaluate_ply(&position, x, x, ply);
+                let actual = evaluator.evaluate_ply(&position, x, x, ply, None);
                 assert_eq!(
                     equity_bits(&actual),
                     equity_bits(&equity),
@@ -237,18 +206,24 @@ fn check(file: &str) {
             let jacoby = row["jacoby"].as_bool().expect("jacoby");
             evaluator.money_cube_decision(&position, x, &equity, cube, jacoby)
         } else {
-            let score = MatchScore {
-                away: row["awayX"].as_i64().expect("awayX") as i32,
-                away_opp: row["awayY"].as_i64().expect("awayY") as i32,
-                state: match row["gameState"].as_str().expect("gameState") {
-                    "PRE_CRAWFORD" => GameState::PreCrawford,
-                    "CRAWFORD_GAME" => GameState::Crawford,
-                    _ => GameState::PostCrawford,
-                },
+            let away = |key: &str| row[key].as_i64().expect("away") as i32;
+            let (white, black) = match x {
+                Side::White => (away("awayX"), away("awayY")),
+                Side::Black => (away("awayY"), away("awayX")),
             };
-            let match_equity = number(&row["eq"]["matchEquity"]);
+            let crawford = row["gameState"] == "CRAWFORD_GAME";
+            let game = MatchContext::new(met.clone(), white, black, cube.value, crawford);
+            if row["cmd"] == "cube" {
+                let actual = evaluator.evaluate_ply(&position, x, x, ply, Some(&game));
+                assert_eq!(
+                    (equity_bits(&actual), actual.match_equity.map(f64::to_bits)),
+                    (equity_bits(&equity), equity.match_equity.map(f64::to_bits)),
+                    "{context}: cubeless {actual:?}"
+                );
+                equity = actual;
+            }
             evaluator
-                .match_cube_decision(&position, x, &equity, match_equity, &met, score, cube)
+                .match_cube_decision(&position, x, &equity, &game, cube.owner)
                 .unwrap_or_else(|e| panic!("{context}: {e}"))
         };
         assert_eq!(

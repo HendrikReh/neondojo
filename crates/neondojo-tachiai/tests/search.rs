@@ -126,7 +126,7 @@ fn check_evaluations(evaluator: &Evaluator, rows: &[Value]) -> usize {
     {
         let ply = row["ply"].as_u64().expect("ply") as u32;
         let (x, y) = (side(&row["x"]), side(&row["y"]));
-        let actual = evaluator.evaluate_ply(&board(&row["board"]), x, y, ply);
+        let actual = evaluator.evaluate_ply(&board(&row["board"]), x, y, ply, None);
         assert_eq!(
             fields(&actual),
             expected_fields(&row["eq"]),
@@ -148,10 +148,10 @@ fn check_choices(evaluator: &Evaluator, rows: &[Value]) -> usize {
         let position = board(&row["board"]);
         let n = row["n"].as_u64().expect("n") as usize;
         let actual: Vec<Play> = if row["cmd"] == "choose1" {
-            evaluator.choose_move_1ply(&position, x, y, dice(row), n)
+            evaluator.choose_move_1ply(&position, x, y, dice(row), n, None)
         } else {
             let ply = row["ply"].as_u64().expect("ply") as u32;
-            evaluator.choose_move(&position, x, y, dice(row), ply, n)
+            evaluator.choose_move(&position, x, y, dice(row), ply, n, None)
         };
         let expected: Vec<&Value> = row["plays"]
             .as_array()

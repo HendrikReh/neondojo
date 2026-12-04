@@ -4,16 +4,19 @@
 //! weights: [`Weights::load`] reads them from a local BGBlitz install
 //! (`system/bot/tachiai/` under [`DEFAULT_BGBLITZ_HOME`]).
 //!
-//! Status: the 1-ply evaluation ([`Evaluator::evaluate`]: network
-//! selection, input encoding, forward pass, output post-processing and the
-//! Bebop bearoff database) and the multi-ply search
-//! ([`Evaluator::evaluate_ply`], [`Evaluator::choose_move`]) match BGBlitz
-//! 3.4.x bit for bit on the reference positions in money play (see
-//! `tests/oracle.rs` and `tests/search.rs`), and so do the cube decisions
-//! ([`Evaluator::money_cube_decision`], and
-//! [`Evaluator::match_cube_decision`] given a match equity table and the
-//! match-play evaluation; `tests/cube.rs`). The match equity table and the
-//! match-play search are still to be ported.
+//! Status: these match BGBlitz 3.4.x bit for bit on the reference
+//! positions, with BGBlitz's cache off and no noise:
+//!
+//! * the 1-ply evaluation ([`Evaluator::evaluate`]: network selection, input
+//!   encoding, forward pass, output post-processing and the Bebop bearoff
+//!   database; `tests/oracle.rs`);
+//! * the multi-ply search ([`Evaluator::evaluate_ply`],
+//!   [`Evaluator::choose_move`]) in money play (`tests/search.rs`) and in
+//!   match play with a [`MatchContext`] (`tests/matchplay.rs`);
+//! * the match equity tables ([`Met`]: BGBlitz's default, its cubeless
+//!   table and the `.met` files it reads);
+//! * the cube decisions ([`Evaluator::money_cube_decision`],
+//!   [`Evaluator::match_cube_decision`]; `tests/cube.rs`).
 
 mod activation;
 mod bebop;
@@ -22,6 +25,7 @@ mod cube;
 mod encode;
 mod fdlibm;
 mod java_sin;
+mod met;
 mod movegen;
 mod net;
 mod outputs;
@@ -35,12 +39,10 @@ use std::path::Path;
 pub use activation::SigmoidTable;
 pub use bebop::{Bebop, BebopError};
 pub use board::{Board, BoardError, Side};
-pub use cube::{
-    CubeAction, CubeDecision, CubeParams, CubeResponse, CubeState, GameState, MatchScore, Met,
-    MetError,
-};
+pub use cube::{CubeAction, CubeDecision, CubeParams, CubeResponse, CubeState, MetError};
 /// Java's `StrictMath.exp`, which BGBlitz's sigmoid table is built with.
 pub use fdlibm::exp as strict_exp;
+pub use met::{Emg, GameState, MatchContext, Met, MetSource};
 pub use net::{Net, NetKind, Weights, WeightsError};
 pub use outputs::Equity;
 pub use search::{FilterLevel, Play, SearchEquity, SearchFilter};

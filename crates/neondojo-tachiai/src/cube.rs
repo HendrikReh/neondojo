@@ -11,7 +11,7 @@
 //!   low, cash and too-good points (`bgblitz.cube.q` for the SIMPLE
 //!   parameters, `bgblitz.cube.r` for ASYMETRIC, where the opponent's cube is
 //!   less alive).
-//! * Match play: the same idea on a match equity table, before Crawford
+//! * Match play: the same idea on a match equity table ([`Met`]), before Crawford
 //!   (`bgblitz.cube.g`), and BGBlitz's own rules for the Crawford game and
 //!   after it (`bgblitz.cube.h`).
 //!
@@ -24,6 +24,7 @@
 use std::fmt;
 
 use crate::board::{Board, Side};
+use crate::met::{GameState, MatchContext, Met};
 use crate::search::SearchEquity;
 
 /// `CubeDecision`'s "not computed" marker.
@@ -539,16 +540,6 @@ fn money_decision(
 
 // ------------------------------------------------------------- match play
 
-/// A match equity table as the cube code reads it (`bgblitz.cube.v`): the
-/// match winning chance of the side `away` points away against `away_opp`.
-/// Only called with both at least 1.
-pub trait Met {
-    /// `v.b(ax, ay)`: before and in the Crawford game.
-    fn pre_crawford(&self, away: i32, away_opp: i32) -> f64;
-    /// `v.a(ax, ay)` with one side 1 away: after the Crawford game.
-    fn post_crawford(&self, away: i32, away_opp: i32) -> f64;
-}
-
 /// BGBlitz's `IllegalArgumentException` from the table lookups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MetError(&'static str);
@@ -564,7 +555,7 @@ impl std::error::Error for MetError {}
 type R = Result<f64, MetError>;
 
 /// `v.b(int, int)` with BGBlitz's edge handling.
-fn pre<M: Met + ?Sized>(met: &M, ax: i32, ay: i32) -> R {
+fn pre(met: &Met, ax: i32, ay: i32) -> R {
     match (ax <= 0, ay <= 0) {
         (true, true) => Err(MetError("get x,y both <= 0")),
         (true, false) => Ok(1.0),
@@ -574,7 +565,7 @@ fn pre<M: Met + ?Sized>(met: &M, ax: i32, ay: i32) -> R {
 }
 
 /// `v.a(int, int)` with BGBlitz's edge handling.
-fn post<M: Met + ?Sized>(met: &M, ax: i32, ay: i32) -> R {
+fn post(met: &Met, ax: i32, ay: i32) -> R {
     match (ax <= 0, ay <= 0) {
         (true, true) => Err(MetError("getPC x,y both <= 0")),
         (true, false) => Ok(1.0),
@@ -596,22 +587,22 @@ fn stake(t: impl Fn(i32, i32) -> R, c: i32, ax: i32, ay: i32, e: &Cubeless) -> R
     Ok(s)
 }
 
-fn stake_pre<M: Met + ?Sized>(met: &M, c: i32, ax: i32, ay: i32, e: &Cubeless) -> R {
+fn stake_pre(met: &Met, c: i32, ax: i32, ay: i32, e: &Cubeless) -> R {
     stake(|a, b| pre(met, a, b), c, ax, ay, e)
 }
 
-fn stake_post<M: Met + ?Sized>(met: &M, c: i32, ax: i32, ay: i32, e: &Cubeless) -> R {
+fn stake_post(met: &Met, c: i32, ax: i32, ay: i32, e: &Cubeless) -> R {
     stake(|a, b| post(met, a, b), c, ax, ay, e)
 }
 
 /// The take-point helpers `bgblitz.cube.g` (pre-Crawford table) and `h`
 /// (post-Crawford table) share.
-struct Points<'a, M: Met + ?Sized> {
-    met: &'a M,
+struct Points<'a> {
+    met: &'a Met,
     post: bool,
 }
 
-impl<M: Met + ?Sized> Points<'_, M> {
+impl Points<'_> {
     fn t(&self, a: i32, b: i32) -> R {
         if self.post {
             post(self.met, a, b)
@@ -672,8 +663,8 @@ impl<M: Met + ?Sized> Points<'_, M> {
 
 /// `bgblitz.cube.g` after `a(cube, ax, ay, x, Equity)`: the fields the
 /// equity curves read.
-struct PreCrawford<'a, M: Met + ?Sized> {
-    j: Points<'a, M>,
+struct PreCrawford<'a> {
+    j: Points<'a>,
     ax: i32,
     ay: i32,
     cube: i32,
@@ -685,19 +676,19 @@ struct PreCrawford<'a, M: Met + ?Sized> {
     cash: f64,
 }
 
-impl<'a, M: Met + ?Sized> PreCrawford<'a, M> {
+impl<'a> PreCrawford<'a> {
     /// `g.a(E, a, b, c)`.
-    fn a4(j: &Points<'a, M>, e: &Cubeless, a: i32, b: i32, c: i32) -> R {
+    fn a4(j: &Points<'a>, e: &Cubeless, a: i32, b: i32, c: i32) -> R {
         Ok(1.0 - j.live_take_point(e, b, a, c)?)
     }
 
     /// `g.b(E, a, b, c)`.
-    fn b4(j: &Points<'a, M>, e: &Cubeless, a: i32, b: i32, c: i32) -> R {
+    fn b4(j: &Points<'a>, e: &Cubeless, a: i32, b: i32, c: i32) -> R {
         Ok(1.0 - j.dead_take_point(e, b, a, c)?)
     }
 
     /// `g.f(E, a, b, c)`: cash point from the cube 2c and 4c estimates.
-    fn f4(j: &Points<'a, M>, e: &Cubeless, a: i32, b: i32, c: i32) -> R {
+    fn f4(j: &Points<'a>, e: &Cubeless, a: i32, b: i32, c: i32) -> R {
         let (p, r, q, s) = e.rates();
         let m5 = j.win(a, b, 2 * c, p, r)?;
         let m9 = 1.0 - j.win(b, a, 2 * c, q, s)?;
@@ -715,7 +706,7 @@ impl<'a, M: Met + ?Sized> PreCrawford<'a, M> {
     }
 
     /// `g.h(E, a, b, c)`.
-    fn h4(j: &Points<'a, M>, e: &Cubeless, a: i32, b: i32, c: i32) -> R {
+    fn h4(j: &Points<'a>, e: &Cubeless, a: i32, b: i32, c: i32) -> R {
         let (p, r, q, s) = e.rates();
         let m5 = j.win(b, a, c, p, r)?;
         let m9 = 1.0 - j.win(a, b, c, q, s)?;
@@ -729,7 +720,7 @@ impl<'a, M: Met + ?Sized> PreCrawford<'a, M> {
     /// no output (`x`, `y`, `t`, `u`, `v`, `w`); they are kept, in order,
     /// because a table error in them still aborts the decision.
     fn new(
-        met: &'a M,
+        met: &'a Met,
         cube: i32,
         ax: i32,
         ay: i32,
@@ -826,8 +817,8 @@ impl<'a, M: Met + ?Sized> PreCrawford<'a, M> {
 }
 
 /// `bgblitz.cube.h` (after the Crawford game) after its constructor.
-struct PostCrawford<'a, M: Met + ?Sized> {
-    j: Points<'a, M>,
+struct PostCrawford<'a> {
+    j: Points<'a>,
     ax: i32,
     ay: i32,
     cube: i32,
@@ -839,10 +830,10 @@ struct PostCrawford<'a, M: Met + ?Sized> {
     cash: f64,
 }
 
-impl<'a, M: Met + ?Sized> PostCrawford<'a, M> {
+impl<'a> PostCrawford<'a> {
     /// `new h(ax, ay, cube, Equity)`: cube life 0.95 when the longer match
     /// side is an odd number away, else 0.85.
-    fn new(met: &'a M, ax: i32, ay: i32, cube: i32, e: &Cubeless) -> Result<Self, MetError> {
+    fn new(met: &'a Met, ax: i32, ay: i32, cube: i32, e: &Cubeless) -> Result<Self, MetError> {
         let life = if (ax.max(ay) & 1) > 0 { 0.95 } else { 0.85 };
         let j = Points { met, post: true };
         let cubeless = stake_post(met, cube, ax, ay, e)?;
@@ -896,12 +887,7 @@ impl<'a, M: Met + ?Sized> PostCrawford<'a, M> {
 }
 
 /// `new EMG(ax, ay, met, cube).a(me)`: match equity as money-like equity.
-fn emg<M: Met + ?Sized>(
-    met: &M,
-    ax: i32,
-    ay: i32,
-    cube: i32,
-) -> Result<impl Fn(f64) -> f64, MetError> {
+fn emg(met: &Met, ax: i32, ay: i32, cube: i32) -> Result<impl Fn(f64) -> f64, MetError> {
     let (b, c) = if ax == 1 || ay == 1 {
         if ax == 1 {
             (1.0, post(met, 1, ay - cube)?)
@@ -914,20 +900,12 @@ fn emg<M: Met + ?Sized>(
     Ok(move |me: f64| (2.0 * me - b - c) / (b - c))
 }
 
-/// Where the match stands with respect to the Crawford rule.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GameState {
-    PreCrawford,
-    Crawford,
-    PostCrawford,
-}
-
-struct MatchCube<'a, M: Met + ?Sized> {
+struct MatchCube<'a> {
     params: CubeParams,
-    met: &'a M,
+    met: &'a Met,
 }
 
-impl<M: Met + ?Sized> MatchCube<'_, M> {
+impl MatchCube<'_> {
     /// The private `JCube.a(Equity, ax, cube, v)`: after Crawford, the
     /// trailer `ax` away doubles the 1-away leader.
     fn trailer(&self, e: &Cubeless, ax: i32, cube: i32) -> Result<Raw, MetError> {
@@ -1127,16 +1105,6 @@ impl<M: Met + ?Sized> MatchCube<'_, M> {
 
 // ------------------------------------------------------------- the API
 
-/// The score of a match from the side on roll's view.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MatchScore {
-    /// Points the side on roll still needs.
-    pub away: i32,
-    /// Points its opponent still needs.
-    pub away_opp: i32,
-    pub state: GameState,
-}
-
 impl crate::Evaluator {
     /// The cube model (default: [`CubeParams::ASYMMETRIC`], as in the BGBlitz
     /// app).
@@ -1185,47 +1153,42 @@ impl crate::Evaluator {
         .public()
     }
 
-    /// The match cube decision for `on_roll` before its roll. `equity` is
-    /// `on_roll`'s view of the position from the match-play search and
-    /// `match_equity` its cubeless match winning chance. Every value is from
-    /// `on_roll`'s view.
-    #[allow(clippy::too_many_arguments)]
+    /// The match cube decision for `on_roll` before its roll, in the match
+    /// `game` (its cube value, away scores and Crawford state) with the cube
+    /// owned by `owner` (`None`: centred). `equity` is `on_roll`'s view of
+    /// the position from the match-play search ([`Evaluator::evaluate_ply`]
+    /// with `game`); without a match equity it is computed from the
+    /// probabilities. Every value is a match winning chance for `on_roll`.
+    ///
+    /// [`Evaluator::evaluate_ply`]: crate::Evaluator::evaluate_ply
     pub fn match_cube_decision(
         &self,
         board: &Board,
         on_roll: Side,
         equity: &SearchEquity,
-        match_equity: f64,
-        met: &(impl Met + ?Sized),
-        score: MatchScore,
-        cube: CubeState,
+        game: &MatchContext,
+        owner: Option<Side>,
     ) -> Result<CubeDecision, MetError> {
+        let match_equity = equity
+            .match_equity
+            .unwrap_or_else(|| game.match_equity(&equity.equity, on_roll));
         let e = Cubeless::new(equity, Some(match_equity));
         let race = self.race_factor(board);
         let jcube = MatchCube {
             params: self.cube_params,
-            met,
+            met: game.met(),
         };
+        let cube = CubeState {
+            value: game.cube(),
+            owner,
+        };
+        let (away, away_opp) = game.aways(on_roll);
+        let state = game.game_state();
         if cube.accessible_to(on_roll) {
-            jcube.jcube(
-                race,
-                &e,
-                score.away,
-                score.away_opp,
-                cube.value,
-                score.state,
-                true,
-            )
+            jcube.jcube(race, &e, away, away_opp, cube.value, state, true)
         } else {
-            let mut cd = jcube.jcube(
-                race,
-                &e.switched(),
-                score.away_opp,
-                score.away,
-                cube.value,
-                score.state,
-                true,
-            )?;
+            let mut cd =
+                jcube.jcube(race, &e.switched(), away_opp, away, cube.value, state, true)?;
             cd.flip_match();
             Ok(cd)
         }
