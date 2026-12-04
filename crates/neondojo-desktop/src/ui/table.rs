@@ -97,6 +97,13 @@ pub fn row(id: impl Into<ElementId>, index: usize, p: NeonPalette) -> TableRow {
         .text_table()
 }
 
+/// Makes a clickable row a tab stop: Tab reaches it, Enter or Space runs its
+/// click handler, and keyboard focus draws an accent border around it.
+pub fn activatable(row: TableRow, p: NeonPalette) -> TableRow {
+    row.tab_index(0)
+        .focus_visible(move |style| style.border_1().border_color(p.accent))
+}
+
 pub fn head(index: usize) -> TableHead {
     TableHead::new(("heading", index), index)
 }
@@ -564,5 +571,54 @@ mod tests {
             assert!(window.find("small").bounds().top() < window.find("missing").bounds().top());
         })
         .unwrap();
+    }
+
+    struct ClickRows {
+        plain: Rc<Cell<usize>>,
+        activatable: Rc<Cell<usize>>,
+    }
+
+    impl Render for ClickRows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let palette = NeonPalette::resolve(NeonPaletteId::Graphite, ResolvedMode::Light);
+            let plain = Rc::clone(&self.plain);
+            let activatable_clicks = Rc::clone(&self.activatable);
+            Table::new("click-rows")
+                .child(
+                    row("plain-row", 2, palette)
+                        .on_click(move |_, _, _| plain.set(plain.get() + 1))
+                        .child(cell(1).child("Plain")),
+                )
+                .child(
+                    activatable(row("activatable-row", 3, palette), palette)
+                        .on_click(move |_, _, _| {
+                            activatable_clicks.set(activatable_clicks.get() + 1)
+                        })
+                        .child(cell(1).child("Open")),
+                )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn tab_reaches_activatable_rows_and_enter_or_space_opens_them(cx: &mut TestAppContext) {
+        let plain = Rc::new(Cell::new(0));
+        let activatable_clicks = Rc::new(Cell::new(0));
+        let window = cx.add_window({
+            let plain = Rc::clone(&plain);
+            let activatable = Rc::clone(&activatable_clicks);
+            move |_, _| ClickRows { plain, activatable }
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            // The plain row is no tab stop, so Tab lands on the activatable one.
+            window.focus_next(cx);
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.press("space", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        assert_eq!(activatable_clicks.get(), 2);
+        assert_eq!(plain.get(), 0);
     }
 }

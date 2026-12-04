@@ -842,9 +842,12 @@ fn report_table(
             .into_selectable();
 
             out.push(
-                table::row(
-                    SharedString::from(format!("study-report-row-{rid}")),
-                    idx + 2,
+                table::activatable(
+                    table::row(
+                        SharedString::from(format!("study-report-row-{rid}")),
+                        idx + 2,
+                        palette,
+                    ),
                     palette,
                 )
                 .cursor_pointer()
@@ -1608,9 +1611,12 @@ fn render_play_learning_review(
             }
             decision = decision.child(att_list);
         }
-        let row = table::row(
-            SharedString::from(format!("learning-review-row-{idx}")),
-            row_index + 2,
+        let row = table::activatable(
+            table::row(
+                SharedString::from(format!("learning-review-row-{idx}")),
+                row_index + 2,
+                palette,
+            ),
             palette,
         )
         .aria_selected(is_selected)
