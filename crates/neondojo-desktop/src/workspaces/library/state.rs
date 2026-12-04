@@ -1199,6 +1199,7 @@ impl BatchActionSummary {
                 "same_database" => I18n::t(locale, "library", "sameDatabase"),
                 "not_found" => I18n::t(locale, "library", "notFound"),
                 "busy" => I18n::t(locale, "library", "busy"),
+                "skipped" => I18n::t(locale, "library", "skipped"),
                 _ => I18n::t(locale, "library", "error"),
             };
             parts.push(format!("{label}: {count}"));
@@ -1213,6 +1214,9 @@ impl BatchActionSummary {
                     }
                     BatchError::Known(LibraryActionErrorCode::PausedMatch) => {
                         I18n::t(locale, "library", "resumePausedMatch")
+                    }
+                    BatchError::Known(LibraryActionErrorCode::ActionFailed) => {
+                        I18n::t(locale, "library", "actionFailed")
                     }
                     BatchError::Diagnostic(message) => message.as_str(),
                 })

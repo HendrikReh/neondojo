@@ -1467,6 +1467,8 @@
     "sameDatabase": "Bereits in dieser Datenbank",
     "notFound": "Nicht mehr vorhanden",
     "busy": "Analyse läuft; beibehalten",
+    "skipped": "Nicht geändert; bleibt ausgewählt",
+    "actionFailed": "Ein Datenbankfehler hat die Aktion abgebrochen. Versuche es mit den noch ausgewählten Matches erneut.",
     "error": "Aktion fehlgeschlagen",
     "loading": "Wird geladen…",
     "noMatches": "Keine passenden Matches.",

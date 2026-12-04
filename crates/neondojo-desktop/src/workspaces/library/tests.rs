@@ -311,6 +311,54 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
 }
 
 #[test]
+fn stopped_batch_keeps_failed_and_skipped_matches_selected_with_localized_reasons() {
+    let db_id = Uuid::from_u128(1);
+    let matches: Vec<DatabaseMatch> = (1..=3)
+        .map(|i| sample_match(Uuid::from_u128(2000 + i), i as i64, db_id))
+        .collect();
+    let (moved_id, failed_id, skipped_id) = (matches[0].id, matches[1].id, matches[2].id);
+    let mut sel = LibrarySelectionState::default();
+    sel.set_many(&matches, true);
+
+    let item = |match_id, status: &str| ActionItem {
+        match_id,
+        status: status.to_string(),
+        created_id: None,
+        existing_id: None,
+        error: None,
+        error_code: None,
+    };
+    let response = ActionResponse {
+        results: vec![
+            item(moved_id, "moved"),
+            ActionItem {
+                error_code: Some(LibraryActionErrorCode::ActionFailed),
+                error: Some(
+                    "A database error stopped the action; the remaining matches were not changed"
+                        .to_string(),
+                ),
+                ..item(failed_id, "failed")
+            },
+            item(skipped_id, "skipped"),
+        ],
+    };
+    let summary = sel.retain_failed(&response);
+    assert_eq!(summary.succeeded, 1);
+    assert_eq!(summary.failed, 2);
+    let german = summary.format_message(Locale::De);
+    assert!(german.contains("Ein Datenbankfehler hat die Aktion abgebrochen"));
+    assert!(german.contains("Nicht geändert; bleibt ausgewählt"));
+    assert!(!german.contains("remaining matches were not changed"));
+    let english = summary.format_message(Locale::En);
+    assert!(english.contains("A database error stopped the action"));
+    assert!(english.contains("Not changed; still selected"));
+    assert_eq!(sel.len(), 2);
+    assert!(sel.contains(failed_id));
+    assert!(sel.contains(skipped_id));
+    assert!(!sel.contains(moved_id));
+}
+
+#[test]
 fn paused_selection_blocks_membership_mutations_and_duplicate_select_copies_skips_oldest() {
     let db_id = Uuid::from_u128(1);
     let mut paused = sample_match(Uuid::new_v4(), 1, PAUSED_MATCHES_DATABASE_ID);
