@@ -4211,3 +4211,133 @@ fn dice_volatility_and_extremes_weight_doubles_once_and_skip_flat_positions() {
     assert_eq!(worst.dice, [2, 1]);
     assert_eq!(best.dice, [6, 6]);
 }
+
+#[gpui_kit::test]
+async fn failed_match_loads_offer_a_retry_and_close_missing_matches(cx: &mut TestAppContext) {
+    use super::MatchLoadFailure;
+    use crate::local_state::WorkspaceSelection;
+    use neondojo::domain_error::DomainError;
+
+    init_headless_test_env(cx);
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let match_id = Uuid::new_v4();
+    let position_id = Uuid::new_v4();
+    let summary = MatchSummary {
+        id: match_id,
+        source_available: true,
+        filename: "analysis.xg".into(),
+        format: "xg".into(),
+        white: "Alice".into(),
+        black: "Bob".into(),
+        match_length: 5,
+        position_count: 1,
+        created_at: Utc::now(),
+    };
+    let open = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.open_match(match_id, Some(2), Some(position_id), None, window, cx);
+                ws.match_epoch
+            })
+        })
+        .unwrap()
+    };
+    let apply = |epoch: u64,
+                 result: Result<(MatchSummary, Vec<MatchGame>), DomainError>,
+                 cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.apply_match_load(
+                    match_id,
+                    epoch,
+                    result,
+                    (Some(2), Some(position_id), None),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    };
+
+    // A failed read keeps the match selected with its error and target.
+    let epoch = open(cx);
+    assert!(!apply(
+        epoch,
+        Err(DomainError::unavailable("Database offline")),
+        cx
+    ));
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.match_id, Some(match_id));
+        assert!(!ws.welcome_mode);
+        assert_eq!(
+            ws.match_load_failure,
+            Some(MatchLoadFailure {
+                message: "Database offline".into(),
+                game_no: Some(2),
+                position_id: Some(position_id),
+                decision_no: None,
+            })
+        );
+    });
+
+    // Reopening the match starts a new load instead of keeping the error.
+    let reopened = open(cx);
+    assert_ne!(reopened, epoch);
+    workspace.read_with(cx, |ws, _| assert!(ws.match_load_failure.is_none()));
+
+    // A reply for the earlier load is ignored.
+    assert!(!apply(epoch, Err(DomainError::unavailable("late")), cx));
+    workspace.read_with(cx, |ws, _| assert!(ws.match_load_failure.is_none()));
+
+    // A successful read clears the error and opens the match.
+    apply(reopened, Err(DomainError::unavailable("again")), cx);
+    let retried = cx
+        .update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.retry_match_load(window, cx);
+                ws.match_epoch
+            })
+        })
+        .unwrap();
+    assert!(apply(retried, Ok((summary, Vec::new())), cx));
+    workspace.read_with(cx, |ws, _| {
+        assert!(ws.match_load_failure.is_none());
+        assert_eq!(ws.match_summary.as_ref().map(|m| m.id), Some(match_id));
+    });
+
+    // A missing match closes, returns to the start view and forgets the
+    // saved selection.
+    let epoch = cx
+        .update_window(window, |_, window, cx| {
+            workspace.update(cx, |ws, cx| {
+                ws.match_summary = None;
+                ws.open_match(match_id, Some(2), Some(position_id), None, window, cx);
+                ws.match_epoch
+            })
+        })
+        .unwrap();
+    cx.update(|cx| {
+        gpui_kit::BorrowAppContext::update_global::<LocalUiState, _>(cx, |state, _| {
+            state.workspace_selection = Some(WorkspaceSelection {
+                match_id,
+                game_no: 2,
+                position_id: Some(position_id),
+                ply: None,
+                decision_no: None,
+            });
+        })
+    });
+    assert!(!apply(epoch, Err(DomainError::missing()), cx));
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.match_id, None);
+        assert!(ws.welcome_mode);
+        assert!(ws.match_load_failure.is_none());
+    });
+    cx.update(|cx| assert!(cx.global::<LocalUiState>().workspace_selection.is_none()));
+}

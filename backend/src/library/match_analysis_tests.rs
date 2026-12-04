@@ -66,10 +66,19 @@ fn sage(dir: &std::path::Path) -> (SageSnapshot, String) {
     (installed, version)
 }
 
+/// A collection-only copy of a match whose source was removed, see
+/// `position_retention`.
+const REMOVED: u128 = 0xc0de;
+/// A match the seed takes the game catalog from.
+const UNCATALOGED: &str = "tutorial.bgf";
+
 /// Add to the browse seed a NeonGammon installation with a benchmark on
-/// this machine, and running match jobs whose remaining time is estimated
-/// from observed moves, from the benchmark alone, and not at all.
-async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) {
+/// this machine; running match jobs whose remaining time is estimated from
+/// observed moves, from the benchmark alone, and not at all, one on a stale
+/// attempt and one whose lease expired; and finished jobs that the latest
+/// job and the comparison runs have to tell apart. Returns the NeonGammon
+/// installation at the benchmark's depth and its version.
+async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) -> (SageSnapshot, String) {
     let (installed, version) = sage(dir);
     sqlx::query(
         "UPDATE engine_installations SET python_path = $1, snapshot = $2 WHERE engine_id = 'bgsage'",
@@ -79,29 +88,59 @@ async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) {
     .execute(pool)
     .await
     .unwrap();
-    crate::benchmarks::seed_completed_run(pool, "bgsage", &version, &installed.python, 4, 1260.0)
-        .await;
+    // An older matching run, the matching run, and newer runs that each
+    // differ in one column the estimate has to match. Their rates tell them
+    // apart.
+    let python = installed.python.as_str();
+    for (engine, version, path, plies, rate) in [
+        ("bgsage", version.as_str(), python, 4, 1400.0),
+        ("bgsage", version.as_str(), python, 4, 1260.0),
+        ("bgsage", version.as_str(), "/other/python", 4, 3000.0),
+        ("bgsage", "other version", python, 4, 3100.0),
+        ("bgsage", version.as_str(), python, 2, 3200.0),
+        ("gnubg", version.as_str(), python, 4, 3300.0),
+    ] {
+        crate::benchmarks::seed_completed_run(pool, engine, version, path, plies, rate).await;
+    }
     let held = "now() + interval '1 day'";
-    let running = |n: u128, name: &str| {
+    let running = |n: u128, name: &str, plies: i32, attempts: i32| {
         format!(
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, attempts, lease_token,
                  lease_until, total_games, completed_games, engine_config, created_at)
-             VALUES ('{}', {}, 'match', 2, 'running', 1, '{}', {held}, 2, 1, 'e{n}',
-                 timestamptz '2026-03-0{n} 08:00:00+00')",
+             VALUES ('{}', {}, 'match', {plies}, 'running', {attempts}, '{}', {held}, 2, 1,
+                 'e{n}', timestamptz '2026-03-0{n} 08:00:00+00')",
             job(n),
             by_name(name),
             job(10 + n)
         )
     };
-    let timing = |n: u128, timed: i64, measured: f64, benchmark: &str| {
+    let timing = |n: u128, timed: i64, measured: f64, benchmark: &str, attempt: i32| {
         format!(
             "INSERT INTO match_analysis_timing (job_id, total_moves, completed_moves, timed_moves,
                  measured_elapsed_ms, benchmark_average_move_ms, lease_token, attempt,
                  active_elapsed_ms, active_started_at)
-             VALUES ('{}', 40, 10, {timed}, {measured}, {benchmark}, '{}', 1, 1200, now())",
+             VALUES ('{}', 40, 10, {timed}, {measured}, {benchmark}, '{}', {attempt}, 1200,
+                 now())",
             job(n),
             job(10 + n)
         )
+    };
+    let finished = |n: u128, name: &str, status: &str, plies: i32, games: &str, at: &str| {
+        format!(
+            "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
+                 engine_config, created_at)
+             VALUES ('{}', {}, 'match', {plies}, '{status}', {games}, 'e{n}',
+                 timestamptz '{at}')",
+            job(n),
+            by_name(name),
+        )
+    };
+    let all_games = |name: &str| {
+        let count = format!(
+            "(SELECT count(*) FROM match_games WHERE match_uuid = {})",
+            by_name(name)
+        );
+        format!("{count}, {count}")
     };
     // A complete summary for the first game of the browse seed's
     // whole-match analysis.
@@ -113,19 +152,125 @@ async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) {
         .execute(pool)
         .await
         .unwrap();
+    let game = serde_json::to_string(&game).unwrap();
+    let results = "game-results-match.sgf";
     for sql in [
-        running(1, "xg-rollout.xg"),
-        timing(1, 10, 5000.0, "NULL"),
-        running(2, "WC2014.gnubg.sgf"),
-        timing(2, 0, 0.0, "250"),
-        // Running without timing yet.
-        running(3, "rollout-54.sgf"),
+        // On its second attempt.
+        running(1, "xg-rollout.xg", 2, 2),
+        timing(1, 10, 5000.0, "NULL", 2),
+        running(2, "WC2014.gnubg.sgf", 2, 2),
+        timing(2, 0, 0.0, "250", 2),
+        // Running without timing yet, at the benchmark's depth.
+        running(3, "rollout-54.sgf", 4, 1),
+        // A second attempt whose timing is still the first one's.
+        running(4, "xg-rollout.xg", 2, 2),
+        timing(4, 0, 0.0, "NULL", 1),
+        // A third attempt whose lease expired before its first game: lease
+        // recovery fails it at the first claim.
+        format!(
+            "INSERT INTO jobs (id, match_uuid, kind, plies, status, attempts, lease_token,
+                 lease_until, total_games, completed_games, engine_config, created_at)
+             VALUES ('{}', {}, 'match', 2, 'running', 3, '{}', now() - interval '1 hour', 2, 0,
+                 'e5', timestamptz '2026-03-05 08:00:00+00')",
+            job(5),
+            by_name(ANALYSED),
+            job(15)
+        ),
+        timing(5, 0, 0.0, "NULL", 3),
+        // The newest whole-match job of the results match is of an earlier
+        // source revision.
+        finished(
+            21,
+            results,
+            "completed",
+            2,
+            "3, 3",
+            "2026-04-01 08:00:00+00",
+        ),
+        format!(
+            "UPDATE jobs SET source_revision = source_revision + 1 WHERE id = '{}'",
+            job(21)
+        ),
+        // A newer whole-match analysis than the browse seed's whose first
+        // game has no summary: a game's runs prefer the one with a summary.
+        finished(
+            22,
+            "WC2014.gnubg.sgf",
+            "completed",
+            2,
+            &all_games("WC2014.gnubg.sgf"),
+            "2026-02-05 08:00:00+00",
+        ),
+        format!(
+            "INSERT INTO match_analysis_games (job_id, game_no, summary) VALUES ('{}', 1, NULL)",
+            job(22)
+        ),
+        // Two failed whole-match jobs beside the queued one: the runs show
+        // the newest of each status.
+        finished(23, results, "failed", 2, "3, 0", "2026-02-01 12:00:00+00"),
+        finished(24, results, "failed", 2, "3, 0", "2026-01-31 08:00:00+00"),
+        // A completed job that did not complete every game: its game
+        // checkpoint is no comparison run.
+        finished(
+            25,
+            "WC2014.gnubg.sgf",
+            "completed",
+            3,
+            "9, 1",
+            "2026-02-06 08:00:00+00",
+        ),
+        format!(
+            "INSERT INTO match_analysis_games (job_id, game_no, summary) VALUES ('{}', 1, '{game}')",
+            job(25)
+        ),
+        // The collection-only copy of a match whose source was removed, with
+        // the analysis it kept.
+        format!(
+            "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
+                 position_count, original, sgf, created_at, database_id, display_name,
+                 played_on, tournament, round, place, result_state, white_score, black_score,
+                 metadata_version, moves_cataloged, games_cataloged, source_metadata_loaded,
+                 imported_analysis_loaded, collection_only, source_match_id, source_match_no,
+                 source_database_id, source_database_name, play_mode, play_assisted,
+                 play_human_side, source_revision, import_warnings, beaver_enabled,
+                 max_cube_value)
+             SELECT '{}', 'removed-source.bgf', m.format, 'removed-source', m.white, m.black,
+                 m.match_length, 0, ''::bytea, '', m.created_at,
+                 '00000000-0000-0000-0000-000000000002', m.display_name, m.played_on,
+                 m.tournament, m.round, m.place, m.result_state, m.white_score, m.black_score,
+                 m.metadata_version, true, true, true, true, true, m.id, m.match_no,
+                 m.database_id, d.name, m.play_mode, m.play_assisted, m.play_human_side,
+                 m.source_revision, m.import_warnings, m.beaver_enabled, m.max_cube_value
+             FROM matches m JOIN databases d ON d.id = m.database_id
+             WHERE m.filename = 'tutorial.bgf'",
+            Uuid::from_u128(REMOVED)
+        ),
+        finished(
+            26,
+            "removed-source.bgf",
+            "completed",
+            2,
+            "1, 1",
+            "2026-02-07 08:00:00+00",
+        ),
+        // A match imported before the game catalog existed.
+        format!(
+            "DELETE FROM match_games WHERE match_uuid = {}",
+            by_name(UNCATALOGED)
+        ),
+        format!("UPDATE matches SET games_cataloged = false WHERE filename = '{UNCATALOGED}'"),
     ] {
         sqlx::query(&sql)
             .execute(pool)
             .await
             .unwrap_or_else(|error| panic!("{sql}: {error}"));
     }
+    let installed = SageSnapshot {
+        plies: 4,
+        threads: crate::settings::sage_default_analysis_threads(),
+        ..installed
+    };
+    (installed, version)
 }
 
 /// What the scenario needs to know about the seeded database.
@@ -137,9 +282,32 @@ struct Seeded {
     /// The player and dice of each position of the analysed game.
     positions: Vec<(i32, [i32; 2])>,
     position_job: Uuid,
+    /// The NeonGammon installation at the benchmark's depth, and its version.
+    sage: (SageSnapshot, String),
+    /// The second games of the seeded running jobs' matches.
+    xg_second: Vec<(i32, [i32; 2])>,
+    gnubg_second: Vec<(i32, [i32; 2])>,
+    uncataloged: Uuid,
 }
 
-async fn seeded(pool: &PgPool) -> Seeded {
+/// The player and dice of each position of game `game_no` of `name`.
+async fn game_positions(pool: &PgPool, name: &str, game_no: i32) -> Vec<(i32, [i32; 2])> {
+    let positions: Vec<(i32, Vec<i32>)> = sqlx::query_as(&format!(
+        "SELECT player, dice FROM positions WHERE match_uuid = {} AND game_no = $1
+         ORDER BY ordinal",
+        by_name(name)
+    ))
+    .bind(game_no)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    positions
+        .into_iter()
+        .map(|(player, dice)| (player, [dice[0], dice[1]]))
+        .collect()
+}
+
+async fn seeded(pool: &PgPool, sage: (SageSnapshot, String)) -> Seeded {
     let id = async |name: &str| -> Uuid {
         sqlx::query_scalar(&format!("SELECT {}", by_name(name)))
             .fetch_one(pool)
@@ -147,24 +315,52 @@ async fn seeded(pool: &PgPool) -> Seeded {
             .unwrap()
     };
     let analysed = id(ANALYSED).await;
-    let positions: Vec<(i32, Vec<i32>)> = sqlx::query_as(
-        "SELECT player, dice FROM positions WHERE match_uuid = $1 AND game_no = 1 ORDER BY ordinal",
-    )
-    .bind(analysed)
-    .fetch_all(pool)
-    .await
-    .unwrap();
     Seeded {
         analysed,
         competition: id(COMPETITION).await,
         gnubg: id("WC2014.gnubg.sgf").await,
         results: id("game-results-match.sgf").await,
-        positions: positions
-            .into_iter()
-            .map(|(player, dice)| (player, [dice[0], dice[1]]))
-            .collect(),
+        positions: game_positions(pool, ANALYSED, 1).await,
         position_job: super::browse_tests::job(5),
+        sage,
+        xg_second: game_positions(pool, "xg-rollout.xg", 2).await,
+        gnubg_second: game_positions(pool, "WC2014.gnubg.sgf", 2).await,
+        uncataloged: id(UNCATALOGED).await,
     }
+}
+
+/// The saved-analysis revision of job `id`.
+async fn revision(state: &crate::api::AppState, id: Uuid) -> Option<String> {
+    match state.library() {
+        Some(library) => library
+            .read(move |db| -> anyhow::Result<Option<String>> {
+                use rusqlite::OptionalExtension;
+                Ok(db
+                    .query_row(
+                        "SELECT revision FROM native_analysis_revisions WHERE job_id = ?1",
+                        [crate::sqlite_store::codec::Id(id)],
+                        |row| row.get(0),
+                    )
+                    .optional()?)
+            })
+            .await
+            .unwrap(),
+        None => {
+            sqlx::query_scalar("SELECT revision FROM native_analysis_revisions WHERE job_id = $1")
+                .bind(id)
+                .fetch_optional(&state.pool)
+                .await
+                .unwrap()
+        }
+    }
+}
+
+/// A summary after the first of two games.
+fn after_one_game() -> MatchAnalysisSummary {
+    let mut done = summary(0);
+    done.total_games = 2;
+    done.completed_games = 1;
+    done
 }
 
 /// An internal outcome with its error text, which a [`DomainError`] made
@@ -189,8 +385,13 @@ async fn remaining(facade: &BackendFacade, id: Uuid) -> Result<Value, DomainErro
 }
 
 /// The analysed game as an engine would return it: a checker decision for
-/// every position, with every grade, a forced move and a cube decision.
+/// every position, with every grade, a forced and an unavailable move whose
+/// losses no grade counts, and a cube decision.
 fn analysed_game(positions: &[(i32, [i32; 2])]) -> AnalyzedGame {
+    analysed_game_no(positions, 1)
+}
+
+fn analysed_game_no(positions: &[(i32, [i32; 2])], game_no: i32) -> AnalyzedGame {
     let losses = [0.0, 0.03, 0.06, 0.1, 0.2, 0.5];
     let mut decisions: Vec<Decision> = positions
         .iter()
@@ -204,14 +405,19 @@ fn analysed_game(positions: &[(i32, [i32; 2])]) -> AnalyzedGame {
             best: "8/5 6/5".into(),
             played_equity: Some(0.1 - losses[index % losses.len()]),
             best_equity: Some(0.1),
-            equity_loss: if index == 0 {
-                0.0
-            } else {
-                losses[index % losses.len()]
+            equity_loss: match index {
+                0 => 0.2,
+                1 => 0.5,
+                _ => losses[index % losses.len()],
             },
             severity: "none".into(),
             dice: Some(dice),
-            evaluation_status: if index == 0 { "forced" } else { "evaluated" }.into(),
+            evaluation_status: match index {
+                0 => "forced",
+                1 => "unavailable",
+                _ => "evaluated",
+            }
+            .into(),
             checker_candidates: Vec::new(),
             cube_evaluation: None,
         })
@@ -235,7 +441,7 @@ fn analysed_game(positions: &[(i32, [i32; 2])]) -> AnalyzedGame {
     AnalyzedGame {
         cube_enabled: true,
         engine: "GNU Backgammon fixture".into(),
-        game_no: 1,
+        game_no,
         decisions,
         statistics: None,
     }
@@ -312,6 +518,22 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             },
         ),
         (
+            "estimate of a game of an uncataloged match",
+            at.uncataloged,
+            EstimateQuery {
+                game_no: Some(1),
+                ..Default::default()
+            },
+        ),
+        (
+            "estimate of a game outside an uncataloged match",
+            at.uncataloged,
+            EstimateQuery {
+                game_no: Some(9),
+                ..Default::default()
+            },
+        ),
+        (
             "estimate in a competition",
             at.competition,
             EstimateQuery::default(),
@@ -350,6 +572,8 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
         ("runs", at.results, None),
         ("runs of a game", at.results, Some(1)),
         ("runs of a whole-match checkpoint", at.gnubg, Some(1)),
+        ("runs of the whole-match analyses", at.gnubg, None),
+        ("runs of a removed source", Uuid::from_u128(REMOVED), None),
         ("runs of a game outside", at.results, Some(9)),
         ("runs in a competition", at.competition, None),
         ("runs of a missing match", missing, None),
@@ -362,13 +586,154 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
         ("remaining observed", job(1)),
         ("remaining from the benchmark", job(2)),
         ("remaining without timing", job(3)),
+        ("remaining of a stale attempt", job(4)),
+        ("remaining after the lease expired", job(5)),
         ("remaining of a queued job", super::browse_tests::job(4)),
         ("remaining of a finished job", super::browse_tests::job(3)),
+        ("remaining of a rated analysis", super::browse_tests::job(1)),
         ("remaining of a position job", at.position_job),
         ("remaining of a missing job", missing),
     ] {
         let _ = t.step(name, remaining(facade, id).await);
     }
+
+    // Timing writes of the seeded running jobs, each fenced by its lease and
+    // attempt.
+    let store = JobStore::of(state);
+    let engine: crate::engines::AnalysisEngine =
+        crate::engine::Engine::new(MISSING_GNUBG.into()).into();
+    let seeded_job = async |n: u128| facade.get_job(job(n)).await.unwrap();
+    let expired = seeded_job(5).await;
+    t.step(
+        "start a game after the lease expired",
+        outcome(crate::analysis_timing::start_game(store, &expired, job(15)).await),
+    )
+    .unwrap();
+    t.step(
+        "sample after the lease expired",
+        outcome(crate::analysis_timing::sample_game(store, &expired, job(15), 900.0).await),
+    )
+    .unwrap();
+    t.step(
+        "checkpoint after the lease expired",
+        outcome(
+            crate::match_jobs::checkpoint(
+                store,
+                &expired,
+                job(15),
+                &analysed_game(&at.positions),
+                &mut summary(at.positions.len()),
+                None,
+            )
+            .await,
+        ),
+    )
+    .unwrap();
+    let stale = seeded_job(4).await;
+    t.step(
+        "start a game of a stale attempt",
+        outcome(crate::analysis_timing::start_game(store, &stale, job(14)).await),
+    )
+    .unwrap();
+    let untimed = seeded_job(3).await;
+    t.step(
+        "start a game without timing",
+        outcome(crate::analysis_timing::start_game(store, &untimed, job(13)).await),
+    )
+    .unwrap();
+    let sage =
+        crate::engines::AnalysisEngine::OpenSage(SageEngine::new(at.sage.0.clone()).unwrap());
+    t.step(
+        "initialize with a benchmark",
+        outcome(
+            crate::analysis_timing::initialize(store, &untimed, job(13), &sage, &at.sage.1, 40, 5)
+                .await,
+        ),
+    )
+    .unwrap();
+    t.step(
+        "sample before the game starts",
+        outcome(crate::analysis_timing::sample_game(store, &untimed, job(13), 700.0).await),
+    )
+    .unwrap();
+    t.step(
+        "remaining before the game starts",
+        remaining(facade, job(3)).await,
+    )
+    .unwrap();
+    let resumed = seeded_job(1).await;
+    t.step(
+        "initialize a resumed attempt",
+        outcome(
+            crate::analysis_timing::initialize(
+                store,
+                &resumed,
+                job(11),
+                &engine,
+                "GNU Backgammon fixture",
+                40,
+                10,
+            )
+            .await,
+        ),
+    )
+    .unwrap();
+    let touched = seeded_job(1).await;
+    t.step(
+        "touched by the timing",
+        Ok::<_, DomainError>(touched.updated_at > resumed.updated_at),
+    )
+    .unwrap();
+    t.step(
+        "remaining after re-initializing",
+        remaining(facade, job(1)).await,
+    )
+    .unwrap();
+
+    // Checkpoints of the seeded jobs' second games: timed on top of the
+    // time measured before, and untimed.
+    t.step(
+        "start the next game",
+        outcome(crate::analysis_timing::start_game(store, &resumed, job(11)).await),
+    )
+    .unwrap();
+    t.step(
+        "checkpoint a timed game",
+        outcome(
+            crate::match_jobs::checkpoint(
+                store,
+                &resumed,
+                job(11),
+                &analysed_game_no(&at.xg_second, 2),
+                &mut after_one_game(),
+                Some(Instant::now()),
+            )
+            .await,
+        ),
+    )
+    .unwrap();
+    let untimed_game = seeded_job(2).await;
+    let before = revision(state, job(2)).await;
+    t.step(
+        "checkpoint an untimed game",
+        outcome(
+            crate::match_jobs::checkpoint(
+                store,
+                &untimed_game,
+                job(12),
+                &analysed_game_no(&at.gnubg_second, 2),
+                &mut after_one_game(),
+                None,
+            )
+            .await,
+        ),
+    )
+    .unwrap();
+    t.step(
+        "checkpoint renews the revision",
+        Ok::<_, DomainError>(revision(state, job(2)).await != before),
+    )
+    .unwrap();
 
     // The browse seed's queued whole-match job runs first.
     t.step(
@@ -420,6 +785,11 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             analysis(None, None),
         ),
         ("submit for a missing match", missing, analysis(None, None)),
+        (
+            "submit for a removed source",
+            Uuid::from_u128(REMOVED),
+            analysis(None, None),
+        ),
     ] {
         t.step(name, facade.create_match_analysis(id, request).await)
             .unwrap_err();
@@ -445,11 +815,24 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
         .expect("a queued job");
     t.step("claim", Ok::<_, DomainError>(&claimed)).unwrap();
     assert_eq!(claimed.id, game.id);
-    let store = JobStore::of(state);
-    let engine: crate::engines::AnalysisEngine =
-        crate::engine::Engine::new(MISSING_GNUBG.into()).into();
     let checker_moves = at.positions.len();
     let stranger = Uuid::from_u128(1);
+    t.step(
+        "initialize for another lease",
+        outcome(
+            crate::analysis_timing::initialize(
+                store,
+                &claimed,
+                stranger,
+                &engine,
+                "GNU Backgammon fixture",
+                checker_moves as i32,
+                0,
+            )
+            .await,
+        ),
+    )
+    .unwrap();
     t.step(
         "initialize the timing",
         outcome(
@@ -555,6 +938,65 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
         .unwrap();
     t.step("remaining when done", remaining(facade, game.id).await)
         .unwrap();
+
+    // Resubmissions after the work: a submission returns the active job of
+    // its own scope, never a finished one or one of another scope.
+    let rewhole = t
+        .step(
+            "resubmit the whole match",
+            facade
+                .create_match_analysis(at.analysed, analysis(None, Some(1)))
+                .await,
+        )
+        .unwrap();
+    let regame = t
+        .step(
+            "resubmit the game",
+            facade
+                .create_match_analysis(at.analysed, analysis(Some(1), Some(1)))
+                .await,
+        )
+        .unwrap();
+    let again = t
+        .step(
+            "resubmit the game again",
+            facade
+                .create_match_analysis(at.analysed, analysis(Some(1), Some(1)))
+                .await,
+        )
+        .unwrap();
+    assert_ne!(regame.id, game.id);
+    assert_ne!(regame.id, rewhole.id);
+    assert_eq!(again.id, regame.id);
+    t.step(
+        "latest after the work",
+        facade
+            .latest_match_analysis(
+                at.analysed,
+                MatchAnalysisQuery {
+                    game_no: None,
+                    engine_id: None,
+                },
+            )
+            .await,
+    )
+    .unwrap();
+    // A game of a longer match: its job times only that game's moves.
+    t.step(
+        "submit a game of a longer match",
+        facade
+            .create_match_analysis(at.results, analysis(Some(2), Some(1)))
+            .await,
+    )
+    .unwrap();
+    for name in [
+        "run the resubmitted match",
+        "run the resubmitted game",
+        "run the game of a longer match",
+    ] {
+        t.step(name, outcome(crate::jobs::run_one(state).await))
+            .unwrap();
+    }
     for (name, game_no) in [("runs after", None), ("runs of the game after", Some(1))] {
         t.step(
             name,
@@ -577,6 +1019,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
         )
         .unwrap();
     let cursor = first.next_cursor.expect("a second page");
+    let forced = first.items[0].id;
     for (name, query) in [
         (
             "next moves",
@@ -657,9 +1100,30 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
                 ..Default::default()
             },
         ),
+        (
+            "cursor at a forced move among errors",
+            MoveAnalysisQuery {
+                after: Some(forced),
+                errors_only: true,
+                ..Default::default()
+            },
+        ),
     ] {
         let _ = t.step(name, facade.move_analyses(game.id, query).await);
     }
+    t.step(
+        "moves of the first game of a later checkpoint",
+        facade
+            .move_analyses(
+                job(2),
+                MoveAnalysisQuery {
+                    game_no: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await,
+    )
+    .unwrap();
     t.step(
         "moves of a position job",
         facade
@@ -674,6 +1138,25 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             .await,
     )
     .unwrap_err();
+
+    // Last: PostgreSQL inserts the decisions before the timing check rolls
+    // them back, and a rolled-back insert still uses up decision ids there.
+    let stale = facade.get_job(job(4)).await.unwrap();
+    t.step(
+        "checkpoint a stale attempt",
+        outcome(
+            crate::match_jobs::checkpoint(
+                store,
+                &stale,
+                job(14),
+                &analysed_game_no(&at.xg_second, 2),
+                &mut after_one_game(),
+                Some(Instant::now()),
+            )
+            .await,
+        ),
+    )
+    .unwrap();
 }
 
 /// Jobs, events, timings, saved decisions, game checkpoints and revisions of
@@ -703,14 +1186,16 @@ const TABLES: [(&str, &str, &str); 6] = [
         "timings",
         "SELECT json_build_array(job_id::text, total_moves, completed_moves, timed_moves,
              measured_elapsed_ms > 0, benchmark_id IS NULL, round(benchmark_average_move_ms)::int8,
-             t.lease_token::text, attempt, round(active_elapsed_ms)::int8, active_started_at IS NULL)::text
+             t.lease_token::text, attempt, round(active_elapsed_ms)::int8, active_started_at IS NULL,
+             measured_elapsed_ms >= 5000)::text
          FROM match_analysis_timing t JOIN jobs j ON j.id = t.job_id ORDER BY j.created_at, j.id",
         "SELECT json_array(nd_uuid(job_id), total_moves, completed_moves, timed_moves,
              json(iif(measured_elapsed_ms > 0, 'true', 'false')),
              json(iif(benchmark_id IS NULL, 'true', 'false')),
              CAST(round(benchmark_average_move_ms) AS INTEGER),
              nd_uuid(t.lease_token), attempt, CAST(round(active_elapsed_ms) AS INTEGER),
-             json(iif(active_started_at IS NULL, 'true', 'false')))
+             json(iif(active_started_at IS NULL, 'true', 'false')),
+             json(iif(measured_elapsed_ms >= 5000, 'true', 'false')))
          FROM match_analysis_timing t JOIN jobs j ON j.id = t.job_id ORDER BY j.created_at, j.id",
     ),
     (
@@ -747,8 +1232,8 @@ async fn compare(pool: PgPool, gnubg: &str) -> (parity::OnLibrary, Transcript) {
     let dir = std::env::temp_dir().join(format!("neondojo-match-analysis-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     seed(&pool).await;
-    seed_analysis(&pool, &dir).await;
-    let at = seeded(&pool).await;
+    let sage = seed_analysis(&pool, &dir).await;
+    let at = seeded(&pool, sage).await;
     let library = parity::OnLibrary::transferred(&pool, gnubg, |state| state).await;
 
     let postgres = BackendFacade::new(crate::api::AppState::new(
@@ -826,6 +1311,73 @@ fn covered(found: &Transcript, at: &Seeded) {
     );
     assert_eq!(ok("sample for another lease")["ok"], false);
     assert_eq!(
+        ok("initialize for another lease")["error"],
+        "Job lease was lost"
+    );
+    assert_eq!(
+        ok("start a game after the lease expired")["error"],
+        "Job lease was lost"
+    );
+    assert_eq!(ok("sample after the lease expired")["ok"], false);
+    assert_eq!(
+        ok("checkpoint after the lease expired")["error"],
+        "Job lease was lost"
+    );
+    for unowned in [
+        "start a game of a stale attempt",
+        "start a game without timing",
+    ] {
+        assert_eq!(
+            ok(unowned)["error"],
+            "Job timing ownership was lost",
+            "{unowned}"
+        );
+    }
+    assert_eq!(ok("sample before the game starts")["ok"], true);
+    assert_eq!(ok("touched by the timing"), true);
+    assert_eq!(
+        ok("remaining after re-initializing")["current_game_elapsed_ms"],
+        0.0,
+        "a new attempt starts without an active game"
+    );
+    assert_eq!(
+        ok("checkpoint a timed game")["ok"],
+        json!(null),
+        "{}",
+        ok("checkpoint a timed game")
+    );
+    assert_eq!(
+        ok("checkpoint an untimed game")["ok"],
+        json!(null),
+        "{}",
+        ok("checkpoint an untimed game")
+    );
+    assert_eq!(
+        ok("checkpoint a stale attempt")["error"],
+        "Job timing ownership was lost"
+    );
+    assert_eq!(ok("checkpoint renews the revision"), true);
+    assert_eq!(
+        ok("moves of the first game of a later checkpoint")["items"],
+        json!([])
+    );
+    assert!(ok("remaining of a rated analysis")["completed_moves"].as_i64() > Some(0));
+    assert!(ok("estimate of a game of an uncataloged match").is_object());
+    for inactive in [
+        "remaining of a stale attempt",
+        "remaining after the lease expired",
+    ] {
+        assert_eq!(ok(inactive)["current_game_elapsed_ms"], 0.0, "{inactive}");
+    }
+    assert_eq!(ok("runs of a removed source"), json!([]));
+    assert!(
+        ok("runs of the whole-match analyses")
+            .as_array()
+            .unwrap()
+            .len()
+            > 1
+    );
+    assert_eq!(
         ok("checkpoint for another lease")["error"],
         "Job lease was lost"
     );
@@ -844,6 +1396,8 @@ fn covered(found: &Transcript, at: &Seeded) {
     for refused in [
         "estimate of a game outside",
         "estimate in a competition",
+        "estimate of a game outside an uncataloged match",
+        "cursor at a forced move among errors",
         "latest in a competition",
         "runs of a game outside",
         "moves of another game",
@@ -866,6 +1420,28 @@ fn covered(found: &Transcript, at: &Seeded) {
         .expect("the game's timing");
     assert_eq!(game[3], at.positions.len(), "timed moves");
     assert_eq!(game[4], true, "measured time");
+    let row = |n: u128| {
+        timings
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row[0] == job(n).to_string())
+            .unwrap_or_else(|| panic!("the timing of job {n}"))
+            .clone()
+    };
+    assert_eq!(row(1)[11], true, "time added to what was measured");
+    assert_eq!(row(1)[10], true, "no game is active after a checkpoint");
+    assert_eq!(row(1)[8], 1, "a checkpoint resets the attempt");
+    assert_eq!(row(2)[8], 1, "an untimed checkpoint resets the attempt");
+    let benchmarked = timings
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row[0] == job(3).to_string())
+        .expect("the timing initialized with a benchmark");
+    assert_eq!(benchmarked[2], 5, "completed moves");
+    assert_eq!(benchmarked[5], false, "a benchmark");
+    assert_eq!(benchmarked[6], 1260, "the benchmark's rate");
 }
 
 #[sqlx::test]

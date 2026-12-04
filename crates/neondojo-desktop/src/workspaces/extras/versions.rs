@@ -1,9 +1,11 @@
-//! Extras → Version Info (`VersionInfo.tsx`).
+//! About dialog version & engine information (formerly Extras → Version Info).
 //!
 //! Features:
-//! - App release/commit from `facade.version()` (sync, works even without DB)
+//! - App logo, release/commit from `facade.version()` (sync, works even without DB),
+//!   tagline, copyright, and license
 //! - Independent GNUbg (`facade.check_gnubg`) & NeonGammon (`facade.get_open_sage`)
 //!   capability checks plus engine catalog inspection
+//! - Collapsible technical details with NeonGammon source commit link
 //! - Copy diagnostics to clipboard (`cx.write_to_clipboard`)
 //! - GitHub source link via `cx.open_url`
 
@@ -14,17 +16,18 @@ use crate::diagnostics::{
 };
 use crate::i18n::{current_locale, format_domain_error};
 use crate::local_state::LocalUiState;
+use crate::shell::{APP_COPYRIGHT, APP_LICENSE, format_about_version};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::ui::action_button::ActionButton;
 use crate::ui::banners::{BannerKind, StatusBanner};
-use crate::ui::icons::ActionIconName;
+use crate::ui::icons::{ActionIconName, brand_logo};
 use crate::workspaces::extras::spawn_facade_read;
 use gpui_kit::{
     ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, Styled, Task, TestSupportExt, Window, base::StyledExt, div,
-    prelude::FluentBuilder, px,
+    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt, Window,
+    base::StyledExt, div, prelude::FluentBuilder, px,
 };
-use neondojo::api::{VersionInfo as BackendVersionInfo, version_info};
+use neondojo::api::VersionInfo as BackendVersionInfo;
 use neondojo::settings::{EngineInfo, OpenSageInstallation};
 use neondojo_i18n::{I18n, Locale};
 
@@ -139,9 +142,9 @@ enum CheckStatus<T> {
     Error(SharedString),
 }
 
-/// Complete GPUI Version Information sub-workspace.
+/// Complete GPUI About & Version Information view rendered inside the About dialog.
 pub struct VersionInfoView {
-    visible: bool,
+    show_engines: bool,
     app_version: BackendVersionInfo,
     engines: Option<Vec<EngineInfo>>,
     gnubg_check: CheckStatus<String>,
@@ -154,14 +157,13 @@ pub struct VersionInfoView {
 }
 
 impl VersionInfoView {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let app_version = cx
-            .try_global::<DesktopAppContext>()
-            .and_then(|ctx| ctx.facade())
-            .map(|f| f.version())
-            .unwrap_or_else(version_info);
-        Self {
-            visible: false,
+    pub fn new(
+        app_version: BackendVersionInfo,
+        show_engines: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self {
+            show_engines,
             app_version,
             engines: None,
             gnubg_check: CheckStatus::Idle,
@@ -171,14 +173,9 @@ impl VersionInfoView {
             _gnubg_task: None,
             _sage_task: None,
             _engines_task: None,
-        }
-    }
-
-    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.visible = visible;
-        if visible {
-            self.refresh_all(cx);
-        }
+        };
+        view.refresh_all(cx);
+        view
     }
 
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
@@ -188,9 +185,11 @@ impl VersionInfoView {
         {
             self.app_version = facade.version();
         }
-        self.load_engines_catalog(cx);
-        self.run_gnubg_check(cx);
-        self.run_sage_check(cx);
+        if self.show_engines {
+            self.load_engines_catalog(cx);
+            self.run_gnubg_check(cx);
+            self.run_sage_check(cx);
+        }
     }
 
     fn load_engines_catalog(&mut self, cx: &mut Context<Self>) {
@@ -426,10 +425,8 @@ impl Render for VersionInfoView {
         let entity = cx.entity().clone();
 
         let commit_opt = (!self.app_version.commit.is_empty()).then_some(self.app_version.commit);
-        let app_label = match commit_opt {
-            Some(c) => format!("{} ({})", self.app_version.release, &c[..c.len().min(7)]),
-            None => self.app_version.release.to_string(),
-        };
+        let version_heading = format_about_version(&self.app_version);
+        let tagline = I18n::t(locale, "app", "about.tagline");
 
         let (gnubg_avail, gnubg_details) = self.gnubg_info();
         let gnubg_short = short_engine_version("gnubg", gnubg_details.as_deref());
@@ -478,308 +475,395 @@ impl Render for VersionInfoView {
         let ent_sage = entity.clone();
         let ent_details = entity.clone();
         let ent_copy = entity.clone();
+        let show_engines = self.show_engines;
 
         div()
-            .id("version-info-view")
+            .id("about-modal-body")
             .test_support()
             .v_flex()
-            .gap(px(14.0))
-            .max_w(px(760.0))
+            .gap(px(12.0))
+            // App identity header: logo + version/commit + GitHub link
             .child(
                 div()
-                    .v_flex()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
                     .gap(px(10.0))
-                    .p(px(16.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    // NeonDojo row
                     .child(
                         div()
                             .h_flex()
                             .items_center()
-                            .justify_between()
-                            .py(px(6.0))
-                            .border_b_1()
-                            .border_color(p.border)
+                            .gap(px(10.0))
+                            .child(brand_logo(28.0))
                             .child(
                                 div()
-                                    .text_label()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .id("about-modal-version")
+                                    .aria_label(version_heading.clone())
+                                    .test_support()
+                                    .text_subject()
                                     .text_color(p.text)
-                                    .child("NeonDojo"),
-                            )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .child(
-                                        div()
-                                            .mono_font()
-                                            .text_body()
-                                            .text_color(p.text)
-                                            .child(app_label),
-                                    )
-                                    .child(
-                                        ActionButton::new("version-open-github")
-                                            .icon(ActionIconName::Link)
-                                            .label("GitHub")
-                                            .ghost()
-                                            .palette(p)
-                                            .on_click(|_, _, cx| {
-                                                cx.open_url(NEONDOJO_GITHUB_URL);
-                                            }),
-                                    ),
+                                    .child(version_heading),
                             ),
                     )
-                    // GNUbg row
                     .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .py(px(6.0))
-                            .border_b_1()
-                            .border_color(p.border)
-                            .child(
-                                div()
-                                    .text_label()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child("GNU Backgammon"),
-                            )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .when_some(gnubg_short, |this, ver| {
-                                        this.child(
-                                            div()
-                                                .mono_font()
-                                                .text_body()
-                                                .text_color(p.text)
-                                                .child(ver),
-                                        )
-                                    })
-                                    .child(status_badge(gnubg_avail, gnubg_checking))
-                                    .child(
-                                        ActionButton::new("version-check-gnubg")
-                                            .icon(ActionIconName::Refresh)
-                                            .tooltip(I18n::t(locale, "app", "versions.retry"))
-                                            .ghost()
-                                            .dense_nav()
-                                            .disabled(gnubg_checking)
-                                            .palette(p)
-                                            .on_click(move |_, _, cx| {
-                                                ent_gnubg.update(cx, |v, cx| v.run_gnubg_check(cx));
-                                            }),
-                                    ),
-                            ),
-                    )
-                    // NeonGammon row
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .py(px(6.0))
-                            .border_b_1()
-                            .border_color(p.border)
-                            .child(
-                                div()
-                                    .text_label()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child("NeonGammon"),
-                            )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .when_some(sage_short, |this, ver| {
-                                        this.child(
-                                            div()
-                                                .mono_font()
-                                                .text_body()
-                                                .text_color(p.text)
-                                                .child(ver),
-                                        )
-                                    })
-                                    .child(status_badge(sage_avail, sage_checking))
-                                    .child(
-                                        ActionButton::new("version-check-sage")
-                                            .icon(ActionIconName::Refresh)
-                                            .tooltip(I18n::t(locale, "app", "versions.retry"))
-                                            .ghost()
-                                            .dense_nav()
-                                            .disabled(sage_checking)
-                                            .palette(p)
-                                            .on_click(move |_, _, cx| {
-                                                ent_sage.update(cx, |v, cx| v.run_sage_check(cx));
-                                            }),
-                                    ),
-                            ),
-                    )
-                    // TachiAI row: the evaluator and the BGBlitz install it reads.
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .py(px(6.0))
-                            .child(
-                                div()
-                                    .text_label()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.text)
-                                    .child("TachiAI"),
-                            )
-                            .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .when_some(tachiai_source, |this, source| {
-                                        this.child(
-                                            div()
-                                                .mono_font()
-                                                .text_body()
-                                                .text_color(p.text)
-                                                .child(source),
-                                        )
-                                    })
-                                    .child(status_badge(tachiai_avail, false)),
-                            ),
+                        ActionButton::new("version-open-github")
+                            .icon(ActionIconName::Link)
+                            .label("GitHub")
+                            .ghost()
+                            .palette(p)
+                            .on_click(|_, _, cx| {
+                                cx.open_url(NEONDOJO_GITHUB_URL);
+                            }),
                     ),
             )
-            // Independent check errors
-            .when_some(
-                match &self.gnubg_check {
-                    CheckStatus::Error(err) => Some(format!("GNU Backgammon: {err}")),
-                    _ => None,
-                },
-                |this, msg| {
-                    this.child(
-                        StatusBanner::new("version-gnubg-error", BannerKind::Warning, msg)
-                            .palette(p),
-                    )
-                },
-            )
-            .when_some(
-                match &self.sage_install {
-                    CheckStatus::Error(err) => Some(format!("NeonGammon: {err}")),
-                    _ => None,
-                },
-                |this, msg| {
-                    this.child(
-                        StatusBanner::new("version-sage-error", BannerKind::Warning, msg)
-                            .palette(p),
-                    )
-                },
-            )
-            // Technical details
+            // Localized app tagline
             .child(
                 div()
+                    .id("about-modal-tagline")
+                    .aria_label(tagline)
+                    .test_support()
+                    .text_body()
+                    .text_color(p.muted)
+                    .child(tagline),
+            )
+            // Version & engine details
+            .child(
+                div()
+                    .id("version-info-view")
+                    .test_support()
                     .v_flex()
-                    .gap(px(8.0))
-                    .p(px(14.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .child(
-                        crate::ui::disclosure_toggle(
-                            "version-details-toggle",
-                            I18n::t(locale, "version-info", "details"),
-                            self.details_open,
-                        )
-                        .on_click(move |&next, _, cx| {
-                            ent_details.update(cx, |v, cx| {
-                                v.details_open = next;
-                                cx.notify();
-                            });
-                        }),
-                    )
-                    .when(self.details_open, |this| {
+                    .gap(px(10.0))
+                    .when(show_engines, |this| {
                         this.child(
                             div()
                                 .v_flex()
-                                .gap(px(4.0))
-                                .pt(px(6.0))
-                                .border_t_1()
+                                .gap(px(6.0))
+                                .p(px(12.0))
+                                .rounded(px(8.0))
+                                .border_1()
                                 .border_color(p.border)
-                                .text_meta()
-                                .text_color(p.muted)
-                                .child(div().mono_font().child(format!(
-                                    "{}: {}",
-                                    I18n::t(locale, "version-info", "appVersion"),
-                                    self.app_version.release
-                                )))
-                                .when_some(commit_opt, |d, c| {
-                                    d.child(div().mono_font().child(format!(
-                                        "{}: {c}",
-                                        I18n::t(locale, "version-info", "appCommit")
-                                    )))
-                                })
-                                .when_some(gnubg_details.clone(), |d, g| {
-                                    d.child(div().mono_font().child(format!("GNU Backgammon: {g}")))
-                                })
-                                .when_some(sage_details.clone(), |d, s| {
-                                    d.child(div().mono_font().child(format!("NeonGammon: {s}")))
-                                })
-                                .when_some(fork_url.clone(), |d, url| {
-                                    let label = fork
-                                        .as_ref()
-                                        .map(|(repo, rev)| {
-                                            format!("{repo} {}", &rev[..rev.len().min(10)])
+                                .bg(p.surface_alt)
+                                // GNUbg row
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .pb(px(6.0))
+                                        .border_b_1()
+                                        .border_color(p.border)
+                                        .child(
+                                            div()
+                                                .text_label()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .child("GNU Backgammon"),
+                                        )
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .when_some(gnubg_short, |this, ver| {
+                                                    this.child(
+                                                        div()
+                                                            .mono_font()
+                                                            .text_body()
+                                                            .text_color(p.text)
+                                                            .child(ver),
+                                                    )
+                                                })
+                                                .child(status_badge(gnubg_avail, gnubg_checking))
+                                                .child(
+                                                    ActionButton::new("version-check-gnubg")
+                                                        .icon(ActionIconName::Refresh)
+                                                        .tooltip(I18n::t(
+                                                            locale,
+                                                            "app",
+                                                            "versions.retry",
+                                                        ))
+                                                        .ghost()
+                                                        .dense_nav()
+                                                        .disabled(gnubg_checking)
+                                                        .palette(p)
+                                                        .on_click(move |_, _, cx| {
+                                                            ent_gnubg.update(cx, |v, cx| {
+                                                                v.run_gnubg_check(cx)
+                                                            });
+                                                        }),
+                                                ),
+                                        ),
+                                )
+                                // NeonGammon row
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .py(px(6.0))
+                                        .border_b_1()
+                                        .border_color(p.border)
+                                        .child(
+                                            div()
+                                                .text_label()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .child("NeonGammon"),
+                                        )
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .when_some(sage_short, |this, ver| {
+                                                    this.child(
+                                                        div()
+                                                            .mono_font()
+                                                            .text_body()
+                                                            .text_color(p.text)
+                                                            .child(ver),
+                                                    )
+                                                })
+                                                .child(status_badge(sage_avail, sage_checking))
+                                                .child(
+                                                    ActionButton::new("version-check-sage")
+                                                        .icon(ActionIconName::Refresh)
+                                                        .tooltip(I18n::t(
+                                                            locale,
+                                                            "app",
+                                                            "versions.retry",
+                                                        ))
+                                                        .ghost()
+                                                        .dense_nav()
+                                                        .disabled(sage_checking)
+                                                        .palette(p)
+                                                        .on_click(move |_, _, cx| {
+                                                            ent_sage.update(cx, |v, cx| {
+                                                                v.run_sage_check(cx)
+                                                            });
+                                                        }),
+                                                ),
+                                        ),
+                                )
+                                // TachiAI row: the evaluator and the BGBlitz install it reads.
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .pt(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_label()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .child("TachiAI"),
+                                        )
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .when_some(tachiai_source, |this, source| {
+                                                    this.child(
+                                                        div()
+                                                            .mono_font()
+                                                            .text_body()
+                                                            .text_color(p.text)
+                                                            .child(source),
+                                                    )
+                                                })
+                                                .child(status_badge(tachiai_avail, false)),
+                                        ),
+                                ),
+                        )
+                        // Independent check errors
+                        .when_some(
+                            match &self.gnubg_check {
+                                CheckStatus::Error(err) => Some(format!("GNU Backgammon: {err}")),
+                                _ => None,
+                            },
+                            |this, msg| {
+                                this.child(
+                                    StatusBanner::new(
+                                        "version-gnubg-error",
+                                        BannerKind::Warning,
+                                        msg,
+                                    )
+                                    .palette(p),
+                                )
+                            },
+                        )
+                        .when_some(
+                            match &self.sage_install {
+                                CheckStatus::Error(err) => Some(format!("NeonGammon: {err}")),
+                                _ => None,
+                            },
+                            |this, msg| {
+                                this.child(
+                                    StatusBanner::new(
+                                        "version-sage-error",
+                                        BannerKind::Warning,
+                                        msg,
+                                    )
+                                    .palette(p),
+                                )
+                            },
+                        )
+                    })
+                    // Technical details
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap(px(8.0))
+                            .p(px(12.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(p.border)
+                            .bg(p.surface_alt)
+                            .child(
+                                crate::ui::disclosure_toggle(
+                                    "version-details-toggle",
+                                    I18n::t(locale, "version-info", "details"),
+                                    self.details_open,
+                                )
+                                .on_click(move |&next, _, cx| {
+                                    ent_details.update(cx, |v, cx| {
+                                        v.details_open = next;
+                                        cx.notify();
+                                    });
+                                }),
+                            )
+                            .when(self.details_open, |this| {
+                                this.child(
+                                    div()
+                                        .id("version-details-content")
+                                        .test_support()
+                                        .v_flex()
+                                        .gap(px(4.0))
+                                        .pt(px(6.0))
+                                        .border_t_1()
+                                        .border_color(p.border)
+                                        .text_meta()
+                                        .text_color(p.muted)
+                                        .child(div().mono_font().child(format!(
+                                            "{}: {}",
+                                            I18n::t(locale, "version-info", "appVersion"),
+                                            self.app_version.release
+                                        )))
+                                        .when_some(commit_opt, |d, c| {
+                                            d.child(div().mono_font().child(format!(
+                                                "{}: {c}",
+                                                I18n::t(locale, "version-info", "appCommit")
+                                            )))
                                         })
-                                        .unwrap_or_else(|| url.clone());
-                                    d.child(
+                                        .when(show_engines, |d| {
+                                            d.when_some(gnubg_details.clone(), |d, g| {
+                                                d.child(
+                                                    div()
+                                                        .mono_font()
+                                                        .child(format!("GNU Backgammon: {g}")),
+                                                )
+                                            })
+                                            .when_some(sage_details.clone(), |d, s| {
+                                                d.child(
+                                                    div()
+                                                        .mono_font()
+                                                        .child(format!("NeonGammon: {s}")),
+                                                )
+                                            })
+                                            .when_some(fork_url.clone(), |d, url| {
+                                                let label = fork
+                                                    .as_ref()
+                                                    .map(|(repo, rev)| {
+                                                        format!(
+                                                            "{repo} {}",
+                                                            &rev[..rev.len().min(10)]
+                                                        )
+                                                    })
+                                                    .unwrap_or_else(|| url.clone());
+                                                d.child(
+                                                    div()
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .gap(px(8.0))
+                                                        .child(I18n::t(
+                                                            locale,
+                                                            "app",
+                                                            "versions.openSageFork",
+                                                        ))
+                                                        .child(
+                                                            gpui_kit::base::Link::new(
+                                                                "version-open-fork-url",
+                                                            )
+                                                            .href(url)
+                                                            .open_with(|url, _, _, cx| {
+                                                                cx.open_url(url)
+                                                            })
+                                                            .accessibility_label(label.clone())
+                                                            .cursor_pointer()
+                                                            .text_color(p.accent)
+                                                            .child(label),
+                                                        ),
+                                                )
+                                            })
+                                        }),
+                                )
+                            }),
+                    )
+                    // Copy diagnostics strip
+                    .when(show_engines, |this| {
+                        this.child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(12.0))
+                                .child(
+                                    ActionButton::new("version-copy-btn")
+                                        .icon(ActionIconName::Copy)
+                                        .label(I18n::t(locale, "version-info", "copy"))
+                                        .palette(p)
+                                        .on_click(move |_, _, cx| {
+                                            ent_copy.update(cx, |v, cx| v.copy_diagnostics(cx));
+                                        }),
+                                )
+                                .when(self.copied_notice, |this| {
+                                    this.child(
                                         div()
-                                            .h_flex()
-                                            .items_center()
-                                            .gap(px(8.0))
-                                            .child(I18n::t(locale, "app", "versions.openSageFork"))
-                                            .child(
-                                                gpui_kit::base::Link::new("version-open-fork-url")
-                                                    .href(url)
-                                                    .open_with(|url, _, _, cx| cx.open_url(url))
-                                                    .accessibility_label(label.clone())
-                                                    .cursor_pointer()
-                                                    .text_color(p.accent)
-                                                    .child(label),
-                                            ),
+                                            .text_meta()
+                                            .text_color(p.success_text)
+                                            .child(I18n::t(locale, "version-info", "copied")),
                                     )
                                 }),
                         )
                     }),
             )
-            // Copy diagnostics strip
+            // Copyright & license footer
             .child(
                 div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(12.0))
+                    .v_flex()
+                    .gap(px(2.0))
+                    .pt(px(6.0))
+                    .border_t_1()
+                    .border_color(p.border)
                     .child(
-                        ActionButton::new("version-copy-btn")
-                            .icon(ActionIconName::Copy)
-                            .label(I18n::t(locale, "version-info", "copy"))
-                            .palette(p)
-                            .on_click(move |_, _, cx| {
-                                ent_copy.update(cx, |v, cx| v.copy_diagnostics(cx));
-                            }),
+                        div()
+                            .id("about-modal-copyright")
+                            .aria_label(APP_COPYRIGHT)
+                            .test_support()
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(APP_COPYRIGHT),
                     )
-                    .when(self.copied_notice, |this| {
-                        this.child(div().text_meta().text_color(p.success_text).child(I18n::t(
-                            locale,
-                            "version-info",
-                            "copied",
-                        )))
-                    }),
+                    .child(
+                        div()
+                            .id("about-modal-license")
+                            .aria_label(APP_LICENSE)
+                            .test_support()
+                            .text_meta()
+                            .text_color(p.muted)
+                            .child(APP_LICENSE),
+                    ),
             )
     }
 }

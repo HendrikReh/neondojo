@@ -210,6 +210,8 @@
     "navigation": "Workspaces",
     "positionDetails": "Position details",
     "retry": "Try again",
+    "matchLoadFailed": "Couldn’t open the match",
+    "matchMissing": "This match no longer exists, so Analysis closed it.",
     "lastMatch": "Restoring your last position …",
     "analysisProfile": "Default analysis profile",
     "configurationError": "Settings could not be loaded.",
