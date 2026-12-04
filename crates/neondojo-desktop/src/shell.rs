@@ -60,8 +60,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, AppContext, BorrowAppContext, ClipboardItem, Context, Entity,
     EntityId, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, PathPromptOptions, PromptButton, PromptLevel, Render,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, TestSupportExt,
-    WeakEntity, Window,
+    SharedString, StyleRefinement, Styled, Task, TestSupportExt, WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -83,7 +82,7 @@ pub const APP_COPYRIGHT: &str = "Hendrik Reh (c)2026";
 /// License identifier displayed in NeonDojo's About dialog (see `LICENSE`).
 pub const APP_LICENSE: &str = "NeonDojo Noncommercial License 1.0";
 
-fn format_about_version(version: &VersionInfo) -> String {
+pub(crate) fn format_about_version(version: &VersionInfo) -> String {
     let commit = version.commit.trim();
     if commit.is_empty() {
         format!("NeonDojo {}", version.release)
@@ -93,76 +92,28 @@ fn format_about_version(version: &VersionInfo) -> String {
     }
 }
 
-/// Opens NeonDojo's About dialog showing the app name, version, tagline, copyright, and license.
-pub(crate) fn open_about_modal_dialog(version: &VersionInfo, window: &mut Window, cx: &mut App) {
-    let version_heading = format_about_version(version);
+/// Opens NeonDojo's About dialog showing app version/commit, tagline, engine versions,
+/// technical details, diagnostics copy, copyright, and license.
+pub(crate) fn open_about_modal_dialog(
+    version: &VersionInfo,
+    show_engines: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let about_view = cx.new(|cx| {
+        crate::workspaces::extras::versions::VersionInfoView::new(version.clone(), show_engines, cx)
+    });
     let config =
-        ModalConfig::new(AppNoticeText::localized("app", "menu.about")).size(ModalSize::Compact);
+        ModalConfig::new(AppNoticeText::localized("app", "menu.about")).size(if show_engines {
+            ModalSize::Standard
+        } else {
+            ModalSize::Compact
+        });
     open_modal_dialog(
         window,
         cx,
         config,
-        move |_, cx| {
-            let p = NeonTheme::current_palette(cx);
-            let tagline = I18n::t(current_locale(cx), "app", "about.tagline");
-            div()
-                .id("about-modal-body")
-                .test_support()
-                .v_flex()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(brand_logo(28.0))
-                        .child(
-                            div()
-                                .id("about-modal-version")
-                                .aria_label(version_heading.clone())
-                                .test_support()
-                                .text_subject()
-                                .text_color(p.text)
-                                .child(version_heading.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("about-modal-tagline")
-                        .aria_label(tagline)
-                        .test_support()
-                        .text_body()
-                        .text_color(p.muted)
-                        .child(tagline),
-                )
-                .child(
-                    div()
-                        .v_flex()
-                        .gap(px(2.0))
-                        .pt(px(6.0))
-                        .border_t_1()
-                        .border_color(p.border)
-                        .child(
-                            div()
-                                .id("about-modal-copyright")
-                                .aria_label(APP_COPYRIGHT)
-                                .test_support()
-                                .text_meta()
-                                .text_color(p.muted)
-                                .child(APP_COPYRIGHT),
-                        )
-                        .child(
-                            div()
-                                .id("about-modal-license")
-                                .aria_label(APP_LICENSE)
-                                .test_support()
-                                .text_meta()
-                                .text_color(p.muted)
-                                .child(APP_LICENSE),
-                        ),
-                )
-                .into_any_element()
-        },
+        move |_, _| about_view.clone().into_any_element(),
         None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
         None,
     );
@@ -1546,6 +1497,12 @@ impl AppShell {
                 }
             }
             WorkspaceEvent::OpenExtrasTool { tool } => {
+                if tool.eq_ignore_ascii_case("versions") {
+                    if !window.has_active_dialog(cx) {
+                        self.open_about_modal(window, cx);
+                    }
+                    return;
+                }
                 self.select_workspace(WorkspaceId::Extras, window, cx);
                 if let Some(extras) = self.workspaces.extras.clone() {
                     extras.update(cx, |ws, cx| {
@@ -2040,7 +1997,7 @@ impl AppShell {
     }
 
     fn open_about_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        open_about_modal_dialog(&self.version, window, cx);
+        open_about_modal_dialog(&self.version, true, window, cx);
     }
 
     /// Builds a privacy-safe diagnostics snapshot summarizing storage mode/health,
@@ -2195,13 +2152,7 @@ impl AppShell {
                             .on_click(move |_, window, cx| {
                                 window.close_dialog(cx);
                                 shell_versions.update(cx, |shell, cx| {
-                                    shell.handle_workspace_event(
-                                        WorkspaceEvent::OpenExtrasTool {
-                                            tool: "versions".into(),
-                                        },
-                                        window,
-                                        cx,
-                                    );
+                                    shell.open_about_modal(window, cx);
                                 });
                             }),
                     )
@@ -4179,6 +4130,16 @@ mod tests {
                 window.find("about-modal-license").label(),
                 Some(APP_LICENSE)
             );
+            assert!(window.find("version-info-view").visible());
+            assert!(window.find("version-open-github").visible());
+            assert!(window.find("version-check-gnubg").visible());
+            assert!(window.find("version-check-sage").visible());
+            assert!(window.find("version-details-toggle").visible());
+            assert!(window.find("version-copy-btn").visible());
+            assert!(window.try_find("version-details-content").is_none());
+            window.click("version-details-toggle", cx);
+            window.render_frame(cx);
+            assert!(window.find("version-details-content").visible());
             assert!(window.try_find("diagnostics-modal-body").is_none());
 
             window.close_dialog(cx);
@@ -4218,6 +4179,13 @@ mod tests {
                     "diagnostics report must not leak `{forbidden}`:\n{report}"
                 );
             }
+            // Clicking "Open Version Info" inside Diagnostics switches to the About modal.
+            window.click("diagnostics-open-versions-btn", cx);
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            assert!(window.find("about-modal-body").visible());
+            assert!(window.find("version-info-view").visible());
+            assert!(window.try_find("diagnostics-modal-body").is_none());
         })
         .expect("about vs diagnostics modal routing test");
     }
