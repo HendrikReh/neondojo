@@ -1,6 +1,6 @@
 # NeonGammon Rust port
 
-Status: phases 1–4 complete (2026-12-04). Branch `claude/neongammon-rs`.
+Status: phases 1–5 complete (2026-12-04). Branch `claude/neongammon-rs`.
 
 ## Decisions
 
@@ -31,6 +31,9 @@ python3 tools/neongammon-rs/generate_dice_fixtures.py \
 local-data/neongammon-4.1.0/venv/bin/python -I tools/neongammon-rs/generate_rollout_fixtures.py \
   crates/neongammon-engine/tests/fixtures/core-4.1.0.json \
   crates/neongammon-engine/tests/fixtures/rollout-4.1.0.json
+local-data/neongammon-4.1.0/venv/bin/python -I tools/neongammon-rs/generate_difficulty_fixtures.py \
+  crates/neongammon-engine/tests/fixtures/core-4.1.0.json \
+  crates/neongammon-engine/tests/fixtures/difficulty-4.1.0.json
 NEONGAMMON_MODELS_DIR="$PWD/local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets/models" \
   cargo test --release -p neongammon-engine
 ```
@@ -39,7 +42,7 @@ Without `NEONGAMMON_MODELS_DIR`, the tests that need the networks or the bearoff
 
 The cube fixture takes its positions from the core fixture and gets checker play, cube action and post-move results from the public analyzer (`BgBotAnalyzer` at 1-ply), the same entry points NeonDojo's sidecar calls. The N-ply fixture does the same at 2, 3 and 4 ply, cubeful and cubeless, with some 2-ply cases forcing a board the filter drops, and adds the native `score_checker_endpoints` at 3-ply that `top_two_promote` calls. Run the N-ply comparison in release mode; `NEONGAMMON_MAX_PLIES` limits the depths it covers.
 
-The rollout fixture runs the analyzer at `eval_level='rollout'` as NeonDojo's worker configures it: decision, truncation and late ply equal, no target standard error, no prefilter, and cube-aware trial moves when cubeful. It covers cubeful and cubeless post-move rollouts and cube actions over the cube contexts of the 1-ply fixture, with one thread and with eight, because the wheel sums threaded trials in a different order. It also records the single-threaded progress reports. The dice fixture comes from `dice_reference.cpp`, the 4.1.0 dice generator built against libc++. The rollout fixture checks the same dice against the wheel itself.
+The rollout fixture runs the analyzer at `eval_level='rollout'` as NeonDojo's worker configures it: decision, truncation and late ply equal, no target standard error, no prefilter, and cube-aware trial moves when cubeful. It covers cubeful and cubeless post-move rollouts and cube actions over the cube contexts of the 1-ply fixture, with one thread and with eight, because the wheel sums threaded trials in a different order. It also records the single-threaded progress reports. The difficulty fixture runs `DifficultyPolicy` with the analyzers NeonDojo's worker injects. It records sequences of checker and cube choices, some continuing the policy's random stream and some after a reseed, plus Python's `random.Random` draws and weighted `choices` for a few seeds. The dice fixture comes from `dice_reference.cpp`, the 4.1.0 dice generator built against libc++. The rollout fixture checks the same dice against the wheel itself.
 
 The analyzer passes every reported probability vector through `Probabilities`, which caps gammons at the wins, backgammons at the gammons, and the same for losses (`1 - win`), in double precision. The engine returns the native values and `nn::nested_probs` applies that rule; the tests compare through it, and the backend integration has to apply it too.
 
@@ -60,6 +63,11 @@ The wheel is built with `-O3 -funsafe-math-optimizations`, so the C++ source alo
   - **Finalisation.** Means use the reciprocal of the trial count, and the variances fuse in two forms.
 
   The wheel's caches only memoise and return what recomputation gives. The port keeps the first two half-moves' prefill and recomputes the rest.
+- **Difficulty presets (phase 5).** The policies draw from CPython's `random.Random`, so the port reproduces it:
+  - **Seeding.** `init_by_array` takes the seed's 32-bit words, least significant first.
+  - **Draws.** `random()` builds each 53-bit draw from two outputs.
+  - **Choices.** `choices` accumulates the weights in order and bisects at `random() * total`.
+  - **Weights.** They use `f64::exp`, which calls the same system `exp` as Python's `math.exp`.
 
 When a fixture fails by one ulp, disassemble the wheel function before changing the Rust code: `objdump -d --no-show-raw-insn --disassemble-symbols=<mangled names> bgbot_cpp*.so` (find the names with `nm bgbot_cpp*.so | grep <function>`). Read the inlined copy at the call site you port, not only the standalone symbol: the two can differ.
 
@@ -71,8 +79,8 @@ When a fixture fails by one ulp, disassemble the wheel function before changing 
 | 2 | 1-ply cubeful evaluation: match equity table, Janowski cube life, `cl2cf`, cube decision at 1-ply, bearoff-aware candidate scoring, analyzer `checker_play`, `cube_action`, `cube_decision` and `post_move_analytics` | `match_equity`, `cube`, `cube_eval`, `analyzer_session`, `bearoff_strategy`, `facade.py`, `cubeful.py`, `batch.py` | Done: bit-identical on 672 checker plays (12,136 ranked moves, including the batched delta and GEMM network paths), 1,008 cube actions and 1,008 post-move evaluations over money, capped, match, Crawford and post-Crawford contexts, plus 1,184 scalar cube cases |
 | 3 | 2–4 ply search: move filters, `force_boards`, root pinning, top-two promotion | `multipy`, `cube_eval`, `analyzer_session`, `pubeval`, `strategies.py`, `cubeful.py` | Done: bit-identical on 372 cubeful and 342 cubeless checker plays, 396 cube actions, 372 post-move evaluations and 32 three-ply endpoint pairs at 2–4 ply. The search runs serially: the wheel adds its threads' per-roll results in roll order, so threads change speed, not values |
 | 4 | Rollouts: seeded stratified dice, variance reduction, truncation, cache, cancellation and progress | `rollout_*`, `rollout_vr.h`, `rollout.py` | Done: bit-identical on 150 rollouts (50 cubeful and 50 cubeless post-move rollouts, 50 cube actions) at 1 and 2 ply, truncated after 1, 2, 3 or 5 half-moves or played out, with 36–300 trials and with and without the bearoff database. Each rollout runs serially and on 8 threads, including the 36 whose threaded result differs from the serial one. Progress reports and cancellation are covered too. Not ported: per-phase `TrialEvalConfig` settings and inner cube rollouts, target standard error batches, the automatic thread count and rollout checker play (candidate filter and prefilter). NeonDojo's worker uses none of them: it rolls out each checker play as a single post-move position |
-| 5 | Difficulty presets with the wheel's seeded sampling | `difficulty.py` | Next |
-| 6 | Backend integration: new engine provider and ID, asset location and integrity probe, settings, job and duel snapshots, documentation | `backend/src/engines/` | — |
+| 5 | Difficulty presets with the wheel's seeded sampling | `difficulty.py` | Done: identical choices in 350 checker and cube decisions over 25 policies (Beginner, Casual and Intermediate at 1-ply, Full Strength with 2- and 3-ply checker play and 2-ply cube decisions) and five seeds up to 2^64 - 1, half of the cube decisions within a preset's loss limit, with and without reseeding between calls. The fixture's choices include 37 plays and 14 cube decisions that differ from the engine's best. Python's random draws and weighted choices are bit-identical. Not ported: policies over rollout analyzers, which NeonDojo does not create |
+| 6 | Backend integration: new engine provider and ID, asset location and integrity probe, settings, job and duel snapshots, documentation | `backend/src/engines/` | Next |
 | 7 | Parity corpus at 1–4 ply including cube decisions and match scores, parallel roll evaluation and performance comparison, then the decision to make it the default for new work | — | — |
 
 Phases 2–5 each extend the fixture generator with the operations they port and keep the bit-exact standard where the wheel's path is reproducible.

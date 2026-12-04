@@ -19,6 +19,7 @@ pub mod bearoff;
 pub mod board;
 pub mod cube;
 pub mod dice;
+pub mod difficulty;
 pub mod encoding;
 pub mod match_equity;
 pub mod model;
@@ -33,6 +34,7 @@ mod tree;
 pub use analysis::{CubeAction, CubeContext, Engine, PostMove, ScoredMove};
 pub use board::{Board, GameResult, STARTING_BOARD};
 pub use cube::{CubeDecision, CubeInfo, CubeOwner};
+pub use difficulty::{Difficulty, DifficultyPolicy};
 pub use match_equity::MatchInfo;
 pub use model::Stage11;
 pub use nn::Probs;
@@ -55,6 +57,8 @@ pub enum EngineError {
     InvalidWeights(String),
     #[error("asset {0} does not match its pinned SHA-256 digest")]
     IntegrityMismatch(String),
+    #[error("unknown difficulty {0:?}")]
+    InvalidDifficulty(String),
     #[error("invalid rollout settings: {0}")]
     InvalidRollout(String),
     #[error("the rollout was cancelled")]
