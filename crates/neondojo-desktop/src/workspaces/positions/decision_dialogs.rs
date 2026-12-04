@@ -445,6 +445,11 @@ impl DecisionPracticeDialogView {
                     }
                 }
                 BoardEvent::CubeClicked => {}
+                BoardEvent::RightClicked => {
+                    if !this.submitting && draft.undo_step() {
+                        this.sync_board(cx);
+                    }
+                }
             }
         });
 

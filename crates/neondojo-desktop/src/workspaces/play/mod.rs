@@ -6,7 +6,7 @@
 //! - Single-flight `PlaySessionEntity` (abortable `InitialLoad` via `ReadTask`,
 //!   non-abortable `Mutation` via `TokioBridge::spawn_write`).
 //! - Synchronous `PlayTurnEntity` (`neondojo_rules::backgammon::checker_paths`)
-//!   for hover destination dots, single-click step execution, dice swap,
+//!   for hover move-preview arrows, single-click step execution, dice swap,
 //!   half-used doubles die masks, `Z` undo with silent reverse animation, and
 //!   forced passes.
 //! - Isolated `PlayAnimationEntity` & `PlayAudioEngine` observed ONLY by
@@ -857,7 +857,10 @@ impl PlayWorkspace {
                 self.manual_dice_draft = [None, None];
             }
         }
-        if !accepted.same_session || !accepted.same_game {
+        if !accepted.same_session
+            || !accepted.same_game
+            || accepted.action == Some(PlayActionKind::TakeBack)
+        {
             self.learning_review_open = false;
             self.acknowledged_match_key = None;
         }
@@ -1282,6 +1285,9 @@ impl PlayWorkspace {
     }
 
     fn undo_checker_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible || self.setup_open {
+            return;
+        }
         let Some(session) = self.session(cx).cloned() else {
             return;
         };
@@ -1299,6 +1305,22 @@ impl PlayWorkspace {
                 anim.enqueue(vec![PlayFrame::Checker(frame)], Some(window), cx);
             });
         }
+    }
+
+    fn take_back_turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session(cx).cloned() else {
+            return;
+        };
+        if !session.supports_take_back()
+            || !session.can_take_back
+            || session.paused
+            || session.money_session_ended
+            || self.is_ui_busy(cx)
+            || self.review.is_active(Some(&session))
+        {
+            return;
+        }
+        self.dispatch_action(PlayActionKind::TakeBack, None, None, None, window, cx);
     }
 
     fn request_pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1756,7 +1778,7 @@ impl PlayWorkspace {
         }
     }
 
-    fn handle_manual_dice_key(
+    fn handle_play_key_down(
         &mut self,
         event: &gpui_kit::KeyDownEvent,
         window: &mut Window,
@@ -1782,11 +1804,26 @@ impl PlayWorkspace {
         let Some(session) = self.session(cx) else {
             return;
         };
-        if !session.manual_dice
-            || session.paused
+        if session.paused
             || self.review.is_active(Some(session))
-            || !matches!(session.phase, PlayPhase::OpeningRoll | PlayPhase::Roll)
             || play_feedback_state(Some(session)).awaiting
+        {
+            return;
+        }
+        if event.keystroke.key == "space" && !mods.shift {
+            if matches!(session.phase, PlayPhase::Move) && session.is_human_turn() {
+                let animating = self.animation_entity.read(cx).is_animating();
+                if self
+                    .turn_entity
+                    .update(cx, |t, cx| t.swap_dice(true, animating, false, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }
+            return;
+        }
+        if !session.manual_dice
+            || !matches!(session.phase, PlayPhase::OpeningRoll | PlayPhase::Roll)
         {
             return;
         }
@@ -1971,6 +2008,11 @@ impl PlayWorkspace {
             cx.processor(Self::switch_mode),
         );
 
+        let show_take_back = session.supports_take_back()
+            && !paused
+            && !session.money_session_ended
+            && !review_active
+            && interruption.is_none();
         let can_resign = !paused
             && session.is_human_turn()
             && matches!(session.phase, PlayPhase::Roll | PlayPhase::Move)
@@ -2050,6 +2092,19 @@ impl PlayWorkspace {
                                 this.set_sounds_enabled(enabled, cx);
                             })),
                     )
+                    .when(show_take_back, |this| {
+                        this.child(
+                            ActionButton::new("play-header-take-back")
+                                .icon(ActionIconName::Undo)
+                                .label(I18n::t(locale, "play", "takeBack"))
+                                .tooltip(I18n::t(locale, "play", "takeBackHelp"))
+                                .disabled(ui_busy || !session.can_take_back)
+                                .palette(p)
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.take_back_turn(window, cx);
+                                })),
+                        )
+                    })
                     .when(can_resign, |this| {
                         this.child(
                             ActionButton::new("play-header-resign")
@@ -2389,7 +2444,7 @@ impl Render for PlayWorkspace {
             .on_action(cx.listener(Self::handle_return_to_live))
             .on_action(cx.listener(Self::handle_show_initial))
             .on_action(cx.listener(Self::handle_show_final))
-            .on_key_down(cx.listener(Self::handle_manual_dice_key))
+            .on_key_down(cx.listener(Self::handle_play_key_down))
             .v_flex()
             .flex_1()
             .size_full()
@@ -2461,6 +2516,8 @@ pub(crate) mod tests {
             opponent: neondojo::play::PlayOpponent::Bot,
             opponent_name: None,
             manual_dice: false,
+            can_take_back: false,
+            take_back_count: 0,
             paused: false,
             engine_snapshots: None,
             game_results: None,
@@ -3824,5 +3881,475 @@ pub(crate) mod tests {
             );
         })
         .expect("verify Human vs Human Black turn");
+    }
+
+    #[gpui_kit::test]
+    async fn take_back_button_visibility_across_matchups_and_dialogs(cx: &mut TestAppContext) {
+        use neondojo::play::PlayOpponent;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Club, ThemeMode::Dark, true, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let (window, play) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play workspace window");
+
+        // 1. Auto-dice Bot session hides Take back.
+        let bot_auto = make_session(PlayPhase::Roll, PlayMode::Competition);
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(bot_auto, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("play-header-take-back").is_none());
+        })
+        .expect("auto-dice bot hides take back");
+
+        // 2. Two Humans with empty stack shows disabled Take back; with stack shows enabled.
+        let mut hvh = make_session(PlayPhase::Roll, PlayMode::Competition);
+        hvh.opponent = PlayOpponent::Human;
+        hvh.opponent_name = Some("Bob".into());
+        hvh.can_take_back = false;
+        hvh.take_back_count = 0;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(hvh.clone(), false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-header-take-back").visible());
+            assert_eq!(window.find("play-header-take-back").disabled(), Some(true));
+        })
+        .expect("two humans empty stack disables take back");
+
+        hvh.can_take_back = true;
+        hvh.take_back_count = 2;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(hvh.clone(), false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-header-take-back").visible());
+            assert_ne!(window.find("play-header-take-back").disabled(), Some(true));
+        })
+        .expect("two humans with stack enables take back");
+
+        // 3. Human vs Bot + Manual Dice shows enabled Take back.
+        let mut bot_manual = make_session(PlayPhase::Roll, PlayMode::Competition);
+        bot_manual.manual_dice = true;
+        bot_manual.can_take_back = true;
+        bot_manual.take_back_count = 1;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(bot_manual, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-header-take-back").visible());
+            assert_ne!(window.find("play-header-take-back").disabled(), Some(true));
+        })
+        .expect("manual-dice bot shows enabled take back");
+
+        // 4. DoubleResponse dialog exposes play-cube-take-back.
+        let mut cube = hvh.clone();
+        cube.phase = PlayPhase::DoubleResponse;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(cube, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-cube-take-back").visible());
+            assert_ne!(window.find("play-cube-take-back").disabled(), Some(true));
+        })
+        .expect("cube dialog shows take back");
+
+        // 5. GameOver dialog exposes play-result-take-back, hidden once money session ended.
+        let mut game_over = hvh.clone();
+        game_over.phase = PlayPhase::GameOver;
+        game_over.winner = Some(0);
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(game_over, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("play-result-take-back").visible());
+            assert_ne!(window.find("play-result-take-back").disabled(), Some(true));
+        })
+        .expect("result dialog shows take back");
+
+        let mut money_ended = hvh;
+        money_ended.match_length = 0;
+        money_ended.phase = PlayPhase::MatchOver;
+        money_ended.money_session_ended = true;
+        cx.update(|cx| {
+            let se = play.read(cx).session_entity().clone();
+            se.update(cx, |s, cx| s.set_session_for_test(money_ended, false, cx));
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("play-result-take-back").is_none());
+        })
+        .expect("ended money session hides take back");
+    }
+
+    #[test]
+    fn visible_history_start_clears_prior_games_only_for_money_games() {
+        use crate::workspaces::play::history::visible_history_start;
+        use neondojo::model::{GameResult, GameResultReason};
+        use neondojo::play::PlayGameResult;
+
+        let game1_result = PlayGameResult {
+            game_no: 1,
+            history_index: 1,
+            result: GameResult {
+                winner: 0,
+                points: 1,
+                cube: 1,
+                multiplier: Some(1),
+                reason: GameResultReason::Single,
+                scores_after: [1, 0],
+            },
+        };
+        let game2_result = PlayGameResult {
+            game_no: 2,
+            history_index: 3,
+            result: GameResult {
+                winner: 1,
+                points: 2,
+                cube: 2,
+                multiplier: Some(1),
+                reason: GameResultReason::Drop,
+                scores_after: [1, 2],
+            },
+        };
+
+        let mut session = make_session(PlayPhase::GameOver, PlayMode::Competition);
+        session.match_length = 0;
+        session.game_no = 1;
+        session.history = vec![
+            PlayHistory {
+                player: 0,
+                dice: vec![3, 1],
+                notation: "8/5 6/5".into(),
+            },
+            PlayHistory {
+                player: 1,
+                dice: vec![],
+                notation: "resign".into(),
+            },
+        ];
+        session.game_results = Some(vec![game1_result.clone()]);
+        assert_eq!(visible_history_start(&session), 0);
+
+        // Next game starts -> move history clears to empty (starts at len == 2).
+        session.game_no = 2;
+        session.phase = PlayPhase::OpeningRoll;
+        assert_eq!(visible_history_start(&session), 2);
+
+        // Moves in Game 2 start right after Game 1's final move.
+        session.phase = PlayPhase::Move;
+        session.history.push(PlayHistory {
+            player: 0,
+            dice: vec![6, 1],
+            notation: "13/7 8/7".into(),
+        });
+        assert_eq!(visible_history_start(&session), 2);
+
+        // Review state rejects prior-game indices and accepts current-game indices.
+        let mut review = PlayHistoryReviewState::default();
+        assert!(!review.select(&session, 0));
+        assert!(!review.select(&session, 1));
+        assert!(review.select(&session, 2));
+        assert_eq!(review.selected_index(Some(&session)), Some(2));
+
+        // Finishing Game 2 keeps Game 2 visible (not Game 1).
+        session.history.push(PlayHistory {
+            player: 1,
+            dice: vec![],
+            notation: "drop".into(),
+        });
+        session.phase = PlayPhase::GameOver;
+        session.game_results = Some(vec![game1_result.clone(), game2_result.clone()]);
+        assert_eq!(visible_history_start(&session), 2);
+
+        // Ending the money session keeps the just-finished game's moves visible.
+        session.phase = PlayPhase::MatchOver;
+        session.money_session_ended = true;
+        assert_eq!(visible_history_start(&session), 2);
+
+        // Starting Game 3 clears Game 1 & Game 2.
+        session.money_session_ended = false;
+        session.game_no = 3;
+        session.phase = PlayPhase::OpeningRoll;
+        assert_eq!(visible_history_start(&session), 4);
+
+        // Fallback when game_results is missing on a fresh game opening clears history.
+        session.game_results = None;
+        assert_eq!(visible_history_start(&session), 4);
+
+        // Point matches keep the entire match history across games.
+        session.match_length = 5;
+        session.game_results = Some(vec![game1_result, game2_result]);
+        assert_eq!(visible_history_start(&session), 0);
+        assert!(review.select(&session, 0));
+    }
+
+    #[gpui_kit::test]
+    async fn money_game_move_history_panel_clears_on_new_game_while_point_match_retains_history(
+        cx: &mut TestAppContext,
+    ) {
+        use neondojo::model::{GameResult, GameResultReason};
+        use neondojo::play::PlayGameResult;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Paper, ThemeMode::Light, false, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let (window, play) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play window");
+
+        let game1_result = PlayGameResult {
+            game_no: 1,
+            history_index: 1,
+            result: GameResult {
+                winner: 0,
+                points: 1,
+                cube: 1,
+                multiplier: Some(1),
+                reason: GameResultReason::Single,
+                scores_after: [1, 0],
+            },
+        };
+
+        // 1. Money game Game 1 finished: shows Game 1's 2 moves and its result summary.
+        let mut money = make_session(PlayPhase::GameOver, PlayMode::Competition);
+        let session_id = money.id;
+        money.match_length = 0;
+        money.game_no = 1;
+        money.scores = [1, 0];
+        money.history = vec![
+            PlayHistory {
+                player: 0,
+                dice: vec![3, 1],
+                notation: "8/5 6/5".into(),
+            },
+            PlayHistory {
+                player: 1,
+                dice: vec![],
+                notation: "resign".into(),
+            },
+        ];
+        money.game_results = Some(vec![game1_result.clone()]);
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(money.clone(), false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("play-history-count").label(), Some("2"));
+            assert!(
+                window
+                    .find(format!("play-history-row-{session_id}-0"))
+                    .visible()
+            );
+            assert!(
+                window
+                    .find(format!("play-history-row-{session_id}-1"))
+                    .visible()
+            );
+            assert!(
+                window
+                    .find(format!("play-history-result-{session_id}-1"))
+                    .visible()
+            );
+        })
+        .expect("verify Game 1 money history");
+
+        // 2. Game 2 starts (OpeningRoll): Game 1's rows and result are cleared, count is 0.
+        let mut game2_opening = money.clone();
+        game2_opening.version += 1;
+        game2_opening.game_no = 2;
+        game2_opening.position.game_no = 2;
+        game2_opening.phase = PlayPhase::OpeningRoll;
+        game2_opening.manual_dice = true;
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(game2_opening.clone(), false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("play-history-count").label(), Some("0"));
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-0"))
+                    .is_none()
+            );
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-1"))
+                    .is_none()
+            );
+            assert!(
+                window
+                    .try_find(format!("play-history-result-{session_id}-1"))
+                    .is_none()
+            );
+        })
+        .expect("verify Game 2 opening clears money move history");
+
+        // 3. Game 2 first move plays: only Game 2's row appears, numbered 1, and reviewing it
+        //    labels it move 1 of Game 2 while still fetching global snapshot index 2.
+        let mut game2_move = game2_opening.clone();
+        game2_move.version += 1;
+        game2_move.phase = PlayPhase::Roll;
+        game2_move.manual_dice = false;
+        game2_move.history.push(PlayHistory {
+            player: 0,
+            dice: vec![6, 1],
+            notation: "13/7 8/7".into(),
+        });
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(game2_move.clone(), false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("play-history-count").label(), Some("1"));
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-0"))
+                    .is_none()
+            );
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-1"))
+                    .is_none()
+            );
+            let row = window.find(format!("play-history-row-{session_id}-2"));
+            assert!(row.visible());
+            assert_eq!(
+                row.label().map(|t| t.starts_with('1')),
+                Some(true),
+                "first row in Game 2 should be numbered 1, got {:?}",
+                row.label()
+            );
+
+            // Seed full backend snapshots (0..3) and verify reviewing Game 2 move 1 works
+            // while selecting prior-game indices is rejected.
+            play.update(cx, |ws, cx| {
+                let session = ws.session(cx).unwrap().clone();
+                ws.review
+                    .set_snapshots(neondojo::play::PlayHistorySnapshots {
+                        session_id: session.id,
+                        version: session.version,
+                        items: vec![
+                            neondojo::play::PlayHistorySnapshot {
+                                index: 0,
+                                game_no: 1,
+                                move_no: 1,
+                                kind: "checker".into(),
+                                before: session.position.clone(),
+                                after: session.position.clone(),
+                            },
+                            neondojo::play::PlayHistorySnapshot {
+                                index: 1,
+                                game_no: 1,
+                                move_no: 1,
+                                kind: "resign".into(),
+                                before: session.position.clone(),
+                                after: session.position.clone(),
+                            },
+                            neondojo::play::PlayHistorySnapshot {
+                                index: 2,
+                                game_no: 2,
+                                move_no: 1,
+                                kind: "checker".into(),
+                                before: session.position.clone(),
+                                after: session.position.clone(),
+                            },
+                        ],
+                    });
+                ws.select_history_index(0, window, cx);
+                assert!(!ws.review.is_active(Some(&session)));
+                ws.select_history_index(2, window, cx);
+                assert_eq!(ws.review.selected_index(Some(&session)), Some(2));
+            });
+            window.render_frame(cx);
+            let heading = window
+                .find("play-history-review-heading")
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                heading.contains("1") && heading.contains("2") && !heading.contains("3"),
+                "expected Game 2 move 1 heading, got {heading:?}"
+            );
+        })
+        .expect("verify Game 2 move row numbering and review");
+
+        // 4. Point match Game 2 still retains Game 1's rows and result divider.
+        let mut point_match = game2_move;
+        point_match.version += 1;
+        point_match.match_length = 5;
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(point_match, false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("play-history-count").label(), Some("3"));
+            assert!(
+                window
+                    .find(format!("play-history-row-{session_id}-0"))
+                    .visible()
+            );
+            assert!(
+                window
+                    .find(format!("play-history-result-{session_id}-1"))
+                    .visible()
+            );
+            assert!(
+                window
+                    .find(format!("play-history-row-{session_id}-2"))
+                    .visible()
+            );
+        })
+        .expect("verify point match retains full match history across games");
     }
 }

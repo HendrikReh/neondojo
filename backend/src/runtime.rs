@@ -260,8 +260,11 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
             match state {
                 Ok(state) => state,
                 Err(error) => {
-                    // Without a state nothing else releases the library.
-                    library.close().await?;
+                    // Without a state nothing else releases the library. The
+                    // caller needs the reason the start failed, not the close.
+                    if let Err(close) = library.close().await {
+                        tracing::error!(error = ?close, "Closing the library after a failed start");
+                    }
                     return Err(error);
                 }
             }
@@ -384,7 +387,7 @@ mod tests {
     #[tokio::test]
     async fn core_runtime_starts_and_stops_twice_on_a_library() {
         let dir = tempfile::tempdir().unwrap();
-        let library = dir.path().join("library.neondojo-sqlite");
+        let library = dir.path().join("library.sqlite3");
         let config = || {
             let mut config = CoreConfig::on_library(library.clone());
             config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();

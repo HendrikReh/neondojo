@@ -1292,6 +1292,11 @@ impl SimilarPracticeSessionView {
                     }
                 }
                 BoardEvent::CubeClicked => {}
+                BoardEvent::RightClicked => {
+                    if draft.undo_step() {
+                        this.sync_board(cx);
+                    }
+                }
             }
         });
 

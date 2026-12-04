@@ -170,6 +170,12 @@ pub(super) enum ArchiveTarget {
     NewIn(Uuid),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SyncMode {
+    AppendOnly,
+    Rewind,
+}
+
 /// Normalized, replayed, and hashed library archive payload computed outside
 /// any database transaction.
 pub(super) struct PreparedSync {
@@ -211,6 +217,7 @@ pub(super) async fn sync(
     session: &PlaySession,
     prepared: PreparedSync,
     target: ArchiveTarget,
+    mode: SyncMode,
 ) -> Result<SyncOutcome> {
     let PreparedSync {
         sgf,
@@ -288,10 +295,20 @@ pub(super) async fn sync(
             .bind(id)
             .fetch_all(&mut **tx)
             .await?;
-    ensure!(
-        stored.len() <= imported.positions.len(),
-        "Native play source removed existing decisions"
-    );
+    match mode {
+        SyncMode::AppendOnly => {
+            ensure!(
+                stored.len() <= imported.positions.len(),
+                "Native play source removed existing decisions"
+            );
+        }
+        SyncMode::Rewind => {
+            ensure!(
+                imported.positions.len() <= stored.len(),
+                "Native play rewind added unexpected decisions"
+            );
+        }
+    }
     for (ordinal, (old, new)) in stored.iter().zip(&imported.positions).enumerate() {
         ensure!(
             old.ordinal == ordinal as i32
@@ -305,6 +322,15 @@ pub(super) async fn sync(
                 && old.notation == new.notation,
             "Native play source rewrote an existing decision"
         );
+    }
+    if mode == SyncMode::Rewind && imported.positions.len() < stored.len() {
+        // Delete only tail positions so surviving position UUIDs, notes, and
+        // analyses stay intact; the AFTER DELETE trigger refreshes the fingerprint.
+        sqlx::query("DELETE FROM positions WHERE match_uuid=$1 AND ordinal>=$2")
+            .bind(id)
+            .bind(imported.positions.len() as i32)
+            .execute(&mut **tx)
+            .await?;
     }
     // Each statement refreshes the played-record fingerprint of the whole
     // match (migration 0086); insert the new decisions in batches, as imports do.
@@ -334,6 +360,21 @@ pub(super) async fn sync(
         insert.push(" ON CONFLICT(match_uuid,ordinal) DO NOTHING");
         // Variable row counts produce different SQL and would churn the cache.
         insert.build().persistent(false).execute(&mut **tx).await?;
+    }
+    if mode == SyncMode::Rewind {
+        if let Some(max_game_no) = imported.games.iter().map(|game| game.game_no).max() {
+            sqlx::query("DELETE FROM match_games WHERE match_uuid=$1 AND game_no>$2")
+                .bind(id)
+                .bind(max_game_no)
+                .execute(&mut **tx)
+                .await?;
+        } else {
+            sqlx::query("DELETE FROM match_games WHERE match_uuid=$1")
+                .bind(id)
+                .execute(&mut **tx)
+                .await?;
+        }
+        crate::move_catalog::trim_moves(tx, id, &imported.games, &source_moves).await?;
     }
     for game in &imported.games {
         sqlx::query("INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford,cube_enabled) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(match_uuid,game_no) DO UPDATE SET position_count=EXCLUDED.position_count,white_score=EXCLUDED.white_score,black_score=EXCLUDED.black_score,crawford=EXCLUDED.crawford,cube_enabled=EXCLUDED.cube_enabled")
@@ -391,7 +432,14 @@ pub async fn backfill(pool: &PgPool) -> Result<usize> {
                 Some((locked_version, locked_sgf))
                     if locked_version == version && locked_sgf == sgf =>
                 {
-                    sync(&mut tx, &session, prepared, ArchiveTarget::NewIn(target_db)).await?;
+                    sync(
+                        &mut tx,
+                        &session,
+                        prepared,
+                        ArchiveTarget::NewIn(target_db),
+                        SyncMode::AppendOnly,
+                    )
+                    .await?;
                     tx.commit().await?;
                     count += 1;
                     break;

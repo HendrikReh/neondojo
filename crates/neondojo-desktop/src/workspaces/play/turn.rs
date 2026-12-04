@@ -2,7 +2,7 @@
 //!
 //! Computes legal turns synchronously via `neondojo_rules::backgammon::checker_paths`
 //! (or uses `session.legal_turns` when already populated by the backend), supports
-//! hover destination dots, single-click step execution (never drag-and-drop),
+//! hover move-preview arrows, single-click step execution (never drag-and-drop),
 //! clicking dice to swap die order, half-used doubles die masks, `Z` undo with
 //! silent reverse animation, forced pass detection, and turn confirmation.
 

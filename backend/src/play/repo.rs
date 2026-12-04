@@ -2,8 +2,17 @@ use super::*;
 use crate::domain_error::DomainError;
 
 #[derive(FromRow)]
+struct SavedRow {
+    state: sqlx::types::Json<StoredPlaySession>,
+    gnubg_path: String,
+    sgf: String,
+    native_id: String,
+    paused_from_database_id: Option<Uuid>,
+}
+
 pub(super) struct Saved {
-    pub(super) state: sqlx::types::Json<PlaySession>,
+    pub(super) state: PlaySession,
+    pub(super) undo_stack: Vec<PlayCheckpoint>,
     pub(super) gnubg_path: String,
     pub(super) sgf: String,
     pub(super) native_id: String,
@@ -13,29 +22,72 @@ pub(super) struct Saved {
 pub(super) const SAVED_STATE: &str = "state || jsonb_build_object('library_match_id', library_match_id, 'paused', paused_from_database_id IS NOT NULL)";
 
 pub(super) async fn saved(state: &AppState, id: Uuid) -> Result<Saved, DomainError> {
-    sqlx::query_as(&format!("SELECT {SAVED_STATE} AS state,gnubg_path,sgf,native_id,paused_from_database_id FROM play_sessions WHERE id=$1"))
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(DomainError::missing)
+    let row: SavedRow = sqlx::query_as(&format!(
+        "SELECT {SAVED_STATE} AS state,gnubg_path,sgf,native_id,paused_from_database_id FROM play_sessions WHERE id=$1"
+    ))
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(anyhow::Error::from)?
+    .ok_or_else(DomainError::missing)?;
+    let StoredPlaySession {
+        mut session,
+        undo_stack,
+    } = row.state.0;
+    session.project_take_back(undo_stack.len());
+    Ok(Saved {
+        state: session,
+        undo_stack,
+        gnubg_path: row.gnubg_path,
+        sgf: row.sgf,
+        native_id: row.native_id,
+        paused_from_database_id: row.paused_from_database_id,
+    })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn persist_session(
     state: &AppState,
     session: &PlaySession,
+    undo_stack: &[PlayCheckpoint],
     sgf: &str,
     native_id: &str,
     version: i64,
     sync: bool,
 ) -> Result<PlaySession, DomainError> {
-    persist_session_with_report(state, session, sgf, native_id, version, sync, None).await
+    persist_session_with_report(
+        state, session, undo_stack, sgf, native_id, version, sync, None,
+    )
+    .await
+}
+
+pub(super) async fn persist_session_rewind(
+    state: &AppState,
+    session: &PlaySession,
+    undo_stack: &[PlayCheckpoint],
+    sgf: &str,
+    native_id: &str,
+    version: i64,
+) -> Result<PlaySession, DomainError> {
+    persist_session_with_report_and_prepare(
+        state,
+        session,
+        undo_stack,
+        sgf,
+        native_id,
+        version,
+        Some(library::SyncMode::Rewind),
+        None,
+        library::PreparedSync::prepare,
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn persist_session_with_report(
     state: &AppState,
     session: &PlaySession,
+    undo_stack: &[PlayCheckpoint],
     sgf: &str,
     native_id: &str,
     version: i64,
@@ -45,10 +97,11 @@ pub(super) async fn persist_session_with_report(
     persist_session_with_report_and_prepare(
         state,
         session,
+        undo_stack,
         sgf,
         native_id,
         version,
-        sync,
+        sync.then_some(library::SyncMode::AppendOnly),
         completed_report,
         library::PreparedSync::prepare,
     )
@@ -59,10 +112,11 @@ pub(super) async fn persist_session_with_report(
 async fn persist_session_with_report_and_prepare<'a, F, Fut>(
     state: &AppState,
     session: &'a PlaySession,
+    undo_stack: &[PlayCheckpoint],
     sgf: &'a str,
     native_id: &str,
     version: i64,
-    sync: bool,
+    sync_mode: Option<library::SyncMode>,
     completed_report: Option<&PlaySession>,
     prepare: F,
 ) -> Result<PlaySession, DomainError>
@@ -71,14 +125,14 @@ where
     Fut: std::future::Future<Output = anyhow::Result<library::PreparedSync>>,
 {
     // Normalize, replay, and hash the archived SGF before opening the write transaction.
-    let prepared = if sync {
-        Some(prepare(session, sgf).await?)
-    } else {
-        None
+    let prepared = match sync_mode {
+        Some(mode) => Some((prepare(session, sgf).await?, mode)),
+        None => None,
     };
     persist_session_with_prepared(
         state,
         session,
+        undo_stack,
         sgf,
         native_id,
         version,
@@ -92,10 +146,11 @@ where
 async fn persist_session_with_prepared(
     state: &AppState,
     session: &PlaySession,
+    undo_stack: &[PlayCheckpoint],
     sgf: &str,
     native_id: &str,
     version: i64,
-    prepared: Option<library::PreparedSync>,
+    prepared: Option<(library::PreparedSync, library::SyncMode)>,
     completed_report: Option<&PlaySession>,
 ) -> Result<PlaySession, DomainError> {
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
@@ -104,6 +159,7 @@ async fn persist_session_with_prepared(
         .map(|(id, _)| id);
     let mut current = session.clone();
     current.library_match_id = linked;
+    current.project_take_back(undo_stack.len());
     if let Some(report) = completed_report {
         let mut captured = report.clone();
         captured.library_match_id = linked;
@@ -117,22 +173,33 @@ async fn persist_session_with_prepared(
         current.study_report_version = Some(report_version);
         current.review_game_no = (current.match_length == 0).then_some(current.game_no);
     }
+    let stored = StoredPlaySessionRef {
+        session: &current,
+        undo_stack,
+    };
     let updated=sqlx::query("UPDATE play_sessions SET state=$1,sgf=$2,native_id=$3,version=version+1,updated_at=now() WHERE id=$4 AND version=$5")
-        .bind(sqlx::types::Json(&current)).bind(sgf).bind(native_id).bind(session.id).bind(version)
+        .bind(sqlx::types::Json(&stored)).bind(sgf).bind(native_id).bind(session.id).bind(version)
         .execute(&mut *tx).await.map_err(anyhow::Error::from)?.rows_affected();
     if updated != 1 {
         return Err(DomainError::conflict(
             "Session changed; reload before playing",
         ));
     }
+    let rewind = prepared
+        .as_ref()
+        .is_some_and(|(_, mode)| *mode == library::SyncMode::Rewind);
+    if rewind {
+        reports::prune_after_rewind(&mut tx, &current).await?;
+    }
     let mut invalidated_jobs = Vec::new();
     if let Some(match_id) = linked {
-        if let Some(prepared) = prepared {
+        if let Some((prepared, mode)) = prepared {
             let outcome = library::sync(
                 &mut tx,
                 &current,
                 prepared,
                 library::ArchiveTarget::Existing(match_id),
+                mode,
             )
             .await?;
             invalidated_jobs = outcome.invalidated_jobs;
@@ -159,7 +226,7 @@ async fn persist_session_with_prepared(
 pub(super) async fn recent_sessions(
     pool: &sqlx::PgPool,
 ) -> Result<Vec<(PlaySession, String)>, DomainError> {
-    let rows: Vec<(sqlx::types::Json<PlaySession>, String)> = sqlx::query_as(&format!(
+    let rows: Vec<(sqlx::types::Json<StoredPlaySession>, String)> = sqlx::query_as(&format!(
         "SELECT {SAVED_STATE},sgf FROM play_sessions ORDER BY updated_at DESC,id DESC LIMIT 100"
     ))
     .fetch_all(pool)
@@ -167,7 +234,14 @@ pub(super) async fn recent_sessions(
     .map_err(anyhow::Error::from)?;
     Ok(rows
         .into_iter()
-        .map(|(state, sgf)| (state.0, sgf))
+        .map(|(stored, sgf)| {
+            let StoredPlaySession {
+                mut session,
+                undo_stack,
+            } = stored.0;
+            session.project_take_back(undo_stack.len());
+            (session, sgf)
+        })
         .collect())
 }
 
@@ -198,6 +272,7 @@ pub(super) async fn insert_saved_session(
         session,
         prepared,
         library::ArchiveTarget::NewIn(target_db),
+        library::SyncMode::AppendOnly,
     )
     .await?;
     session.library_match_id = Some(outcome.match_id);
@@ -276,10 +351,11 @@ mod tests {
         let saved = persist_session_with_report_and_prepare(
             &state,
             &session,
+            &[],
             sgf,
             "",
             0,
-            true,
+            Some(library::SyncMode::AppendOnly),
             None,
             move |session, sgf| {
                 let pool_check = pool_check.clone();

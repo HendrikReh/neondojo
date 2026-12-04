@@ -13,11 +13,11 @@ pub mod functions;
 pub(crate) mod lock;
 pub(crate) mod sql;
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, InterruptHandle, OpenFlags, Transaction, TransactionBehavior};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     ops::Deref,
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
@@ -53,6 +53,11 @@ pub struct Schema {
     /// columns, triggers and queries. Runs on every connection before any
     /// statement touches the schema. See [`functions::register`].
     pub functions: fn(&Connection) -> rusqlite::Result<()>,
+    /// The last step is a draft that may still change without a new version.
+    /// A file at the latest version must then hold exactly the objects the
+    /// steps build now; a file from an earlier draft is refused at open
+    /// instead of failing on the first query that needs a changed object.
+    pub latest_unreleased: bool,
 }
 
 /// Which lane a write waits in. Foreground writes overtake queued background
@@ -187,6 +192,9 @@ fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
             found.1
         );
         ensure!(found.1 >= 1, "Unsupported NeonDojo library");
+        if schema.latest_unreleased && found.1 == latest {
+            ensure_current_draft(&db, schema)?;
+        }
     }
     db.execute_batch("PRAGMA page_size=4096; PRAGMA foreign_keys=ON;")?;
     let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
@@ -216,6 +224,65 @@ fn open_writer(path: &Path, schema: &Schema) -> Result<Connection> {
         tx.commit()?;
     }
     Ok(db)
+}
+
+type SchemaObjects = BTreeMap<(String, String), Option<String>>;
+
+/// The objects a schema defines, keyed by type and name, with their SQL.
+/// SQLite's own objects (autoindexes, `sqlite_sequence`, `sqlite_stat1`)
+/// follow from these or from use, so they are left out.
+fn schema_objects(db: &Connection) -> rusqlite::Result<SchemaObjects> {
+    db.prepare(
+        r"SELECT type, name, sql FROM sqlite_schema
+          WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\'",
+    )?
+    .query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?
+    .collect()
+}
+
+/// Refuse a file whose objects differ from what the steps of `schema` build
+/// in a new, empty database.
+fn ensure_current_draft(db: &Connection, schema: &Schema) -> Result<()> {
+    let mut draft = Connection::open_in_memory()?;
+    draft.execute_batch("PRAGMA trusted_schema=OFF;")?;
+    (schema.functions)(&draft)?;
+    let expected = {
+        let tx = draft.transaction()?;
+        for (index, step) in schema.steps.iter().enumerate() {
+            step(&tx).with_context(|| format!("Library schema step {}", index + 1))?;
+        }
+        schema_objects(&tx)?
+    };
+    let found = schema_objects(db)?;
+    if found == expected {
+        return Ok(());
+    }
+    let mut differences = Vec::new();
+    for (key, sql) in &expected {
+        match found.get(key) {
+            None => differences.push(format!("{} {} is missing", key.0, key.1)),
+            Some(stored) if stored != sql => {
+                differences.push(format!("{} {} differs", key.0, key.1));
+            }
+            Some(_) => {}
+        }
+    }
+    for key in found.keys().filter(|key| !expected.contains_key(*key)) {
+        differences.push(format!("{} {} is not in this build", key.0, key.1));
+    }
+    let count = differences.len();
+    differences.truncate(5);
+    let more = if count > 5 {
+        format!(", and {} more", count - 5)
+    } else {
+        String::new()
+    };
+    bail!(
+        "This library was created by another development build of NeonDojo, and its schema \
+         differs from this build's ({}{more}). Transfer the PostgreSQL library again or \
+         create a new library file.",
+        differences.join(", ")
+    )
 }
 
 fn open_reader(path: &Path, schema: &Schema) -> Result<Connection> {

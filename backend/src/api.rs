@@ -148,7 +148,7 @@ impl AppState {
         anki_python: Option<std::ffi::OsString>,
     ) -> anyhow::Result<Self> {
         let pool = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy_with(sqlx::postgres::PgConnectOptions::new());
+            .connect_lazy_with(sqlx::postgres::PgConnectOptions::new_without_pgpass());
         pool.close().await;
         crate::configuration::sqlite::ensure_rows(library.store(), engine.binary()).await?;
         let mut state = Self::new_with_config(pool, engine, openai, anki_connect_key, anki_python);
@@ -357,9 +357,11 @@ impl ApiError {
     }
 }
 /// The answer to a call that needs PostgreSQL while the pool is closed: on a
-/// SQLite library, for an area that has not moved to it yet, or during shutdown.
-pub(crate) const STORE_CLOSED: &str =
-    "The PostgreSQL store is closed. A SQLite library does not provide this operation yet.";
+/// SQLite library, for an area that has not moved to it yet, or during the
+/// shutdown of either store. The error conversions that use it cannot tell
+/// the two apart, so the text names both.
+pub(crate) const STORE_CLOSED: &str = "The PostgreSQL store is closed: the app is shutting down, \
+     or this operation has not moved to the SQLite library yet.";
 
 pub(crate) fn store_closed(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {

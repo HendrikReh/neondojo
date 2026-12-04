@@ -272,11 +272,21 @@ impl Worker {
         Ok((result, cost))
     }
 
-    async fn batch_exchange(self, payload: Value) -> Result<(Self, (Value, Option<EngineCost>))> {
+    /// The limit starts once the CPU seats are reserved: waiting behind other
+    /// analyses is not engine work.
+    async fn batch_exchange(
+        self,
+        payload: Value,
+        timeout: Duration,
+        timed_out: &'static str,
+    ) -> Result<(Self, (Value, Option<EngineCost>))> {
         let _threads = acquire_threads(&self.profile, Workload::Background).await?;
-        // The worker is dropped before its reservation if an exchange fails or is cancelled.
+        // The worker is dropped before its reservation if an exchange fails,
+        // times out or is cancelled.
         let mut worker = self;
-        let result = worker.validated_exchange(payload).await?;
+        let result = tokio::time::timeout(timeout, worker.validated_exchange(payload))
+            .await
+            .context(timed_out)??;
         Ok((worker, result))
     }
 }
@@ -296,8 +306,9 @@ impl<'a> VerifiedBatch<'a> {
 
     async fn begin_in(slot: &'a Mutex<Option<Worker>>, profile: &SageSnapshot) -> Result<Self> {
         let mut cache = slot.lock().await;
+        // Time the start and handshake, not the wait for CPU behind other analyses.
+        let _threads = acquire_threads(profile, Workload::Background).await?;
         let worker = tokio::time::timeout(Duration::from_secs(120), async {
-            let _threads = acquire_threads(profile, Workload::Background).await?;
             reap_other_runtime(&mut cache).await?;
             let mut worker = Worker::checkout(&mut cache, profile).await?;
             worker
@@ -328,21 +339,26 @@ impl<'a> VerifiedBatch<'a> {
         );
         // Removing ownership also poisons the block if this individual future
         // is cancelled while its caller still retains the batch object.
-        let (worker, result) = tokio::time::timeout(timeout, worker.batch_exchange(payload))
-            .await
-            .context("NeonGammon evaluation timed out; worker terminated")??;
+        let (worker, result) = worker
+            .batch_exchange(
+                payload,
+                timeout,
+                "NeonGammon evaluation timed out; worker terminated",
+            )
+            .await?;
         self.worker = Some(worker);
         Ok(result)
     }
 
     pub(super) async fn finish(mut self) -> Result<()> {
         let worker = self.worker.take().context("NeonGammon batch was aborted")?;
-        let (worker, _) = tokio::time::timeout(
-            Duration::from_secs(120),
-            worker.batch_exchange(json!({"operation":"end_batch"})),
-        )
-        .await
-        .context("NeonGammon final integrity check timed out; worker terminated")??;
+        let (worker, _) = worker
+            .batch_exchange(
+                json!({"operation":"end_batch"}),
+                Duration::from_secs(120),
+                "NeonGammon final integrity check timed out; worker terminated",
+            )
+            .await?;
         *self.cache = Some(worker);
         Ok(())
     }
@@ -472,18 +488,42 @@ pub(super) async fn request_costed(
         ),
         "Unsupported NeonGammon single-request operation"
     );
-    crate::engine::with_shared_access_timeout(timeout, async {
-        let mut cache = slot.worker().lock().await;
-        let _threads = acquire_threads(profile, slot.workload()).await?;
-        reap_other_runtime(&mut cache).await?;
-        // Own the worker while awaiting I/O so cancellation discards its stream.
-        let mut worker = Worker::checkout(&mut cache, profile).await?;
-        let result = worker.validated_exchange(payload).await?;
-        *cache = Some(worker);
-        Ok(result)
-    })
-    .await
-    .context("NeonGammon request timed out, including the wait for its worker, CPU budget and engine access")?
+    match slot.workload() {
+        // A person waits for these, so the limit covers the whole request. Only
+        // other foreground evaluations hold their worker and CPU seats.
+        Workload::Foreground => crate::engine::with_shared_access_timeout(timeout, async {
+            let mut cache = slot.worker().lock().await;
+            let _threads = acquire_threads(profile, Workload::Foreground).await?;
+            exchange_cached(&mut cache, profile, payload).await
+        })
+        .await
+        .context("NeonGammon request timed out, including the wait for its worker, CPU budget and engine access")?,
+        // Background work waits behind other analyses for as long as they run.
+        // The limit covers only this request's engine work.
+        Workload::Background => {
+            crate::engine::with_shared_access(async {
+                let mut cache = slot.worker().lock().await;
+                let _threads = acquire_threads(profile, Workload::Background).await?;
+                tokio::time::timeout(timeout, exchange_cached(&mut cache, profile, payload))
+                    .await
+                    .context("NeonGammon request timed out; worker terminated")?
+            })
+            .await
+        }
+    }
+}
+
+async fn exchange_cached(
+    cache: &mut Option<Worker>,
+    profile: &SageSnapshot,
+    payload: Value,
+) -> Result<(Value, Option<EngineCost>)> {
+    reap_other_runtime(cache).await?;
+    // Own the worker while awaiting I/O so cancellation discards its stream.
+    let mut worker = Worker::checkout(cache, profile).await?;
+    let result = worker.validated_exchange(payload).await?;
+    *cache = Some(worker);
+    Ok(result)
 }
 
 fn terminal_checker(payload: &Value) -> bool {
@@ -516,34 +556,38 @@ where
     rollout_profile.threads = HostCpuBudget::host()
         .await
         .clamp_background_threads(profile.threads, min_threads);
-    crate::engine::with_shared_access_timeout(Duration::from_secs(1800), async {
+    crate::engine::with_shared_access(async {
         let mut cache = GENERAL.lock().await;
         let _threads = acquire_threads(&rollout_profile, Workload::Background).await?;
-        reap_other_runtime(&mut cache).await?;
-        let mut worker = Worker::checkout(&mut cache, &rollout_profile).await?;
-        let (result, _) = worker.exchange_reporting(payload, progress).await?;
-        let result: super::RolloutEvaluation = serde_json::from_value(result)?;
-        ensure!(
-            (u64::from(result.trials) == trials
-                || (terminal && result.trials == 0 && result.errors == [Some(0.)]))
-                && (result.equities.len() == count
-                    || (count == 3 && allow_beaver && result.equities.len() == 4))
-                && result.errors.len() == result.equities.len()
-                && result
-                    .errors
-                    .iter()
-                    .flatten()
-                    .all(|v| v.is_finite() && *v >= 0.),
-            "Invalid rollout result"
-        );
-        for equity in &result.equities {
-            super::validate_evaluation(*equity, &result.probabilities)?;
-        }
-        *cache = Some(worker);
-        Ok(result)
+        // Thirty minutes of rollout work; waiting for the worker and CPU is not counted.
+        tokio::time::timeout(Duration::from_secs(1800), async {
+            reap_other_runtime(&mut cache).await?;
+            let mut worker = Worker::checkout(&mut cache, &rollout_profile).await?;
+            let (result, _) = worker.exchange_reporting(payload, progress).await?;
+            let result: super::RolloutEvaluation = serde_json::from_value(result)?;
+            ensure!(
+                (u64::from(result.trials) == trials
+                    || (terminal && result.trials == 0 && result.errors == [Some(0.)]))
+                    && (result.equities.len() == count
+                        || (count == 3 && allow_beaver && result.equities.len() == 4))
+                    && result.errors.len() == result.equities.len()
+                    && result
+                        .errors
+                        .iter()
+                        .flatten()
+                        .all(|v| v.is_finite() && *v >= 0.),
+                "Invalid rollout result"
+            );
+            for equity in &result.equities {
+                super::validate_evaluation(*equity, &result.probabilities)?;
+            }
+            *cache = Some(worker);
+            Ok(result)
+        })
+        .await
+        .context("NeonGammon rollout timed out; worker terminated")?
     })
     .await
-    .context("NeonGammon rollout timed out")?
 }
 
 pub(super) async fn probe(profile: &SageSnapshot) -> Result<Value> {
@@ -596,8 +640,8 @@ async fn probe_operation(profile: &SageSnapshot, rollouts: bool) -> Result<Value
 pub(super) async fn restart(profile: &SageSnapshot) -> Result<()> {
     crate::engine::with_shared_access(async {
         let mut cache = GENERAL.lock().await;
+        let _threads = acquire_threads(profile, Workload::Background).await?;
         tokio::time::timeout(Duration::from_secs(120), async {
-            let _threads = acquire_threads(profile, Workload::Background).await?;
             reap_other_runtime(&mut cache).await?;
             if let Some(previous) = cache.take() {
                 previous.shutdown().await?;

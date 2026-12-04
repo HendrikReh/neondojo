@@ -191,6 +191,7 @@ pub enum PlayActionKind {
     EndSession,
     Pause,
     Resume,
+    TakeBack,
 }
 
 impl PlayActionKind {
@@ -210,6 +211,7 @@ impl PlayActionKind {
             Self::EndSession => PlayAction::EndSession,
             Self::Pause => PlayAction::Pause,
             Self::Resume => PlayAction::Resume,
+            Self::TakeBack => PlayAction::TakeBack,
         }
     }
 
@@ -229,6 +231,7 @@ impl PlayActionKind {
             "end_session" => Some(Self::EndSession),
             "pause" => Some(Self::Pause),
             "resume" => Some(Self::Resume),
+            "take_back" => Some(Self::TakeBack),
             _ => None,
         }
     }
@@ -458,7 +461,10 @@ pub fn action_frames(
     after: &PlaySession,
     action: PlayActionKind,
 ) -> Vec<PlayFrame> {
-    if before.id != after.id || after.version <= before.version {
+    if before.id != after.id
+        || after.version <= before.version
+        || action == PlayActionKind::TakeBack
+    {
         return Vec::new();
     }
     let before_board = board_array(&before.position.board);

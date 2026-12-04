@@ -198,6 +198,12 @@ pub(super) fn stage_choice(
     Ok(())
 }
 pub(super) fn present(mut session: PlaySession) -> PlaySession {
+    let take_back_available =
+        session.supports_take_back() && !session.paused && !session.money_session_ended;
+    if !take_back_available {
+        session.take_back_count = 0;
+    }
+    session.can_take_back = session.take_back_count > 0;
     let complete = super::review_gate::finished(&session);
     for decision in session
         .pending_decision

@@ -1668,7 +1668,9 @@
     "die1": "Würfel 1",
     "die2": "Würfel 2",
     "openingDiceMustDiffer": "Die Eröffnungswürfel müssen unterschiedlich sein.",
-    "manualDiceKeysHelp": "Würfel klicken oder 1–6 tippen, dann Enter drücken."
+    "manualDiceKeysHelp": "Würfel klicken oder 1–6 tippen, dann Enter drücken.",
+    "takeBack": "Zug zurück",
+    "takeBackHelp": "Den letzten bestätigten Wurf, Zug, Dopplungsschritt oder Spielwechsel rückgängig machen."
   },
   "play-mode": {
     "activeMode": "Aktiver Modus",

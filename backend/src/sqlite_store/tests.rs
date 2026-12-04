@@ -30,21 +30,25 @@ static V1: Schema = Schema {
     application_id: APP,
     steps: &[v1],
     functions: functions::register,
+    latest_unreleased: false,
 };
 static V2: Schema = Schema {
     application_id: APP,
     steps: &[v1, v2],
     functions: functions::register,
+    latest_unreleased: false,
 };
 static V2_BROKEN: Schema = Schema {
     application_id: APP,
     steps: &[v1, v2, failing],
     functions: functions::register,
+    latest_unreleased: false,
 };
 static OTHER_APP: Schema = Schema {
     application_id: 0x4e44_4a31,
     steps: &[v1],
     functions: functions::register,
+    latest_unreleased: false,
 };
 
 struct Fixture {
@@ -120,6 +124,82 @@ async fn opens_upgrades_and_refuses_foreign_or_newer_libraries() -> Result<()> {
     let stray = f.path.with_file_name("stray.sqlite3");
     Connection::open(&stray)?.execute_batch("CREATE TABLE t (x)")?;
     assert!(Store::open(stray, &V1).await.is_err());
+    Ok(())
+}
+
+fn v1_redrafted(tx: &Transaction<'_>) -> Result<()> {
+    v1(tx)?;
+    tx.execute_batch("CREATE INDEX notes_body ON notes (body)")?;
+    Ok(())
+}
+
+static V1_DRAFT: Schema = Schema {
+    application_id: APP,
+    steps: &[v1],
+    functions: functions::register,
+    latest_unreleased: true,
+};
+static V1_REDRAFTED: Schema = Schema {
+    application_id: APP,
+    steps: &[v1_redrafted],
+    functions: functions::register,
+    latest_unreleased: true,
+};
+static V2_DRAFT: Schema = Schema {
+    application_id: APP,
+    steps: &[v1, v2],
+    functions: functions::register,
+    latest_unreleased: true,
+};
+
+#[tokio::test]
+async fn an_unreleased_version_refuses_files_from_another_draft() -> Result<()> {
+    let f = fixture();
+    let store = Store::open(f.path.clone(), &V1_DRAFT).await?;
+    add(&store, "kept").await?;
+    // SQLite's own objects, such as the statistics ANALYZE keeps, are no difference.
+    store
+        .write(|tx| -> Result<()> { Ok(tx.execute_batch("ANALYZE")?) })
+        .await?;
+    store.close().await?;
+    let store = Store::open(f.path.clone(), &V1_DRAFT).await?;
+    assert_eq!(count(&store).await, 1);
+    store.close().await?;
+
+    let before = std::fs::read(&f.path)?;
+    let redrafted = Store::open(f.path.clone(), &V1_REDRAFTED)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        redrafted.contains("index notes_body is missing")
+            && redrafted.contains("Transfer the PostgreSQL library again"),
+        "{redrafted}"
+    );
+    assert_eq!(std::fs::read(&f.path)?, before, "refusal must not write");
+    // A released version is not compared.
+    Store::open(f.path.clone(), &V1).await?.close().await?;
+
+    // An upgrade into the draft builds the same objects as a new file.
+    Store::open(f.path.clone(), &V2_DRAFT)
+        .await?
+        .close()
+        .await?;
+    let store = Store::open(f.path.clone(), &V2_DRAFT).await?;
+    assert_eq!(count(&store).await, 1);
+    store.close().await?;
+
+    Connection::open(&f.path)?.execute_batch("CREATE VIEW bodies AS SELECT body FROM notes")?;
+    let extra = Store::open(f.path.clone(), &V2_DRAFT)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        extra.contains("view bodies is not in this build"),
+        "{extra}"
+    );
     Ok(())
 }
 
@@ -594,6 +674,7 @@ static FOLDED: Schema = Schema {
     application_id: APP,
     steps: &[folded],
     functions: functions::register,
+    latest_unreleased: false,
 };
 
 #[tokio::test]

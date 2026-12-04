@@ -191,6 +191,8 @@ ${icon_plist_entry:+${icon_plist_entry}
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Hendrik Reh (c)2026</string>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
 </dict>
