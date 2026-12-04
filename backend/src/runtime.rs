@@ -433,8 +433,8 @@ mod tests {
 
     /// Jobs left running by a process that ended without releasing them are
     /// recovered when the library opens again, before their lease runs out.
-    /// Whole-match jobs stay queued on a library, so the worker leaves the
-    /// recovered state for the test to read.
+    /// Rollouts stay queued on a library, so the worker leaves the recovered
+    /// state for the test to read; whole-match jobs would be claimed again.
     #[tokio::test]
     async fn a_library_recovers_interrupted_jobs_when_it_opens() {
         use crate::sqlite_store::codec::{Id, Micros};
@@ -455,24 +455,25 @@ mod tests {
             .unwrap();
         runtime.shutdown().await.unwrap();
 
-        // Two whole-match jobs whose leases hold for another day: one on its
-        // first attempt, one on its third.
+        // Two rollouts whose leases hold for another day: one on its first
+        // attempt, one on its third. Active rollouts need distinct engines.
         let (retried, exhausted) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
         let now = chrono::Utc::now();
         let db = rusqlite::Connection::open(&library).unwrap();
         (crate::library::SCHEMA.functions)(&db).unwrap();
-        for (id, plies, attempts) in [(retried, 1, 1), (exhausted, 2, 3)] {
+        for (id, engine, attempts) in [(retried, "retried", 1), (exhausted, "exhausted", 3)] {
             db.execute(
                 "INSERT INTO jobs (id, match_uuid, kind, plies, status, progress, attempts,
-                     lease_token, lease_until, source_revision, created_at, updated_at)
-                 VALUES (?1, ?2, 'match', ?3, 'running', 40, ?4, ?5, ?6, 0, ?7, ?7)",
+                     lease_token, lease_until, source_revision, engine_config,
+                     created_at, updated_at)
+                 VALUES (?1, ?2, 'rollout', 1, 'running', 40, ?3, ?4, ?5, 0, ?6, ?7, ?7)",
                 rusqlite::params![
                     Id(id),
                     Id(imported.r#match.id),
-                    plies,
                     attempts,
                     Id(uuid::Uuid::new_v4()),
                     Micros(now + chrono::Duration::days(1)),
+                    engine,
                     Micros(now),
                 ],
             )
@@ -482,10 +483,11 @@ mod tests {
 
         let runtime = CoreRuntime::start(config()).await.unwrap();
         let facade = runtime.facade();
+        // A rollout without saved lines restarts its progress, as on PostgreSQL.
         let job = facade.get_job(retried).await.unwrap();
         assert_eq!(
             (job.status.as_str(), job.attempts, job.progress),
-            ("queued", 1, 40)
+            ("queued", 1, 0)
         );
         let job = facade.get_job(exhausted).await.unwrap();
         assert_eq!(job.status, "failed");
