@@ -1,6 +1,7 @@
 //! Durable native GNUbg matches. Each action runs in a bounded isolated process;
 //! optimistic revisions fence concurrent requests without holding DB locks.
 pub(crate) mod engine_match;
+mod external;
 mod feedback;
 mod forfeit;
 mod library;

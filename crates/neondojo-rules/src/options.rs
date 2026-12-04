@@ -154,10 +154,11 @@ mod tests {
         assert_eq!(engine_default_threads("bgsage", "analysis"), 4);
         assert_eq!(engine_default_threads("bgsage", "play"), 2);
         assert_eq!(engine_depths("tachiai", "analysis"), vec![1, 2, 3, 4]);
-        assert!(engine_depths("tachiai", "play").is_empty());
-        assert!(engine_depths("tachiai", "duel").is_empty());
+        assert_eq!(engine_depths("tachiai", "play"), vec![1, 2, 3, 4]);
+        assert_eq!(engine_depths("tachiai", "duel"), vec![1, 2, 3, 4]);
         assert_eq!(engine_min_threads("tachiai"), 1);
         assert_eq!(engine_default_threads("tachiai", "analysis"), 4);
+        assert_eq!(engine_default_threads("tachiai", "play"), 2);
         assert_eq!(analysis_board_width_bounds(), (320, 1680));
         assert!(board_themes().contains(&"forest"));
         assert_eq!(default_move_preview_arrow_color(), "orange");

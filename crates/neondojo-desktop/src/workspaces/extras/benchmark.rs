@@ -49,6 +49,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Engines with benchmark protocols. TachiAI has none yet.
+const BENCHMARK_ENGINES: [&str; 2] = ["gnubg", "bgsage"];
+
 /// Events emitted by [`BenchmarkWorkspace`] to [`super::ExtrasWorkspace`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BenchmarkEvent {
@@ -569,6 +572,10 @@ impl BenchmarkWorkspace {
                 }
                 match engines_res {
                     Ok(catalog) => {
+                        let catalog: Vec<EngineInfo> = catalog
+                            .into_iter()
+                            .filter(|e| BENCHMARK_ENGINES.contains(&e.id.as_str()))
+                            .collect();
                         let current_ok =
                             catalog.iter().any(|e| e.id == ws.engine_id && e.available);
                         if !current_ok && let Some(first) = catalog.iter().find(|e| e.available) {
@@ -883,7 +890,7 @@ impl BenchmarkWorkspace {
         let entity = cx.entity().clone();
 
         let engines: Vec<_> = if self.engines.is_empty() {
-            ["gnubg", "bgsage"]
+            BENCHMARK_ENGINES
                 .into_iter()
                 .map(|id| (id.to_owned(), engine_display_name(id).to_owned(), true))
                 .collect()

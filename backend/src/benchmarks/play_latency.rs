@@ -45,7 +45,7 @@ pub(super) fn reference_for(engine: &str, plies: i32) -> Result<PlayBenchmarkRef
         crate::engines::EngineId::NeonGammon => {
             value.protocol_id = format!("bgsage-checker-turn-v4-{plies}ply-2threads-gnubg-rules");
         }
-        crate::engines::EngineId::TachiAi => anyhow::bail!("TachiAI cannot play yet"),
+        crate::engines::EngineId::TachiAi => anyhow::bail!("TachiAI has no play-turn benchmark"),
     }
     Ok(value)
 }
@@ -99,7 +99,7 @@ pub(super) async fn measure(state: &AppState, run: &BenchmarkRun, token: Uuid) -
                 .await
             }
             crate::engines::AnalysisEngine::TachiAi(_) => {
-                anyhow::bail!("TachiAI cannot play yet")
+                anyhow::bail!("TachiAI has no play-turn benchmark")
             }
         };
         result.with_context(|| {

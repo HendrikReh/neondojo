@@ -668,15 +668,24 @@ async fn unavailable(
                 });
             }
         }
-        if config.analysis.engine == ConfigurationEngine::TachiAi
-            && crate::engines::TachiSnapshot::probe(1).await.is_err()
-        {
-            issues.push(ConfigurationIssue {
-                path: "analysis.engine".into(),
-                code: "engine_unavailable".into(),
-                message: "The BGBlitz install TachiAI reads its weights from is unavailable".into(),
-                engine: Some(ConfigurationEngine::TachiAi),
-            });
+        let tachiai_paths: Vec<&str> = [
+            ("analysis.engine", &config.analysis.engine),
+            ("play.engine", &config.play.engine),
+        ]
+        .into_iter()
+        .filter(|(_, engine)| **engine == ConfigurationEngine::TachiAi)
+        .map(|(path, _)| path)
+        .collect();
+        if !tachiai_paths.is_empty() && crate::engines::TachiSnapshot::probe(1).await.is_err() {
+            for path in tachiai_paths {
+                issues.push(ConfigurationIssue {
+                    path: path.into(),
+                    code: "engine_unavailable".into(),
+                    message: "The BGBlitz install TachiAI reads its weights from is unavailable"
+                        .into(),
+                    engine: Some(ConfigurationEngine::TachiAi),
+                });
+            }
         }
     }
     if book && config.opening_book.provider != ConfigurationBookProvider::Off {

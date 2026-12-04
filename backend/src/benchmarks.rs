@@ -280,7 +280,7 @@ pub(crate) async fn start_analysis_benchmarks(
     state: &AppState,
     request: BenchmarkRequest,
 ) -> Result<Vec<BenchmarkRun>, DomainError> {
-    if !EngineId::parse(&request.engine_id).is_some_and(EngineId::plays) {
+    if !EngineId::parse(&request.engine_id).is_some_and(EngineId::has_benchmarks) {
         return Err(DomainError::invalid(
             "Benchmarks are not available for this engine",
         ));
@@ -312,6 +312,11 @@ pub(crate) async fn start_play_benchmark(
         engine_id: settings.play_engine,
         plies: settings.play_plies,
     });
+    if !EngineId::parse(&request.engine_id).is_some_and(EngineId::has_benchmarks) {
+        return Err(DomainError::invalid(
+            "Benchmarks are not available for this engine",
+        ));
+    }
     if !crate::configuration::engine_depths(&request.engine_id, "play").contains(&request.plies) {
         return Err(DomainError::invalid("Unsupported play benchmark profile"));
     }

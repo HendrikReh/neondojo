@@ -82,19 +82,13 @@ pub(crate) enum EnginePurpose {
 
 impl EnginePurpose {
     /// The engines offered for this purpose, with their default names.
-    /// TachiAI analyses only.
+    /// Every engine analyses and plays.
     pub(crate) fn engines(self) -> &'static [(MatchAnalysisEngine, &'static str)] {
-        match self {
-            Self::Analysis => &[
-                (MatchAnalysisEngine::Gnubg, "GNUbg"),
-                (MatchAnalysisEngine::Bgsage, "NeonGammon"),
-                (MatchAnalysisEngine::Tachiai, "TachiAI"),
-            ],
-            Self::Play => &[
-                (MatchAnalysisEngine::Gnubg, "GNUbg"),
-                (MatchAnalysisEngine::Bgsage, "NeonGammon"),
-            ],
-        }
+        &[
+            (MatchAnalysisEngine::Gnubg, "GNUbg"),
+            (MatchAnalysisEngine::Bgsage, "NeonGammon"),
+            (MatchAnalysisEngine::Tachiai, "TachiAI"),
+        ]
     }
 
     pub(crate) fn supported_depths(

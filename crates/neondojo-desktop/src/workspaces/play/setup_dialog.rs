@@ -273,8 +273,8 @@ impl PlaySetupChoices {
 
     fn preferred_strength(&self) -> MatchStrength {
         MatchStrength::Depth(PlyStrength::Ply(match self.bot_engine {
-            MatchAnalysisEngine::Gnubg | MatchAnalysisEngine::Tachiai => 1,
-            MatchAnalysisEngine::Bgsage => 2,
+            MatchAnalysisEngine::Gnubg => 1,
+            MatchAnalysisEngine::Bgsage | MatchAnalysisEngine::Tachiai => 2,
         }))
     }
 

@@ -102,14 +102,28 @@ pub(super) async fn native(
     resign_level: Option<i32>,
     manual_dice: Option<[i32; 2]>,
 ) -> anyhow::Result<(NativeSnapshot, String)> {
-    if !session.is_human_vs_human()
-        && let Some(snapshot) = session
-            .engine_snapshots
-            .as_ref()
-            .and_then(|snapshots| snapshots.bot.open_sage.as_ref())
-    {
-        let bot = crate::engines::SageEngine::for_play(snapshot.clone())?;
-        return open_sage::advance(
+    let bot = session
+        .engine_snapshots
+        .as_ref()
+        .filter(|_| !session.is_human_vs_human())
+        .map(|snapshots| &snapshots.bot);
+    let sage = bot
+        .and_then(|bot| bot.open_sage.clone())
+        .map(crate::engines::SageEngine::for_play)
+        .transpose()?;
+    let tachiai = bot
+        .and_then(|bot| bot.tachiai.clone())
+        .map(crate::engines::TachiEngine::new);
+    let external = match (&sage, &tachiai) {
+        (Some(sage), _) => Some(external::ExternalBot::Sage(sage)),
+        (None, Some(tachiai)) => Some(external::ExternalBot::TachiAi(
+            tachiai,
+            session.engine.plies,
+        )),
+        (None, None) => None,
+    };
+    if let Some(bot) = external {
+        return external::advance(
             session,
             &bot,
             &session.rules_engine(path)?,

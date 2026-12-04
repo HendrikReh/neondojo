@@ -1,7 +1,9 @@
 //! TachiAI: the native port of BGBlitz's evaluator (`neondojo-tachiai`),
 //! run in process on the weights of a local BGBlitz install.
 //!
-//! Analysis only: checker plays, cube decisions and whole games. A saved
+//! Analysis (checker plays, cube decisions and whole games) and bot play:
+//! the checker play BGBlitz's bot chooses, its cube actions and whether it
+//! accepts a resignation. GNUbg runs the game; TachiAI only decides. A saved
 //! [`TachiSnapshot`] pins the install, weight set and a SHA-256 of the files
 //! the evaluator reads; a job whose files changed fails instead of
 //! evaluating with other weights.
@@ -402,6 +404,16 @@ impl TachiEngine {
         self
     }
 
+    /// A depth TachiAI plays at, in bot play or engine duels.
+    pub(crate) fn check_play_depth(plies: i32) -> Result<u32> {
+        let engine = super::EngineId::TachiAi;
+        ensure!(
+            engine.depths("play").contains(&plies) || engine.depths("duel").contains(&plies),
+            "TachiAI does not play at {plies}-ply"
+        );
+        Ok(plies as u32)
+    }
+
     pub(crate) fn check_depth(plies: i32) -> Result<u32> {
         ensure!(
             super::EngineId::TachiAi.depths("analysis").contains(&plies),
@@ -742,6 +754,153 @@ impl TachiEngine {
     }
 }
 
+impl TachiEngine {
+    /// The board after the checker play BGBlitz's bot makes with the dice
+    /// in the Match ID (`chooseMove` at `plies`: cubeless equity in money
+    /// play, match equity in match play); `None` when no checker can move.
+    pub(crate) async fn choose_checker(
+        &self,
+        position_id: &str,
+        match_id: &str,
+        plies: i32,
+    ) -> Result<Option<[i32; 26]>> {
+        let depth = Self::check_play_depth(plies)?;
+        let turn = Turn::decode(position_id, match_id)?;
+        let dice = turn.dice.context("TachiAI needs the dice to play")?;
+        self.run(move |evaluator| {
+            let game = match &turn.scoring {
+                Scoring::Money { .. } => None,
+                Scoring::Match { game, .. } => Some(game),
+            };
+            let plays =
+                evaluator.choose_move(&turn.board, turn.side, turn.side, dice, depth, 1, game);
+            Ok(plays.first().map(|play| play.position.to_absolute()))
+        })
+        .await
+    }
+
+    /// BGBlitz's cube decision before the roll of the player on roll: the
+    /// doubler, also while a double awaits the answer. Whether it doubles
+    /// (a double or redouble, not "too good"), and whether the opponent
+    /// takes.
+    pub(crate) async fn choose_cube(
+        &self,
+        position_id: &str,
+        match_id: &str,
+        plies: i32,
+    ) -> Result<CubeChoice> {
+        let depth = Self::check_play_depth(plies)?;
+        ensure!(
+            !self.snapshot.cubeless,
+            "A cubeless TachiAI profile has no cube decisions"
+        );
+        let turn = Turn::decode(position_id, match_id)?;
+        ensure!(turn.can_double, "The player on roll cannot double");
+        self.run(move |evaluator| {
+            let cube = evaluator.analyze_cube(&turn.board, turn.side, depth, &turn.scoring)?;
+            ensure!(
+                cube.no_double.is_some(),
+                "TachiAI computed no cube decision for this position"
+            );
+            Ok(CubeChoice {
+                double: cube.decision.is_double(),
+                take: cube.decision.response == neondojo_tachiai::CubeResponse::Take,
+            })
+        })
+        .await
+    }
+
+    /// Whether the bot, `resigner`'s opponent, accepts a resignation of
+    /// `level` (1 single, 2 gammon, 3 backgammon): when the points it is
+    /// offered are worth at least the cubeful equity of playing on at
+    /// `plies`, the best play's when the dice are rolled.
+    pub(crate) async fn accepts_resignation(
+        &self,
+        position_id: &str,
+        match_id: &str,
+        plies: i32,
+        resigner: i32,
+        level: i32,
+    ) -> Result<bool> {
+        let depth = Self::check_play_depth(plies)?;
+        ensure!((1..=3).contains(&level), "Invalid resignation level");
+        ensure!(matches!(resigner, 0 | 1), "Invalid resigning player");
+        let id = MatchId::decode(match_id).context("Invalid GNUbg Match ID")?;
+        ensure!(
+            id.get(Field::DOUBLED) == 0,
+            "Cannot resign with cube response pending"
+        );
+        let turn = Turn::decode(position_id, match_id)?;
+        let cubeful = !self.snapshot.cubeless;
+        self.run(move |evaluator| {
+            let playing_on = match turn.dice {
+                Some(dice) => {
+                    checker_plays(evaluator, &turn, dice, depth, cubeful)?[0]
+                        .candidate
+                        .equity
+                }
+                None => {
+                    let cube =
+                        evaluator.analyze_cube(&turn.board, turn.side, depth, &turn.scoring)?;
+                    match &turn.scoring {
+                        Scoring::Money { .. } => cube.decision.cubeful,
+                        Scoring::Match { game, .. } => {
+                            game.emg(turn.side).to_money(cube.decision.cubeful)
+                        }
+                    }
+                }
+            };
+            let resigned = resignation_value(&turn, side(resigner), level);
+            Ok(if turn.player == resigner {
+                resigned <= playing_on
+            } else {
+                resigned >= playing_on
+            })
+        })
+        .await
+    }
+}
+
+/// What a resignation of `level` by `resigner` is worth to the player on
+/// roll, in [`Candidate::equity`]'s units: per cube in money play (a
+/// centred cube under the Jacoby rule counts it single), EMG in match play.
+fn resignation_value(turn: &Turn, resigner: Side, level: i32) -> f64 {
+    let sign = if turn.side == resigner { -1.0 } else { 1.0 };
+    match &turn.scoring {
+        Scoring::Money { cube, jacoby } => {
+            let points = if *jacoby && cube.owner.is_none() {
+                1
+            } else {
+                level
+            };
+            sign * f64::from(points)
+        }
+        Scoring::Match { game, .. } => {
+            let won = Equity {
+                win: 1.0,
+                gammon: if level >= 2 { 1.0 } else { 0.0 },
+                backgammon: if level >= 3 { 1.0 } else { 0.0 },
+                lose: 0.0,
+                gammon_lost: 0.0,
+                backgammon_lost: 0.0,
+                equity: f64::from(level),
+            };
+            let winner = resigner.opponent();
+            let mwc = game.match_equity(&won, winner);
+            let mwc = if turn.side == winner { mwc } else { 1.0 - mwc };
+            game.emg(turn.side).to_money(mwc)
+        }
+    }
+}
+
+/// The bot's cube actions in a position: whether the player on roll doubles
+/// and whether the opponent takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CubeChoice {
+    pub double: bool,
+    pub take: bool,
+}
+
 /// A legal play's position and value, for play feedback.
 pub(crate) struct LegalPlay {
     pub after: [i32; 26],
@@ -1033,11 +1192,159 @@ mod tests {
         );
     }
 
+    /// Position and Match IDs for `absolute` with `player` on roll.
+    fn ids(absolute: &[i32; 26], player: i32, length: i32, dice: [i32; 2]) -> (String, String) {
+        (
+            crate::backgammon::ids::position_id(absolute, player),
+            crate::backgammon::ids::match_id(length, [0, 0], 1, 3, false, false, player, dice),
+        )
+    }
+
+    #[tokio::test]
+    async fn the_bot_plays_the_opening_and_passes_when_blocked() {
+        let Some(engine) = installed().await else {
+            return;
+        };
+        for player in [0, 1] {
+            let start = crate::backgammon::initial_board();
+            let (pid, mid) = ids(&start, player, 0, [3, 1]);
+            let after = engine.choose_checker(&pid, &mid, 2).await.unwrap().unwrap();
+            // 8/5 6/5 in the mover's numbering.
+            let expected = crate::backgammon::checker_paths(&start, player, [3, 1])
+                .unwrap()
+                .into_iter()
+                .find(|path| {
+                    let mut steps: Vec<_> = path.steps.iter().map(|&(f, t, _)| (f, t)).collect();
+                    steps.sort_unstable();
+                    steps == [(6, 5), (8, 5)]
+                })
+                .unwrap()
+                .board;
+            assert_eq!(after, expected, "player {player}");
+        }
+        // White on the bar against Black's closed board.
+        let mut closed = [0; 26];
+        closed[25] = 1;
+        closed[1] = 14;
+        closed[19..=24].fill(-2);
+        closed[18] = -3;
+        let (pid, mid) = ids(&closed, 0, 0, [6, 4]);
+        assert_eq!(engine.choose_checker(&pid, &mid, 1).await.unwrap(), None);
+        assert!(engine.choose_checker(&pid, &mid, 5).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_bot_doubles_and_answers_like_bgblitz() {
+        let Some(engine) = installed().await else {
+            return;
+        };
+        // Last roll: White bears off 4 and 1 with 29 of 36 rolls; Black,
+        // with 19% to win, must pass.
+        let mut last_roll = [0; 26];
+        last_roll[4] = 1;
+        last_roll[1] = 1;
+        last_roll[24] = -1;
+        let (pid, mid) = ids(&last_roll, 0, 0, [0, 0]);
+        let cube = engine.choose_cube(&pid, &mid, 2).await.unwrap();
+        assert_eq!(
+            cube,
+            CubeChoice {
+                double: true,
+                take: false
+            }
+        );
+        let start = crate::backgammon::initial_board();
+        let (pid, mid) = ids(&start, 1, 7, [0, 0]);
+        let cube = engine.choose_cube(&pid, &mid, 2).await.unwrap();
+        assert_eq!(
+            cube,
+            CubeChoice {
+                double: false,
+                take: true
+            }
+        );
+        let cubeless = engine.clone().for_cubeless_checker();
+        assert!(cubeless.choose_cube(&pid, &mid, 2).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_bot_accepts_a_resignation_worth_playing_on() {
+        let Some(engine) = installed().await else {
+            return;
+        };
+        // White bears off her last checker next roll; Black, with none
+        // off and none home, is gammoned.
+        let mut gammon = [0; 26];
+        gammon[1] = 1;
+        gammon[7..=11].fill(-3);
+        // The bot (White) on roll; Black resigns.
+        let (pid, mid) = ids(&gammon, 0, 0, [0, 0]);
+        let accepts = async |level| {
+            engine
+                .accepts_resignation(&pid, &mid, 2, 1, level)
+                .await
+                .unwrap()
+        };
+        assert!(!accepts(1).await);
+        assert!(accepts(2).await);
+        assert!(accepts(3).await);
+        // Black, the resigner, on roll with the dice.
+        let (pid, mid) = ids(&gammon, 1, 0, [6, 5]);
+        let accepts = async |level| {
+            engine
+                .accepts_resignation(&pid, &mid, 2, 1, level)
+                .await
+                .unwrap()
+        };
+        assert!(!accepts(1).await);
+        assert!(accepts(2).await);
+        assert!(
+            engine
+                .accepts_resignation(&pid, &mid, 2, 1, 4)
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn resignations_are_valued_in_the_analysis_units() {
+        let start = crate::backgammon::initial_board();
+        let turn = |length, jacoby, owner| {
+            let mid = crate::backgammon::ids::match_id(
+                length,
+                [0, 0],
+                if owner == 3 { 1 } else { 2 },
+                owner,
+                false,
+                jacoby,
+                0,
+                [0, 0],
+            );
+            Turn::decode(&crate::backgammon::ids::position_id(&start, 0), &mid).unwrap()
+        };
+        // Money: per cube; the Jacoby rule counts a centred-cube gammon single.
+        let money = turn(0, false, 3);
+        assert_eq!(resignation_value(&money, Side::Black, 2), 2.0);
+        assert_eq!(resignation_value(&money, Side::White, 3), -3.0);
+        let jacoby = turn(0, true, 3);
+        assert_eq!(resignation_value(&jacoby, Side::Black, 2), 1.0);
+        assert_eq!(resignation_value(&turn(0, true, 0), Side::Black, 2), 2.0);
+        // Match: EMG, where a single game is worth exactly one.
+        let game = turn(5, false, 3);
+        let single = resignation_value(&game, Side::Black, 1);
+        let gammon = resignation_value(&game, Side::Black, 2);
+        assert!((single - 1.0).abs() < 1e-12, "{single}");
+        assert!(gammon > single);
+        assert!((resignation_value(&game, Side::White, 1) + 1.0).abs() < 1e-12);
+    }
+
     #[test]
     fn depths_follow_the_configuration() {
         assert!(TachiEngine::check_depth(1).is_ok());
         assert!(TachiEngine::check_depth(4).is_ok());
         assert!(TachiEngine::check_depth(5).is_err());
         assert!(TachiEngine::check_depth(0).is_err());
+        assert!(TachiEngine::check_play_depth(4).is_ok());
+        assert!(TachiEngine::check_play_depth(5).is_err());
     }
 }
