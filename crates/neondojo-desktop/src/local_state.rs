@@ -319,6 +319,8 @@ pub struct LocalUiState {
     pub tables: BTreeMap<String, TablePreferences>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_preview_width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study_board_width: Option<u32>,
     #[serde(default = "default_extras_tool")]
     pub extras_tool: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -354,6 +356,7 @@ impl Default for LocalUiState {
             positions: PositionsUiPrefs::default(),
             tables: BTreeMap::new(),
             card_preview_width: None,
+            study_board_width: None,
             extras_tool: default_extras_tool(),
             play_session_id: None,
             study: StudyUiPrefs::default(),
@@ -436,6 +439,9 @@ impl LocalUiState {
         }
         if let Some(width) = &mut self.card_preview_width {
             *width = (*width).clamp(240, 1680);
+        }
+        if let Some(width) = &mut self.study_board_width {
+            *width = (*width).clamp(360, 1680);
         }
         if !matches!(self.extras_tool.as_str(), "benchmark" | "duels" | "backup") {
             self.extras_tool = default_extras_tool();
@@ -702,6 +708,7 @@ mod tests {
                 show_played: true,
             },
             card_preview_width: Some(500),
+            study_board_width: Some(860),
             extras_tool: "duels".into(),
             play_session_id: Some(play_id),
             study: StudyUiPrefs {
@@ -734,6 +741,8 @@ mod tests {
         assert_eq!(loaded.analysis_board_widths.overview, Some(820));
         assert_eq!(loaded.analysis_board_widths.errors, Some(1680));
         assert_eq!(loaded.library.column_widths.get("huge"), Some(&2400));
+        assert_eq!(loaded.card_preview_width, Some(500));
+        assert_eq!(loaded.study_board_width, Some(860));
         assert_eq!(loaded.play_session_id, Some(play_id));
         assert!(loaded.study.independent_only);
         assert_eq!(loaded.study.pending_similar_practice.len(), 1);
