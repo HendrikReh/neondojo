@@ -50,7 +50,7 @@ Open **NeonDojo.app** in Finder. On your first launch, **Home** offers match imp
 | 4 | **Positions** | Browse saved positions and search every analyzed decision of a player. |
 | 5 | **Match database** | Import matches, organize them into databases, search, filter, export, and start bulk analyses. |
 | 6 | **Player database** | Look up players, their aliases, PR and match history. |
-| 7 | **Extras** | Run engine benchmarks and engine duels, back up the database, and check versions. |
+| 7 | **Extras** | Run engine benchmarks and engine duels, and back up the database. |
 | 8 | **Help** | Choose **NeonDojo manual** or **NeonGammon manual** to open the corresponding guide in your browser. |
 | 9 | **Profile** | Switch configuration profiles and see whether the current settings differ from the saved profile. |
 | 10 | **Settings** (gear) | Set the language, appearance, engines, error thresholds, playing defaults and board artwork. |
@@ -714,11 +714,11 @@ sequenceDiagram
 
 Details: [Database backup](../reference/extras.md#database-backup)
 
-### Versions
+### Versions (About NeonDojo)
 
 ![Versions shows the NeonDojo build and the availability of GNUbg and NeonGammon](images/extras-versions.webp)
 
-**Versions** shows the NeonDojo release version and build commit, the versions of GNU Backgammon and NeonGammon, and whether they are available. **Technical details** shows the full commit, the engine version output, and the **NeonGammon source** commit for recognized releases. **Copy version information** copies a report you can attach to a bug report.
+Open **NeonDojo → About NeonDojo** in the macOS menu bar to view the NeonDojo release version and build commit, copyright and license notice, the versions of GNU Backgammon and NeonGammon, and whether they are available. **Technical details** shows the full commit, the engine version output, and the **NeonGammon source** commit for recognized releases. **Copy version information** copies a report you can attach to a bug report.
 
 Details: [Version information](../reference/extras.md#version-information)
 

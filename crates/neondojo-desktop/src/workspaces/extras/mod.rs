@@ -1,10 +1,10 @@
-//! Extras workspace: Engine Benchmark, Engine Duels, Database Backup, and Version Info.
+//! Extras workspace: Engine Benchmark, Engine Duels, and Database Backup.
 //!
-//! Mirrors `web/src/workspaces/extras/ExtrasWorkspace.tsx`: keeps all 4 sub-tools
-//! mounted so live push subscriptions, active forms, and table state survive
-//! tab switches, normalizes `"duels"` / `"matches"` → `"duels"`, persists the
-//! active tool in [`LocalUiState::extras_tool`], and forwards child events
-//! (`SetBenchmarkBusy`, `OpenMatchInAnalysis`, `TriggerAppReset`) to `AppShell`.
+//! Keeps all 3 sub-tools mounted so live push subscriptions, active forms, and
+//! table state survive tab switches, normalizes `"duels"` / `"matches"` → `"duels"`,
+//! persists the active tool in [`LocalUiState::extras_tool`], and forwards child
+//! events (`SetBenchmarkBusy`, `OpenMatchInAnalysis`, `TriggerAppReset`) to `AppShell`.
+//! Version and engine information now lives in the `About NeonDojo` dialog (`versions`).
 
 pub mod backup;
 pub mod benchmark;
@@ -26,7 +26,6 @@ use gpui_kit::{
     TestSupportExt, Window, base::StyledExt, div, px,
 };
 use neondojo_i18n::I18n;
-use versions::VersionInfoView;
 
 /// Sub-tools hosted inside the Extras workspace.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,19 +34,17 @@ pub enum ExtrasTool {
     Benchmark,
     Duels,
     Backup,
-    Versions,
 }
 
 impl ExtrasTool {
-    pub const ALL: &'static [Self] = &[Self::Benchmark, Self::Duels, Self::Backup, Self::Versions];
+    pub const ALL: &'static [Self] = &[Self::Benchmark, Self::Duels, Self::Backup];
 
-    /// Normalizes `"benchmark"`, `"duels"` / `"matches"`, `"backup"`, and `"versions"`.
-    /// Unknown values fall back to [`Self::Benchmark`].
+    /// Normalizes `"benchmark"`, `"duels"` / `"matches"`, and `"backup"`.
+    /// Unknown or retired values (such as `"versions"`) fall back to [`Self::Benchmark`].
     pub fn parse_lossy(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
             "duels" | "matches" => Self::Duels,
             "backup" => Self::Backup,
-            "versions" => Self::Versions,
             _ => Self::Benchmark,
         }
     }
@@ -58,7 +55,6 @@ impl ExtrasTool {
             Self::Benchmark => "benchmark",
             Self::Duels => "duels",
             Self::Backup => "backup",
-            Self::Versions => "versions",
         }
     }
 
@@ -68,7 +64,6 @@ impl ExtrasTool {
             Self::Benchmark => "extras-tab-benchmark",
             Self::Duels => "extras-tab-duels",
             Self::Backup => "extras-tab-backup",
-            Self::Versions => "extras-tab-versions",
         }
     }
 }
@@ -78,14 +73,13 @@ pub(crate) fn engine_display_name(id: &str) -> &str {
     crate::review::engine_display_name(id)
 }
 
-/// Top-level GPUI Extras workspace hosting all 4 sub-tools.
+/// Top-level GPUI Extras workspace hosting Benchmark, Engine Duels, and Database Backup.
 pub struct ExtrasWorkspace {
     visible: bool,
     tool: ExtrasTool,
     benchmark: Entity<BenchmarkWorkspace>,
     duels: Entity<EngineMatchWorkspace>,
     backup: Entity<DatabaseBackupWorkspace>,
-    versions: Entity<VersionInfoView>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -99,7 +93,6 @@ impl ExtrasWorkspace {
         let benchmark = cx.new(|cx| BenchmarkWorkspace::new(window, cx));
         let duels = cx.new(|cx| EngineMatchWorkspace::new(window, cx));
         let backup = cx.new(|cx| DatabaseBackupWorkspace::new(window, cx));
-        let versions = cx.new(|cx| VersionInfoView::new(window, cx));
 
         let mut subscriptions = Vec::new();
         subscriptions.push(
@@ -144,7 +137,6 @@ impl ExtrasWorkspace {
             benchmark,
             duels,
             backup,
-            versions,
             _subscriptions: subscriptions,
         };
         workspace.sync_child_visibility(cx);
@@ -161,7 +153,7 @@ impl ExtrasWorkspace {
     }
 
     /// Selects an Extras sub-tool (`"benchmark"`, `"duels"` / `"matches"`,
-    /// `"backup"`, `"versions"`) and persists the canonical ID into
+    /// `"backup"`) and persists the canonical ID into
     /// [`LocalUiState::extras_tool`].
     pub fn select_tool(&mut self, tool: &str, cx: &mut Context<Self>) {
         let next = ExtrasTool::parse_lossy(tool);
@@ -194,9 +186,6 @@ impl ExtrasWorkspace {
         self.backup.update(cx, |child, cx| {
             child.set_visible(visible && tool == ExtrasTool::Backup, cx);
         });
-        self.versions.update(cx, |child, cx| {
-            child.set_visible(visible && tool == ExtrasTool::Versions, cx);
-        });
     }
 }
 
@@ -215,8 +204,6 @@ impl Render for ExtrasWorkspace {
                 .element_id(ExtrasTool::Duels.tab_element_id()),
             TextNavItem::new("backup", I18n::t(locale, "database-backup", "title"))
                 .element_id(ExtrasTool::Backup.tab_element_id()),
-            TextNavItem::new("versions", I18n::t(locale, "version-info", "tab"))
-                .element_id(ExtrasTool::Versions.tab_element_id()),
         ];
 
         let nav = TextNavBar::new("extras-sub-nav", nav_items)
@@ -235,7 +222,6 @@ impl Render for ExtrasWorkspace {
             ExtrasTool::Benchmark => self.benchmark.clone().into_any_element(),
             ExtrasTool::Duels => self.duels.clone().into_any_element(),
             ExtrasTool::Backup => self.backup.clone().into_any_element(),
-            ExtrasTool::Versions => self.versions.clone().into_any_element(),
         };
 
         div()
@@ -294,7 +280,7 @@ mod tests {
         assert_eq!(ExtrasTool::parse_lossy("matches"), ExtrasTool::Duels);
         assert_eq!(ExtrasTool::parse_lossy("MATCHES"), ExtrasTool::Duels);
         assert_eq!(ExtrasTool::parse_lossy("backup"), ExtrasTool::Backup);
-        assert_eq!(ExtrasTool::parse_lossy("versions"), ExtrasTool::Versions);
+        assert_eq!(ExtrasTool::parse_lossy("versions"), ExtrasTool::Benchmark);
         assert_eq!(ExtrasTool::parse_lossy("unknown"), ExtrasTool::Benchmark);
         assert_eq!(ExtrasTool::Duels.as_str(), "duels");
     }
@@ -343,11 +329,11 @@ mod tests {
             window.render_frame(cx);
             assert!(window.find("extras-workspace").visible());
 
-            // Switch across all 4 tabs, including `"matches"` -> `"duels"` normalization.
+            // Switch across all 3 tabs, including `"matches"` -> `"duels"` normalization.
+            assert!(window.try_find("extras-tab-versions").is_none());
             for (input, expected, expected_panel_id) in [
                 ("matches", ExtrasTool::Duels, "engine-match-workspace"),
                 ("backup", ExtrasTool::Backup, "database-backup-workspace"),
-                ("versions", ExtrasTool::Versions, "version-info-view"),
                 ("benchmark", ExtrasTool::Benchmark, "benchmark-workspace"),
                 ("duels", ExtrasTool::Duels, "engine-match-workspace"),
             ] {

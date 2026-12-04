@@ -4,7 +4,7 @@ How version information, engine benchmarks, engine duels and database backups be
 
 ## Version information
 
-Open **Extras → Versions** for the running NeonDojo version with its build commit, for example `1.1.0 (b9bff70)`, and the availability and versions of GNU Backgammon and NeonGammon. **Technical details** shows the complete build commit and engine version output and, for a recognized NeonGammon release (identified by its runtime artifact fingerprint), a **NeonGammon source** link to its source commit. **Copy version information** copies the full report for troubleshooting. If some of the information cannot be loaded, **Try again** reloads only the missing part and keeps what is already shown.
+Open **NeonDojo → About NeonDojo** in the macOS menu bar for the running NeonDojo version with its build commit, for example `2.0.0 (98a783c)`, copyright and license information, and the availability and versions of GNU Backgammon and NeonGammon. **Technical details** shows the complete build commit and engine version output and, for a recognized NeonGammon release (identified by its runtime artifact fingerprint), a **NeonGammon source** link to its source commit. **Copy version information** copies the full report for troubleshooting. If some of the information cannot be loaded, **Try again** reloads only the missing part and keeps what is already shown.
 
 `GET /api/version` returns the release version in `release` and the full commit ID in `commit`, or an empty `commit` when it is unavailable. The deprecated `version` field repeats the commit ID for earlier clients. `GET /api/engines` includes the repository and full source commit in the optional `fork` field.
 
