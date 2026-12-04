@@ -28,7 +28,10 @@ pub(crate) async fn check_analysis_readiness(
     let mut ids = input.validated_ids()?;
     let mut seen = BTreeSet::new();
     ids.retain(|id| seen.insert(*id));
-    let resolved = crate::learning::saved_position_cards(&s.pool, &ids).await?;
+    let resolved = match s.library() {
+        Some(library) => crate::learning::saved_position_cards_on_library(library, &ids).await?,
+        None => crate::learning::saved_position_cards(&s.pool, &ids).await?,
+    };
     let mut result = PositionAnalysisReadiness {
         analysis_required: 0,
         unavailable: 0,

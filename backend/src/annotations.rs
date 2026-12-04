@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
+mod sqlite;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
@@ -258,6 +260,9 @@ pub(crate) async fn load_target_annotation(
     kind: AnnotationKind,
     id: Uuid,
 ) -> Result<Annotation, DomainError> {
+    if let Some(library) = state.library() {
+        return sqlite::load(library, kind, id).await;
+    }
     let (kind, id) = canonical_target(&state.pool, kind, id).await?;
     if !target_exists(&state.pool, kind, id).await? {
         return Err(DomainError::missing());
@@ -273,6 +278,9 @@ pub(crate) async fn load_game_move_annotations(
 ) -> Result<Vec<Annotation>, DomainError> {
     if game_no <= 0 {
         return Err(DomainError::invalid("game_no must be positive"));
+    }
+    if let Some(library) = state.library() {
+        return sqlite::game_moves(library, match_id, game_no).await;
     }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     crate::play::require_review_available_on(&mut *tx, match_id).await?;
@@ -391,6 +399,9 @@ pub(crate) async fn save_target_annotation(
     id: Uuid,
     update: AnnotationUpdate,
 ) -> Result<Annotation, DomainError> {
+    if let Some(library) = state.library() {
+        return sqlite::save(library, kind, id, validate_update(update)?).await;
+    }
     let (kind, id) = canonical_target(&state.pool, kind, id).await?;
     let update = validate_update(update)?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
@@ -508,6 +519,18 @@ pub(crate) async fn run_search_annotations(
     }
     let limit = limit(query.limit)?;
     let offset = crate::search::page_offset(query.page, query.after.is_some(), limit)?;
+    if let Some(library) = state.library() {
+        let search = sqlite::Search {
+            pattern: (!q.is_empty()).then(|| literal_pattern(q)),
+            tag,
+            kind: query.kind,
+            database_id: query.database_id,
+            after: query.after,
+            offset,
+            limit,
+        };
+        return sqlite::search(library, search).await;
+    }
     let mut sql = QueryBuilder::<Postgres>::new("");
     if offset.is_some() {
         sql.push("WITH filtered AS NOT MATERIALIZED (");
@@ -587,6 +610,9 @@ pub(crate) async fn list_annotation_tags(
 ) -> Result<Vec<String>, DomainError> {
     let q = normalize_tag(query.q.as_deref().unwrap_or(""))?;
     let limit = limit(query.limit)?;
+    if let Some(library) = state.library() {
+        return sqlite::tags(library, literal_pattern(&q), limit, query.database_id).await;
+    }
     let tags = sqlx::query_scalar(&format!(
         "SELECT DISTINCT tag FROM {ANNOTATION_MATCH_JOIN_SQL} JOIN matches m ON m.id={ANNOTATION_MATCH_UUID_EXPR} CROSS JOIN LATERAL unnest(a.tags) AS tag WHERE tag LIKE $1 AND ($3::uuid IS NULL OR m.database_id=$3) ORDER BY tag LIMIT $2"
     ))

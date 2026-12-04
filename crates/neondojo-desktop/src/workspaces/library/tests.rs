@@ -1830,10 +1830,20 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
             Some("white")
         );
 
-        // import_paths handles unsupported/hidden folder gracefully offline.
+        // import_paths returns before the folder is walked: the walk runs on the
+        // background executor, so the UI thread never blocks on a large folder.
         workspace.update(cx, |ws, cx| {
             ws.import_paths(vec![import_dir.clone()], cx);
         });
+        assert!(workspace.read(cx).import_run.is_none());
+    })
+    .expect("headless position and columns checks");
+
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| {
+        // The walked folder holds only unsupported and hidden files, which the
+        // import reports offline.
         window.render_frame(cx);
         assert!(window.find("library-import-run-panel").visible());
         let run = workspace.read(cx).import_run.as_ref().expect("import run");
@@ -1842,7 +1852,7 @@ async fn headless_position_search_occurrence_columns_column_picker_and_import_pa
         assert_eq!(run.ignored_hidden, 1);
         assert!(run.error.is_some());
     })
-    .expect("headless position, columns, and import checks");
+    .expect("headless import checks");
 }
 
 #[test]

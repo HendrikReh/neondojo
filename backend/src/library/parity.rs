@@ -44,6 +44,11 @@ impl Transcript {
         outcome
     }
 
+    /// The recorded steps, for a scenario's coverage checks.
+    pub(crate) fn steps(&self) -> &[Value] {
+        &self.steps
+    }
+
     fn neutralize(&mut self, value: &mut Value) {
         match value {
             Value::String(text) if Uuid::try_parse(text).is_ok() => {
@@ -61,7 +66,9 @@ impl Transcript {
             Value::Array(items) => items.iter_mut().for_each(|item| self.neutralize(item)),
             Value::Object(fields) => {
                 for (key, field) in fields {
-                    if matches!(key.as_str(), "created_at" | "updated_at") && field.is_string() {
+                    if matches!(key.as_str(), "created_at" | "updated_at" | "saved_at")
+                        && field.is_string()
+                    {
                         *field = json!("time");
                     } else {
                         self.neutralize(field);

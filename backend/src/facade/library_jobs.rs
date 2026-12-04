@@ -1,7 +1,6 @@
 //! Committed Library analysis progress for visible matches and tracked bulk jobs.
 use super::BackendFacade;
 use crate::{
-    database_pool::begin_read_snapshot,
     databases::{self, LibraryBulkJobStatus},
     domain_error::DomainError,
     job_events::{JobEventKind, JobNotification},
@@ -51,14 +50,9 @@ impl LibraryJobScope {
             ),
             ([], jobs) => (Vec::new(), facade.library_bulk_job_statuses(jobs).await?),
             (matches, jobs) => {
-                // A commit between reads must not give the row and bulk panel different statuses.
                 let _guard = facade.db_access_guard()?;
-                let mut tx = begin_read_snapshot(&facade.state.pool).await?;
-                let rows =
-                    databases::library_analysis_statuses(&mut *tx, matches, changed_job).await?;
-                let bulk = databases::library_bulk_job_statuses(&mut *tx, jobs).await?;
-                tx.commit().await.map_err(anyhow::Error::from)?;
-                (rows, bulk)
+                databases::library_job_statuses_in(&facade.state, matches, changed_job, jobs)
+                    .await?
             }
         };
         let missing_row = changed_job.is_none() && rows.len() < self.rows.len();

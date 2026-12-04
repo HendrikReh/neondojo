@@ -8,6 +8,8 @@ use sqlx::{Postgres, Transaction};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
+mod sqlite;
+
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct PositionBookmark {
     /// UUID of the exact imported occurrence, retaining its player and source context.
@@ -63,6 +65,9 @@ pub(crate) async fn read_bookmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<PositionBookmark, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return sqlite::read(library, id).await;
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     lock_position(&mut tx, id).await?;
     let bookmark = load_bookmark(&mut tx, id).await?;
@@ -83,6 +88,11 @@ pub(crate) async fn create_bookmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<PositionBookmark, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        let bookmark = sqlite::create(library, id).await?;
+        state.wake_browse_saved_positions();
+        return Ok(bookmark);
+    }
     crate::imported_analysis::projections::prepare_bookmark_source(&state.pool, id)
         .await
         .map_err(anyhow::Error::from)?;
@@ -116,6 +126,9 @@ pub(crate) async fn delete_bookmark(
     state: &AppState,
     id: Uuid,
 ) -> Result<(), crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return sqlite::delete(library, id).await;
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     lock_position(&mut tx, id).await?;
     sqlx::query("DELETE FROM saved_positions WHERE position_uuid=$1")
@@ -142,6 +155,9 @@ pub(crate) async fn batch_delete_bookmarks(
         .into_iter()
         .collect();
     unique.sort_unstable();
+    if let Some(library) = state.library() {
+        return sqlite::delete_many(library, unique).await;
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Lock owning matches in deterministic UUID order to avoid deadlocks with match deletion.
     let _owners: Vec<Uuid> = sqlx::query_scalar(

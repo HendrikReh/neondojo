@@ -207,7 +207,11 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
             Ok(Opened::Postgres(pool))
         }
         // Recovery of interrupted work moves here with the areas that own it.
-        Storage::Library(path) => Ok(Opened::Library(crate::library::Library::open(path).await?)),
+        Storage::Library(path) => {
+            let library = crate::library::Library::open(path).await?;
+            crate::jobs::sqlite::recover_expired(library.store()).await?;
+            Ok(Opened::Library(library))
+        }
     }
 }
 
@@ -272,12 +276,13 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
 
 fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()> {
     let mut workers = JoinSet::new();
-    // Every worker reads its queue from PostgreSQL. Each one starts on a
-    // library once its area has moved there.
+    // The analysis job worker runs on both stores. Every other worker reads
+    // its queue from PostgreSQL and starts on a library once its area has
+    // moved there.
+    workers.spawn(crate::jobs::worker(state.clone(), stop.clone()));
     if state.library().is_some() {
         return workers;
     }
-    workers.spawn(crate::jobs::worker(state.clone(), stop.clone()));
     workers.spawn(crate::browse_indexes::worker(state.clone()));
     workers.spawn(crate::match_assessment::worker(state.clone()));
     workers.spawn(crate::engine_matches::worker(state.clone()));
@@ -397,8 +402,13 @@ mod tests {
             // The settings area runs on the library.
             let settings = facade.get_settings().await.unwrap();
             assert_eq!(settings.gnubg_path, config().gnubg_binary);
+            // So do the analysis jobs, with their worker.
+            let job = facade.get_job(uuid::Uuid::nil()).await.unwrap_err();
+            assert_eq!(job.kind, crate::domain_error::ErrorKind::NotFound);
             // An area that has not moved there says so.
-            let unported = facade.get_job(uuid::Uuid::nil()).await.unwrap_err();
+            let Err(unported) = facade.list_benchmarks().await else {
+                panic!("benchmarks run on PostgreSQL only");
+            };
             assert_eq!(
                 unported.kind,
                 crate::domain_error::ErrorKind::ServiceUnavailable
