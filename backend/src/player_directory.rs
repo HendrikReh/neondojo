@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
+pub(crate) mod sqlite;
 mod virtual_profiles;
 pub use virtual_profiles::{
     MyPlayerProfile, MyPlayerProfileWrite, VirtualPlayerCreate, VirtualPlayerDetails,
@@ -201,24 +202,72 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc
 }
 
+/// A validated directory request, shared by both stores.
+struct ListPlan {
+    search: String,
+    /// The `LIKE` pattern of the lowercase search.
+    pattern: String,
+    /// Rows to skip on a numbered page; `None` without one.
+    offset: Option<i64>,
+    descending: bool,
+}
+
+impl ListPlan {
+    fn new(params: &PlayerQuery) -> Result<Self, DomainError> {
+        let search = params.q.as_deref().unwrap_or("").trim();
+        if search.chars().count() > 240 {
+            return Err(DomainError::invalid("Player search is too long"));
+        }
+        let offset = crate::search::page_offset(params.page, params.after.is_some(), 50)?;
+        let descending = match params.direction {
+            Some(direction) => direction == PlayerSortDirection::Desc,
+            None => params.sort != PlayerSort::Name,
+        };
+        if params.after.is_some() && (params.sort != PlayerSort::Name || descending) {
+            return Err(DomainError::invalid(
+                "A cursor continues the name order only; use page with another sort",
+            ));
+        }
+        Ok(Self {
+            search: search.to_owned(),
+            pattern: literal_pattern(search),
+            offset,
+            descending,
+        })
+    }
+
+    /// One more row than a page: the page and whether another follows.
+    fn page(items: Vec<PlayerSearchHit>, total: Option<i64>) -> PlayerPage {
+        let mut items = items;
+        let next_cursor = if items.len() > 50 {
+            items.pop();
+            items.last().map(|item| item.profile.id)
+        } else {
+            None
+        };
+        PlayerPage {
+            items,
+            next_cursor,
+            total,
+        }
+    }
+}
+
 pub(crate) async fn list_players_service(
-    pool: &PgPool,
+    state: &AppState,
     params: PlayerQuery,
 ) -> Result<PlayerPage, DomainError> {
-    let search = params.q.as_deref().unwrap_or("").trim();
-    if search.chars().count() > 240 {
-        return Err(DomainError::invalid("Player search is too long"));
+    let plan = ListPlan::new(&params)?;
+    if let Some(library) = state.library() {
+        return sqlite::list(library, params, plan).await;
     }
-    let offset = crate::search::page_offset(params.page, params.after.is_some(), 50)?;
-    let descending = match params.direction {
-        Some(direction) => direction == PlayerSortDirection::Desc,
-        None => params.sort != PlayerSort::Name,
-    };
-    if params.after.is_some() && (params.sort != PlayerSort::Name || descending) {
-        return Err(DomainError::invalid(
-            "A cursor continues the name order only; use page with another sort",
-        ));
-    }
+    let pool = &state.pool;
+    let ListPlan {
+        search,
+        pattern,
+        offset,
+        descending,
+    } = plan;
     let direction = if descending { "DESC" } else { "ASC" };
     // The page is chosen from the profiles, the final order from its rows.
     let (page_order, row_order) = match params.sort {
@@ -240,7 +289,7 @@ pub(crate) async fn list_players_service(
          AND ($3::uuid IS NULL OR p.id<>$3)
          AND ($1='' OR lower({DISPLAY_NAME}) LIKE $2 OR EXISTS (SELECT 1 {MATCHING_ALIAS}))"
     );
-    let pattern = literal_pattern(search);
+    let search = search.as_str();
     let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
     let total = if offset.is_some() {
         Some(
@@ -257,7 +306,7 @@ pub(crate) async fn list_players_service(
     } else {
         None
     };
-    let mut items = sqlx::query_as::<_, PlayerSearchHit>(&format!(
+    let items = sqlx::query_as::<_, PlayerSearchHit>(&format!(
         "WITH page AS MATERIALIZED (
            SELECT p.id,p.first_name,p.last_name,p.version,{DISPLAY_NAME} AS display_name
            FROM player_profiles p
@@ -295,24 +344,17 @@ pub(crate) async fn list_players_service(
     .await
     .map_err(anyhow::Error::from)?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    let next_cursor = if items.len() > 50 {
-        items.pop();
-        items.last().map(|item| item.profile.id)
-    } else {
-        None
-    };
-    Ok(PlayerPage {
-        items,
-        next_cursor,
-        total,
-    })
+    Ok(ListPlan::page(items, total))
 }
 
 pub(crate) async fn get_player_details_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
 ) -> Result<PlayerDetails, DomainError> {
-    Ok(details(pool, id).await?)
+    if let Some(library) = state.library() {
+        return library.read(move |db| sqlite::details(db, id)).await;
+    }
+    Ok(details(&state.pool, id).await?)
 }
 
 #[utoipa::path(get,path="/api/players",operation_id="list_players",params(PlayerQuery),responses((status=200,body=PlayerPage),(status=422,body=ErrorBody)),tag="Players")]
@@ -320,7 +362,7 @@ async fn list(
     State(state): State<AppState>,
     Query(params): Query<PlayerQuery>,
 ) -> ApiResult<Json<PlayerPage>> {
-    Ok(Json(list_players_service(&state.pool, params).await?))
+    Ok(Json(list_players_service(&state, params).await?))
 }
 
 #[utoipa::path(get,path="/api/players/{id}",operation_id="get_player",params(("id"=Uuid,Path)),responses((status=200,body=PlayerDetails),(status=404,body=ErrorBody)),tag="Players")]
@@ -328,7 +370,7 @@ async fn detail(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<PlayerDetails>> {
-    Ok(Json(get_player_details_service(&state.pool, id).await?))
+    Ok(Json(get_player_details_service(&state, id).await?))
 }
 
 async fn details(pool: &PgPool, id: Uuid) -> ApiResult<PlayerDetails> {
@@ -398,6 +440,99 @@ impl RatingLoss {
     }
 }
 
+/// The ratings of one player scope, built from its rated sides of the
+/// candidate analyses. Both stores feed it the rows of each match together.
+#[derive(Default)]
+pub(super) struct RatingHistory {
+    totals: BTreeMap<String, RatingTotals>,
+    /// Points with the side they rate, which orders the points of one match.
+    history: Vec<(i16, PlayerRatingPoint)>,
+}
+
+impl RatingHistory {
+    /// Add the side `side` of the analysis `result` of `match_id`.
+    /// `checker_loss` is the sum of its saved checker losses, `None` when the
+    /// job saved none; older jobs keep only totals and cannot be split.
+    pub(super) fn add(
+        &mut self,
+        match_id: Uuid,
+        side: i16,
+        result: &serde_json::Value,
+        date: chrono::NaiveDate,
+        checker_loss: Option<f64>,
+    ) {
+        let Some(rating) = match_performance_rating(result) else {
+            return;
+        };
+        let player = &rating.players[side as usize];
+        let Some(value) = player.value else {
+            return;
+        };
+        let checker_count = i64::from(player.unforced_checker_moves);
+        let cube_count = i64::from(player.close_cube_decisions);
+        let decisions = checker_count + cube_count;
+        let total = self.totals.entry(rating.profile.clone()).or_default();
+        total
+            .overall
+            .include(player.normalized_equity_loss, decisions);
+        if total.last_match != Some(match_id) {
+            total.matches += 1;
+            total.last_match = Some(match_id);
+        }
+        let (checker_value, cube_value) = match checker_loss {
+            Some(saved_loss) => {
+                let checker = saved_loss.min(player.normalized_equity_loss);
+                let cube = player.normalized_equity_loss - checker;
+                total.checker.include(checker, checker_count);
+                total.cube.include(cube, cube_count);
+                (
+                    performance_rating_value(checker, checker_count),
+                    performance_rating_value(cube, cube_count),
+                )
+            }
+            None => (None, None),
+        };
+        self.history.push((
+            side,
+            PlayerRatingPoint {
+                match_id,
+                date,
+                profile: rating.profile,
+                value,
+                decisions,
+                checker_value,
+                cube_value,
+            },
+        ));
+    }
+
+    /// The ratings by profile and the points, oldest first. Points of one
+    /// match follow by profile and side.
+    pub(super) fn finish(self) -> (Vec<PlayerRating>, Vec<PlayerRatingPoint>) {
+        let mut history = self.history;
+        history.sort_by(|(a_side, a), (b_side, b)| {
+            (a.date, a.match_id, &a.profile, a_side).cmp(&(b.date, b.match_id, &b.profile, b_side))
+        });
+        let ratings = self
+            .totals
+            .into_iter()
+            .filter_map(|(profile, total)| {
+                total.overall.value().map(|value| PlayerRating {
+                    profile,
+                    value,
+                    match_count: total.matches,
+                    checker_value: total.checker.value(),
+                    cube_value: total.cube.value(),
+                })
+            })
+            .collect();
+        (
+            ratings,
+            history.into_iter().map(|(_, point)| point).collect(),
+        )
+    }
+}
+
 /// Ratings of a real profile, or of a virtual profile when `virtual_profile`.
 async fn ratings(
     pool: &PgPool,
@@ -420,9 +555,9 @@ async fn ratings(
            ) j
          )
          SELECT c.match_uuid,p.side,c.result,c.played,
-                -- Null when the job saved no checker decisions for this player;
-                -- older jobs keep only totals and cannot be split.
-                (SELECT sum(a.equity_loss)::float8 FROM move_analyses a
+                -- Null when the job saved no checker decisions for this player.
+                -- Added in id order, as the library adds them.
+                (SELECT sum(a.equity_loss ORDER BY a.id)::float8 FROM move_analyses a
                  WHERE a.job_id=c.job_id AND a.kind='checker' AND a.player=p.side) AS checker_loss
          FROM candidates c
          JOIN participants p ON p.match_id=c.match_uuid ORDER BY c.match_uuid"
@@ -431,71 +566,24 @@ async fn ratings(
         sqlx::query_as::<_, (Uuid, i16, serde_json::Value, chrono::NaiveDate, Option<f64>)>(&sql)
             .bind(id)
             .fetch(pool);
-    let mut totals = BTreeMap::<String, RatingTotals>::new();
-    let mut history = Vec::new();
+    let mut ratings = RatingHistory::default();
     while let Some((match_id, side, result, date, checker_loss)) = rows.try_next().await? {
-        if let Some(rating) = match_performance_rating(&result) {
-            let player = &rating.players[side as usize];
-            if let Some(value) = player.value {
-                let checker_count = i64::from(player.unforced_checker_moves);
-                let cube_count = i64::from(player.close_cube_decisions);
-                let decisions = checker_count + cube_count;
-                let total = totals.entry(rating.profile.clone()).or_default();
-                total
-                    .overall
-                    .include(player.normalized_equity_loss, decisions);
-                if total.last_match != Some(match_id) {
-                    total.matches += 1;
-                    total.last_match = Some(match_id);
-                }
-                let (checker_value, cube_value) = match checker_loss {
-                    Some(saved_loss) => {
-                        let checker = saved_loss.min(player.normalized_equity_loss);
-                        let cube = player.normalized_equity_loss - checker;
-                        total.checker.include(checker, checker_count);
-                        total.cube.include(cube, cube_count);
-                        (
-                            performance_rating_value(checker, checker_count),
-                            performance_rating_value(cube, cube_count),
-                        )
-                    }
-                    None => (None, None),
-                };
-                history.push(PlayerRatingPoint {
-                    match_id,
-                    date,
-                    profile: rating.profile,
-                    value,
-                    decisions,
-                    checker_value,
-                    cube_value,
-                });
-            }
-        }
+        ratings.add(match_id, side, &result, date, checker_loss);
     }
-    history.sort_by(|a, b| a.date.cmp(&b.date).then(a.match_id.cmp(&b.match_id)));
-    let ratings = totals
-        .into_iter()
-        .filter_map(|(profile, total)| {
-            total.overall.value().map(|value| PlayerRating {
-                profile,
-                value,
-                match_count: total.matches,
-                checker_value: total.checker.value(),
-                cube_value: total.cube.value(),
-            })
-        })
-        .collect();
-    Ok((ratings, history))
+    Ok(ratings.finish())
 }
 
 pub(crate) async fn update_player_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     body: PlayerNameWrite,
 ) -> Result<PlayerDetails, DomainError> {
-    let first_name = clean_name(&body.first_name, 120)?;
-    let last_name = clean_name(&body.last_name, 120)?;
+    let first_name = clean_name(&body.first_name, 120)?.to_owned();
+    let last_name = clean_name(&body.last_name, 120)?.to_owned();
+    if let Some(library) = state.library() {
+        return sqlite::update(library, id, first_name, last_name, body.version).await;
+    }
+    let pool = &state.pool;
     let changed = sqlx::query(
         "UPDATE player_profiles SET first_name=$2,last_name=$3,version=version+1 WHERE id=$1 AND version=$4",
     )
@@ -523,11 +611,15 @@ async fn update(
     Path(id): Path<Uuid>,
     Json(body): Json<PlayerNameWrite>,
 ) -> ApiResult<Json<PlayerDetails>> {
-    Ok(Json(update_player_service(&state.pool, id, body).await?))
+    Ok(Json(update_player_service(&state, id, body).await?))
 }
 
 fn stale() -> ApiError {
     conflict("Player profile changed; reload before saving")
+}
+
+fn alias_taken() -> ApiError {
+    conflict("Alias already belongs to a profile")
 }
 
 fn clean_name(value: &str, max: usize) -> ApiResult<&str> {
@@ -539,13 +631,17 @@ fn clean_name(value: &str, max: usize) -> ApiResult<&str> {
 }
 
 pub(crate) async fn merge_players_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     body: PlayerMerge,
 ) -> Result<PlayerDetails, DomainError> {
     if id == body.source_id {
         return Err(DomainError::invalid("Choose a different player"));
     }
+    if let Some(library) = state.library() {
+        return sqlite::merge(library, id, body).await;
+    }
+    let pool = &state.pool;
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     let profiles: Vec<(Uuid, i64)> = sqlx::query_as(
         "SELECT id,version FROM player_profiles WHERE id=ANY($1) ORDER BY id FOR UPDATE",
@@ -600,7 +696,7 @@ async fn merge(
     Path(id): Path<Uuid>,
     Json(body): Json<PlayerMerge>,
 ) -> ApiResult<Json<PlayerDetails>> {
-    Ok(Json(merge_players_service(&state.pool, id, body).await?))
+    Ok(Json(merge_players_service(&state, id, body).await?))
 }
 
 /// Source identifiers accepted when adding an alias. An empty identifier covers other sources.
@@ -608,7 +704,7 @@ pub const PLAYER_ALIAS_PLATFORMS: &[&str] =
     &["", "backgammongalaxy.com", "opengammon.com", "neondojo"];
 
 pub(crate) async fn add_player_alias_service(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     body: PlayerAliasWrite,
 ) -> Result<PlayerDetails, DomainError> {
@@ -616,6 +712,11 @@ pub(crate) async fn add_player_alias_service(
     if name.is_empty() || !PLAYER_ALIAS_PLATFORMS.contains(&body.platform.as_str()) {
         return Err(DomainError::invalid("Invalid player alias"));
     }
+    if let Some(library) = state.library() {
+        let name = name.to_owned();
+        return sqlite::add_alias(library, id, body.platform, name, body.version).await;
+    }
+    let pool = &state.pool;
     let mut tx = pool.begin().await.map_err(anyhow::Error::from)?;
     let changed =
         sqlx::query("UPDATE player_profiles SET version=version+1 WHERE id=$1 AND version=$2")
@@ -631,7 +732,7 @@ pub(crate) async fn add_player_alias_service(
     let added = sqlx::query("INSERT INTO player_aliases(platform,name,profile_id) VALUES($1,$2,$3) ON CONFLICT(platform,name) DO NOTHING")
         .bind(body.platform).bind(name).bind(id).execute(&mut *tx).await.map_err(anyhow::Error::from)?.rows_affected();
     if added == 0 {
-        return Err(conflict("Alias already belongs to a profile").into());
+        return Err(alias_taken().into());
     }
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(details(pool, id).await?)
@@ -643,7 +744,7 @@ async fn add_alias(
     Path(id): Path<Uuid>,
     Json(body): Json<PlayerAliasWrite>,
 ) -> ApiResult<Json<PlayerDetails>> {
-    Ok(Json(add_player_alias_service(&state.pool, id, body).await?))
+    Ok(Json(add_player_alias_service(&state, id, body).await?))
 }
 
 #[derive(OpenApi)]

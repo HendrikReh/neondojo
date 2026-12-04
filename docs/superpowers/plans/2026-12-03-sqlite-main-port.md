@@ -149,7 +149,7 @@ Match import for all formats, collections, browse and search, match edits, delet
 - [x] **Library actions.** Copy, move, delete with retention, tags, emptying and deleting collections with matches, duplicates, export, and the progress of tracked whole-match jobs. Copying carries completed jobs, checkpoints, move analyses and job events, so this slice also writes the job and analysis revision rows PostgreSQL derives in triggers.
 - [x] **Notes, saved positions and bookmarks.** Annotations with tags and search text, saved positions, bookmarks and saved searches.
 - [x] **Position browser.** Filters, the either-die filter, the move catalog reads.
-- [ ] **Players.** Player directory, merges and aliases, virtual profiles, `player_match_sides` and `virtual_player_sides`, `player_scope`.
+- [x] **Players.** Player directory, merges and aliases, virtual profiles, `player_match_sides` and `virtual_player_sides`, `player_scope`.
 
 #### Collections and import as built
 
@@ -291,6 +291,38 @@ Match import for all formats, collections, browse and search, match edits, delet
 | Decisions of a game | | 0.3 ms | |
 
 About 22 ms of each browse with 2,000 saved positions is the check for missing plans and projections. Before the view changed, the same browses took 7 to 18 s and readiness of 100 took 9 s. `library::positions_tests::browse_timings_on_a_library_file` measures them and prints the query plans; it is ignored, needs `NEONDOJO_LIBRARY`, takes `NEONDOJO_SAVED` for the number of positions to save, and with `NEONDOJO_POSTGRES` also reads the source database.
+
+#### Players as built
+
+**Directory.** [`player_directory/sqlite.rs`](../../../backend/src/player_directory/sqlite.rs) lists, searches, pages and sorts profiles with the same filters, cursor and refusals. The parent module's `ListPlan` validates a request and assembles the page for both stores. Details read the aliases, the rateable matches from `player_match_sides` and the ratings. Renames, aliases and merges keep the version checks and refusals. A merge moves the aliases, gives the destination the source's virtual profile when it has none, bumps that virtual profile and deletes the source, in one write. The library has one writer, so the row locks PostgreSQL takes are not needed. The game count looks the games up by match (`g.match_uuid IN (…)`); PostgreSQL's `EXISTS` form scanned every game once per profile and took 33 ms for the first page of the real library instead of 3 ms.
+
+**Ratings.** `RatingHistory` builds a scope's ratings for both stores from the rated sides of each match's latest complete whole-match analysis per rating profile. The library finds that analysis as the one without a newer analysis of the same profile, where PostgreSQL uses `DISTINCT ON`. A side's saved checker losses are added in `move_analyses.id` order on both stores: PostgreSQL now sums with `ORDER BY a.id`, and the library adds the values in Rust. SQLite's `sum()` compensates rounding and PostgreSQL's does not, so `sum()` would differ in the last bits. The points of one match follow by rating profile and side; before, PostgreSQL's plan decided their order. A match without a played date uses its import date in UTC.
+
+**Virtual profiles.** [`player_directory/virtual_profiles/sqlite.rs`](../../../backend/src/player_directory/virtual_profiles/sqlite.rs) creates, renames, fills, empties and deletes virtual profiles and chooses "me", with the same version checks and refusals. A name another virtual profile has without regard to case is the same conflict, through the unique index on `nd_lower(name)`.
+
+**Player scope.** [`player_scope/sqlite.rs`](../../../backend/src/player_scope/sqlite.rs) holds the side SQL the ratings use and the name resolution: names, display names, choices and "me". Their callers, the mistake statistics, the decision search and transfer practice, move with steps 4 and 5. Until then only the parity test calls the name functions, and `expect(dead_code)` marks them, so the first caller has to remove the mark.
+
+**Known differences.** Names sort by `nd_lower` and then by code point, aliases and platforms by code point; PostgreSQL uses its database collation.
+
+**Parity.** [`library/players_tests.rs`](../../../backend/src/library/players_tests.rs) adds to the browse seed nine rated whole-match analyses: the latest and an older one of one rating profile, a second rating profile of the same match, saved decisions whose sum depends on the order they are added in, one without saved decisions, an incomplete one, one of an older source, one of a running competition, a finished money game with a side without decisions, and one of a match whose two sides are one profile. It adds 63 profiles listed by their own name (one with an umlaut, one with `%` and `_`), a profile sharing another's display name, one without aliases that comes to share a display name with one that has them, a second name for one of two profiles with the same match name, an alias moved to another profile, and a match without its game catalog. It transfers the seed and runs one scenario on both stores: the player scope's names, display names, choices and "me" for every match name, before and after; the directory walked by cursor and on numbered pages in every sort and direction, with searches and refusals; details; renames, aliases and merges with every refusal; virtual profiles created, renamed, filled, emptied and deleted; and "me" chosen, switched and cleared. It then compares profiles, virtual profiles and match sides row by row, and checks that the scenario reached its cases.
+
+**Mutations.** 42 mutations of the SQLite code (display name, listing and alias search, counts, sorts, cursor, exclusion, shared names and platforms, rating selection and history, merges, aliases, virtual profiles, "me" and the player scope) were caught in 41 cases by the parity test. The first run caught 35: the seed then gained what the survivors needed (an alias in capitals with an umlaut, a profile with two matches and a match without games, a name with `%` and `_`, two aliases that match one search, a profile without aliases sharing a display name, and a second name for one of two profiles with the same match name). The survivor drops the side from the order of a match's rating points; that ordering is shared Rust code, so both stores change together and parity cannot see it.
+
+**Timings.** On a clone of the real library (230 matches, 195 profiles), facade calls in one process, release build. PostgreSQL ran only the reads, on the live database, which had gained 5 matches and 2 profiles since the transfer:
+
+| Case | SQLite | PostgreSQL |
+| --- | --- | --- |
+| Directory, first page of 50 | 3.0 ms | 12.6 ms |
+| By matches, first page | 1.3 ms | 16.2 ms |
+| By games, page 2 with total | 1.2 ms | 7.2 ms |
+| Search names and aliases | 1.2 ms | 4.6 ms |
+| Details of the profile with the most matches (43 matches, 42 rating points) | 7.6 ms | 13.9 ms |
+| Virtual profiles | 8.2 ms | 12.3 ms |
+| Details of a virtual profile with 2 members and 19 matches | 2.4 ms | |
+| Names of one match name | 0.25 ms | 3.3 ms |
+| Choices of all 196 match names | 5.2 ms | 12.2 ms |
+
+`library::players_tests::players_timings_on_a_library_file` measures them and prints the plan of the game count; it is ignored, needs `NEONDOJO_LIBRARY`, and with `NEONDOJO_POSTGRES` also reads the source database.
 
 ### 4. Analysis and jobs
 

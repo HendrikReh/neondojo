@@ -44,6 +44,11 @@ impl Transcript {
         outcome
     }
 
+    /// The recorded steps, for a scenario's coverage checks.
+    pub(crate) fn steps(&self) -> &[Value] {
+        &self.steps
+    }
+
     fn neutralize(&mut self, value: &mut Value) {
         match value {
             Value::String(text) if Uuid::try_parse(text).is_ok() => {
