@@ -1042,12 +1042,20 @@ async fn moves_finish_while_an_analysis_block_holds_the_general_worker() {
         started.elapsed() < Duration::from_secs(5),
         "A move waited for the analysis block"
     );
-    // Other general work still waits for the block and ends at its deadline.
-    let waited = std::time::Instant::now();
-    let general = request(&analysis.profile, identity, Duration::from_millis(300)).await;
-    assert!(general.is_err(), "General work overlapped a game block");
-    assert!(waited.elapsed() < Duration::from_secs(2));
+    // Other background work waits for the block, however long it runs, and
+    // its time limit starts only afterwards.
+    let general = request(&analysis.profile, identity, Duration::from_millis(300));
+    tokio::pin!(general);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(600), general.as_mut())
+            .await
+            .is_err(),
+        "General work overlapped a game block"
+    );
     batch.finish().await.unwrap();
+    general
+        .await
+        .expect("General work failed after waiting for the game block");
     assert!(
         GENERAL.lock().await.is_some(),
         "The finished block lost its worker"
@@ -1611,4 +1619,103 @@ async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
     assert_eq!(result.trials, 0);
     assert_eq!(result.equities, [1.]);
     assert_eq!(result.errors, [Some(0.)]);
+}
+
+/// Runs `work` while running analyses hold every background CPU seat for an
+/// hour, then frees the seats. A time limit that counts this wait expires
+/// first. The paused clock skips the hour; it resumes before the seats are
+/// freed so that the work itself runs in real time.
+async fn after_an_hour_without_background_cpu<T>(work: impl std::future::Future<Output = T>) -> T {
+    let budget = HostCpuBudget::host().await;
+    let seats = budget
+        .acquire(budget.background_capacity(), Workload::Background)
+        .await
+        .unwrap();
+    tokio::time::pause();
+    let (result, ()) = tokio::join!(work, async move {
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        tokio::time::resume();
+        drop(seats);
+    });
+    result
+}
+
+#[tokio::test]
+async fn background_time_limits_start_after_the_cpu_wait() {
+    let _serial = serial().await;
+    let single = FakeWorker::new("healthy");
+    let identity = json!({"operation":"identity"});
+    after_an_hour_without_background_cpu(request(
+        &single.profile,
+        identity.clone(),
+        Duration::from_secs(5),
+    ))
+    .await
+    .expect("A background request counted the wait for CPU");
+    after_an_hour_without_background_cpu(restart(&single.profile))
+        .await
+        .expect("A restart counted the wait for CPU");
+    drop(GENERAL.lock().await.take());
+    assert_reaped(&single.pid()).await;
+
+    let analysis = FakeWorker::new("batch_healthy");
+    let mut batch = after_an_hour_without_background_cpu(VerifiedBatch::begin(&analysis.profile))
+        .await
+        .expect("A game analysis counted the wait for CPU before its first request");
+    after_an_hour_without_background_cpu(batch.request_costed(
+        json!({"operation":"checker", "force_board":vec![0; 26]}),
+        Duration::from_secs(5),
+    ))
+    .await
+    .expect("A game analysis request counted the wait for CPU");
+    after_an_hour_without_background_cpu(batch.finish())
+        .await
+        .expect("A game analysis counted the wait for CPU before its integrity check");
+    drop(GENERAL.lock().await.take());
+    assert_reaped(&analysis.pid()).await;
+
+    let rollouts = FakeWorker::new("rollout_healthy");
+    after_an_hour_without_background_cpu(rollout(
+        &rollouts.profile,
+        json!({"operation":"rollout_checker","trials":36}),
+        |_| async { Ok(()) },
+    ))
+    .await
+    .expect("A rollout counted the wait for CPU");
+    drop(GENERAL.lock().await.take());
+    assert_reaped(&rollouts.pid()).await;
+}
+
+/// Settings, the engine list, profile validation and duel creation wait for
+/// this check, so busy analysis jobs must not make GNUbg look unavailable.
+#[tokio::test]
+async fn gnubg_installation_check_runs_while_analyses_hold_every_background_seat() {
+    let _serial = serial().await;
+    let directory = tempfile::tempdir().unwrap();
+    let binary = directory.path().join("gnubg");
+    let started = directory.path().join("evaluating");
+    std::fs::write(
+        &binary,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'GNU Backgammon fixture'; exit 0; fi\ntouch '{}'\nexec sleep 60\n",
+            started.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let engine = crate::engine::Engine::new(binary.to_str().unwrap().to_owned())
+        .with_installation_timeout(Duration::from_secs(2));
+    let budget = HostCpuBudget::host().await;
+    let seats = budget
+        .acquire(budget.background_capacity(), Workload::Background)
+        .await
+        .unwrap();
+    // The fixture never answers the evaluation, so the check still times out;
+    // it must have reached the evaluation within its limit.
+    assert!(engine.check_installation().await.is_err());
+    drop(seats);
+    assert!(
+        started.is_file(),
+        "The installation check waited for a background CPU seat"
+    );
 }

@@ -98,8 +98,8 @@ pub fn open_window(
         cx.activate(true);
         cx.new(|cx| Review::new(storage, source, name, window, cx))
     })?;
-    use crate::keybindings::{CloseWindow, ImportMatchFiles, Quit};
-    use gpui_kit::{KeyBinding, Menu, MenuItem};
+    use crate::keybindings::{CloseWindow, ImportMatchFiles, OpenAbout, Quit};
+    use gpui_kit::{KeyBinding, Menu, MenuItem, component::WindowExt};
     let locale = current_locale(cx);
     let menu = |key| I18n::t(locale, "app", key);
     cx.bind_keys([KeyBinding::new("cmd-s", SaveDecisionNote, None)]);
@@ -107,7 +107,11 @@ pub fn open_window(
     cx.set_menus([
         Menu {
             name: "NeonDojo".into(),
-            items: vec![MenuItem::action(menu("menu.quit"), Quit)],
+            items: vec![
+                MenuItem::action(menu("menu.about"), OpenAbout),
+                MenuItem::separator(),
+                MenuItem::action(menu("menu.quit"), Quit),
+            ],
             disabled: false,
         },
         Menu {
@@ -130,6 +134,19 @@ pub fn open_window(
     ]);
     recovery::register_actions(window, &review, cx);
     install_exit_guard(window, &review, cx)?;
+    cx.on_action(move |_: &OpenAbout, cx| {
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, w, cx| {
+                if !w.has_active_dialog(cx) {
+                    crate::shell::open_about_modal_dialog(
+                        neondojo::api::version_info().release,
+                        w,
+                        cx,
+                    );
+                }
+            });
+        });
+    });
     let importer = review.clone();
     cx.on_action(move |_: &ImportMatchFiles, cx| {
         let _ = window.update(cx, |_, w, cx| {
@@ -1348,6 +1365,37 @@ mod tests {
             assert_eq!(d.comment, note);
             assert_eq!(d.version, 1);
             assert!(d.saved);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    async fn standalone_about_menu_action_shows_copyright_modal(cx: &mut TestAppContext) {
+        use crate::keybindings::OpenAbout;
+        use crate::shell::APP_COPYRIGHT;
+        use gpui_kit::{component::WindowExt, test::TestWindowExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("about.sqlite");
+        let window = cx.update(|cx| {
+            cx.background_executor().allow_parking();
+            initialize(cx, LocalUiState::default());
+            open_window(Storage::SqliteUnchecked(db_path), None, cx).unwrap()
+        });
+        cx.run_until_parked();
+
+        cx.dispatch_action(window, OpenAbout);
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+            assert!(window.find("about-modal-body").visible());
+            assert!(window.find("about-modal-copyright").visible());
+            assert_eq!(
+                window.find("about-modal-copyright").label(),
+                Some(APP_COPYRIGHT)
+            );
         })
         .unwrap();
     }

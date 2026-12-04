@@ -277,16 +277,21 @@ impl Engine {
 
     /// Check both the executable and its evaluation data. Dropping the timed-out
     /// evaluation kills its GNUbg child through `kill_on_drop`.
+    ///
+    /// Settings, the engine list, profile validation and duel creation wait for
+    /// this answer. It uses the foreground CPU reserve, so analyses that fill
+    /// the background seats cannot make GNUbg look unavailable.
     pub async fn check_installation(&self) -> Result<String> {
+        let engine = self.clone().interactive();
         with_shared_access(async {
             tokio::time::timeout(self.installation_timeout, async {
-                let version = self.version().await?;
+                let version = engine.version().await?;
                 ensure!(
                     version.starts_with("GNU Backgammon "),
                     "Executable is not GNUbg"
                 );
                 // 1-ply is the raw neural-net evaluation.
-                let analysis = self
+                let analysis = engine
                     .analyze("4HPwATDgc/ABMA", "cInlAAAAAAAE", 1, None)
                     .await?;
                 ensure!(
