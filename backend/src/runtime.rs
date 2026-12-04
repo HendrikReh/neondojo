@@ -209,7 +209,10 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
         // Recovery of interrupted work moves here with the areas that own it.
         Storage::Library(path) => {
             let library = crate::library::Library::open(path).await?;
-            crate::jobs::sqlite::recover_expired(library.store()).await?;
+            // This process owns the library and its worker has not started,
+            // so every running job was interrupted: resume it now instead of
+            // after its lease.
+            crate::jobs::sqlite::recover_interrupted(library.store()).await?;
             Ok(Opened::Library(library))
         }
     }
@@ -426,6 +429,80 @@ mod tests {
             let closed = facade.get_settings().await.unwrap_err();
             assert_eq!(closed.kind, crate::domain_error::ErrorKind::Internal);
         }
+    }
+
+    /// Jobs left running by a process that ended without releasing them are
+    /// recovered when the library opens again, before their lease runs out.
+    /// Whole-match jobs stay queued on a library, so the worker leaves the
+    /// recovered state for the test to read.
+    #[tokio::test]
+    async fn a_library_recovers_interrupted_jobs_when_it_opens() {
+        use crate::sqlite_store::codec::{Id, Micros};
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library.sqlite3");
+        let config = || {
+            let mut config = CoreConfig::on_library(library.clone());
+            config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
+            config
+        };
+        let runtime = CoreRuntime::start(config()).await.unwrap();
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/analysis-game1.sgf");
+        let imported = runtime
+            .facade()
+            .import_match_path(&source, None)
+            .await
+            .unwrap();
+        runtime.shutdown().await.unwrap();
+
+        // Two whole-match jobs whose leases hold for another day: one on its
+        // first attempt, one on its third.
+        let (retried, exhausted) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let now = chrono::Utc::now();
+        let db = rusqlite::Connection::open(&library).unwrap();
+        (crate::library::SCHEMA.functions)(&db).unwrap();
+        for (id, plies, attempts) in [(retried, 1, 1), (exhausted, 2, 3)] {
+            db.execute(
+                "INSERT INTO jobs (id, match_uuid, kind, plies, status, progress, attempts,
+                     lease_token, lease_until, source_revision, created_at, updated_at)
+                 VALUES (?1, ?2, 'match', ?3, 'running', 40, ?4, ?5, ?6, 0, ?7, ?7)",
+                rusqlite::params![
+                    Id(id),
+                    Id(imported.r#match.id),
+                    plies,
+                    attempts,
+                    Id(uuid::Uuid::new_v4()),
+                    Micros(now + chrono::Duration::days(1)),
+                    Micros(now),
+                ],
+            )
+            .unwrap();
+        }
+        drop(db);
+
+        let runtime = CoreRuntime::start(config()).await.unwrap();
+        let facade = runtime.facade();
+        let job = facade.get_job(retried).await.unwrap();
+        assert_eq!(
+            (job.status.as_str(), job.attempts, job.progress),
+            ("queued", 1, 40)
+        );
+        let job = facade.get_job(exhausted).await.unwrap();
+        assert_eq!(job.status, "failed");
+        assert_eq!(
+            job.error.as_deref(),
+            Some("Worker lease expired after 3 attempts")
+        );
+        let leases: i64 = rusqlite::Connection::open(&library)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM jobs WHERE lease_token IS NOT NULL OR lease_until IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leases, 0);
+        runtime.shutdown().await.unwrap();
     }
 
     #[sqlx::test(migrations = false)]

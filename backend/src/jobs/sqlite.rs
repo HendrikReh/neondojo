@@ -293,10 +293,10 @@ pub(crate) async fn cancel(library: &Store, id: Uuid) -> Result<Option<(bool, Jo
         .await
 }
 
-/// Requeue or fail the running jobs whose lease expired, as PostgreSQL's
-/// `RECOVER_EXPIRED`. PostgreSQL's `least(99, NULL)` is 99, so a checker
-/// rollout without lines keeps 99.
-fn recover_expired_in(tx: &WriteTx<'_>) -> Result<Vec<Uuid>> {
+/// Requeue or fail the running jobs whose lease expired, or every running
+/// job with `all`, as PostgreSQL's `RECOVER_EXPIRED`. PostgreSQL's
+/// `least(99, NULL)` is 99, so a checker rollout without lines keeps 99.
+fn recover_expired_in(tx: &WriteTx<'_>, all: bool) -> Result<Vec<Uuid>> {
     let mut expired = tx
         .prepare(
             "UPDATE jobs SET
@@ -314,10 +314,10 @@ fn recover_expired_in(tx: &WriteTx<'_>) -> Result<Vec<Uuid>> {
                      ELSE 0
                  END,
                  updated_at = ?1
-             WHERE status = 'running' AND lease_until < ?1
+             WHERE status = 'running' AND (?2 OR lease_until < ?1)
              RETURNING id, kind, status",
         )?
-        .query_map([Micros(tx.now())], |row| {
+        .query_map(params![Micros(tx.now()), all], |row| {
             Ok((
                 row.get::<_, Id>(0)?.0,
                 row.get::<_, String>(1)?,
@@ -337,9 +337,19 @@ fn recover_expired_in(tx: &WriteTx<'_>) -> Result<Vec<Uuid>> {
     Ok(expired.into_iter().map(|(id, _, _)| id).collect())
 }
 
-/// [`recover_expired`](super::recover_expired) on a library.
-pub(crate) async fn recover_expired(library: &Store) -> Result<usize> {
-    library.write(|tx| Ok(recover_expired_in(tx)?.len())).await
+/// Recover every job left running when the library was last open, before
+/// this process starts its worker.
+///
+/// PostgreSQL's [`recover_expired`](super::recover_expired) waits for a
+/// lease to expire, because another process may still hold it. A library
+/// has one owner, which [`Library::open`](crate::library::Library::open)
+/// guarantees with its file lock, so a lease found at open belongs to a
+/// process that is gone. Each job is requeued at once, or failed after its
+/// third attempt, exactly as an expired lease would be.
+pub(crate) async fn recover_interrupted(library: &Store) -> Result<usize> {
+    library
+        .write(|tx| Ok(recover_expired_in(tx, true)?.len()))
+        .await
 }
 
 /// A claim: the jobs whose lease expired and the job claimed, if any.
@@ -354,7 +364,7 @@ pub(crate) struct Claim {
 pub(crate) async fn claim(library: &Store, token: Uuid) -> Result<Claim> {
     library
         .write(move |tx| {
-            let expired = recover_expired_in(tx)?;
+            let expired = recover_expired_in(tx, false)?;
             let now = tx.now();
             let job = tx
                 .query_row(
