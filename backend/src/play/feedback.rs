@@ -404,8 +404,10 @@ pub(super) fn cube_alternatives(
         .collect()
 }
 
-/// TachiAI feedback: every legal move valued at the session's analysis
-/// depth, or the cube decision. `rating_decisions` stays 0, as for
+/// TachiAI feedback: every legal move, or the cube decision, at the
+/// session's analysis depth. Moves the search drops at that depth are
+/// valued at 2-ply at most (`TachiEngine::legal_plays`), so the best move
+/// is always one the search kept. `rating_decisions` stays 0, as for
 /// NeonGammon.
 async fn tachiai_alternatives(
     session: &PlaySession,
