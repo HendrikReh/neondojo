@@ -5,7 +5,17 @@
 //   raw <XGID>   1-ply evaluation of the position for the side on roll:
 //                board counts, the network that ran, its inputs and outputs,
 //                and the resulting Equity.
+//   flip <XGID>  the same, with the Equity reported for the other side (y).
 //   nets         the loaded networks with their dimensions.
+//   bebop on|off           switch the Bebop bearoff database (setUseBebop).
+//   bebop-tiebreak on|off  set Bebop's tie-break flag (bgblitz.bebop.c.C).
+//                          It defaults to "not plain forward pass", so it is
+//                          off here unless switched on, and on in the app.
+//   bebop-index            Bebop's position-index table.
+// Settings commands print nothing; every row records the Bebop settings.
+//
+// TACHIAI_ORACLE_FORWARD=app leaves BGBlitz's own forward pass in place (as
+// in the app) instead of the plain one; rows then carry no net or inputs.
 //
 // It reads BGBlitz internals whose names are obfuscated; if a BGBlitz update
 // renames them, this tool fails loudly instead of returning wrong data.
@@ -22,6 +32,8 @@ public final class TachiOracle {
     private static Object engine;
     private static final List<Object> nets = new ArrayList<>();
     private static final List<String> netNames = new ArrayList<>();
+    private static final boolean plain = !"app".equals(System.getenv("TACHIAI_ORACLE_FORWARD"));
+    private static boolean useBebop;
 
     public static void main(String[] args) throws Exception {
         init();
@@ -38,7 +50,20 @@ public final class TachiOracle {
                 } else if (line.equals("table")) {
                     System.out.println(tableJson());
                 } else if (line.startsWith("raw ")) {
-                    System.out.println(raw(line.substring(4).trim()));
+                    System.out.println(raw(line.substring(4).trim(), false));
+                } else if (line.startsWith("flip ")) {
+                    System.out.println(raw(line.substring(5).trim(), true));
+                } else if (line.startsWith("bebop ")) {
+                    useBebop = line.endsWith(" on");
+                    Class.forName("bgblitz.bot.tachiai.o").getMethod("setUseBebop", boolean.class)
+                        .invoke(engine, useBebop);
+                } else if (line.startsWith("bebop-tiebreak ")) {
+                    Class.forName("bgblitz.bebop.c").getMethod("a", boolean.class)
+                        .invoke(null, line.endsWith(" on"));
+                } else if (line.equals("bebop-index")) {
+                    Field h = Class.forName("bgblitz.bebop.j").getDeclaredField("h");
+                    h.setAccessible(true);
+                    System.out.println("{\"bebop_index\":" + java.util.Arrays.deepToString((int[][]) h.get(null)) + "}");
                 } else {
                     System.out.println("{\"error\":\"unknown command\"}");
                 }
@@ -53,8 +78,10 @@ public final class TachiOracle {
     private static void init() throws Exception {
         // Force the plain (non-incremental) Java forward pass so that the
         // network's input array holds the complete input vector afterwards.
-        Class<?> netBase = Class.forName("fbut.neuralnet.g");
-        netBase.getField("a").setBoolean(null, true);
+        if (plain) {
+            Class<?> netBase = Class.forName("fbut.neuralnet.g");
+            netBase.getField("a").setBoolean(null, true);
+        }
 
         Class<?> factory = Class.forName("bgblitz.bot.tachiai.p");
         engine = factory.getMethod("f").invoke(null);
@@ -134,7 +161,13 @@ public final class TachiOracle {
         return sb.append('}').toString();
     }
 
-    private static String raw(String xgid) throws Exception {
+    private static boolean bebopTiebreak() throws Exception {
+        Field c = Class.forName("bgblitz.bebop.c").getDeclaredField("C");
+        c.setAccessible(true);
+        return c.getBoolean(null);
+    }
+
+    private static String raw(String xgid, boolean flip) throws Exception {
         Class<?> xgidClass = Class.forName("bgblitz.XGID");
         Class<?> positionClass = Class.forName("bgblitz.Position");
         Object position = positionClass.getConstructor(xgidClass)
@@ -156,10 +189,12 @@ public final class TachiOracle {
         Class<?> boardClass = Class.forName("bgblitz.Board");
         Class.forName("bgblitz.bot.tachiai.o")
             .getMethod("evaluate", boardClass, int.class, int.class, equityClass, int.class, ctxClass)
-            .invoke(engine, board, who, who, equity, 1, ctx);
+            .invoke(engine, board, who, flip ? -who : who, equity, 1, ctx);
 
         StringBuilder sb = new StringBuilder("{\"xgid\":").append(quote(xgid));
-        sb.append(",\"who\":").append(who);
+        sb.append(",\"who\":").append(who).append(",\"y\":").append(flip ? -who : who);
+        sb.append(",\"bebop\":").append(useBebop).append(",\"tiebreak\":").append(bebopTiebreak());
+        sb.append(",\"forward\":").append(quote(plain ? "plain" : "app"));
         Method at = boardClass.getMethod("at", int.class, int.class);
         sb.append(",\"own\":").append(points(at, board, who));
         sb.append(",\"opp\":").append(points(at, board, -who));
@@ -175,6 +210,9 @@ public final class TachiOracle {
             .append(",\"backgammon_lost\":").append(backgammon.invoke(equity, false))
             .append(",\"equity\":").append(equityClass.getMethod("calculateEquity").invoke(equity))
             .append('}');
+        if (!plain) {
+            return sb.append('}').toString();
+        }
         int used = -1;
         for (int k = 0; k < nets.size(); k++) {
             double[] in = (double[]) inputs.get(nets.get(k));

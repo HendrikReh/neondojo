@@ -5,12 +5,13 @@
 //! (`system/bot/tachiai/` under [`DEFAULT_BGBLITZ_HOME`]).
 //!
 //! Status: the 1-ply evaluation ([`Evaluator::evaluate`]: network
-//! selection, input encoding, forward pass and output post-processing)
-//! matches BGBlitz 3.4.x bit for bit on the reference positions (see
-//! `tests/oracle.rs`). The Bebop bearoff database, the search, the cube and
+//! selection, input encoding, forward pass, output post-processing and the
+//! Bebop bearoff database) matches BGBlitz 3.4.x bit for bit on the
+//! reference positions (see `tests/oracle.rs`). The search, the cube and
 //! match equities are still to be ported.
 
 mod activation;
+mod bebop;
 mod board;
 mod encode;
 mod fdlibm;
@@ -19,9 +20,11 @@ mod net;
 mod outputs;
 mod select;
 
+use std::fmt;
 use std::path::Path;
 
 pub use activation::SigmoidTable;
+pub use bebop::{Bebop, BebopError};
 pub use board::{Board, BoardError, Side};
 /// Java's `StrictMath.exp`, which BGBlitz's sigmoid table is built with.
 pub use fdlibm::exp as strict_exp;
@@ -73,49 +76,117 @@ pub fn postprocess(
     (out, equity)
 }
 
+/// What answered a 1-ply evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// One side has borne off all its checkers; no network runs.
+    GameOver,
+    Net(NetKind),
+    /// The Bebop bearoff database.
+    Bebop,
+}
+
 /// The result of a 1-ply evaluation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Evaluation {
-    /// The network that ran, `None` for a finished game.
-    pub net: Option<NetKind>,
+    pub source: Source,
     /// The clamped outputs from the side on roll's view: P(win backgammon),
-    /// P(win gammon), P(win), P(lose gammon), P(lose backgammon).
-    pub outputs: [f64; 5],
+    /// P(win gammon), P(win), P(lose gammon), P(lose backgammon). `None`
+    /// when Bebop answered.
+    pub outputs: Option<[f64; 5]>,
     /// Probabilities and cubeless equity from the requested view.
     pub equity: Equity,
 }
 
-/// TachiAI's 1-ply evaluator: one weight set and its activation table.
+#[derive(Debug)]
+pub enum LoadError {
+    Weights(WeightsError),
+    Bebop(BebopError),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoadError::Weights(error) => error.fmt(f),
+            LoadError::Bebop(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// TachiAI's 1-ply evaluator: one weight set, its activation table and,
+/// optionally, the Bebop bearoff database.
 pub struct Evaluator {
     weights: Weights,
     table: SigmoidTable,
+    bebop: Option<Bebop>,
+    bebop_tiebreak: bool,
 }
 
 impl Evaluator {
+    /// An evaluator without Bebop: bearoff positions use the race net, as
+    /// BGBlitz does with Bebop switched off.
     pub fn new(weights: Weights) -> Self {
         Self {
             weights,
             table: SigmoidTable::tachiai(),
+            bebop: None,
+            bebop_tiebreak: true,
         }
     }
 
-    /// Loads weight set `set` from the BGBlitz install at `bgblitz_home`.
-    pub fn load(bgblitz_home: &Path, set: &str) -> Result<Self, WeightsError> {
-        Weights::load(bgblitz_home, set).map(Self::new)
+    /// Adds the Bebop bearoff database.
+    pub fn with_bebop(mut self, bebop: Bebop) -> Self {
+        self.bebop = Some(bebop);
+        self
+    }
+
+    /// Bebop's tie-break nudges (on by default, as in the BGBlitz app; see
+    /// [`Bebop`]). BGBlitz switches them off only when it runs its plain
+    /// Java forward pass, as the reference oracle does.
+    pub fn set_bebop_tiebreak(&mut self, on: bool) {
+        self.bebop_tiebreak = on;
+    }
+
+    /// Loads weight set `set` and the Bebop database from the BGBlitz
+    /// install at `bgblitz_home`, set up as the BGBlitz app uses them.
+    pub fn load(bgblitz_home: &Path, set: &str) -> Result<Self, LoadError> {
+        let weights = Weights::load(bgblitz_home, set).map_err(LoadError::Weights)?;
+        let bebop = Bebop::load(bgblitz_home).map_err(LoadError::Bebop)?;
+        Ok(Self::new(weights).with_bebop(bebop))
     }
 
     pub fn weights(&self) -> &Weights {
         &self.weights
     }
 
+    /// What will answer for `board` with `on_roll` to play.
+    pub fn source(&self, board: &Board, on_roll: Side) -> Source {
+        match board.network(on_roll) {
+            None => Source::GameOver,
+            Some(NetKind::Race) if self.bebop.is_some() && bebop::applies(board) => Source::Bebop,
+            Some(kind) => Source::Net(kind),
+        }
+    }
+
     /// Evaluates `board` with `on_roll` to play (before the roll) and reports
-    /// the equity seen by `view`. Bebop is not ported: bearoff positions use
-    /// the race net, as BGBlitz does with Bebop switched off.
+    /// the equity seen by `view`.
     pub fn evaluate(&self, board: &Board, on_roll: Side, view: Side) -> Evaluation {
-        let net = board.network(on_roll);
-        let raw = match net {
-            None => [0.0; 5],
-            Some(kind) => {
+        let source = self.source(board, on_roll);
+        let raw = match source {
+            Source::Bebop => {
+                let bebop = self.bebop.as_ref().expect("Bebop is loaded");
+                let equity =
+                    bebop.evaluate(board, on_roll.sign(), view.sign(), self.bebop_tiebreak);
+                return Evaluation {
+                    source,
+                    outputs: None,
+                    equity,
+                };
+            }
+            Source::GameOver => [0.0; 5],
+            Source::Net(kind) => {
                 let inputs = board.inputs(on_roll, kind);
                 self.weights
                     .net(kind)
@@ -124,10 +195,14 @@ impl Evaluator {
                     .expect("TachiAI networks have five outputs")
             }
         };
+        let net = match source {
+            Source::Net(kind) => Some(kind),
+            _ => None,
+        };
         let (outputs, equity) = postprocess(board, on_roll, view, net, raw);
         Evaluation {
-            net,
-            outputs,
+            source,
+            outputs: Some(outputs),
             equity,
         }
     }
