@@ -1367,6 +1367,8 @@
     "sortedBy": "Sortierung: {column} ({direction})",
     "clearPositionFilter": "Positionsfilter entfernen",
     "invalidPositionId": "Eine gültige GNUbg-Positions-ID mit 14 Zeichen eingeben.",
+    "invalidDate": "Datum als JJJJ-MM-TT oder TT.MM.JJJJ eingeben. Ein nicht lesbares Datum wird nicht angewendet.",
+    "datePlaceholder": "TT.MM.JJJJ",
     "games": "Spiele",
     "resizeColumn": "Spalte {column} verbreitern oder verkleinern",
     "moveColumnLeft": "Spalte {column} nach links verschieben",

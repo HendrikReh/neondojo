@@ -16,7 +16,7 @@ use neondojo::databases::{
 use neondojo::duplicate_matches::DuplicateMatchGroup;
 use neondojo::model::{ImportWarning, ImportWarningKind, Job};
 use neondojo::play::{BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID, PlayMode};
-use neondojo_i18n::{I18n, Locale, Param, format_datetime_medium_local};
+use neondojo_i18n::{I18n, Locale, Param, format_datetime_medium_local, format_naive_date_medium};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{
@@ -114,6 +114,49 @@ pub fn is_valid_position_id(raw: &str) -> bool {
         && trimmed
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
+/// Parses a Library date filter. Accepts ISO `YYYY-MM-DD` and the date
+/// formats of both app languages: German `D.M.YYYY` and English `M/D/YYYY`.
+/// The separator tells them apart; the year must have four digits.
+pub fn parse_filter_date(raw: &str) -> Option<NaiveDate> {
+    let trimmed = raw.trim();
+    let (sep, year_first) = if trimmed.contains('-') {
+        ('-', true)
+    } else if trimmed.contains('.') {
+        ('.', false)
+    } else if trimmed.contains('/') {
+        ('/', false)
+    } else {
+        return None;
+    };
+    let parts: Vec<&str> = trimmed.split(sep).collect();
+    let [first, second, third] = parts.as_slice() else {
+        return None;
+    };
+    let digits = |s: &str, len: std::ops::RangeInclusive<usize>| {
+        (len.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+    };
+    let (year, month, day) = match (sep, year_first) {
+        ('-', true) => (
+            digits(first, 4..=4)?,
+            digits(second, 1..=2)?,
+            digits(third, 1..=2)?,
+        ),
+        ('.', _) => (
+            digits(third, 4..=4)?,
+            digits(second, 1..=2)?,
+            digits(first, 1..=2)?,
+        ),
+        _ => (
+            digits(third, 4..=4)?,
+            digits(first, 1..=2)?,
+            digits(second, 1..=2)?,
+        ),
+    };
+    NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)
 }
 
 /// Returns true if a database may receive imported, copied, or moved matches.
@@ -936,6 +979,13 @@ impl LibraryFilterState {
         *self = Self::default();
     }
 
+    /// Returns true when a date field holds text the filter cannot read.
+    pub fn has_invalid_date(&self) -> bool {
+        [&self.date_from, &self.date_to]
+            .iter()
+            .any(|raw| !raw.trim().is_empty() && parse_filter_date(raw).is_none())
+    }
+
     /// Removes a single applied filter chip by its chip ID.
     pub fn remove_filter(&mut self, chip_id: &str) -> bool {
         match chip_id {
@@ -974,10 +1024,8 @@ impl LibraryFilterState {
                 sort
             };
 
-        let date_from = non_empty_trimmed(&self.date_from)
-            .and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok());
-        let date_to = non_empty_trimmed(&self.date_to)
-            .and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok());
+        let date_from = parse_filter_date(&self.date_from);
+        let date_to = parse_filter_date(&self.date_to);
         let date_field = if date_from.is_some() || date_to.is_some() {
             Some(if self.date_field == "imported" {
                 "imported".to_string()
@@ -1058,15 +1106,21 @@ impl LibraryFilterState {
             I18n::t(locale, "library", "round").to_string(),
             &self.round,
         );
+        // A date the filter cannot read is not applied, so it gets no chip.
+        let date_chip = |raw: &str| {
+            parse_filter_date(raw)
+                .map(|date| format_naive_date_medium(locale, date))
+                .unwrap_or_default()
+        };
         push(
             "date_from",
             format!("{date_prefix} · {}", I18n::t(locale, "library", "dateFrom")),
-            &self.date_from,
+            &date_chip(&self.date_from),
         );
         push(
             "date_to",
             format!("{date_prefix} · {}", I18n::t(locale, "library", "dateTo")),
-            &self.date_to,
+            &date_chip(&self.date_to),
         );
         push(
             "tag",
