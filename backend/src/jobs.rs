@@ -555,7 +555,7 @@ async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Res
     let claim = state.running_jobs.register(job.id, token);
     // The job future is large; keep it on the heap rather than in this frame.
     let work = Box::pin(with_heartbeat(
-        Leases::of(state),
+        JobStore::of(state),
         job.id,
         token,
         execute(state, job, token),
@@ -572,21 +572,28 @@ async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Res
     }
 }
 
-/// Where the leases of running jobs are renewed.
+/// The store a running job writes its leases, timing and checkpoints to.
 #[derive(Clone, Copy)]
-enum Leases<'a> {
+pub(crate) enum JobStore<'a> {
     Postgres(&'a PgPool),
     Library(&'a crate::sqlite_store::Store),
 }
 
-impl<'a> From<&'a PgPool> for Leases<'a> {
+impl<'a> From<&'a PgPool> for JobStore<'a> {
     fn from(pool: &'a PgPool) -> Self {
         Self::Postgres(pool)
     }
 }
 
-impl<'a> Leases<'a> {
-    fn of(state: &'a AppState) -> Self {
+impl<'a> From<&'a crate::sqlite_store::Store> for JobStore<'a> {
+    fn from(library: &'a crate::sqlite_store::Store) -> Self {
+        Self::Library(library)
+    }
+}
+
+impl<'a> JobStore<'a> {
+    /// The store `state` runs on.
+    pub(crate) fn of(state: &'a AppState) -> Self {
         match state.library() {
             Some(library) => Self::Library(library),
             None => Self::Postgres(&state.pool),
@@ -610,7 +617,7 @@ impl<'a> Leases<'a> {
 }
 
 async fn with_heartbeat<'a>(
-    leases: impl Into<Leases<'a>>,
+    leases: impl Into<JobStore<'a>>,
     id: Uuid,
     token: Uuid,
     execution: impl std::future::Future<Output = Result<Value>>,

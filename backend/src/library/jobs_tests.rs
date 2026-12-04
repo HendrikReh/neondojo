@@ -620,10 +620,10 @@ fn covered(found: &Transcript) {
 async fn job_queue_matches_postgres(pool: PgPool) {
     let (library, _) = compare_jobs(pool, MISSING_GNUBG).await;
 
-    // A library claims only the kinds it runs: a queued whole-match job
-    // stays queued there.
+    // A library claims only the kinds it runs: a queued rollout stays
+    // queued there.
     let state = library.facade.state();
-    let match_job = Uuid::from_u128(0xd0ff);
+    let rollout = Uuid::from_u128(0xd0ff);
     library
         .store()
         .write(move |tx| -> anyhow::Result<()> {
@@ -633,11 +633,11 @@ async fn job_queue_matches_postgres(pool: PgPool) {
                 [],
             )?;
             tx.execute(
-                "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games,
+                "INSERT INTO jobs (id, match_uuid, kind, plies, status, engine_config,
                      source_revision, created_at, updated_at)
-                 SELECT ?1, id, 'match', 4, 'queued', 1, 0, 0, 0 FROM matches
+                 SELECT ?1, id, 'rollout', 1, 'queued', 'queued rollout', 0, 0, 0 FROM matches
                  WHERE filename = 'analysis-game1.sgf'",
-                [crate::sqlite_store::codec::Id(match_job)],
+                [crate::sqlite_store::codec::Id(rollout)],
             )?;
             Ok(())
         })
@@ -649,7 +649,7 @@ async fn job_queue_matches_postgres(pool: PgPool) {
     }
     assert_eq!(claimed, ["analysis", "analysis"]);
     assert_eq!(
-        library.facade.get_job(match_job).await.unwrap().status,
+        library.facade.get_job(rollout).await.unwrap().status,
         "queued"
     );
     library.close().await;

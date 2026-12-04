@@ -356,6 +356,17 @@ pub async fn game_catalog(pool: &PgPool, match_id: Uuid) -> Result<Option<Vec<Ma
     Ok(Some(games))
 }
 
+/// [`game_catalog`] on the store `state` runs on.
+pub(crate) async fn game_catalog_on(
+    state: &AppState,
+    match_id: Uuid,
+) -> Result<Option<Vec<MatchGame>>> {
+    match state.library() {
+        Some(library) => sqlite::game_catalog(library, match_id).await,
+        None => game_catalog(&state.pool, match_id).await,
+    }
+}
+
 pub(crate) async fn catalog_source_games(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     match_id: Uuid,
