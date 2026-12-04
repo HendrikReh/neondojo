@@ -59,15 +59,42 @@ if [ -f "$target/CACHEDIR.TAG" ]; then
     cargo clean --release --package neondojo --target-dir "$target"
 fi
 app_name=NeonDojo
+standalone_sqlite=false
+restart_app=false
+cargo_args=()
+pass_through=false
+for arg in "$@"; do
+    if [ "$pass_through" = true ]; then
+        cargo_args+=("$arg")
+        continue
+    fi
+    case "$arg" in
+        --standalone-sqlite)
+            standalone_sqlite=true
+            ;;
+        --restart)
+            restart_app=true
+            ;;
+        --)
+            pass_through=true
+            cargo_args+=("$arg")
+            ;;
+        *)
+            cargo_args+=("$arg")
+            ;;
+    esac
+done
 build=(cargo build)
 package_options=()
-if [[ ${1:-} == --standalone-sqlite ]]; then
-    shift
+if [ "$standalone_sqlite" = true ]; then
     app_name="NeonDojo Standalone"
     build=("$root/tools/with_standalone_sqlite.sh" cargo build --features standalone-sqlite)
-    package_options=(--standalone-sqlite)
+    package_options+=(--standalone-sqlite)
 fi
-"${build[@]}" --release --package neondojo-desktop --bin neondojo-desktop --target-dir "$target" "$@"
+if [ "$restart_app" = true ]; then
+    package_options+=(--restart)
+fi
+"${build[@]}" --release --package neondojo-desktop --bin neondojo-desktop --target-dir "$target" ${cargo_args[@]+"${cargo_args[@]}"}
 
 binary="$target/release/neondojo-desktop"
 app_out="$target/$app_name.app"
