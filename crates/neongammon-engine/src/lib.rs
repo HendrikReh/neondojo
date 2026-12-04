@@ -14,15 +14,21 @@
 // 25) to stay line-for-line comparable with the C++ they port.
 #![allow(clippy::needless_range_loop)]
 
+pub mod analysis;
 pub mod bearoff;
 pub mod board;
+pub mod cube;
 pub mod encoding;
+pub mod match_equity;
 pub mod model;
 pub mod moves;
 pub mod nn;
 pub mod routing;
 
+pub use analysis::{CubeAction, CubeContext, Engine, PostMove, ScoredMove};
 pub use board::{Board, GameResult, STARTING_BOARD};
+pub use cube::{CubeDecision, CubeInfo, CubeOwner};
+pub use match_equity::MatchInfo;
 pub use model::Stage11;
 pub use nn::Probs;
 
@@ -33,6 +39,10 @@ pub enum EngineError {
     InvalidDie(i32),
     #[error("invalid board: {0}")]
     InvalidBoard(String),
+    #[error("invalid cube: {0}")]
+    InvalidCube(String),
+    #[error("invalid match score: {0}")]
+    InvalidMatch(String),
     #[error("invalid weight file: {0}")]
     InvalidWeights(String),
     #[error("asset {0} does not match its pinned SHA-256 digest")]

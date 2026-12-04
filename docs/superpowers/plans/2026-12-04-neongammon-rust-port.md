@@ -1,6 +1,6 @@
 # NeonGammon Rust port
 
-Status: phase 1 complete (2026-12-04). Branch `claude/neongammon-rs`.
+Status: phases 1 and 2 complete (2026-12-04). Branch `claude/neongammon-rs`.
 
 ## Decisions
 
@@ -20,29 +20,35 @@ The source is NeonGammon tag `v4.1.0` (commit `913890d1`), the release NeonDojo 
 ```sh
 local-data/neongammon-4.1.0/venv/bin/python -I tools/neongammon-rs/generate_fixtures.py \
   crates/neongammon-engine/tests/fixtures/core-4.1.0.json
+local-data/neongammon-4.1.0/venv/bin/python -I tools/neongammon-rs/generate_cube_fixtures.py \
+  crates/neongammon-engine/tests/fixtures/core-4.1.0.json \
+  crates/neongammon-engine/tests/fixtures/cube-1ply-4.1.0.json
 NEONGAMMON_MODELS_DIR="$PWD/local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets/models" \
   cargo test -p neongammon-engine
 ```
 
-Without `NEONGAMMON_MODELS_DIR`, the tests for network output and the bearoff database print a notice and skip. Move generation, routing and encoding run from the fixture alone.
+Without `NEONGAMMON_MODELS_DIR`, the tests that need the networks or the bearoff database print a notice and skip. Move generation, routing, encoding, the match equity table and the scalar cube functions run from the fixtures alone.
+
+The cube fixture takes its positions from the core fixture and gets checker play, cube action and post-move results from the public analyzer (`BgBotAnalyzer` at 1-ply), the same entry points NeonDojo's sidecar calls.
 
 ### What bit-exactness required
 
-The wheel is built with `-O3 -funsafe-math-optimizations`, so the C++ source alone does not determine its results. Three things had to match:
+The wheel is built with `-O3 -funsafe-math-optimizations`, so the C++ source alone does not determine its results. These things had to match:
 
 - **Reciprocal division.** clang compiles `x / 15.0f` as `x * (1/15)`. The encoder multiplies by the same `f32` reciprocals (`encoding::div`).
 - **Reassociated bearoff gammon sums.** The machine code computes `fma(p_raw * SCALE², g_raw, acc)` with SCALE² folded to `0x2f800100`. The source form `acc += p * (g * SCALE)` gives a different result. The port follows the machine code.
 - **Kernel order.** Hidden sums use FMAs over non-zero inputs in input order. The hidden sigmoid uses the NEON Cephes `exp` lane by lane, and outputs reduce four FMA lanes pairwise (`vaddvq_f32`). Groups of four or more boards call the same Accelerate `cblas_sgemm` the wheel links.
+- **Cube arithmetic (phase 2).** The Janowski blends compile to `fma(live - dead, x, dead)` instead of `dead * (1 - x) + live * x`. The money take and cash points share the denominator `(W + 0.5) + L`. For an opponent-owned match cube, the range `1 - (1 - opp_cp)` folds to `opp_cp`. `cubeless_mwc` pairs its first two products before accumulating the rest by FMA, and the race cube life is `fma(pp + op, 0.000625, 0.55)`. Each inlined copy of `cubeless_equity` sums in its own order, so `cube.rs` keeps one helper per call site.
 
-When a fixture fails by one ulp, disassemble the wheel function (`otool -tV -p <symbol> bgbot_cpp*.so`) before changing the Rust code.
+When a fixture fails by one ulp, disassemble the wheel function before changing the Rust code: `objdump -d --no-show-raw-insn --disassemble-symbols=<mangled names> bgbot_cpp*.so` (find the names with `nm bgbot_cpp*.so | grep <function>`). Read the inlined copy at the call site you port, not only the standalone symbol: the two can differ.
 
 ## Phases
 
 | Phase | Content | C++/Python source | Status |
 | --- | --- | --- | --- |
 | 1 | Board, move generation (first-seen order), Tesauro and extended encodings, network loading and inference, 24-network `stage11r` routing, bearoff database | `board`, `moves`, `encoding`, `game_plan`, `neural_net_*`, `bearoff_db`, `weights.py` | Done: bit-identical on 288 positions covering all 24 network slots and 800 bearoff lookups |
-| 2 | 1-ply cubeful evaluation: match equity table, Janowski cube life, `cl2cf`, cube decision at 1-ply, bearoff-aware candidate scoring, analyzer `checker_play`, `cube_action`, `cube_decision` and `post_move_analytics` | `match_equity`, `cube`, `cube_eval`, `analyzer_session`, `bearoff_strategy`, `facade.py`, `cubeful.py`, `batch.py` | Next |
-| 3 | 2–4 ply search: move filters, `force_boards`, root pinning, top-two promotion, thread budget | `multipy`, `cube_eval` | — |
+| 2 | 1-ply cubeful evaluation: match equity table, Janowski cube life, `cl2cf`, cube decision at 1-ply, bearoff-aware candidate scoring, analyzer `checker_play`, `cube_action`, `cube_decision` and `post_move_analytics` | `match_equity`, `cube`, `cube_eval`, `analyzer_session`, `bearoff_strategy`, `facade.py`, `cubeful.py`, `batch.py` | Done: bit-identical on 672 checker plays (12,136 ranked moves, including the batched delta and GEMM network paths), 1,008 cube actions and 1,008 post-move evaluations over money, capped, match, Crawford and post-Crawford contexts, plus 1,184 scalar cube cases |
+| 3 | 2–4 ply search: move filters, `force_boards`, root pinning, top-two promotion, thread budget | `multipy`, `cube_eval` | Next |
 | 4 | Rollouts: seeded stratified dice, variance reduction, truncation, cache, cancellation and progress | `rollout_*`, `rollout_vr.h`, `rollout.py` | — |
 | 5 | Difficulty presets with the wheel's seeded sampling | `difficulty.py` | — |
 | 6 | Backend integration: new engine provider and ID, asset location and integrity probe, settings, job and duel snapshots, documentation | `backend/src/engines/` | — |
