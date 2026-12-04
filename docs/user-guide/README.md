@@ -302,7 +302,7 @@ Use the saved path to simulate a missing BackgammonDB file. Keep the installed f
 
 #### Position rollouts
 
-When two checker plays look close, you can have NeonGammon simulate games from each resulting board. With a verified NeonGammon installation that supports rollouts, choose **Roll out selected moves** in **Candidate moves** or **Compare moves**, pick two different legal plays, and choose **Start rollout**. Reopen the same decision to find the run under **Saved rollouts**. **Too close to call** means the approximate 95% interval for the equity difference includes zero.
+When two checker plays look close, you can have NeonGammon or TachiAI simulate games from each resulting board. With a verified NeonGammon installation that supports rollouts, or a BGBlitz install for TachiAI, choose **Roll out selected moves** in **Candidate moves** or **Compare moves**, pick two different legal plays and the **Engine**, and choose **Start rollout**. TachiAI rolls out as BGBlitz does: cubeless with variance reduction unless you turn **Cubeful trials** on. Reopen the same decision to find the run under **Saved rollouts**. **Too close to call** means the approximate 95% interval for the equity difference includes zero.
 
 For a cube offer or response, select the decision in **Cube** and choose **Roll out cube decision**. If an imported XG file already contains a rollout, **Rollout details** opens the recorded result directly. [Rollout settings and interpretation](../reference/analysis.md#position-rollouts)
 
@@ -665,7 +665,7 @@ Details: [Player database](../reference/library.md#player-database) · [Virtual 
 
 The benchmark measures how fast your computer runs the engines on a fixed reference match: WC2014, Yazawa against Mayfield, with 11 points, 10 games and 460 checker moves.
 
-1. Choose the **Benchmark engine**: GNUbg or NeonGammon.
+1. Choose the **Benchmark engine**: GNUbg, NeonGammon or TachiAI.
 2. Choose **Match analysis** or **Play-turn latency**.
 3. Tick one or more depths and select **Start benchmark** (or **Measure play-turn latency**). The depths run from lowest to highest in the background. **Cancel run** stops the run.
 

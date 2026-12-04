@@ -29,7 +29,7 @@ Run the following commands from the repository root on your Mac.
 - Docker Compose for the bundled PostgreSQL 17 database, or an existing PostgreSQL database for your library. The main app needs PostgreSQL until it has moved to SQLite. NeonDojo Standalone runs without it.
 - GNUbg with its neural-network weights for analysis. Playing with GNUbg also requires its embedded Python module. Analysis and play have been tested with GNUbg 1.08.003.
 - Optional NeonGammon engine. Install the locked ARM64 Python 3.12 environment. After launching the native app, enter the full path to that environment’s Python interpreter in **Settings → Engines → NeonGammon** and choose **Verify and save**. [Local NeonGammon installation](docs/open-sage-local.md#reproducible-installation)
-- Optional TachiAI analysis and play. Install BGBlitz in `/Applications/BGBlitz`; TachiAI reads its weights from there. [TachiAI](docs/reference/settings.md#tachiai)
+- Optional TachiAI analysis, play, benchmarks and rollouts. Install BGBlitz in `/Applications/BGBlitz`; TachiAI reads its weights from there. [TachiAI](docs/reference/settings.md#tachiai)
 
 ### Database and engine
 

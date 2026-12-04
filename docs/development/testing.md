@@ -206,6 +206,29 @@ The [SGF fixture](https://github.com/HendrikReh/neondojo/blob/main/backend/tests
 | `bar/16` − `bar/22 13/7` | +0.34016 [+0.29218, +0.38814] | +0.35741 [+0.34572, +0.36910] |
 | `bar/22 13/7` − `bar/22 8/2` | −0.01953 [−0.07450, +0.03543] | +0.01558 [+0.00247, +0.02869] |
 
+### TachiAI rollout checks
+
+TachiAI's rollouts are checked against BGBlitz itself. The oracle drives the rollout job of the installed BGBlitz by reflection, with its evaluator cache off, and writes one JSON line per rollout into the git-ignored `local-data/tachiai-oracle/rollout/`. It needs a JDK and BGBlitz in `/Applications/BGBlitz`; the weights and BGBlitz's results stay out of the repository.
+
+```sh
+python3 tools/tachiai-oracle/rollout_cmds.py \
+  local-data/tachiai-oracle/search/positions.txt local-data/tachiai-oracle/rollout
+for set in dice money match; do
+  TACHIAI_ORACLE_MAIN=RolloutOracle tools/tachiai-oracle/run.sh \
+    < local-data/tachiai-oracle/rollout/cmds_$set.txt > local-data/tachiai-oracle/rollout/ref_$set.jsonl
+done
+cargo test --release -p neondojo-tachiai --test rollout
+```
+
+The release run compares all 726 rollouts (275 in money play, 451 in match play) and the dice of seven jobs bit for bit: every candidate, count, mean, match winning chance and variance, at 1–3 ply, with and without truncation, variance reduction and the cube, cube decisions, Jacoby, Crawford and 1,296-trial stratification. A debug run checks a sample. Without the reference files the tests report that they were skipped.
+
+The job path, from the request to the saved lines, runs through the local worker with the installed weights:
+
+```sh
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
+  cargo test -p neondojo --test integration position_rollouts::tachiai_rolls_out -- --ignored
+```
+
 ### GNUbg executable verification
 
 On macOS, point `GNUBG_BIN` at a native GNUbg binary with its evaluation weights available. This opt-in benchmark measures the executable identity check on its own and the complete version and 1-ply position probe with and without a saved engine version.
