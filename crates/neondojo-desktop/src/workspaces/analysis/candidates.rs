@@ -1470,6 +1470,94 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
         .into_any_element()
 }
 
+/// Floor for the symmetric half-span around `mean_equity` so near-flat
+/// positions (e.g. closed boards or trivial bearoffs) stay softly tinted near
+/// neutral instead of saturating tiny rounding noise.
+const DICE_HEATMAP_MIN_HALF_SPAN: f64 = 0.05;
+
+/// Mild power curve (`|Δ / span|^0.75`) that keeps moderate swings legible
+/// even when one extreme double dominates the spread, while remaining strictly
+/// monotonic and symmetric around `mean_equity`.
+const DICE_HEATMAP_GAMMA: f64 = 0.75;
+
+pub(super) fn dice_heatmap_half_span(dist: &DiceDistributionSnapshot) -> f64 {
+    let max_abs_delta = dist
+        .rolls
+        .iter()
+        .map(|r| (r.best.equity - dist.mean_equity).abs())
+        .filter(|d| d.is_finite())
+        .fold(0.0_f64, f64::max);
+    max_abs_delta.max(DICE_HEATMAP_MIN_HALF_SPAN)
+}
+
+pub(super) fn dice_heatmap_intensity(equity: f64, mean_equity: f64, half_span: f64) -> f32 {
+    if !equity.is_finite() || !mean_equity.is_finite() || !half_span.is_finite() || half_span <= 0.0
+    {
+        return 0.0;
+    }
+    let delta = equity - mean_equity;
+    if delta == 0.0 {
+        return 0.0;
+    }
+    let normalized = (delta.abs() / half_span).clamp(0.0, 1.0);
+    let curved = normalized.powf(DICE_HEATMAP_GAMMA) as f32;
+    if delta > 0.0 { curved } else { -curved }
+}
+
+fn render_dice_heatmap_scale(half_span: f64, locale: Locale, p: NeonPalette) -> impl IntoElement {
+    const HALF_SEGMENTS: usize = 10;
+
+    let half_bar = |sign: f64| {
+        let mut bar = div()
+            .flex_1()
+            .h(px(7.0))
+            .h_flex()
+            .rounded(px(3.5))
+            .overflow_hidden()
+            .border_1()
+            .border_color(p.border);
+        for i in 0..HALF_SEGMENTS {
+            let frac = i as f64 / (HALF_SEGMENTS - 1) as f64;
+            let u = if sign < 0.0 { -(1.0 - frac) } else { frac };
+            let intensity = dice_heatmap_intensity(u * half_span, 0.0, half_span);
+            let (bg, _) = p.equity_heatmap_colors(intensity);
+            bar = bar.child(div().flex_1().h_full().bg(bg));
+        }
+        bar
+    };
+
+    div()
+        .id("dice-equity-heatmap-scale")
+        .test_support()
+        .h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_micro()
+                .tabular_nums()
+                .text_color(p.muted)
+                .child(format_equity(locale, -half_span)),
+        )
+        .child(half_bar(-1.0))
+        .child(
+            div()
+                .text_micro()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child("Ø"),
+        )
+        .child(half_bar(1.0))
+        .child(
+            div()
+                .text_micro()
+                .tabular_nums()
+                .text_color(p.muted)
+                .child(format_equity(locale, half_span)),
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_dice_matrix(
     position: &Position,
@@ -1489,6 +1577,7 @@ fn render_dice_matrix(
         .map(|dice| dice.map(i32::from))
         .or(actual_dice)
         .unwrap_or([1, 1]);
+    let half_span = dice_heatmap_half_span(dist);
     let on_recalc = callbacks.on_dice_recalculate_dialog.clone();
 
     let summary_bar = div()
@@ -1561,8 +1650,11 @@ fn render_dice_matrix(
             let actual = actual_dice.is_some_and(|dice| same_roll(dice, [a, b]));
             let selected = same_roll(selected, [a, b]);
             let (bg, fg) = match roll {
-                Some(r) if r.best.equity >= dist.mean_equity => (p.success_bg, p.success_text),
-                Some(_) => (p.warning_bg, p.warning_text),
+                Some(r) => {
+                    let intensity =
+                        dice_heatmap_intensity(r.best.equity, dist.mean_equity, half_span);
+                    p.equity_heatmap_colors(intensity)
+                }
                 None => (p.surface_alt, p.muted),
             };
             let equity = roll
@@ -1610,12 +1702,12 @@ fn render_dice_matrix(
                             .w_full()
                             .v_flex()
                             .items_center()
-                            .py(px(4.0))
+                            .py(px(3.0))
                             .gap(px(1.0))
                             .bg(bg)
                             .text_color(fg)
                             .rounded(px(3.0))
-                            .border_1()
+                            .border_2()
                             .border_color(if selected { p.accent } else { bg })
                             .child(div().text_micro().child(format!("{a} · {b}")))
                             .child(
@@ -1681,6 +1773,7 @@ fn render_dice_matrix(
         .gap(px(9.0))
         .child(summary_bar)
         .child(grid)
+        .child(render_dice_heatmap_scale(half_span, locale, p))
         .children(detail)
         .child(div().text_meta().text_color(p.muted).child(legend))
 }

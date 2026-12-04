@@ -2172,6 +2172,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.click("checker-subtab-dice", cx);
         window.render_frame(cx);
         assert!(window.find("dice-equity-6x6-grid").visible());
+        assert!(window.find("dice-equity-heatmap-scale").visible());
         for first in 1..=6 {
             for second in 1..=6 {
                 assert!(window.find(format!("dice-cell-{first}-{second}")).visible());
@@ -4023,4 +4024,65 @@ fn statistics_renders_partial_coverage_em_dash_breakdown_and_comparison_without_
         assert!(window.find("analysis-match-comparison").visible());
     })
     .unwrap();
+}
+
+#[test]
+fn dice_heatmap_normalization_is_symmetric_monotonic_and_floored() {
+    use super::candidates::{dice_heatmap_half_span, dice_heatmap_intensity};
+
+    // Flat distribution uses the minimum floor so tiny noise stays near neutral.
+    let flat = DiceDistributionSnapshot {
+        engine: "gnubg".into(),
+        plies: 2,
+        mean_equity: 0.125,
+        rolls: vec![super::state::DiceRollEntry {
+            dice: [6, 1],
+            weight: 2,
+            probability: 2.0 / 36.0,
+            best: Candidate {
+                rank: 1,
+                notation: "13/7 8/7".into(),
+                path: None,
+                equity: 0.130,
+                probabilities: vec![0.5, 0.1, 0.0, 0.5, 0.1, 0.0],
+                plies: Some(2),
+            },
+        }],
+    };
+    let flat_span = dice_heatmap_half_span(&flat);
+    assert!((flat_span - 0.05).abs() < 1e-9);
+    assert!(dice_heatmap_intensity(0.130, 0.125, flat_span) < 0.25);
+
+    // Skewed distribution takes the largest absolute deviation symmetrically.
+    let mut skewed = flat.clone();
+    skewed.rolls[0].best.equity = 0.525; // +0.400 above mean
+    skewed.rolls.push(super::state::DiceRollEntry {
+        dice: [2, 1],
+        weight: 2,
+        probability: 2.0 / 36.0,
+        best: Candidate {
+            rank: 1,
+            notation: "6/5 24/22".into(),
+            path: None,
+            equity: 0.025, // -0.100 below mean
+            probabilities: vec![0.5, 0.1, 0.0, 0.5, 0.1, 0.0],
+            plies: Some(2),
+        },
+    });
+    let span = dice_heatmap_half_span(&skewed);
+    assert!((span - 0.40).abs() < 1e-9);
+
+    // Zero delta maps to neutral 0.0; symmetric deltas have opposite intensities.
+    assert_eq!(dice_heatmap_intensity(0.125, 0.125, span), 0.0);
+    assert_eq!(dice_heatmap_intensity(f64::NAN, 0.125, span), 0.0);
+    let pos_small = dice_heatmap_intensity(0.225, 0.125, span);
+    let neg_small = dice_heatmap_intensity(0.025, 0.125, span);
+    assert!((pos_small + neg_small).abs() < 1e-6);
+
+    // Strict monotonicity across equity values.
+    let neg_max = dice_heatmap_intensity(-0.275, 0.125, span);
+    let pos_max = dice_heatmap_intensity(0.525, 0.125, span);
+    assert!((neg_max + 1.0).abs() < 1e-6);
+    assert!((pos_max - 1.0).abs() < 1e-6);
+    assert!(neg_max < neg_small && neg_small < 0.0 && 0.0 < pos_small && pos_small < pos_max);
 }
