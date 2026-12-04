@@ -8,7 +8,9 @@
 //!   tools/tachiai-oracle/run.sh < local-data/tachiai-oracle/positions-large.txt \
 //!     > local-data/tachiai-oracle/raw-large.jsonl
 //!
-//! (likewise `raw.jsonl` and `extra.jsonl`; any `*.jsonl` there is read).
+//! (likewise `raw.jsonl`, `extra.jsonl` and `probe.jsonl`; any `*.jsonl`
+//! there is read). `cdf_table_bits.json` holds the raw bits of the arrays
+//! `c`, `d`, `e` and `f` of BGBlitz's normal-CDF table `fbut.math.c`.
 //! Without weights or oracle files the tests pass with a note on stderr.
 //! Override the locations with `BGBLITZ_HOME` and `TACHIAI_ORACLE_DIR`.
 //!
@@ -20,8 +22,8 @@
 use std::path::PathBuf;
 
 use neondojo_tachiai::{
-    Board, DEFAULT_BGBLITZ_HOME, DEFAULT_WEIGHT_SET, NetKind, Side, SigmoidTable, Weights,
-    postprocess,
+    Board, DEFAULT_BGBLITZ_HOME, DEFAULT_WEIGHT_SET, Equity, Evaluator, NetKind, Side,
+    SigmoidTable, Weights, cdf_table, postprocess,
 };
 use serde_json::Value;
 
@@ -112,6 +114,32 @@ fn net_of(row: &Value) -> Option<NetKind> {
     (net >= 0).then(|| NetKind::ALL[net as usize])
 }
 
+fn equity_fields(e: &Equity) -> [f64; 7] {
+    [
+        e.win,
+        e.gammon,
+        e.backgammon,
+        e.lose,
+        e.gammon_lost,
+        e.backgammon_lost,
+        e.equity,
+    ]
+}
+
+fn expected_equity(row: &Value) -> [f64; 7] {
+    let e = &row["equity"];
+    [
+        "win",
+        "gammon",
+        "backgammon",
+        "lose",
+        "gammon_lost",
+        "backgammon_lost",
+        "equity",
+    ]
+    .map(|key| e[key].as_f64().expect("equity field"))
+}
+
 #[test]
 fn weight_files_have_the_expected_shapes() {
     let Some(weights) = weights() else { return };
@@ -180,26 +208,85 @@ fn postprocessing_and_equity_match_bgblitz() {
                 row["xgid"]
             );
         }
-        let e = &row["equity"];
-        let expected = [
-            "win",
-            "gammon",
-            "backgammon",
-            "lose",
-            "gammon_lost",
-            "backgammon_lost",
-            "equity",
-        ]
-        .map(|key| e[key].as_f64().expect("equity field"));
-        let actual = [
-            equity.win,
-            equity.gammon,
-            equity.backgammon,
-            equity.lose,
-            equity.gammon_lost,
-            equity.backgammon_lost,
-            equity.equity,
-        ];
-        assert_eq!(actual, expected, "{} (view {view:?})", row["xgid"]);
+        assert_eq!(
+            equity_fields(&equity),
+            expected_equity(row),
+            "{} (view {view:?})",
+            row["xgid"]
+        );
     }
+}
+
+#[test]
+fn cdf_table_matches_bgblitz() {
+    let path = oracle_dir().join("cdf_table_bits.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        eprintln!("skipped: no {}", path.display());
+        return;
+    };
+    let dump: Value = serde_json::from_str(&text).expect("CDF dump is JSON");
+    for (name, actual) in ["c", "d", "e", "f"].into_iter().zip(cdf_table()) {
+        let expected: Vec<u64> = dump[name]
+            .as_array()
+            .expect("array")
+            .iter()
+            .map(|v| v.as_i64().expect("bits") as u64)
+            .collect();
+        let actual: Vec<u64> = actual.iter().map(|v| v.to_bits()).collect();
+        assert_eq!(actual.len(), expected.len(), "fbut.math.c.{name}");
+        for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(
+                a,
+                b,
+                "fbut.math.c.{name}[{i}]: {} vs {}",
+                f64::from_bits(*a),
+                f64::from_bits(*b)
+            );
+        }
+    }
+}
+
+#[test]
+fn input_encoding_matches_bgblitz_bit_for_bit() {
+    let Some(rows) = oracle_rows() else { return };
+    let mut checked = 0;
+    for row in &rows {
+        let Some(kind) = net_of(row) else { continue };
+        let mut actual = board(row).inputs(side(&row["who"]), kind);
+        actual.push(1.0);
+        let expected = floats(&row["inputs"]);
+        assert_eq!(actual.len(), expected.len(), "{}", row["xgid"]);
+        for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "{} input {i} of the {}: {a} vs {b}",
+                row["xgid"],
+                kind.name()
+            );
+        }
+        checked += 1;
+    }
+    assert!(checked > 0, "no oracle row used a network");
+}
+
+#[test]
+fn one_ply_evaluation_matches_bgblitz_end_to_end() {
+    let (Some(weights), Some(rows)) = (weights(), oracle_rows()) else {
+        return;
+    };
+    let evaluator = Evaluator::new(weights);
+    for row in &rows {
+        let on_roll = side(&row["who"]);
+        let view = row.get("y").map_or(on_roll, side);
+        let evaluation = evaluator.evaluate(&board(row), on_roll, view);
+        assert_eq!(evaluation.net, net_of(row), "{}", row["xgid"]);
+        assert_eq!(
+            equity_fields(&evaluation.equity),
+            expected_equity(row),
+            "{} (view {view:?})",
+            row["xgid"]
+        );
+    }
+    eprintln!("evaluated {} positions end to end", rows.len());
 }
