@@ -1,0 +1,765 @@
+// SPDX-License-Identifier: MPL-2.0
+// Rust port of NeonGammon 4.1.0's cube-aware search tree
+// (`cpp/src/cube_eval.cpp`): `cubeful_eval_recursive`, `eval_roll_node`,
+// `leaf_from_post_probs`, the batched candidate kernel and the entry points
+// `cubeful_equity_nply_multi`, `cube_decision_nply_multi` and
+// `cubeless_post_probs`.
+// Original work Copyright (C) 2026 Mark Higgins.
+
+//! The N-ply search behind every 2–4 ply result.
+//!
+//! One tree serves cubeful and cubeless analysis. Each node rolls all 21
+//! dice, lets the mover pick the play with the best 1-ply cubeful equity
+//! against the node's primary cube state, and recurses into the opponent's
+//! pre-roll position. At the leaves the networks' probabilities go through
+//! the Janowski conversion per cube state; internal nodes collapse the
+//! doubled branches with the take/pass/no-double rule (`get_ecf3`). A dead
+//! cube turns the tree into a cubeless N-ply evaluation.
+//!
+//! The wheel dispatches the rolls of the upper levels to threads but adds
+//! the per-roll results in roll order, so the serial evaluation here gives
+//! the same values. Its caches return values identical to a fresh
+//! evaluation; this port keeps one per search.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
+use crate::bearoff::BearoffDb;
+use crate::board::{Board, GameResult, check_game_over, flip, is_race, pip_counts};
+use crate::cube::{
+    CubeDecision, CubeInfo, CubeOwner, beaver_cube_is_dead, can_beaver_after_double, can_double,
+    cl2cf, cl2cf_raw, contact_cube_x, cube_is_dead, cubeless_equity_raw,
+    decision_from_raw_equities, is_dead_cube_for_eval, is_post_crawford_auto_double,
+    resolve_cube_x,
+};
+use crate::match_equity::{cubeless_mwc, dp_mwc, mwc2eq};
+use crate::model::{Stage11, terminal_probs};
+use crate::moves::possible_boards_unsorted;
+use crate::nn::{Probs, clamp_probs_to_board, invert_probs};
+use crate::pubeval::pubeval;
+
+/// A cube state of the search; `None` is an unused slot (`cube_value == -1`).
+pub(crate) type CubeState = Option<CubeInfo>;
+
+/// The 21 distinct rolls with their weight out of 36.
+pub(crate) const ROLLS: [(i32, i32, i32); 21] = [
+    (1, 1, 1),
+    (2, 2, 1),
+    (3, 3, 1),
+    (4, 4, 1),
+    (5, 5, 1),
+    (6, 6, 1),
+    (1, 2, 2),
+    (1, 3, 2),
+    (1, 4, 2),
+    (1, 5, 2),
+    (1, 6, 2),
+    (2, 3, 2),
+    (2, 4, 2),
+    (2, 5, 2),
+    (2, 6, 2),
+    (3, 4, 2),
+    (3, 5, 2),
+    (3, 6, 2),
+    (4, 5, 2),
+    (4, 6, 2),
+    (5, 6, 2),
+];
+
+/// `1/36` and `-1/36` as the wheel folds `x / 36` (reciprocal math).
+const INV_36: f32 = f32::from_bits(0x3ce3_8e39);
+const NEG_INV_36: f32 = f32::from_bits(0xbce3_8e39);
+
+/// Rolls with more plays than this are narrowed by PubEval when the search
+/// has a move filter (`MOVE_FILTER_THRESHOLD`, `MOVE_FILTER_KEEP`).
+const MOVE_FILTER_THRESHOLD: usize = 16;
+const MOVE_FILTER_KEEP: usize = 15;
+
+/// The rollout's deep pre-filter (`EvalOptions` defaults): below the entry
+/// node, contact rolls with more plays than this keep PubEval's best 14.
+const DEEP_PREFILTER_THRESHOLD: usize = 16;
+const DEEP_PREFILTER_KEEP: usize = 14;
+
+/// Node values kept per search before the cache starts over; a cache hit
+/// returns exactly what a fresh evaluation would.
+const CACHE_LIMIT: usize = 1 << 17;
+
+/// Selection values within this of the best count as tied.
+const MOVE_TIE_EPSILON: f32 = 1e-6;
+
+/// `cubeless_equity` (cube.h) as every inlined copy in the tree computes it:
+/// `(((p0 + p0) + (-1 + p1)) + p2) - (p3 + p4)`.
+fn cubeless_equity(p: &Probs) -> f32 {
+    cubeless_equity_raw(p)
+}
+
+/// Cubeless value in the cube's unit: equity for money, MWC for a match.
+fn cubeless_value(p: &Probs, ci: &CubeInfo) -> f32 {
+    if ci.is_money() {
+        return cubeless_equity(p);
+    }
+    let m = ci.match_info;
+    cubeless_mwc(p, m.away1, m.away2, ci.cube_value, m.is_crawford)
+}
+
+/// Whether the cubeful conversion consults its cube life.
+fn cube_uses_efficiency(ci: &CubeInfo) -> bool {
+    !is_dead_cube_for_eval(ci) && !is_post_crawford_auto_double(ci)
+}
+
+/// Best index by selection value, ties (within [`MOVE_TIE_EPSILON`]) broken
+/// on money cubeless equity, first index winning exact ties.
+pub(crate) fn pick_best_with_tiebreak(values: &[f32], probs: &[Probs]) -> usize {
+    let mut best_v = values[0];
+    for &v in &values[1..] {
+        if v > best_v {
+            best_v = v;
+        }
+    }
+    let mut best = 0;
+    let mut best_cl = -1e30f32;
+    for (i, (&v, p)) in values.iter().zip(probs).enumerate() {
+        if v < best_v - MOVE_TIE_EPSILON {
+            continue;
+        }
+        let cl = cubeless_equity(p);
+        if cl > best_cl {
+            best_cl = cl;
+            best = i;
+        }
+    }
+    best
+}
+
+/// Each state followed by its doubled (Double/Take) state when the player
+/// on roll may double below the top, optionally seen by the opponent
+/// (`make_cube_pos_local`).
+fn expand(states: &[CubeState], top: bool, invert: bool) -> Vec<CubeState> {
+    let view = |c: CubeInfo| if invert { c.flip() } else { c };
+    let mut out = Vec::with_capacity(2 * states.len());
+    for state in states {
+        out.push(state.map(view));
+        out.push(match state {
+            Some(ci) if !top && can_double(ci) => Some(view(CubeInfo {
+                cube_value: 2 * ci.cube_value,
+                owner: CubeOwner::Opponent,
+                ..*ci
+            })),
+            _ => None,
+        });
+    }
+    out
+}
+
+/// Collapse each state and its doubled state into the value of the
+/// optimal cube action (`get_ecf3_local`).
+fn collapse(values: &[f32], expanded: &[CubeState]) -> Vec<f32> {
+    (0..expanded.len() / 2)
+        .map(|s| {
+            let i = 2 * s;
+            let (Some(nd), Some(_)) = (expanded[i], expanded[i + 1]) else {
+                return values[i];
+            };
+            let r_nd = values[i];
+            let money = nd.is_money();
+            let mut r_dt = if money {
+                2.0 * values[i + 1]
+            } else {
+                values[i + 1]
+            };
+            if can_beaver_after_double(&nd) && r_dt < 0.0 {
+                let beavered = 2.0 * r_dt;
+                r_dt = if -2.0 < beavered { beavered } else { -2.0 };
+            }
+            let r_dp = if money {
+                1.0
+            } else {
+                let m = nd.match_info;
+                dp_mwc(m.away1, m.away2, nd.cube_value, m.is_crawford)
+            };
+            if r_dt >= r_nd && r_dp >= r_nd {
+                if r_dt >= r_dp { r_dp } else { r_dt }
+            } else {
+                r_nd
+            }
+        })
+        .collect()
+}
+
+/// Values of a finished game (probabilities from the next mover's view),
+/// times `weight` (`accumulate_terminal`).
+fn terminal_values(tp: &Probs, states: &[CubeState], weight: i32) -> Vec<f32> {
+    let w = weight as f32;
+    states
+        .iter()
+        .map(|state| {
+            let Some(ci) = state else { return 0.0 };
+            if cube_is_dead(ci) {
+                return w * cubeless_value(tp, ci);
+            }
+            if ci.is_money() {
+                if ci.jacoby_active() {
+                    w * (2.0 * tp[0] - 1.0)
+                } else {
+                    w * cubeless_equity(tp)
+                }
+            } else {
+                let m = ci.match_info;
+                w * cubeless_mwc(tp, m.away1, m.away2, ci.cube_value, m.is_crawford)
+            }
+        })
+        .collect()
+}
+
+/// Hashable identity of a node: board, depth, top flag, cube states and the
+/// search context that changes values below it (pin, deep pruning).
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct NodeKey {
+    board: Board,
+    plies: u8,
+    top: bool,
+    pinned: Option<usize>,
+    deep: bool,
+    states: Vec<[u32; 11]>,
+}
+
+fn state_key(state: &CubeState) -> [u32; 11] {
+    let Some(c) = state else { return [0; 11] };
+    let m = c.match_info;
+    [
+        1,
+        c.cube_value as u32,
+        c.owner as u32,
+        m.away1 as u32,
+        m.away2 as u32,
+        u32::from(m.is_crawford),
+        c.cube_x_override.to_bits(),
+        u32::from(c.jacoby) | u32::from(c.beaver) << 1,
+        c.max_cube_value as u32,
+        c.contact_x.to_bits(),
+        c.contact_x_pip_slope.to_bits(),
+    ]
+}
+
+/// One search context: the evaluator, its bearoff layer, the move filter,
+/// the rollout's deep pre-filter and the current root's network pin.
+pub(crate) struct Tree<'a> {
+    model: &'a Stage11,
+    /// The database of the evaluating strategy (`BearoffStrategy`).
+    bearoff: Option<&'a BearoffDb>,
+    /// PubEval narrows rolls with many plays (cube decisions and cubeless
+    /// searches; checker play's cube trees search every play).
+    move_filter: bool,
+    /// Rollout-internal searches prune contact rolls harder below the entry
+    /// node (`deep_prefilter`).
+    deep_prefilter: bool,
+    /// Root routing: the network every contact node uses.
+    pinned: Cell<Option<usize>>,
+    /// Depth of the entry node of the current search.
+    top_plies: Cell<u8>,
+    cache: RefCell<HashMap<NodeKey, (Vec<f32>, Probs)>>,
+}
+
+impl<'a> Tree<'a> {
+    pub(crate) fn new(
+        model: &'a Stage11,
+        bearoff: Option<&'a BearoffDb>,
+        move_filter: bool,
+        root: Option<&Board>,
+    ) -> Self {
+        Self {
+            model,
+            bearoff,
+            move_filter,
+            deep_prefilter: false,
+            pinned: Cell::new(root.and_then(|r| model.routing().root_pin_for(r))),
+            top_plies: Cell::new(0),
+            cache: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// The searches inside rollout trials: no entry move filter, the deep
+    /// PubEval pre-filter, and a pin set per search with [`Tree::enter`].
+    pub(crate) fn rollout(model: &'a Stage11, bearoff: Option<&'a BearoffDb>) -> Self {
+        Self {
+            deep_prefilter: true,
+            ..Self::new(model, bearoff, false, None)
+        }
+    }
+
+    /// Start a search of depth `plies` routed by `root` (no pin without one).
+    pub(crate) fn enter(&self, root: Option<&Board>, plies: u8) {
+        self.pinned
+            .set(root.and_then(|r| self.model.routing().root_pin_for(r)));
+        self.top_plies.set(plies);
+    }
+
+    fn lookup(db: &BearoffDb, board: &Board) -> Probs {
+        db.lookup_probs(board, true)
+            .expect("is_bearoff was checked")
+    }
+
+    /// `evaluate_pinned_probs`: exact bearoff, else the pinned network for
+    /// contact boards, else the routed networks by the board itself.
+    fn pinned_probs(&self, board: &Board, race: bool) -> Probs {
+        if let Some(db) = self.bearoff.filter(|db| db.is_bearoff(board)) {
+            return Self::lookup(db, board);
+        }
+        match self.pinned.get() {
+            Some(slot) if !race => self.model.probs_with_slot(board, slot),
+            _ => self.model.evaluate_probs(board, board),
+        }
+    }
+
+    /// The batched interior kernel (`eval_each_impl`, `eval_groups_pair`):
+    /// bearoff boards from the database, the rest grouped by network (the
+    /// pin for contact boards, else each board's own routing) in order of
+    /// first appearance and evaluated one group at a time.
+    fn candidate_probs(&self, candidates: &[Board], live: &[usize], out: &mut [Probs]) {
+        let mut rest: Vec<usize> = Vec::with_capacity(live.len());
+        for &i in live {
+            match self.bearoff {
+                Some(db) if db.is_bearoff(&candidates[i]) => {
+                    out[i] = Self::lookup(db, &candidates[i]);
+                }
+                _ => rest.push(i),
+            }
+        }
+        let slots: Vec<usize> = rest
+            .iter()
+            .map(|&i| match self.pinned.get() {
+                Some(pin) if !is_race(&candidates[i]) => pin,
+                _ => self.model.select(&candidates[i]),
+            })
+            .collect();
+        let mut done = vec![false; rest.len()];
+        let mut members = Vec::new();
+        let mut group_out = Vec::new();
+        for j in 0..rest.len() {
+            if done[j] {
+                continue;
+            }
+            let slot = slots[j];
+            members.clear();
+            for k in j..rest.len() {
+                if !done[k] && slots[k] == slot {
+                    members.push(rest[k]);
+                    done[k] = true;
+                }
+            }
+            let boards: Vec<&Board> = members.iter().map(|&i| &candidates[i]).collect();
+            group_out.clear();
+            group_out.resize(boards.len(), [0.0; 5]);
+            self.model.evaluate_group(slot, &boards, &mut group_out);
+            for (&i, p) in members.iter().zip(&group_out) {
+                out[i] = *p;
+            }
+        }
+    }
+
+    /// Leaf values from the previous mover's post-move probabilities
+    /// (`leaf_from_post_probs`). `board` is the leaf's pre-roll position.
+    fn leaf(
+        &self,
+        board: &Board,
+        states: &[CubeState],
+        top: bool,
+        post: &Probs,
+    ) -> (Vec<f32>, Probs) {
+        let race = is_race(board);
+        let mut pre = invert_probs(post);
+        clamp_probs_to_board(&mut pre, board);
+        let (pp, op) = pip_counts(board);
+        let default_cube = states[0].unwrap_or_default();
+        let default_x = resolve_cube_x(&default_cube, race, pp, op);
+        let expanded = expand(states, top, false);
+        let values: Vec<f32> = expanded
+            .iter()
+            .map(|state| {
+                let Some(ci) = state else { return 0.0 };
+                if cube_is_dead(ci) {
+                    return cubeless_value(&pre, ci);
+                }
+                let x = if ci.cube_x_override >= 0.0 {
+                    ci.cube_x_override
+                } else if ci.is_money() && !race && ci.contact_x >= 0.0 {
+                    contact_cube_x(ci.contact_x, ci.contact_x_pip_slope, pp, op)
+                } else {
+                    default_x
+                };
+                cl2cf_raw(&pre, ci, x)
+            })
+            .collect();
+        (collapse(&values, &expanded), pre)
+    }
+
+    /// Whether the rollout's deep pre-filter applies at a node of `plies`.
+    fn deep_node(&self, plies: u8) -> bool {
+        self.deep_prefilter && plies < self.top_plies.get()
+    }
+
+    /// The candidates PubEval keeps: the best 15 by its score (14 at a deep
+    /// rollout node), finished games first, ties in generation order
+    /// (`prefilter_roll_candidates`).
+    fn prefilter(&self, board: &Board, candidates: Vec<Board>, plies: u8) -> Vec<Board> {
+        let (active, threshold, keep) = if self.deep_node(plies) && !is_race(board) {
+            (true, DEEP_PREFILTER_THRESHOLD, DEEP_PREFILTER_KEEP)
+        } else {
+            (self.move_filter, MOVE_FILTER_THRESHOLD, MOVE_FILTER_KEEP)
+        };
+        if !active || candidates.len() <= threshold {
+            return candidates;
+        }
+        let race = is_race(board);
+        let mut scores: Vec<(f64, usize)> = candidates
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let eq = match check_game_over(c) {
+                    GameResult::NotOver => pubeval(c, race),
+                    _ => 1e30,
+                };
+                (-eq, i)
+            })
+            .collect();
+        scores.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        scores
+            .iter()
+            .take(keep.min(candidates.len()))
+            .map(|&(_, i)| candidates[i])
+            .collect()
+    }
+
+    /// One roll of an internal node (`eval_roll_node`): the weighted values
+    /// per expanded state and the weighted probabilities of the child.
+    fn roll(
+        &self,
+        board: &Board,
+        states: &[CubeState],
+        expanded: &[CubeState],
+        plies: u8,
+        roll: usize,
+    ) -> (Vec<f32>, Probs) {
+        let (d1, d2, weight) = ROLLS[roll];
+        let w = weight as f32;
+        let mut all = Vec::with_capacity(32);
+        possible_boards_unsorted(board, d1, d2, &mut all).expect("valid dice");
+        let candidates = self.prefilter(board, all, plies);
+
+        let (chosen, chosen_post) = if candidates.len() == 1 {
+            (candidates[0], None)
+        } else {
+            let mut probs = vec![[0.0f32; 5]; candidates.len()];
+            let mut live = Vec::with_capacity(candidates.len());
+            for (i, c) in candidates.iter().enumerate() {
+                match check_game_over(c) {
+                    GameResult::NotOver => live.push(i),
+                    result => probs[i] = terminal_probs(result),
+                }
+            }
+            self.candidate_probs(&candidates, &live, &mut probs);
+
+            let primary = states[0].expect("the primary cube state is live");
+            let needs_x = cube_uses_efficiency(&primary) && primary.cube_x_override < 0.0;
+            let fixed_x = if primary.cube_x_override >= 0.0 {
+                primary.cube_x_override
+            } else {
+                0.0
+            };
+            let values: Vec<f32> = candidates
+                .iter()
+                .zip(probs.iter_mut())
+                .map(|(c, p)| {
+                    clamp_probs_to_board(p, c);
+                    let x = if needs_x {
+                        let (pp, op) = pip_counts(c);
+                        resolve_cube_x(&primary, is_race(c), pp, op)
+                    } else {
+                        fixed_x
+                    };
+                    cl2cf(p, &primary, x)
+                })
+                .collect();
+            let best = pick_best_with_tiebreak(&values, &probs);
+            (candidates[best], Some(probs[best]))
+        };
+
+        let result = check_game_over(&chosen);
+        if result != GameResult::NotOver {
+            let tp = invert_probs(&terminal_probs(result));
+            return (terminal_values(&tp, expanded, weight), tp.map(|p| w * p));
+        }
+        let opponent = flip(&chosen);
+        let (values, probs) = if plies - 1 <= 1 {
+            let post =
+                chosen_post.unwrap_or_else(|| self.pinned_probs(&chosen, is_race(&opponent)));
+            self.leaf(&opponent, expanded, false, &post)
+        } else {
+            self.evaluate(&opponent, expanded, plies - 1, false)
+        };
+        (values.iter().map(|v| w * v).collect(), probs.map(|p| w * p))
+    }
+
+    /// Cubeful values per state and pre-roll probabilities of `board` for
+    /// the player on roll (`cubeful_eval_recursive`). Values are equity for
+    /// money states and MWC for match states.
+    pub(crate) fn evaluate(
+        &self,
+        board: &Board,
+        states: &[CubeState],
+        plies: u8,
+        top: bool,
+    ) -> (Vec<f32>, Probs) {
+        let cacheable = plies >= 2 && !states.is_empty() && states.len() <= 16;
+        let key = cacheable.then(|| NodeKey {
+            board: *board,
+            plies,
+            top,
+            pinned: self.pinned.get(),
+            deep: self.deep_node(plies),
+            states: states.iter().map(state_key).collect(),
+        });
+        if let Some(hit) = key
+            .as_ref()
+            .and_then(|k| self.cache.borrow().get(k).cloned())
+        {
+            return hit;
+        }
+        let result = self.evaluate_uncached(board, states, plies, top);
+        if let Some(k) = key {
+            let mut cache = self.cache.borrow_mut();
+            if cache.len() >= CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(k, result.clone());
+        }
+        result
+    }
+
+    fn evaluate_uncached(
+        &self,
+        board: &Board,
+        states: &[CubeState],
+        plies: u8,
+        top: bool,
+    ) -> (Vec<f32>, Probs) {
+        let result = check_game_over(board);
+        if result != GameResult::NotOver {
+            let tp = terminal_probs(result);
+            return (terminal_values(&tp, states, 1), tp);
+        }
+        if plies <= 1 {
+            let post = self.pinned_probs(&flip(board), is_race(board));
+            return self.leaf(board, states, top, &post);
+        }
+        let money = states[0].is_none_or(|c| c.is_money());
+        let all_dead = !top && states.len() <= 16 && states.iter().flatten().all(cube_is_dead);
+
+        let expanded = expand(states, top, true);
+        let rolls: Vec<(Vec<f32>, Probs)> = (0..ROLLS.len())
+            .map(|r| self.roll(board, states, &expanded, plies, r))
+            .collect();
+
+        let mut sums = vec![0.0f32; expanded.len()];
+        let mut probs = [0.0f32; 5];
+        for (values, p) in &rolls {
+            for (s, v) in sums.iter_mut().zip(values) {
+                *s += v;
+            }
+            for (s, v) in probs.iter_mut().zip(p) {
+                *s += v;
+            }
+        }
+        // Average over 36 and return to the player on roll's perspective.
+        for s in &mut sums {
+            *s = if money {
+                *s * NEG_INV_36
+            } else {
+                s.mul_add(NEG_INV_36, 1.0)
+            };
+        }
+        let probs = [
+            probs[0].mul_add(NEG_INV_36, 1.0),
+            probs[3] * INV_36,
+            probs[4] * INV_36,
+            probs[1] * INV_36,
+            probs[2] * INV_36,
+        ];
+        let own = expand(states, top, false);
+        let mut values = collapse(&sums, &own);
+        if all_dead {
+            for (v, state) in values.iter_mut().zip(states) {
+                *v = state.map_or(0.0, |ci| cubeless_value(&probs, &ci));
+            }
+        }
+        (values, probs)
+    }
+
+    /// Exact database probabilities of a bearoff position for the player
+    /// on roll (`exact_bearoff_pre_roll`).
+    fn exact_bearoff_pre_roll(&self, board: &Board) -> Option<Probs> {
+        let opponent = flip(board);
+        let db = self.bearoff.filter(|db| db.is_bearoff(&opponent))?;
+        let mut probs = Self::lookup(db, &opponent);
+        clamp_probs_to_board(&mut probs, &opponent);
+        Some(invert_probs(&probs))
+    }
+}
+
+/// Cubeful equity of `board` for the player on roll at `plies` (2 or more),
+/// normalised to the cube, with the tree's pre-roll probabilities
+/// (`cubeful_equity_nply_multi` with one cube, `cubeful_probs_and_equity_nply`).
+pub(crate) fn cubeful_equity(
+    tree: &Tree<'_>,
+    board: &Board,
+    cube: &CubeInfo,
+    plies: u8,
+) -> (f32, Probs) {
+    let (values, probs) = tree.evaluate(board, &[Some(*cube)], plies, false);
+    let value = if cube.is_money() {
+        values[0]
+    } else {
+        let m = cube.match_info;
+        mwc2eq(values[0], m.away1, m.away2, cube.cube_value, m.is_crawford)
+    };
+    (value, probs)
+}
+
+/// N-ply cube decision of the player on roll with the tree's pre-roll
+/// probabilities (`cube_decision_nply_multi`, `evaluate_cube_tree`).
+pub(crate) fn cube_decision(
+    tree: &Tree<'_>,
+    board: &Board,
+    ci: &CubeInfo,
+    plies: u8,
+) -> (CubeDecision, Probs) {
+    let mut states = vec![
+        Some(*ci),
+        Some(CubeInfo {
+            cube_value: 2 * ci.cube_value,
+            owner: CubeOwner::Opponent,
+            ..*ci
+        }),
+    ];
+    let beaver = beaver_cube_is_dead(ci);
+    if beaver {
+        states.push(Some(CubeInfo {
+            cube_value: 4 * ci.cube_value,
+            owner: CubeOwner::Opponent,
+            ..*ci
+        }));
+    }
+    let (values, mut probs) = tree.evaluate(board, &states, plies, true);
+    if let Some(exact) = tree.exact_bearoff_pre_roll(board) {
+        probs = exact;
+    }
+    let decision =
+        decision_from_raw_equities(ci, values[0], values[1], false, beaver.then(|| values[2]));
+    (decision, probs)
+}
+
+/// Cubeless N-ply probabilities of a post-move board from the mover's
+/// perspective (`MultiPlyStrategy::cubeless_tree_probs`): exact for a
+/// bearoff position, else a dead-cube tree of the opponent's pre-roll
+/// position with PubEval narrowing. `set_bearoff_db` wraps the search's
+/// networks in the database too.
+pub(crate) fn cubeless_post_probs(
+    model: &Stage11,
+    bearoff: Option<&BearoffDb>,
+    board: &Board,
+    pre_move: &Board,
+    plies: u8,
+) -> Probs {
+    if let Some(db) = bearoff.filter(|db| db.is_bearoff(board)) {
+        let mut probs = db
+            .lookup_probs(board, true)
+            .expect("is_bearoff was checked");
+        clamp_probs_to_board(&mut probs, board);
+        return probs;
+    }
+    if plies <= 1 {
+        let mut probs = model.evaluate_probs(board, pre_move);
+        clamp_probs_to_board(&mut probs, board);
+        return probs;
+    }
+    let result = check_game_over(board);
+    if result != GameResult::NotOver {
+        return terminal_probs(result);
+    }
+    let dead = CubeInfo {
+        max_cube_value: 1,
+        ..CubeInfo::default()
+    };
+    let tree = Tree::new(model, bearoff, true, Some(pre_move));
+    let (_, tree_probs) = cubeful_equity(&tree, &flip(board), &dead, plies);
+    let mut probs = invert_probs(&tree_probs);
+    clamp_probs_to_board(&mut probs, board);
+    probs
+}
+
+/// Cubeful equities of `board` for the player on roll against each cube at
+/// `plies` (2 or more), normalised to each cube, with the tree's pre-roll
+/// probabilities (`cubeful_equity_nply_multi`, not at the top).
+pub(crate) fn cubeful_equities(
+    tree: &Tree<'_>,
+    board: &Board,
+    cubes: &[CubeInfo],
+    plies: u8,
+) -> (Vec<f32>, Probs) {
+    let states: Vec<CubeState> = cubes.iter().map(|c| Some(*c)).collect();
+    let (values, probs) = tree.evaluate(board, &states, plies, false);
+    let equities = cubes
+        .iter()
+        .zip(values)
+        .map(|(cube, v)| {
+            if cube.is_money() {
+                v
+            } else {
+                let m = cube.match_info;
+                mwc2eq(v, m.away1, m.away2, cube.cube_value, m.is_crawford)
+            }
+        })
+        .collect();
+    (equities, probs)
+}
+
+/// N-ply cube decisions of the player on roll for several cubes in one
+/// tree (`cube_decision_nply_multi`): each cube and its doubled state, then
+/// the beavered states of capped beaver cubes.
+pub(crate) fn cube_decisions(
+    tree: &Tree<'_>,
+    board: &Board,
+    cubes: &[CubeInfo],
+    plies: u8,
+) -> Vec<CubeDecision> {
+    let doubled = |ci: &CubeInfo, factor: i32| CubeInfo {
+        cube_value: factor * ci.cube_value,
+        owner: CubeOwner::Opponent,
+        ..*ci
+    };
+    let mut states: Vec<CubeState> = cubes
+        .iter()
+        .flat_map(|c| [Some(*c), Some(doubled(c, 2))])
+        .collect();
+    let mut beaver_slot = vec![None; cubes.len()];
+    for (slot, c) in beaver_slot.iter_mut().zip(cubes) {
+        if beaver_cube_is_dead(c) {
+            *slot = Some(states.len());
+            states.push(Some(doubled(c, 4)));
+        }
+    }
+    let (values, _) = tree.evaluate(board, &states, plies, true);
+    cubes
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            decision_from_raw_equities(
+                c,
+                values[2 * i],
+                values[2 * i + 1],
+                false,
+                beaver_slot[i].map(|s| values[s]),
+            )
+        })
+        .collect()
+}

@@ -220,6 +220,7 @@ mod tests {
                 one_ply_verified: false,
                 rollouts: None,
                 cubeless,
+                native: false,
             };
             let saved = RetainedChecker::new(
                 format!("{}:{}", m.position_id, m.match_id),

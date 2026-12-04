@@ -1,7 +1,7 @@
 //! One persisted choice over immutable imported and native analysis histories.
 mod results;
 mod selection;
-mod sqlite;
+pub(crate) mod sqlite;
 
 pub use results::{
     NativeCheckerEquityKind, PositionJobsQuery, PositionResultQuery, SelectedPositionAnalysis,

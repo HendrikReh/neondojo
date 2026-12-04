@@ -79,21 +79,44 @@ async fn reap_other_runtime(slot: &mut Option<Worker>) -> Result<()> {
 }
 
 struct Worker {
-    child: Option<Child>,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    stderr: tokio::task::JoinHandle<()>,
+    transport: Transport,
     profile: SageSnapshot,
     runtime_id: tokio::runtime::Id,
     next_id: u64,
 }
 
-impl Drop for Worker {
+/// The Python sidecar of the wheel, or the Rust port in process. Both
+/// answer the same requests; the worker discards either after an error.
+enum Transport {
+    Sidecar(Box<Sidecar>),
+    /// Empty before the handshake and while a request runs on a blocking
+    /// thread: a cancelled request leaves the worker without a runtime.
+    Native(Option<Box<super::native::Runtime>>),
+}
+
+struct Sidecar {
+    child: Option<Child>,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    stderr: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Sidecar {
     fn drop(&mut self) {
         self.stderr.abort();
         if let Some(child) = self.child.take() {
             terminate_and_reap(child);
         }
+    }
+}
+
+/// Stops a native rollout when its request is dropped: cancelled, timed out
+/// or failed.
+struct CancelOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -116,6 +139,22 @@ impl Worker {
     }
 
     async fn start(profile: &SageSnapshot) -> Result<Self> {
+        let transport = if profile.native {
+            Transport::Native(None)
+        } else {
+            Transport::Sidecar(Box::new(Sidecar::start(profile)?))
+        };
+        Ok(Self {
+            transport,
+            profile: profile.clone(),
+            runtime_id: tokio::runtime::Handle::current().id(),
+            next_id: 1,
+        })
+    }
+}
+
+impl Sidecar {
+    fn start(profile: &SageSnapshot) -> Result<Self> {
         let probe = include_str!("../../../tools/probe_open_sage.py");
         let script = format!(
             "import json\nintegrity = {{'__name__': 'neondojo_integrity', 'RELEASES': json.loads({}), 'ROLLOUT_SETTINGS': json.loads({})}}\nexec({}, integrity)\n{}\nmain(integrity)\n",
@@ -150,58 +189,26 @@ impl Worker {
             stdin,
             stdout,
             stderr,
-            profile: profile.clone(),
-            runtime_id: tokio::runtime::Handle::current().id(),
-            next_id: 1,
         })
     }
+}
 
-    async fn initialize(profile: &SageSnapshot) -> Result<Self> {
-        let mut worker = Self::start(profile).await?;
-        let (identity, _) = worker
-            .exchange(json!({"operation":"initialize", "profile":profile}))
-            .await?;
-        validate_identity(profile, &identity)?;
-        Ok(worker)
-    }
-
-    async fn shutdown(mut self) -> Result<()> {
-        self.stderr.abort();
-        if let Some(child) = self.child.as_mut() {
-            // Keep ownership inside the drop guard while waiting: cancelling
-            // shutdown must still kill/reap instead of abandoning the child.
-            child
-                .start_kill()
-                .context("Cannot terminate NeonGammon worker")?;
-            reap_child(child).await?;
-        }
-        self.child.take();
-        Ok(())
-    }
-
-    async fn exchange(&mut self, request: Value) -> Result<(Value, Option<EngineCost>)> {
-        self.exchange_reporting(request, |_| async { Ok(()) }).await
-    }
-
-    async fn exchange_reporting<F, Fut>(
+impl Sidecar {
+    /// One request over the line protocol: progress frames, then the result
+    /// or the error. Returns the last progress reported.
+    async fn exchange<F, Fut>(
         &mut self,
-        mut request: Value,
-        mut progress: F,
-    ) -> Result<(Value, Option<EngineCost>)>
+        id: u64,
+        request: &Value,
+        total: Option<u64>,
+        progress: &mut F,
+    ) -> Result<(Value, Option<EngineCost>, u64)>
     where
         F: FnMut(u32) -> Fut,
         Fut: std::future::Future<Output = Result<()>>,
     {
-        let total = match request["operation"].as_str() {
-            Some("rollout_checker" | "rollout_cube") => request["trials"].as_u64(),
-            _ => None,
-        };
-        let terminal_checker = terminal_checker(&request);
         let mut last = 0;
-        let id = self.next_id;
-        self.next_id = id.checked_add(1).context("Sidecar request ID exhausted")?;
-        request["id"] = json!(id);
-        let mut bytes = serde_json::to_vec(&request)?;
+        let mut bytes = serde_json::to_vec(request)?;
         bytes.push(b'\n');
         ensure!(
             bytes.len() <= MAX_REQUEST,
@@ -247,11 +254,6 @@ impl Worker {
         if let Some(error) = response.get("error").and_then(Value::as_str) {
             anyhow::bail!("NeonGammon: {error}");
         }
-        ensure!(
-            total.is_none_or(|total| last == total)
-                || (terminal_checker && last == 0 && response["result"]["trials"] == 0),
-            "Incomplete rollout progress"
-        );
         let cost = response
             .get("cost")
             .map(|cost| serde_json::from_value::<EngineCost>(cost.clone()))
@@ -261,6 +263,132 @@ impl Worker {
             .get("result")
             .cloned()
             .context("NeonGammon response omitted result")?;
+        Ok((result, cost, last))
+    }
+}
+
+/// One request to the native runtime on a blocking thread, with the
+/// sidecar's progress checks. Dropping the request cancels a rollout; other
+/// work runs to its end on its thread, without a worker to return to.
+async fn native_exchange<F, Fut>(
+    slot: &mut Option<Box<super::native::Runtime>>,
+    profile: &SageSnapshot,
+    request: Value,
+    total: Option<u64>,
+    progress: &mut F,
+) -> Result<(Value, Option<EngineCost>, u64)>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
+    let initialize = request["operation"] == "initialize";
+    let runtime = slot.take();
+    ensure!(
+        runtime.is_some() != initialize,
+        if initialize {
+            "NeonGammon worker already initialized"
+        } else {
+            "Sidecar handshake required"
+        }
+    );
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _cancel_on_drop = CancelOnDrop(cancel.clone());
+    let (frames, mut received) = tokio::sync::mpsc::unbounded_channel::<(u64, u64)>();
+    let profile = profile.clone();
+    let mut task = tokio::task::spawn_blocking(move || match runtime {
+        None => super::native::Runtime::initialize(&profile)
+            .map(|(runtime, identity)| (Box::new(runtime), identity, None)),
+        Some(mut runtime) => {
+            let report = |done, total| {
+                let _ = frames.send((done, total));
+            };
+            runtime
+                .dispatch(&request, &report, &cancel)
+                .map(|(result, cost)| (runtime, result, cost))
+        }
+    });
+    let mut last = 0;
+    let outcome = loop {
+        tokio::select! {
+            // Frames sent before the result are handled before it.
+            biased;
+            Some((done, reported)) = received.recv() => {
+                ensure!(
+                    total == Some(reported) && done <= reported && done > last,
+                    "Invalid rollout progress frame"
+                );
+                last = done;
+                progress(u32::try_from(done)?).await?;
+            }
+            joined = &mut task => break joined.context("NeonGammon (native) stopped unexpectedly")?,
+        }
+    };
+    let (runtime, result, cost) =
+        outcome.map_err(|error| anyhow::anyhow!("NeonGammon: {error:#}"))?;
+    *slot = Some(runtime);
+    Ok((result, cost, last))
+}
+
+impl Worker {
+    async fn initialize(profile: &SageSnapshot) -> Result<Self> {
+        let mut worker = Self::start(profile).await?;
+        let (identity, _) = worker
+            .exchange(json!({"operation":"initialize", "profile":profile}))
+            .await?;
+        validate_identity(profile, &identity)?;
+        Ok(worker)
+    }
+
+    async fn shutdown(mut self) -> Result<()> {
+        if let Transport::Sidecar(sidecar) = &mut self.transport {
+            sidecar.stderr.abort();
+            if let Some(child) = sidecar.child.as_mut() {
+                // Keep ownership inside the drop guard while waiting: cancelling
+                // shutdown must still kill/reap instead of abandoning the child.
+                child
+                    .start_kill()
+                    .context("Cannot terminate NeonGammon worker")?;
+                reap_child(child).await?;
+            }
+            sidecar.child.take();
+        }
+        Ok(())
+    }
+
+    async fn exchange(&mut self, request: Value) -> Result<(Value, Option<EngineCost>)> {
+        self.exchange_reporting(request, |_| async { Ok(()) }).await
+    }
+
+    async fn exchange_reporting<F, Fut>(
+        &mut self,
+        mut request: Value,
+        mut progress: F,
+    ) -> Result<(Value, Option<EngineCost>)>
+    where
+        F: FnMut(u32) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let total = match request["operation"].as_str() {
+            Some("rollout_checker" | "rollout_cube") => request["trials"].as_u64(),
+            _ => None,
+        };
+        let terminal_checker = terminal_checker(&request);
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).context("Sidecar request ID exhausted")?;
+        request["id"] = json!(id);
+        let (result, cost, last) = match &mut self.transport {
+            Transport::Sidecar(sidecar) => {
+                sidecar.exchange(id, &request, total, &mut progress).await?
+            }
+            Transport::Native(runtime) => {
+                native_exchange(runtime, &self.profile, request, total, &mut progress).await?
+            }
+        };
+        ensure!(
+            total.is_none_or(|total| last == total)
+                || (terminal_checker && last == 0 && result["trials"] == 0),
+            "Incomplete rollout progress"
+        );
         Ok((result, cost))
     }
 
@@ -813,3 +941,7 @@ pub(super) fn validate_identity(profile: &SageSnapshot, identity: &Value) -> Res
 #[cfg(all(test, unix))]
 #[path = "process_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "native_tests.rs"]
+mod native_tests;

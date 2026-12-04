@@ -5,8 +5,9 @@ members = [
     "crates/neondojo-i18n",
     "crates/neondojo-board",
     "crates/neondojo-desktop",
+    "crates/neongammon-engine",
 ]
-default-members = ["backend", "crates/neondojo-rules", "crates/neondojo-i18n"]
+default-members = ["backend", "crates/neondojo-rules", "crates/neondojo-i18n", "crates/neongammon-engine"]
 resolver = "2"
 
 # Explicitly disable even Cargo's implicit debuginfo stripping. Older Rust/LLVM
@@ -18,6 +19,12 @@ strip = "none"
 
 [profile.dev.build-override]
 strip = "none"
+
+# The engine runs search and rollouts in process: optimise it in debug builds
+# too. Rust float arithmetic is the same at every level, so results do not
+# change.
+[profile.dev.package.neongammon-engine]
+opt-level = 3
 
 [profile.release]
 strip = "none"

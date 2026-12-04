@@ -258,7 +258,9 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
         return "GNUbg".to_string();
     };
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("neongammon") || lower.contains("bgsage") || lower.contains("sage") {
+    if lower.contains("neongammon (native)") {
+        "NeonGammon (native)".to_string()
+    } else if lower.contains("neongammon") || lower.contains("bgsage") || lower.contains("sage") {
         "NeonGammon".to_string()
     } else if lower.contains("gnubg") || lower.contains("gnu") {
         "GNUbg".to_string()
@@ -684,4 +686,23 @@ pub fn render_play_history_review_toolbar(
             .when_some(mode_strip, |this, strip| this.child(strip))
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_engine_label;
+
+    #[test]
+    fn engine_labels_tell_the_neongammon_runtimes_apart() {
+        assert_eq!(short_engine_label(None), "GNUbg");
+        assert_eq!(
+            short_engine_label(Some("NeonGammon 4.1.0; model abcd")),
+            "NeonGammon"
+        );
+        assert_eq!(
+            short_engine_label(Some("NeonGammon (native) 4.1.0; model abcd")),
+            "NeonGammon (native)"
+        );
+        assert_eq!(short_engine_label(Some("gnubg 1.08.003")), "GNUbg");
+    }
 }
