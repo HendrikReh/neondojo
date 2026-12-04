@@ -9,9 +9,10 @@ cargo_toml="$root/crates/neondojo-desktop/Cargo.toml"
 
 app_name=NeonDojo
 bundle_id=dev.neondojo.desktop
+restart_running=false
 
 usage() {
-    printf 'Usage: %s [--binary PATH] [--output PATH] [--standalone-sqlite]\n' "$(basename -- "$0")" >&2
+    printf 'Usage: %s [--binary PATH] [--output PATH] [--standalone-sqlite] [--restart]\n' "$(basename -- "$0")" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -19,6 +20,10 @@ while [ "$#" -gt 0 ]; do
         --standalone-sqlite)
             app_name="NeonDojo Standalone"
             bundle_id=dev.neondojo.standalone
+            shift
+            ;;
+        --restart)
+            restart_running=true
             shift
             ;;
         --binary)
@@ -87,6 +92,127 @@ fi
 
 out_parent=$(dirname -- "$app_out")
 mkdir -p "$out_parent"
+out_parent_real=$(CDPATH= cd -- "$out_parent" && pwd -P)
+app_out_real="$out_parent_real/$(basename -- "$app_out")"
+target_exec_real="$app_out_real/Contents/MacOS/neondojo-desktop"
+target_exec_raw="$app_out/Contents/MacOS/neondojo-desktop"
+
+running_pids=()
+ps_probe_ok=true
+
+find_running_bundle_pids() {
+    running_pids=()
+    ps_probe_ok=true
+
+    local ps_output
+    if ! ps_output=$(ps -axo pid=,args= 2>/dev/null); then
+        ps_probe_ok=false
+        return 0
+    fi
+
+    local line pid cmd seen existing
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        [ -n "$line" ] || continue
+
+        pid="${line%%[[:space:]]*}"
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        [ "$pid" != "$$" ] || continue
+
+        cmd="${line#"$pid"}"
+        cmd="${cmd#"${cmd%%[![:space:]]*}"}"
+
+        if [ "$cmd" = "$target_exec_real" ] \
+            || [[ "$cmd" == "$target_exec_real "* ]] \
+            || [ "$cmd" = "$target_exec_raw" ] \
+            || [[ "$cmd" == "$target_exec_raw "* ]]; then
+            seen=false
+            for existing in ${running_pids[@]+"${running_pids[@]}"}; do
+                if [ "$existing" = "$pid" ]; then
+                    seen=true
+                    break
+                fi
+            done
+            if [ "$seen" = false ]; then
+                running_pids+=("$pid")
+            fi
+        fi
+    done <<< "$ps_output"
+}
+
+format_pid_list() {
+    local out="" pid
+    for pid in "$@"; do
+        if [ -n "$out" ]; then
+            out="$out, $pid"
+        else
+            out="$pid"
+        fi
+    done
+    printf '%s' "$out"
+}
+
+request_graceful_quit() {
+    local pid="$1"
+    local result=""
+    if command -v osascript >/dev/null 2>&1; then
+        result=$(osascript -l JavaScript -e '
+            ObjC.import("AppKit");
+            function run(argv) {
+                var pid = parseInt(argv[0], 10);
+                var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
+                if (app.isNil()) {
+                    return "missing";
+                }
+                return app.terminate() ? "terminated" : "failed";
+            }
+        ' -- "$pid" 2>/dev/null || true)
+    fi
+    if [ "$result" != "terminated" ]; then
+        kill -TERM "$pid" 2>/dev/null || true
+    fi
+}
+
+stop_running_bundle_pids() {
+    local timeout_tenths="${NEONDOJO_RESTART_TIMEOUT_TENTHS:-50}"
+    local pid_list
+    pid_list=$(format_pid_list "${running_pids[@]}")
+    printf 'Stopping running %s instance(s) before replacing bundle (PID %s)...\n' "$app_name" "$pid_list" >&2
+
+    local pid
+    for pid in "${running_pids[@]}"; do
+        request_graceful_quit "$pid"
+    done
+
+    local attempt=0 remaining=("${running_pids[@]}")
+    while :; do
+        remaining=()
+        for pid in "${running_pids[@]}"; do
+            if kill -0 "$pid" 2>/dev/null; then
+                remaining+=("$pid")
+            fi
+        done
+        if [ "${#remaining[@]}" -eq 0 ]; then
+            return 0
+        fi
+        if [ "$attempt" -ge "$timeout_tenths" ]; then
+            break
+        fi
+        sleep 0.1
+        attempt=$((attempt + 1))
+    done
+
+    local remaining_list
+    remaining_list=$(format_pid_list "${remaining[@]}")
+    printf 'Error: %s did not exit within timeout (PID %s).\n' "$app_name" "$remaining_list" >&2
+    printf 'Left %s untouched so the running instance stays intact. Quit it manually and rerun.\n' "$app_out" >&2
+    return 1
+}
+
+if [ "$restart_running" = true ] && ! command -v open >/dev/null 2>&1; then
+    printf 'Error: --restart requires the macOS `open` command\n' >&2
+    exit 1
+fi
 
 work_dir=$(mktemp -d "$out_parent/package-macos-app.XXXXXX")
 cleanup() {
@@ -212,6 +338,17 @@ elif [ "$(uname -s)" = "Darwin" ]; then
     exit 1
 fi
 
+find_running_bundle_pids
+if [ "$restart_running" = true ]; then
+    if [ "$ps_probe_ok" = false ]; then
+        printf 'Error: --restart could not inspect running processes via `ps`\n' >&2
+        exit 1
+    fi
+    if [ "${#running_pids[@]}" -gt 0 ]; then
+        stop_running_bundle_pids
+    fi
+fi
+
 # Replace the previous app bundle only after staging and signing succeeded.
 backup_app=""
 if [ -e "$app_out" ]; then
@@ -226,3 +363,14 @@ if ! mv "$staged_app" "$app_out"; then
 fi
 
 printf 'Packaged %s (version %s)\n' "$app_out" "$version"
+
+if [ "$restart_running" = true ]; then
+    printf 'Launching %s\n' "$app_out"
+    open "$app_out"
+elif [ "${#running_pids[@]}" -gt 0 ]; then
+    running_pid_list=$(format_pid_list "${running_pids[@]}")
+    printf 'Warning: %s is still running from this bundle path (PID %s).\n' "$app_name" "$running_pid_list" >&2
+    printf 'Replacing a running macOS .app bundle invalidates its code signature and breaks\n' >&2
+    printf 'macOS Accessibility (including window managers like Raycast) for those processes.\n' >&2
+    printf 'Quit the running instance(s) and relaunch %s, or rerun with --restart.\n' "$app_out" >&2
+fi
