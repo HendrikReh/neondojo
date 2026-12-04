@@ -69,6 +69,30 @@ fn sage(dir: &std::path::Path) -> (SageSnapshot, String) {
 /// A collection-only copy of a match whose source was removed, see
 /// `position_retention`.
 const REMOVED: u128 = 0xc0de;
+
+/// Insert `removed-source.bgf`, the collection-only copy `id` of the browse
+/// seed's tutorial match, whose source was removed, see `position_retention`.
+pub(super) fn removed_source_copy(id: Uuid) -> String {
+    format!(
+        "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
+             position_count, original, sgf, created_at, database_id, display_name,
+             played_on, tournament, round, place, result_state, white_score, black_score,
+             metadata_version, moves_cataloged, games_cataloged, source_metadata_loaded,
+             imported_analysis_loaded, collection_only, source_match_id, source_match_no,
+             source_database_id, source_database_name, play_mode, play_assisted,
+             play_human_side, source_revision, import_warnings, beaver_enabled,
+             max_cube_value)
+         SELECT '{id}', 'removed-source.bgf', m.format, 'removed-source', m.white, m.black,
+             m.match_length, 0, ''::bytea, '', m.created_at,
+             '00000000-0000-0000-0000-000000000002', m.display_name, m.played_on,
+             m.tournament, m.round, m.place, m.result_state, m.white_score, m.black_score,
+             m.metadata_version, true, true, true, true, true, m.id, m.match_no,
+             m.database_id, d.name, m.play_mode, m.play_assisted, m.play_human_side,
+             m.source_revision, m.import_warnings, m.beaver_enabled, m.max_cube_value
+         FROM matches m JOIN databases d ON d.id = m.database_id
+         WHERE m.filename = 'tutorial.bgf'"
+    )
+}
 /// A match the seed takes the game catalog from.
 const UNCATALOGED: &str = "tutorial.bgf";
 
@@ -225,26 +249,7 @@ async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) -> (SageSnapshot, S
         ),
         // The collection-only copy of a match whose source was removed, with
         // the analysis it kept.
-        format!(
-            "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
-                 position_count, original, sgf, created_at, database_id, display_name,
-                 played_on, tournament, round, place, result_state, white_score, black_score,
-                 metadata_version, moves_cataloged, games_cataloged, source_metadata_loaded,
-                 imported_analysis_loaded, collection_only, source_match_id, source_match_no,
-                 source_database_id, source_database_name, play_mode, play_assisted,
-                 play_human_side, source_revision, import_warnings, beaver_enabled,
-                 max_cube_value)
-             SELECT '{}', 'removed-source.bgf', m.format, 'removed-source', m.white, m.black,
-                 m.match_length, 0, ''::bytea, '', m.created_at,
-                 '00000000-0000-0000-0000-000000000002', m.display_name, m.played_on,
-                 m.tournament, m.round, m.place, m.result_state, m.white_score, m.black_score,
-                 m.metadata_version, true, true, true, true, true, m.id, m.match_no,
-                 m.database_id, d.name, m.play_mode, m.play_assisted, m.play_human_side,
-                 m.source_revision, m.import_warnings, m.beaver_enabled, m.max_cube_value
-             FROM matches m JOIN databases d ON d.id = m.database_id
-             WHERE m.filename = 'tutorial.bgf'",
-            Uuid::from_u128(REMOVED)
-        ),
+        removed_source_copy(Uuid::from_u128(REMOVED)),
         finished(
             26,
             "removed-source.bgf",

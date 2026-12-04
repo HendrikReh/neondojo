@@ -1,4 +1,5 @@
 pub mod catalog;
+mod sqlite;
 // Read-only statistics for exactly one native analysis job and its durable games.
 use crate::json_errors::{Json, Path};
 use crate::{
@@ -109,7 +110,7 @@ async fn load_verified_match_job(tx: &mut PgConnection, id: Uuid) -> ApiResult<J
         .map_err(anyhow::Error::from)?
         .ok_or_else(ApiError::missing)?;
     if job.kind != "match" {
-        return Err(ApiError::invalid("This job is not a match analysis"));
+        return Err(ApiError::invalid(NOT_MATCH_JOB));
     }
     let current_source: bool = sqlx::query_scalar(
         "SELECT j.source_revision=m.source_revision FROM jobs j JOIN matches m ON m.id=j.match_uuid WHERE j.id=$1",
@@ -119,9 +120,7 @@ async fn load_verified_match_job(tx: &mut PgConnection, id: Uuid) -> ApiResult<J
     .await
     .map_err(anyhow::Error::from)?;
     if !current_source {
-        return Err(ApiError::invalid(
-            "The match advanced after this analysis; analyze the current match again",
-        ));
+        return Err(ApiError::invalid(SOURCE_ADVANCED));
     }
     let source_available: bool =
         sqlx::query_scalar("SELECT NOT collection_only FROM matches WHERE id=$1")
@@ -130,12 +129,16 @@ async fn load_verified_match_job(tx: &mut PgConnection, id: Uuid) -> ApiResult<J
             .await
             .map_err(anyhow::Error::from)?;
     if !source_available {
-        return Err(ApiError::invalid(
-            "The source match was removed; retained decisions are position analysis only",
-        ));
+        return Err(ApiError::invalid(SOURCE_REMOVED));
     }
     Ok(job)
 }
+
+const NOT_MATCH_JOB: &str = "This job is not a match analysis";
+const SOURCE_ADVANCED: &str =
+    "The match advanced after this analysis; analyze the current match again";
+const SOURCE_REMOVED: &str =
+    "The source match was removed; retained decisions are position analysis only";
 
 async fn load_game_rows(tx: &mut PgConnection, id: Uuid, job: &Job) -> ApiResult<Vec<GameRow>> {
     let rows: Vec<GameRow> = sqlx::query_as(
@@ -163,13 +166,23 @@ async fn load_game_rows(tx: &mut PgConnection, id: Uuid, job: &Job) -> ApiResult
             .fetch_all(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?;
+    source_game_rows(source, checkpoints, job.game_no).await
+}
+
+/// The game rows of a match without a game catalog, from its source `sgf`
+/// and the job's `checkpoints`, in memory: reading statistics writes nothing.
+async fn source_game_rows(
+    sgf: String,
+    checkpoints: Vec<(i32, Option<serde_json::Value>)>,
+    game_no: Option<i32>,
+) -> ApiResult<Vec<GameRow>> {
     let games =
-        tokio::task::spawn_blocking(move || crate::import::parse_sgf(&source).map(|m| m.games))
+        tokio::task::spawn_blocking(move || crate::import::parse_sgf(&sgf).map(|m| m.games))
             .await
             .map_err(anyhow::Error::from)??;
     Ok(games
         .into_iter()
-        .filter(|g| job.game_no.is_none_or(|n| n == g.game_no))
+        .filter(|g| game_no.is_none_or(|n| n == g.game_no))
         .map(|g| {
             let checkpoint = checkpoints.iter().find(|(n, _)| *n == g.game_no);
             GameRow {
@@ -236,6 +249,14 @@ async fn load_decision_totals(
         .map_err(anyhow::Error::from)?)
 }
 
+/// A sum of saved losses at the six decimals they are saved with. A store
+/// adds them in an order of its own, and PostgreSQL adds `float8` without
+/// the compensation SQLite's `sum` applies, so the binary noise of the sum
+/// differs between stores and between plans.
+fn summed_loss(loss: f64) -> f64 {
+    (loss * 1_000_000.0).round() / 1_000_000.0
+}
+
 fn legacy_game_summary(
     row: &GameRow,
     plies: i32,
@@ -265,11 +286,11 @@ fn legacy_game_summary(
         let player = &mut legacy.players[total.player as usize];
         if total.kind == "checker" {
             player.checker_decisions += total.decisions;
-            player.checker_equity_loss += total.loss;
+            player.checker_equity_loss += summed_loss(total.loss);
             legacy.analyzed_moves += total.decisions;
         } else {
             player.cube_decisions += total.decisions;
-            player.cube_equity_loss += total.loss;
+            player.cube_equity_loss += summed_loss(total.loss);
         }
         player.forced_moves += total.forced;
         player.unavailable += total.unavailable;
@@ -336,6 +357,9 @@ pub(crate) async fn load_statistics(
     state: &AppState,
     id: Uuid,
 ) -> ApiResult<JobAnalysisStatistics> {
+    if let Some(library) = state.library() {
+        return sqlite::statistics(state, library, id).await;
+    }
     // Complete the source visibility check before holding a pool connection.
     let visibility_job = crate::store::get_job(&state.pool, id)
         .await?
@@ -349,6 +373,17 @@ pub(crate) async fn load_statistics(
     let thresholds = crate::configuration::store::error_thresholds(&mut *tx).await?;
     let totals = load_decision_totals(&mut tx, id, job.game_no, thresholds).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
+    assemble(id, job, rows, totals)
+}
+
+/// The statistics of the match job `job` from its game rows and the totals
+/// of its saved decisions.
+fn assemble(
+    id: Uuid,
+    job: Job,
+    rows: Vec<GameRow>,
+    totals: Vec<DecisionTotals>,
+) -> ApiResult<JobAnalysisStatistics> {
     let summary: Option<MatchAnalysisSummary> = job
         .result
         .map(serde_json::from_value)
