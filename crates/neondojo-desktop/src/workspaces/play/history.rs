@@ -18,15 +18,45 @@ use crate::workspaces::play::dialogs::{GameResultSummaryView, PlayArgCallback, P
 use crate::workspaces::play::interruption::parse_play_severity;
 use gpui_kit::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, TestSupportExt, base::StyledExt, div, prelude::FluentBuilder, px,
-    uniform_list,
+    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
+    prelude::FluentBuilder, px, uniform_list,
 };
-use neondojo::play::{PlayDecision, PlayHistorySnapshot, PlayHistorySnapshots, PlaySession};
+use neondojo::play::{
+    PlayDecision, PlayHistorySnapshot, PlayHistorySnapshots, PlayPhase, PlaySession,
+};
 use neondojo_board::BoardViewMode;
 use neondojo_i18n::{I18n, format_decimal, format_int, format_ply, localize_decision};
 use std::collections::HashMap;
 use std::rc::Rc;
 use uuid::Uuid;
+
+/// Returns the first `session.history` index shown in the live Move History panel.
+///
+/// Point matches display the full match history with game-result dividers.
+/// Money games (`match_length == 0`) clear the panel whenever a new game in the
+/// series starts, showing only moves from the current game onward.
+pub fn visible_history_start(session: &PlaySession) -> usize {
+    if session.match_length != 0 || session.game_no <= 1 {
+        return 0;
+    }
+    if let Some(prev) = session
+        .game_results
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|g| g.game_no < session.game_no)
+        .max_by_key(|g| (g.game_no, g.history_index))
+    {
+        return (prev.history_index + 1).min(session.history.len());
+    }
+    if matches!(
+        session.phase,
+        PlayPhase::OpeningRoll | PlayPhase::OpeningResult
+    ) {
+        return session.history.len();
+    }
+    0
+}
 
 /// Version-pinned historical turn inspection state (`usePlayReview.ts`).
 #[derive(Debug, Clone)]
@@ -59,7 +89,9 @@ impl PlayHistoryReviewState {
     pub fn selected_index(&self, session: Option<&PlaySession>) -> Option<usize> {
         let session = session?;
         let (id, ver, idx) = self.selected?;
-        if id == session.id && ver == session.version && idx < session.history.len() {
+        let start = visible_history_start(session);
+        if id == session.id && ver == session.version && idx >= start && idx < session.history.len()
+        {
             Some(idx)
         } else {
             None
@@ -87,7 +119,8 @@ impl PlayHistoryReviewState {
     }
 
     pub fn select(&mut self, session: &PlaySession, index: usize) -> bool {
-        if index >= session.history.len() {
+        let start = visible_history_start(session);
+        if index < start || index >= session.history.len() {
             return false;
         }
         self.selected = Some((session.id, session.version, index));
@@ -223,7 +256,14 @@ pub fn render_play_history_panel(
 ) -> AnyElement {
     let locale = current_locale(cx);
     let p = palette;
-    let current = selected_index.or_else(|| session.history.len().checked_sub(1));
+    let start = visible_history_start(session);
+    let visible_history = session.history.get(start..).unwrap_or(&[]);
+    let current = selected_index.or_else(|| {
+        visible_history
+            .len()
+            .checked_sub(1)
+            .map(|offset| start + offset)
+    });
     let rated = if show_decisions {
         rated_decisions(&session.decisions)
     } else {
@@ -248,6 +288,7 @@ pub fn render_play_history_panel(
         row_id: SharedString,
         result_id: SharedString,
         index: usize,
+        display_index: usize,
         player_u8: u8,
         player_name: SharedString,
         notation: String,
@@ -260,11 +301,11 @@ pub fn render_play_history_panel(
 
     let session_id = session.id;
     let prepared: Rc<Vec<PreparedHistoryItem>> = Rc::new(
-        session
-            .history
+        visible_history
             .iter()
             .enumerate()
-            .map(|(index, turn)| {
+            .map(|(display_index, turn)| {
+                let index = start + display_index;
                 let decision = rated.get(&index).copied();
                 let assessment = decision.and_then(|d| {
                     let loss = d.loss.or(d.first_loss)?;
@@ -312,6 +353,7 @@ pub fn render_play_history_panel(
                         "play-history-result-{session_id}-{index}"
                     )),
                     index,
+                    display_index,
                     player_u8,
                     player_name: SharedString::from(pname.to_string()),
                     notation: turn.notation.clone(),
@@ -342,7 +384,7 @@ pub fn render_play_history_panel(
                 let turn_idx = entry.index;
                 let mut row = MoveHistoryRow::new(
                     entry.row_id.clone(),
-                    format!("{}", entry.index + 1),
+                    format!("{}", entry.display_index + 1),
                     entry.player_u8,
                     entry.player_name.clone(),
                     entry.notation.clone(),
@@ -432,13 +474,17 @@ pub fn render_play_history_panel(
                         .text_color(p.text)
                         .child(I18n::t(locale, "play", "history")),
                 )
-                .child(
+                .child({
+                    let count_text = format_int(locale, total_turns as i64);
                     div()
+                        .id("play-history-count")
+                        .test_support()
+                        .aria_label(count_text.clone())
                         .text_meta()
                         .tabular_nums()
                         .text_color(p.muted)
-                        .child(format_int(locale, session.history.len() as i64)),
-                ),
+                        .child(count_text)
+                }),
         )
         .child(list)
         .child(
@@ -505,10 +551,11 @@ pub fn render_play_history_review_toolbar(
     let loading = review.is_loading(Some(session));
     let error = review.error_message(Some(session)).map(str::to_string);
 
+    let display_index = index.saturating_sub(visible_history_start(session));
     let mut heading = format!(
         "{} {}",
         I18n::t(locale, "play", "reviewing"),
-        format_int(locale, (index + 1) as i64)
+        format_int(locale, (display_index + 1) as i64)
     );
     if let Some(snap) = entry {
         heading.push_str(&format!(
@@ -548,6 +595,9 @@ pub fn render_play_history_review_toolbar(
                     .gap(px(12.0))
                     .child(
                         div()
+                            .id("play-history-review-heading")
+                            .test_support()
+                            .aria_label(heading.clone())
                             .text_panel()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.text)
