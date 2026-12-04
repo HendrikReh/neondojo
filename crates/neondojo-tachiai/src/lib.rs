@@ -16,7 +16,11 @@
 //! * the match equity tables ([`Met`]: BGBlitz's default, its cubeless
 //!   table and the `.met` files it reads);
 //! * the cube decisions ([`Evaluator::money_cube_decision`],
-//!   [`Evaluator::match_cube_decision`]; `tests/cube.rs`).
+//!   [`Evaluator::match_cube_decision`]; `tests/cube.rs`);
+//! * the rollouts ([`Evaluator::rollout_position`],
+//!   [`Evaluator::rollout_plays`]: dice, candidate plays, trials with and
+//!   without the cube, cube decisions, truncation, variance reduction and
+//!   statistics, in money and match play; `tests/rollout.rs`).
 //!
 //! [`Evaluator::rank_plays`] and [`Evaluator::analyze_cube`] combine them
 //! for an analysis (see [`analysis`] for what is not compared with BGBlitz).
@@ -33,6 +37,7 @@ mod met;
 mod movegen;
 mod net;
 mod outputs;
+pub mod rollout;
 mod search;
 mod select;
 mod zobrist;
@@ -50,6 +55,10 @@ pub use fdlibm::exp as strict_exp;
 pub use met::{Emg, GameState, MatchContext, Met, MetSource};
 pub use net::{Net, NetKind, Weights, WeightsError};
 pub use outputs::Equity;
+pub use rollout::{
+    CubeLine, CubeRollout, Rollout, RolloutControl, RolloutError, RolloutGame, RolloutPosition,
+    RolloutSettings, RolloutStat,
+};
 pub use search::{FilterLevel, Play, SearchEquity, SearchFilter};
 
 /// This port's version, saved with analyses so that results stay traceable.
@@ -188,6 +197,11 @@ impl Evaluator {
     /// do not depend on it.
     pub fn set_threads(&mut self, threads: usize) {
         self.threads = threads.max(1);
+    }
+
+    /// The threads of a search or a rollout.
+    pub fn threads(&self) -> usize {
+        self.threads
     }
 
     /// Adds the Bebop bearoff database.
