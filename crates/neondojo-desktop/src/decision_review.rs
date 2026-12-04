@@ -138,7 +138,12 @@ pub fn open_window(
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, w, cx| {
                 if !w.has_active_dialog(cx) {
-                    crate::shell::open_about_modal_dialog(&neondojo::api::version_info(), w, cx);
+                    crate::shell::open_about_modal_dialog(
+                        &neondojo::api::version_info(),
+                        false,
+                        w,
+                        cx,
+                    );
                 }
             });
         });
@@ -1402,6 +1407,12 @@ mod tests {
                 window.find("about-modal-license").label(),
                 Some(APP_LICENSE)
             );
+            assert!(window.find("version-info-view").visible());
+            assert!(window.find("version-open-github").visible());
+            assert!(window.find("version-details-toggle").visible());
+            assert!(window.try_find("version-check-gnubg").is_none());
+            assert!(window.try_find("version-check-sage").is_none());
+            assert!(window.try_find("version-copy-btn").is_none());
         })
         .unwrap();
     }
