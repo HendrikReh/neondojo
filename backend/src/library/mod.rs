@@ -39,6 +39,9 @@ pub static SCHEMA: Schema = Schema {
     application_id: APPLICATION_ID,
     steps: &[version_1],
     functions: functions::register,
+    // Version 1 stays editable until the release that switches the main app
+    // to SQLite; set this to false with that release.
+    latest_unreleased: true,
 };
 
 /// Rows every library starts with: the built-in match collections, the

@@ -63,7 +63,7 @@ Each step lands as its own pull requests on `main`. Steps 3 to 7 can run in para
 - [x] `sqlite_store`: writer thread with foreground and background lanes, snapshot reads, interruption of cancelled reads, rollback on error, panic and cancellation, post-commit hooks, passive checkpoints, schema versions with atomic upgrade and refusal of foreign or newer files.
 - [x] Column codecs.
 - [x] Schema functions registered on every connection, starting with `nd_lower`. A file that uses them cannot be written by a connection without them.
-- [x] Main schema version 1 in [`library/schema_v1.sql`](../../../backend/src/library/schema_v1.sql): all 64 tables with their columns, keys, check constraints, generated columns and 87 B-tree indexes (93 since the library actions added six for foreign-key lookups), the `counters` table, and the rows a new PostgreSQL database starts with. Tests compare tables, columns, types, nullability, generated columns and sequences with the PostgreSQL catalog, and the three ported functions with their PL/pgSQL originals. Version 1 stays editable until the cutover release; from then on released versions are immutable. Views, triggers and search indexes follow with [their areas](#schema-objects-owed-by-the-area-ports).
+- [x] Main schema version 1 in [`library/schema_v1.sql`](../../../backend/src/library/schema_v1.sql): all 64 tables with their columns, keys, check constraints, generated columns and 87 B-tree indexes (93 since the library actions added six for foreign-key lookups), the `counters` table, and the rows a new PostgreSQL database starts with. Tests compare tables, columns, types, nullability, generated columns and sequences with the PostgreSQL catalog, and the three ported functions with their PL/pgSQL originals. Version 1 stays editable until the cutover release; from then on released versions are immutable. Until then opening a library compares its schema objects with what `schema_v1.sql` builds now and refuses a file from an earlier draft with the objects that differ. Views, triggers and search indexes follow with [their areas](#schema-objects-owed-by-the-area-ports).
 - [x] [One-way transfer](#transfer-from-postgresql) from a PostgreSQL database inside one `REPEATABLE READ READ ONLY` snapshot into a new SQLite file, with row counts and a content hash per table. Rehearsed on the real library.
 
 #### Schema objects owed by the area ports
@@ -245,6 +245,7 @@ Replace the PostgreSQL URL in `app_context.rs` with the library path, move the d
 ### 9. Cutover
 
 - [ ] The packaged app opens the SQLite library by default. Verify every workspace in the bundle and run the transfer on the real library.
+- [ ] Release version 1: set `SCHEMA.latest_unreleased` to false in `library/mod.rs`. Later schema changes become version 2 and onward.
 - [ ] Delete the PostgreSQL arms, `AppState.pool`, SQLx, `backend/migrations/`, `schema_migrations.rs`, `database_backup*`, `database_pool.rs`, `advisory_locks.rs`, the Axum routers, `utoipa`, `docs/openapi.json`, the Compose database and the standalone feature flag.
 - [ ] `rusqlite` 0.39, removal of the SQLite link wrapper, and updated README, AGENTS files, architecture, testing and API docs.
 

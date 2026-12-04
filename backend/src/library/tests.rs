@@ -80,6 +80,25 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
 /// most `key IS NOT NULL`, each parent row scans the whole child table:
 /// deleting a match of 5,735 positions then took 40 s.
 #[tokio::test]
+async fn a_library_from_an_earlier_draft_of_version_1_is_refused() -> Result<()> {
+    let fixture = fixture();
+    open(fixture.path.clone()).await?.close().await?;
+    // Libraries created before the browse port lack its views.
+    rusqlite::Connection::open(&fixture.path)?
+        .execute_batch("DROP VIEW effective_analysis_selections")?;
+    let error = Library::open(fixture.path.clone())
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("view effective_analysis_selections is missing"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn every_foreign_key_leads_an_index_its_lookups_can_use() -> Result<()> {
     let fixture = fixture();
     let library = open(fixture.path.clone()).await?;
