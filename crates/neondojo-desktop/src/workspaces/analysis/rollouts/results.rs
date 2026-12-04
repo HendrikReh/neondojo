@@ -49,8 +49,29 @@ pub(super) fn source_line(locale: Locale, name: &str) -> String {
     }
 }
 
+/// The dice seeds of the lines; one seed when the plays share their dice.
+fn stream_seeds(locale: Locale, result: &LocalRolloutResult) -> String {
+    match result.stream_seeds.as_slice() {
+        [seed, other] if seed == other => format!(
+            "{} · {}",
+            field(locale, "streamSeeds", seed),
+            label(locale, "sharedDice")
+        ),
+        seeds => field(
+            locale,
+            "streamSeeds",
+            seeds
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" · "),
+        ),
+    }
+}
+
 pub(super) fn local(
     locale: Locale,
+    heading: &'static str,
     result: &LocalRolloutResult,
     pos: Option<&Position>,
     preview: Option<ActionCb<String>>,
@@ -72,7 +93,7 @@ pub(super) fn local(
     let mut body = div()
         .v_flex()
         .gap(px(7.))
-        .child(div().text_label().child(label(locale, "neongammon")))
+        .child(div().text_label().child(heading))
         .child(format!("{} · {side} · {}", label(locale, role), unit))
         .child(format!(
             "{} · {} · {}",
@@ -109,17 +130,11 @@ pub(super) fn local(
                 field(locale, "cubeLimit", result.max_cube_value),
                 field(locale, "beaver", yn(result.beaver))
             ),
-            field(
-                locale,
-                "streamSeeds",
-                result
-                    .stream_seeds
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(" · "),
-            ),
+            stream_seeds(locale, result),
         ]));
+    if result.variance_reduction {
+        body = body.child(field(locale, "varianceReduction", yn(true)));
+    }
     if checker && result.lines.len() < result.choices.len() {
         for (i, choice) in result.choices.iter().enumerate() {
             let name = pos.map_or_else(
