@@ -1,5 +1,5 @@
 use super::{
-    entry_on,
+    AnalysisCatalogEntry, entry_on,
     selection::{SelectedAnalysis, resolve_selection_on},
 };
 use crate::domain_error::DomainError;
@@ -72,6 +72,9 @@ pub(crate) async fn load_position_result(
     id: Uuid,
     analysis_id: Option<&str>,
 ) -> Result<Option<SelectedPositionAnalysis>, DomainError> {
+    if state.library().is_some() {
+        return super::sqlite::position_result(state, id, analysis_id.map(str::to_owned)).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     let position: Position = sqlx::query_as(
         "SELECT p.*,g.cube_enabled FROM positions p
@@ -102,16 +105,7 @@ pub(crate) async fn load_position_result(
     let Some(entry) = entry_on(&mut tx, position.match_uuid, &key).await? else {
         return Ok(None);
     };
-    let mut response = SelectedPositionAnalysis {
-        analysis_id: key,
-        position_id: id,
-        engine: entry.engine,
-        depth: entry.depth,
-        native_checker_equity_kind: None,
-        records: vec![],
-        decision: None,
-        analysis: None,
-    };
+    let mut response = SelectedPositionAnalysis::of(key, id, entry);
     match selected {
         SelectedAnalysis::Imported { match_id } => {
             response.records =
@@ -121,32 +115,10 @@ pub(crate) async fn load_position_result(
             }
         }
         SelectedAnalysis::Job(job) if job.kind == "analysis" => {
-            if job.position_uuid != Some(id) {
-                return Ok(None);
-            }
-            let Some(data) = job.result else {
+            let Some((analysis, unit)) = position_job_analysis(*job, &position) else {
                 return Ok(None);
             };
-            let Some(analysis) = serde_json::from_value::<Analysis>(data)
-                .ok()
-                .filter(|a| !a.candidates.is_empty())
-            else {
-                return Ok(None);
-            };
-            // Historical NeonGammon results record the applied mode in their engine identity.
-            let engine_rule = || {
-                let snapshot = job.engine_snapshot.as_ref()?.open_sage.as_ref()?;
-                [("cubeful", true), ("cubeless", false)]
-                    .into_iter()
-                    .find_map(|(mode, enabled)| {
-                        (analysis.engine == snapshot.describe(mode)).then_some(enabled)
-                    })
-            };
-            response.native_checker_equity_kind = NativeCheckerEquityKind::from_rules(
-                analysis.cube_enabled.or_else(engine_rule),
-                position.cube_enabled,
-                NativeCheckerEquityKind::Cubeful,
-            );
+            response.native_checker_equity_kind = unit;
             response.analysis = Some(analysis);
         }
         SelectedAnalysis::Job(job) => {
@@ -166,33 +138,95 @@ pub(crate) async fn load_position_result(
             .fetch_optional(&mut *tx)
             .await
             .map_err(anyhow::Error::from)?;
-            let Some((data, loss, checkpoint_rule)) = row else {
+            let Some((decision, unit)) =
+                row.and_then(|(data, loss, rule)| game_decision(&position, data, loss, rule))
+            else {
                 return Ok(None);
             };
-            if crate::move_assessments::native_checker_loss(&position, &data, loss).is_none() {
-                return Ok(None);
-            }
-            response.decision = serde_json::from_value(data).ok();
-            if response.decision.is_none() {
-                return Ok(None);
-            }
-            response.native_checker_equity_kind = NativeCheckerEquityKind::from_rules(
-                checkpoint_rule,
-                position.cube_enabled,
-                NativeCheckerEquityKind::NormalizedCubeful,
-            );
+            response.decision = Some(decision);
+            response.native_checker_equity_kind = unit;
         }
     }
-    if let (Some(depth), Some(unit)) = (&mut response.depth, response.native_checker_equity_kind) {
-        depth.push_str(match unit {
-            NativeCheckerEquityKind::Cubeless => " cubeless",
-            NativeCheckerEquityKind::Cubeful | NativeCheckerEquityKind::NormalizedCubeful => {
-                " cubeful"
-            }
-        });
-    }
     tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(Some(response))
+    Ok(Some(response.with_unit()))
+}
+
+impl SelectedPositionAnalysis {
+    /// The result of `position` under the catalog entry `entry`, still without values.
+    pub(super) fn of(key: String, position: Uuid, entry: AnalysisCatalogEntry) -> Self {
+        Self {
+            analysis_id: key,
+            position_id: position,
+            engine: entry.engine,
+            depth: entry.depth,
+            native_checker_equity_kind: None,
+            records: vec![],
+            decision: None,
+            analysis: None,
+        }
+    }
+
+    /// The depth with the unit the native checker candidates were evaluated in.
+    pub(super) fn with_unit(mut self) -> Self {
+        if let (Some(depth), Some(unit)) = (&mut self.depth, self.native_checker_equity_kind) {
+            depth.push_str(match unit {
+                NativeCheckerEquityKind::Cubeless => " cubeless",
+                NativeCheckerEquityKind::Cubeful | NativeCheckerEquityKind::NormalizedCubeful => {
+                    " cubeful"
+                }
+            });
+        }
+        self
+    }
+}
+
+/// The candidates a completed position analysis `job` saved for `position`,
+/// with their unit; `None` when the job analysed another position or saved
+/// no candidates.
+pub(super) fn position_job_analysis(
+    job: Job,
+    position: &Position,
+) -> Option<(Analysis, Option<NativeCheckerEquityKind>)> {
+    if job.position_uuid != Some(position.id) {
+        return None;
+    }
+    let analysis = serde_json::from_value::<Analysis>(job.result?)
+        .ok()
+        .filter(|a| !a.candidates.is_empty())?;
+    // Historical NeonGammon results record the applied mode in their engine identity.
+    let engine_rule = || {
+        let snapshot = job.engine_snapshot.as_ref()?.open_sage.as_ref()?;
+        [("cubeful", true), ("cubeless", false)]
+            .into_iter()
+            .find_map(|(mode, enabled)| {
+                (analysis.engine == snapshot.describe(mode)).then_some(enabled)
+            })
+    };
+    let unit = NativeCheckerEquityKind::from_rules(
+        analysis.cube_enabled.or_else(engine_rule),
+        position.cube_enabled,
+        NativeCheckerEquityKind::Cubeful,
+    );
+    Some((analysis, unit))
+}
+
+/// The saved checker decision `data` with its loss `loss` of `position`,
+/// under the cube rule its game checkpoint recorded, with its unit; `None`
+/// when the decision has no usable loss or does not parse.
+pub(super) fn game_decision(
+    position: &Position,
+    data: Value,
+    loss: f64,
+    checkpoint_rule: Option<bool>,
+) -> Option<(Decision, Option<NativeCheckerEquityKind>)> {
+    crate::move_assessments::native_checker_loss(position, &data, loss)?;
+    let decision = serde_json::from_value(data).ok()?;
+    let unit = NativeCheckerEquityKind::from_rules(
+        checkpoint_rule,
+        position.cube_enabled,
+        NativeCheckerEquityKind::NormalizedCubeful,
+    );
+    Some((decision, unit))
 }
 
 #[utoipa::path(get,path="/api/positions/{id}/analysis-result",params(("id"=Uuid,Path),PositionResultQuery),responses((status=200,body=Option<SelectedPositionAnalysis>),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Analysis catalog")]
@@ -218,6 +252,9 @@ pub(crate) async fn list_position_jobs(
     id: Uuid,
     engine_id: Option<MatchAnalysisEngine>,
 ) -> Result<Vec<Job>, DomainError> {
+    if state.library().is_some() {
+        return super::sqlite::position_jobs(state, id, engine_id).await;
+    }
     let position = crate::store::get_position(&state.pool, id)
         .await?
         .ok_or_else(DomainError::missing)?;
@@ -241,6 +278,9 @@ pub(crate) async fn remove_position_job(
     id: Uuid,
     job_id: Uuid,
 ) -> Result<(), DomainError> {
+    if state.library().is_some() {
+        return super::sqlite::remove_position_job(state, id, job_id).await;
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Hold the owning match like job submission so a match cascade cannot interleave.
     let owner = crate::position_retention::lock_owner(&mut tx, id)

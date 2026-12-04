@@ -366,11 +366,11 @@ fn stored_positions(db: &Connection, match_id: Uuid) -> Result<HashMap<(i32, i32
 /// that order. A catalogued match is left as it is. The sources are parsed
 /// outside the write; the write catalogs only what is still missing then.
 pub(crate) async fn ensure_source_catalogs(library: &Store, match_id: Uuid) -> Result<()> {
-    let source: Option<(bool, bool, String, String)> = library
+    let source: Option<(bool, bool, String)> = library
         .read(move |db| {
             Ok::<_, anyhow::Error>(
                 db.query_row(
-                    "SELECT moves_cataloged, imported_analysis_loaded, format,
+                    "SELECT moves_cataloged, imported_analysis_loaded,
                          CASE WHEN moves_cataloged THEN '' ELSE sgf END
                      FROM matches WHERE id = ?1",
                     [Id(match_id)],
@@ -379,7 +379,6 @@ pub(crate) async fn ensure_source_catalogs(library: &Store, match_id: Uuid) -> R
                             row.get::<_, Flag>(0)?.0,
                             row.get::<_, Flag>(1)?.0,
                             row.get(2)?,
-                            row.get(3)?,
                         ))
                     },
                 )
@@ -387,7 +386,7 @@ pub(crate) async fn ensure_source_catalogs(library: &Store, match_id: Uuid) -> R
             )
         })
         .await?;
-    let Some((moves_cataloged, analyses_loaded, format, sgf)) = source else {
+    let Some((moves_cataloged, analyses_loaded, sgf)) = source else {
         return Ok(());
     };
     if !moves_cataloged {
@@ -411,17 +410,45 @@ pub(crate) async fn ensure_source_catalogs(library: &Store, match_id: Uuid) -> R
             .await?;
     }
     if !analyses_loaded {
+        ensure_imported_catalog(library, match_id).await?;
+    }
+    Ok(())
+}
+
+/// Catalog the imported analyses of a match imported before the library kept
+/// them, from its stored source: PostgreSQL's
+/// `imported_analysis::ensure_catalog`. False when the match does not exist.
+/// The source is parsed outside the write; the write catalogs the analyses
+/// only if they are still missing then.
+pub(crate) async fn ensure_imported_catalog(library: &Store, match_id: Uuid) -> Result<bool> {
+    let source: Option<(bool, String, Vec<u8>, String)> = library
+        .read(move |db| {
+            Ok::<_, anyhow::Error>(
+                db.query_row(
+                    "SELECT imported_analysis_loaded, format,
+                         CASE WHEN imported_analysis_loaded THEN x'' ELSE original END,
+                         CASE WHEN imported_analysis_loaded THEN '' ELSE sgf END
+                     FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| {
+                        Ok((
+                            row.get::<_, Flag>(0)?.0,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                        ))
+                    },
+                )
+                .optional()?,
+            )
+        })
+        .await?;
+    let Some((loaded, format, original, sgf)) = source else {
+        return Ok(false);
+    };
+    if !loaded {
         let format = crate::import::MatchFormat::from_extension(&format)
             .context("Unknown stored match format")?;
-        let (original, sgf): (Vec<u8>, String) = library
-            .read(move |db| {
-                Ok::<_, anyhow::Error>(db.query_row(
-                    "SELECT original, sgf FROM matches WHERE id = ?1",
-                    [Id(match_id)],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?)
-            })
-            .await?;
         let records = tokio::task::spawn_blocking(move || {
             let source = match format.rereader() {
                 Some(read) => read(&original)?,
@@ -445,7 +472,7 @@ pub(crate) async fn ensure_source_catalogs(library: &Store, match_id: Uuid) -> R
             })
             .await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The columns [`position`] reads, from a `positions` row `p`.

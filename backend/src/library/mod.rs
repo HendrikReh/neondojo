@@ -15,6 +15,8 @@ mod actions_tests;
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
+mod catalog_tests;
+#[cfg(test)]
 mod import_tests;
 #[cfg(test)]
 mod jobs_tests;
