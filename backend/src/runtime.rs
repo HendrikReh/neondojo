@@ -207,7 +207,14 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
             Ok(Opened::Postgres(pool))
         }
         // Recovery of interrupted work moves here with the areas that own it.
-        Storage::Library(path) => Ok(Opened::Library(crate::library::Library::open(path).await?)),
+        Storage::Library(path) => {
+            let library = crate::library::Library::open(path).await?;
+            // This process owns the library and its worker has not started,
+            // so every running job was interrupted: resume it now instead of
+            // after its lease.
+            crate::jobs::sqlite::recover_interrupted(library.store()).await?;
+            Ok(Opened::Library(library))
+        }
     }
 }
 
@@ -272,12 +279,13 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
 
 fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()> {
     let mut workers = JoinSet::new();
-    // Every worker reads its queue from PostgreSQL. Each one starts on a
-    // library once its area has moved there.
+    // The analysis job worker runs on both stores. Every other worker reads
+    // its queue from PostgreSQL and starts on a library once its area has
+    // moved there.
+    workers.spawn(crate::jobs::worker(state.clone(), stop.clone()));
     if state.library().is_some() {
         return workers;
     }
-    workers.spawn(crate::jobs::worker(state.clone(), stop.clone()));
     workers.spawn(crate::browse_indexes::worker(state.clone()));
     workers.spawn(crate::match_assessment::worker(state.clone()));
     workers.spawn(crate::engine_matches::worker(state.clone()));
@@ -397,8 +405,13 @@ mod tests {
             // The settings area runs on the library.
             let settings = facade.get_settings().await.unwrap();
             assert_eq!(settings.gnubg_path, config().gnubg_binary);
+            // So do the analysis jobs, with their worker.
+            let job = facade.get_job(uuid::Uuid::nil()).await.unwrap_err();
+            assert_eq!(job.kind, crate::domain_error::ErrorKind::NotFound);
             // An area that has not moved there says so.
-            let unported = facade.get_job(uuid::Uuid::nil()).await.unwrap_err();
+            let Err(unported) = facade.list_benchmarks().await else {
+                panic!("benchmarks run on PostgreSQL only");
+            };
             assert_eq!(
                 unported.kind,
                 crate::domain_error::ErrorKind::ServiceUnavailable
@@ -416,6 +429,82 @@ mod tests {
             let closed = facade.get_settings().await.unwrap_err();
             assert_eq!(closed.kind, crate::domain_error::ErrorKind::Internal);
         }
+    }
+
+    /// Jobs left running by a process that ended without releasing them are
+    /// recovered when the library opens again, before their lease runs out.
+    /// Rollouts stay queued on a library, so the worker leaves the recovered
+    /// state for the test to read; whole-match jobs would be claimed again.
+    #[tokio::test]
+    async fn a_library_recovers_interrupted_jobs_when_it_opens() {
+        use crate::sqlite_store::codec::{Id, Micros};
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library.sqlite3");
+        let config = || {
+            let mut config = CoreConfig::on_library(library.clone());
+            config.gnubg_binary = dir.path().join("missing-gnubg").display().to_string();
+            config
+        };
+        let runtime = CoreRuntime::start(config()).await.unwrap();
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/analysis-game1.sgf");
+        let imported = runtime
+            .facade()
+            .import_match_path(&source, None)
+            .await
+            .unwrap();
+        runtime.shutdown().await.unwrap();
+
+        // Two rollouts whose leases hold for another day: one on its first
+        // attempt, one on its third. Active rollouts need distinct engines.
+        let (retried, exhausted) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let now = chrono::Utc::now();
+        let db = rusqlite::Connection::open(&library).unwrap();
+        (crate::library::SCHEMA.functions)(&db).unwrap();
+        for (id, engine, attempts) in [(retried, "retried", 1), (exhausted, "exhausted", 3)] {
+            db.execute(
+                "INSERT INTO jobs (id, match_uuid, kind, plies, status, progress, attempts,
+                     lease_token, lease_until, source_revision, engine_config,
+                     created_at, updated_at)
+                 VALUES (?1, ?2, 'rollout', 1, 'running', 40, ?3, ?4, ?5, 0, ?6, ?7, ?7)",
+                rusqlite::params![
+                    Id(id),
+                    Id(imported.r#match.id),
+                    attempts,
+                    Id(uuid::Uuid::new_v4()),
+                    Micros(now + chrono::Duration::days(1)),
+                    engine,
+                    Micros(now),
+                ],
+            )
+            .unwrap();
+        }
+        drop(db);
+
+        let runtime = CoreRuntime::start(config()).await.unwrap();
+        let facade = runtime.facade();
+        // A rollout without saved lines restarts its progress, as on PostgreSQL.
+        let job = facade.get_job(retried).await.unwrap();
+        assert_eq!(
+            (job.status.as_str(), job.attempts, job.progress),
+            ("queued", 1, 0)
+        );
+        let job = facade.get_job(exhausted).await.unwrap();
+        assert_eq!(job.status, "failed");
+        assert_eq!(
+            job.error.as_deref(),
+            Some("Worker lease expired after 3 attempts")
+        );
+        let leases: i64 = rusqlite::Connection::open(&library)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM jobs WHERE lease_token IS NOT NULL OR lease_until IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leases, 0);
+        runtime.shutdown().await.unwrap();
     }
 
     #[sqlx::test(migrations = false)]

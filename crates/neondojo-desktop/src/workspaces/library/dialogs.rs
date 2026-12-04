@@ -1,6 +1,7 @@
 //! Modal dialogs for Match Library CRUD, metadata editing, batch operations
 //! (Copy, Move, Tags, Delete), and Bulk Match Analysis.
 
+use crate::events::ChangedMatches;
 use crate::i18n::{current_locale, format_domain_error};
 use crate::theme::{NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
@@ -124,7 +125,7 @@ impl DatabaseFormView {
                         let new_id = db.id;
                         workspace.update(cx, |ws, cx| {
                             ws.selected_database_id = Some(new_id);
-                            ws.on_library_mutation_completed(cx);
+                            ws.on_library_mutation_completed(ChangedMatches::None, cx);
                         });
                         let _ = window_handle.update(cx, |_, window, cx| {
                             window.close_dialog(cx);
@@ -279,7 +280,7 @@ impl ConfirmDatabaseView {
                                 ws.selected_database_id = None;
                             }
                             ws.selection.clear();
-                            ws.on_library_mutation_completed(cx);
+                            ws.on_library_mutation_completed(ChangedMatches::Any, cx);
                         });
                         let _ = window_handle.update(cx, |_, window, cx| {
                             window.close_dialog(cx);
@@ -468,7 +469,12 @@ impl EditMatchMetadataView {
                 view.busy.set_busy_cx(false, cx);
                 match result {
                     Ok(Ok(_updated)) => {
-                        workspace.update(cx, |ws, cx| ws.on_library_mutation_completed(cx));
+                        workspace.update(cx, |ws, cx| {
+                            ws.on_library_mutation_completed(
+                                ChangedMatches::Some(vec![match_id]),
+                                cx,
+                            )
+                        });
                         let _ = window_handle.update(cx, |_, window, cx| {
                             window.close_dialog(cx);
                         });

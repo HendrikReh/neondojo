@@ -2,7 +2,9 @@ use super::*;
 
 mod sqlite;
 pub(crate) use sqlite::{
-    browse_library, library_analysis_statuses_on_library, library_match, library_matches,
+    analysis_statuses as library_analysis_statuses_on_connection, browse_library,
+    library_analysis_statuses_on_library, library_match, library_matches,
+    unrated_match_ids_on_library,
 };
 
 pub(super) const MATCH_PLAY_JOIN: &str = " LEFT JOIN play_sessions ps ON ps.library_match_id=m.id";
@@ -790,4 +792,33 @@ pub async fn browse(pool: &PgPool, mut p: LibraryQuery) -> ApiResult<LibraryPage
         .await
         .map_err(anyhow::Error::from)?;
     map_browse_rows(rows, &plan, &p)
+}
+
+/// The matches "Analyze unrated matches" queues for one player scope, newest
+/// played first like the Library's date sort. A match qualifies when the
+/// player's sides count for a performance rating (`rated` in
+/// `player_match_sides`), its source can be analyzed, no whole-match analysis
+/// is queued, running or completed, and at least one of the player's sides
+/// has no performance rating.
+pub(crate) async fn unrated_match_ids(
+    pool: &PgPool,
+    player_id: Uuid,
+    virtual_profile: bool,
+) -> ApiResult<Vec<Uuid>> {
+    let sql = format!(
+        "WITH sides AS ({sides})
+         SELECT m.id FROM matches m{MATCH_PLAY_JOIN}{MATCH_ANALYSIS_JOINS}
+         WHERE NOT m.collection_only AND m.id IN (SELECT match_id FROM sides)
+           AND coalesce(analysis.status,'') NOT IN ('queued','running','completed')
+           AND EXISTS(SELECT 1 FROM sides s WHERE s.match_id=m.id AND CASE s.side
+               WHEN 0 THEN prj.result #>> '{{performance_rating,players,0,value}}'
+               WHEN 1 THEN prj.result #>> '{{performance_rating,players,1,value}}' END IS NULL)
+         ORDER BY m.played_on DESC NULLS LAST,m.id",
+        sides = crate::player_scope::sides_sql(virtual_profile, true),
+    );
+    Ok(sqlx::query_scalar(&sql)
+        .bind(player_id)
+        .fetch_all(pool)
+        .await
+        .map_err(anyhow::Error::from)?)
 }

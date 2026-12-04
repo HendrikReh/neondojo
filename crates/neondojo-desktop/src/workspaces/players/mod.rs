@@ -52,7 +52,7 @@ use neondojo_i18n::{I18n, Locale, Param, format_int, format_naive_date_medium, f
 use rating_trend::PlayerRatingTrendView;
 use summary::{
     PlayerMatchOutcome, PlayerSelection, choose_initial_selection, compute_opponent_breakdown,
-    filter_unrated_analyzable_match_ids, rating_histories_by_profile, resolve_match_perspective,
+    rating_histories_by_profile, resolve_match_perspective,
 };
 use uuid::Uuid;
 
@@ -66,7 +66,6 @@ fn alias_platform_label(locale: Locale, platform: &str) -> &str {
 
 const PLAYERS_PAGE_SIZE: i64 = 50;
 const MATCHES_PAGE_SIZE: i64 = 25;
-const MAX_BULK_SCAN_MATCHES: usize = 2_000;
 
 #[derive(Clone)]
 enum SelectedDetails {
@@ -564,31 +563,12 @@ impl PlayersWorkspace {
             return;
         }
         let locale = current_locale(cx);
+        let (player_id, virtual_profile) = match selection {
+            PlayerSelection::Real(id) => (id, false),
+            PlayerSelection::Virtual(id) => (id, true),
+        };
         let Some(read_task) = spawn_facade_read(cx, move |facade| async move {
-            let mut collected: Vec<DatabaseMatch> = Vec::new();
-            let mut after: Option<String> = None;
-            loop {
-                let mut q = LibraryQuery {
-                    sort: Some("played_at".to_string()),
-                    direction: Some("desc".to_string()),
-                    after: after.clone(),
-                    limit: Some(200),
-                    ..Default::default()
-                };
-                match selection {
-                    PlayerSelection::Real(id) => q.player_id = Some(id),
-                    PlayerSelection::Virtual(id) => q.virtual_player_id = Some(id),
-                }
-                let page = facade.search_matches(q).await?;
-                collected.extend(page.items);
-                if page.next_cursor.is_none() || collected.len() >= MAX_BULK_SCAN_MATCHES {
-                    break;
-                }
-                after = page.next_cursor;
-            }
-            Ok::<Vec<Uuid>, neondojo::domain_error::DomainError>(
-                filter_unrated_analyzable_match_ids(&collected),
-            )
+            facade.unrated_match_ids(player_id, virtual_profile).await
         }) else {
             return;
         };
@@ -1594,7 +1574,7 @@ impl PlayersWorkspace {
                     format!("{}–{}", opp.wins, opp.losses)
                 };
                 tbl = tbl.child(
-                    table::row(SharedString::from(row_id), idx + 2, p)
+                    table::activatable(table::row(SharedString::from(row_id), idx + 2, p), p)
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.surface_alt))
                         .on_click(move |_, window, cx| {

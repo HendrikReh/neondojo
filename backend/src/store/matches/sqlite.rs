@@ -246,7 +246,8 @@ pub(crate) fn insert_games(db: &Connection, match_id: Uuid, games: &[MatchGame])
     let mut statement = db.prepare_cached(
         "INSERT INTO match_games (id, match_uuid, game_no, position_count, white_score,
              black_score, crawford, cube_enabled)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (match_uuid, game_no) DO NOTHING",
     )?;
     for game in games {
         statement.execute(params![
@@ -347,4 +348,284 @@ fn insert_analyses(
         [Id(match_id)],
     )?;
     Ok(())
+}
+
+/// The positions of a stored match, keyed by `(game_no, ply)`.
+fn stored_positions(db: &Connection, match_id: Uuid) -> Result<HashMap<(i32, i32), Uuid>> {
+    Ok(db
+        .prepare("SELECT game_no, ply, id FROM positions WHERE match_uuid = ?1")?
+        .query_map([Id(match_id)], |row| {
+            Ok(((row.get(0)?, row.get(1)?), row.get::<_, Id>(2)?.0))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Catalog the games, source moves and imported analyses of a match imported
+/// before the library kept them, from its stored source: PostgreSQL's
+/// `move_catalog::ensure_catalog` and `imported_analysis::ensure_catalog`, in
+/// that order. A catalogued match is left as it is. The sources are parsed
+/// outside the write; the write catalogs only what is still missing then.
+pub(crate) async fn ensure_source_catalogs(library: &Store, match_id: Uuid) -> Result<()> {
+    let source: Option<(bool, bool, String)> = library
+        .read(move |db| {
+            Ok::<_, anyhow::Error>(
+                db.query_row(
+                    "SELECT moves_cataloged, imported_analysis_loaded,
+                         CASE WHEN moves_cataloged THEN '' ELSE sgf END
+                     FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| {
+                        Ok((
+                            row.get::<_, Flag>(0)?.0,
+                            row.get::<_, Flag>(1)?.0,
+                            row.get(2)?,
+                        ))
+                    },
+                )
+                .optional()?,
+            )
+        })
+        .await?;
+    let Some((moves_cataloged, analyses_loaded, sgf)) = source else {
+        return Ok(());
+    };
+    if !moves_cataloged {
+        let (imported, moves) =
+            tokio::task::spawn_blocking(move || crate::import::sgf::parse_sgf_source_moves(&sgf))
+                .await??;
+        library
+            .write(move |tx| -> Result<()> {
+                let pending: bool = tx.query_row(
+                    "SELECT NOT moves_cataloged FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| row.get::<_, Flag>(0).map(|flag| flag.0),
+                )?;
+                if pending {
+                    insert_games(tx, match_id, &imported.games)?;
+                    let positions = stored_positions(tx, match_id)?;
+                    insert_moves(tx, match_id, &positions, &moves)?;
+                }
+                Ok(())
+            })
+            .await?;
+    }
+    if !analyses_loaded {
+        ensure_imported_catalog(library, match_id).await?;
+    }
+    Ok(())
+}
+
+/// Catalog the imported analyses of a match imported before the library kept
+/// them, from its stored source: PostgreSQL's
+/// `imported_analysis::ensure_catalog`. False when the match does not exist.
+/// The source is parsed outside the write; the write catalogs the analyses
+/// only if they are still missing then.
+pub(crate) async fn ensure_imported_catalog(library: &Store, match_id: Uuid) -> Result<bool> {
+    let source: Option<(bool, String, Vec<u8>, String)> = library
+        .read(move |db| {
+            Ok::<_, anyhow::Error>(
+                db.query_row(
+                    "SELECT imported_analysis_loaded, format,
+                         CASE WHEN imported_analysis_loaded THEN x'' ELSE original END,
+                         CASE WHEN imported_analysis_loaded THEN '' ELSE sgf END
+                     FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| {
+                        Ok((
+                            row.get::<_, Flag>(0)?.0,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                        ))
+                    },
+                )
+                .optional()?,
+            )
+        })
+        .await?;
+    let Some((loaded, format, original, sgf)) = source else {
+        return Ok(false);
+    };
+    if !loaded {
+        let format = crate::import::MatchFormat::from_extension(&format)
+            .context("Unknown stored match format")?;
+        let records = tokio::task::spawn_blocking(move || {
+            let source = match format.rereader() {
+                Some(read) => read(&original)?,
+                None => sgf,
+            };
+            crate::imported_analysis::extract(&source)
+        })
+        .await??;
+        library
+            .write(move |tx| -> Result<()> {
+                let pending: bool = tx.query_row(
+                    "SELECT NOT imported_analysis_loaded FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| row.get::<_, Flag>(0).map(|flag| flag.0),
+                )?;
+                if pending {
+                    let positions = stored_positions(tx, match_id)?;
+                    insert_analyses(tx, match_id, &positions, &records)?;
+                }
+                Ok(())
+            })
+            .await?;
+    }
+    Ok(true)
+}
+
+/// The columns [`position`] reads, from a `positions` row `p`.
+pub(crate) const POSITION: &str = "p.id, p.match_uuid, p.ordinal, p.game_no, p.ply, p.player,
+    p.die1, p.die2, p.board, p.position_id, p.gnubg_match_id, p.notation";
+
+/// A position read with [`POSITION`] starting at column `at`.
+pub(crate) fn position(row: &Row<'_>, at: usize) -> rusqlite::Result<crate::model::Position> {
+    Ok(crate::model::Position {
+        cube_enabled: None,
+        id: row.get::<_, Id>(at)?.0,
+        match_uuid: row.get::<_, Id>(at + 1)?.0,
+        ordinal: row.get(at + 2)?,
+        game_no: row.get(at + 3)?,
+        ply: row.get(at + 4)?,
+        player: row.get(at + 5)?,
+        dice: vec![row.get(at + 6)?, row.get(at + 7)?],
+        board: row.get::<_, Board>(at + 8)?.points(),
+        position_id: row.get(at + 9)?,
+        gnubg_match_id: row.get(at + 10)?,
+        notation: row.get(at + 11)?,
+    })
+}
+
+/// [`get_position`](super::get_position) inside a read.
+pub(crate) fn get_position(db: &Connection, id: Uuid) -> Result<Option<crate::model::Position>> {
+    Ok(db
+        .query_row(
+            &format!("SELECT {POSITION} FROM positions p WHERE p.id = ?1"),
+            [Id(id)],
+            |row| position(row, 0),
+        )
+        .optional()?)
+}
+
+/// A game's cube rule, its match's cube cap, and whether the match has a
+/// game catalog at all.
+type GameCubeRow = (Option<bool>, Option<i32>, bool);
+
+/// [`evaluation_cube_rule`](super::evaluation_cube_rule) on a library. A
+/// match without a game catalog gets one from its source first, as
+/// [`game_catalog`](super::game_catalog) builds it on PostgreSQL.
+pub(crate) async fn evaluation_cube_rule(
+    library: &Store,
+    position: &crate::model::Position,
+) -> Result<crate::import::EvaluationCubeRule> {
+    let (match_id, game_no) = (position.match_uuid, position.game_no);
+    let read = move |db: &Connection| -> Result<Option<GameCubeRow>> {
+        Ok(db
+            .query_row(
+                "SELECT g.cube_enabled, CASE WHEN m.format IN ('bgf', 'sgf') THEN m.max_cube_value END,
+                     EXISTS (SELECT 1 FROM match_games c WHERE c.match_uuid = m.id)
+                 FROM matches m LEFT JOIN match_games g ON g.match_uuid = m.id AND g.game_no = ?2
+                 WHERE m.id = ?1",
+                params![Id(match_id), game_no],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<Flag>>(0)?.map(|flag| flag.0),
+                        row.get(1)?,
+                        row.get::<_, Flag>(2)?.0,
+                    ))
+                },
+            )
+            .optional()?)
+    };
+    let row = match library.read(read).await? {
+        Some((None, cap, false)) => {
+            catalog_games(library, match_id).await?;
+            library
+                .read(read)
+                .await?
+                .map(|(enabled, _, _)| (enabled, cap))
+        }
+        row => row.map(|(enabled, cap, _)| (enabled, cap)),
+    };
+    super::cube_rule(position, row)
+}
+
+/// [`game_catalog`](super::game_catalog) on a library: the games of a
+/// match, cataloged from its source first if it has no catalog. `None` for
+/// a missing match.
+pub(crate) async fn game_catalog(
+    library: &Store,
+    match_id: Uuid,
+) -> Result<Option<Vec<MatchGame>>> {
+    let read = move |db: &Connection| -> Result<Option<Vec<MatchGame>>> {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1)",
+            [Id(match_id)],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Ok(None);
+        }
+        Ok(Some(
+            db.prepare(
+                "SELECT game_no, position_count, white_score, black_score, crawford, cube_enabled
+                 FROM match_games WHERE match_uuid = ?1 ORDER BY game_no",
+            )?
+            .query_map([Id(match_id)], |row| {
+                Ok(MatchGame {
+                    game_no: row.get(0)?,
+                    position_count: row.get(1)?,
+                    white_score: row.get(2)?,
+                    black_score: row.get(3)?,
+                    crawford: row.get(4)?,
+                    cube_enabled: row.get(5)?,
+                    result: None,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?,
+        ))
+    };
+    match library.read(read).await? {
+        Some(games) if games.is_empty() => {
+            catalog_games(library, match_id).await?;
+            library.read(read).await
+        }
+        games => Ok(games),
+    }
+}
+
+/// Catalog the games of a match whose catalog is empty, from its stored
+/// source, as [`game_catalog`](super::game_catalog) does on PostgreSQL.
+async fn catalog_games(library: &Store, match_id: Uuid) -> Result<()> {
+    let source: Option<String> = library
+        .read(move |db| -> Result<_> {
+            Ok(db
+                .query_row(
+                    "SELECT sgf FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await?;
+    let Some(source) = source else {
+        return Ok(());
+    };
+    let games =
+        tokio::task::spawn_blocking(move || crate::import::parse_sgf(&source).map(|m| m.games))
+            .await??;
+    library
+        .write(move |tx| -> Result<()> {
+            let empty: bool = tx.query_row(
+                "SELECT NOT EXISTS (SELECT 1 FROM match_games WHERE match_uuid = ?1)",
+                [Id(match_id)],
+                |row| row.get(0),
+            )?;
+            if empty {
+                insert_games(tx, match_id, &games)?;
+            }
+            Ok(())
+        })
+        .await
 }

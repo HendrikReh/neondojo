@@ -16,36 +16,13 @@ use crate::{
     sqlite_store::{
         Store,
         codec::{Flag, Id, Json, Micros},
+        sql::{Sql, uuid},
     },
 };
 use rusqlite::{
     Connection, OptionalExtension, Row,
     types::{Value, ValueRef},
 };
-
-/// SQL text with numbered parameters.
-#[derive(Default)]
-struct Sql {
-    text: String,
-    params: Vec<Value>,
-}
-
-impl Sql {
-    fn push(&mut self, text: &str) -> &mut Self {
-        self.text.push_str(text);
-        self
-    }
-
-    /// The placeholder of a new parameter, for use anywhere in the text.
-    fn bind(&mut self, value: impl Into<Value>) -> String {
-        self.params.push(value.into());
-        format!("?{}", self.params.len())
-    }
-}
-
-fn uuid(id: Uuid) -> Value {
-    Value::Blob(id.as_bytes().to_vec())
-}
 
 /// The id of the job an analysis id names, for a row `s` with `analysis_id`.
 const SELECTED_JOB_ID: &str = "CASE WHEN s.analysis_id LIKE 'job:%'
@@ -269,35 +246,72 @@ pub(crate) async fn library_analysis_statuses_on_library(
     changed_job: Option<Uuid>,
 ) -> anyhow::Result<Vec<(Uuid, Option<String>)>> {
     library
-        .read(move |db| {
-            let mut sql = Sql::default();
-            let ids = match_ids
-                .iter()
-                .map(|id| sql.bind(uuid(*id)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            sql.push(&format!(
-                "WITH page AS MATERIALIZED (SELECT m.id AS id FROM matches m WHERE m.id IN ({ids})"
-            ));
-            if let Some(job) = changed_job {
-                let job = sql.bind(uuid(job));
-                sql.push(&format!(
-                    " AND m.id = (SELECT coalesce(j.match_uuid, p.match_uuid) FROM jobs j
-                         LEFT JOIN positions p ON p.id = j.position_uuid
-                         WHERE j.kind IN ('match', 'analysis') AND j.id = {job})"
-                ));
-            }
-            sql.push(&format!(
-                "), {} SELECT x.id, x.analysis_status FROM shown x",
-                analysis_ctes("page", "shown")
-            ));
-            let mut statement = db.prepare(&sql.text)?;
-            let rows = statement.query_map(rusqlite::params_from_iter(&sql.params), |row| {
-                Ok((row.get::<_, Id>(0)?.0, row.get(1)?))
-            })?;
+        .read(move |db| analysis_statuses(db, &match_ids, changed_job))
+        .await
+}
+
+/// `unrated_match_ids` on a library.
+pub(crate) async fn unrated_match_ids_on_library(
+    library: &Store,
+    player_id: Uuid,
+    virtual_profile: bool,
+) -> ApiResult<Vec<Uuid>> {
+    library
+        .read(move |db| -> ApiResult<_> {
+            let sql = format!(
+                "WITH sides AS MATERIALIZED ({sides}),
+                 candidates AS MATERIALIZED (SELECT m.id AS id, m.played_on AS played_on
+                     FROM matches m
+                     WHERE NOT m.collection_only AND m.id IN (SELECT match_id FROM sides)),
+                 {analyzed}
+                 SELECT x.id FROM analyzed x
+                 WHERE coalesce(x.analysis_status, '') NOT IN ('queued', 'running', 'completed')
+                   AND EXISTS (SELECT 1 FROM sides s WHERE s.match_id = x.id AND CASE s.side
+                       WHEN 0 THEN x.pr_result->>'$.performance_rating.players[0].value'
+                       WHEN 1 THEN x.pr_result->>'$.performance_rating.players[1].value' END IS NULL)
+                 ORDER BY x.played_on DESC NULLS LAST, x.id",
+                sides = crate::player_scope::sqlite::sides(virtual_profile, true),
+                analyzed = analysis_ctes("candidates", "analyzed"),
+            );
+            let mut statement = db.prepare(&sql)?;
+            let rows = statement.query_map([uuid(player_id)], |row| Ok(row.get::<_, Id>(0)?.0))?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
         .await
+}
+
+/// [`library_analysis_statuses_on_library`] inside a read the caller holds.
+pub(crate) fn analysis_statuses(
+    db: &Connection,
+    match_ids: &[Uuid],
+    changed_job: Option<Uuid>,
+) -> anyhow::Result<Vec<(Uuid, Option<String>)>> {
+    let mut sql = Sql::default();
+    let ids = match_ids
+        .iter()
+        .map(|id| sql.bind(uuid(*id)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    sql.push(&format!(
+        "WITH page AS MATERIALIZED (SELECT m.id AS id FROM matches m WHERE m.id IN ({ids})"
+    ));
+    if let Some(job) = changed_job {
+        let job = sql.bind(uuid(job));
+        sql.push(&format!(
+            " AND m.id = (SELECT coalesce(j.match_uuid, p.match_uuid) FROM jobs j
+                 LEFT JOIN positions p ON p.id = j.position_uuid
+                 WHERE j.kind IN ('match', 'analysis') AND j.id = {job})"
+        ));
+    }
+    sql.push(&format!(
+        "), {} SELECT x.id, x.analysis_status FROM shown x",
+        analysis_ctes("page", "shown")
+    ));
+    let mut statement = db.prepare(&sql.text)?;
+    let rows = statement.query_map(rusqlite::params_from_iter(&sql.params), |row| {
+        Ok((row.get::<_, Id>(0)?.0, row.get(1)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 /// The sides of the scoped player in match `m`: 1 White, 2 Black, 3 both.

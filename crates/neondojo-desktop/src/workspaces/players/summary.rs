@@ -1,11 +1,9 @@
 //! Pure domain helpers for the Players workspace:
-//! - Unrated analyzable match filtering (`can_enter_rating`, `filter_unrated_analyzable_match_ids`)
 //! - Opponent breakdown aggregation (`compute_opponent_breakdown`)
 //! - Match row perspective helpers (opponent name, player side score/result, PR)
 //! - Default selection resolver (`choose_initial_selection`, preferring `is_me` virtual profile)
 
 use neondojo::databases::DatabaseMatch;
-use neondojo::play::PlayMode;
 use neondojo::player_directory::{PlayerRatingPoint, VirtualPlayerProfile};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -26,59 +24,6 @@ pub fn choose_initial_selection(virtuals: &[VirtualPlayerProfile]) -> Option<Pla
         .find(|vp| vp.is_me)
         .or_else(|| virtuals.first())
         .map(|vp| PlayerSelection::Virtual(vp.id))
-}
-
-/// Mirrors `canEnterRating` from `PlayerSummary.tsx`:
-/// imported matches and unassisted Competition bot matches can enter PR.
-pub fn can_enter_rating(play_mode: Option<PlayMode>, play_assisted: bool) -> bool {
-    match play_mode {
-        None => true,
-        Some(PlayMode::Competition) => !play_assisted,
-        Some(_) => false,
-    }
-}
-
-/// Returns whether a match row has an incomplete rating for the selected player
-/// and can be queued for bulk analysis.
-pub fn is_match_unrated_and_analyzable(m: &DatabaseMatch) -> bool {
-    if !m.source_available {
-        return false;
-    }
-    if !can_enter_rating(m.play_mode, m.play_assisted) {
-        return false;
-    }
-    // Active (non-finished) competition bot matches cannot be rated yet.
-    if m.play_mode == Some(PlayMode::Competition) && m.play_phase.as_deref() != Some("match_over") {
-        return false;
-    }
-    if matches!(
-        m.analysis_status.as_deref(),
-        Some("queued" | "running" | "completed")
-    ) {
-        return false;
-    }
-    let sides: &[i16] = match m.player_sides.as_deref() {
-        Some(s) if !s.is_empty() => s,
-        _ => &[0, 1],
-    };
-    let all_sides_rated = sides.iter().all(|&side| match side {
-        0 => m.white_pr.is_some(),
-        1 => m.black_pr.is_some(),
-        _ => false,
-    });
-    !all_sides_rated
-}
-
-/// Extracts deduplicated match UUIDs eligible for `Analyze unrated matches…`.
-pub fn filter_unrated_analyzable_match_ids(matches: &[DatabaseMatch]) -> Vec<Uuid> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for m in matches {
-        if is_match_unrated_and_analyzable(m) && seen.insert(m.id) {
-            out.push(m.id);
-        }
-    }
-    out
 }
 
 /// Outcome of a match from the selected player's perspective.
@@ -411,79 +356,6 @@ mod tests {
             Some(PlayerSelection::Virtual(other.id))
         );
         assert_eq!(choose_initial_selection(&[]), None);
-    }
-
-    #[test]
-    fn filter_unrated_excludes_assisted_queued_completed_and_rated_matches() {
-        let m_unrated_id = Uuid::new_v4();
-        let m_unrated = sample_match(
-            m_unrated_id,
-            "Me",
-            "Opp",
-            vec![0],
-            None,
-            None,
-            None,
-            "white_won",
-        );
-        let m_rated = sample_match(
-            Uuid::new_v4(),
-            "Me",
-            "Opp",
-            vec![0],
-            None,
-            Some(4.2),
-            None,
-            "white_won",
-        );
-
-        let mut m_assisted = sample_match(
-            Uuid::new_v4(),
-            "Me",
-            "Opp",
-            vec![0],
-            None,
-            None,
-            None,
-            "white_won",
-        );
-        m_assisted.play_mode = Some(PlayMode::Competition);
-        m_assisted.play_assisted = true;
-        m_assisted.play_phase = Some("match_over".into());
-
-        let mut m_queued = sample_match(
-            Uuid::new_v4(),
-            "Me",
-            "Opp",
-            vec![0],
-            None,
-            None,
-            None,
-            "white_won",
-        );
-        m_queued.analysis_status = Some("queued".into());
-
-        let mut m_active_comp = sample_match(
-            Uuid::new_v4(),
-            "Me",
-            "Opp",
-            vec![0],
-            None,
-            None,
-            None,
-            "white_won",
-        );
-        m_active_comp.play_mode = Some(PlayMode::Competition);
-        m_active_comp.play_phase = Some("human_move".into());
-
-        let ids = filter_unrated_analyzable_match_ids(&[
-            m_unrated,
-            m_rated,
-            m_assisted,
-            m_queued,
-            m_active_comp,
-        ]);
-        assert_eq!(ids, vec![m_unrated_id]);
     }
 
     #[test]

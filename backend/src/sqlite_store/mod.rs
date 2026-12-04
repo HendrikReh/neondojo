@@ -11,6 +11,7 @@
 pub mod codec;
 pub mod functions;
 pub(crate) mod lock;
+pub(crate) mod sql;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::{DateTime, Utc};

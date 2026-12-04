@@ -6,7 +6,7 @@ How the **Analysis** workspace, saved and imported analyses, game plans, error s
 
 The header lists **Playing**, **Analysis**, **Study**, **Positions**, **Match database**, **Player database**, and **Extras** from left to right. **Help** sits immediately after **Extras** and opens the NeonDojo and NeonGammon manual links. **Settings** is on the right. With a header tab focused, Left and Right select the previous and next tabs. Home selects **Playing** and End selects **Extras**. The Mac app opens on **Home**. Click the NeonDojo logo or press **⌘0** to return there. With a saved analysis selection, **Quick start** offers to resume at the previous game and move. The **Study** workspace is named **Lernen** in German.
 
-Arrow keys and Home/End also navigate the detail tabs. The app restores the last match, game, and position locally. If that match or position no longer exists, the app forgets it and starts from the empty workspace without an error. Switching tabs preserves filters and note drafts. A submitted job continues to be tracked if you change the selected game or position while the request is pending.
+Arrow keys and Home/End also navigate the detail tabs. The app restores the last match, game, and position locally. If a match that Analysis opens no longer exists, the app forgets it, returns to the empty workspace and says so in a notice; a position that no longer exists is skipped without an error. If a match cannot be read for another reason, for example while the database is unavailable, Analysis keeps it selected and shows the error with **Try again** and a close button. Opening the match again from **Match database** also tries again. Switching tabs preserves filters and note drafts. A submitted job continues to be tracked if you change the selected game or position while the request is pending.
 
 The detail tabs are **Checker**, **Statistics**, **Cube**, **Notes**, and **Study cards**. For a saved position whose source match was deleted, **Statistics** and **Cube** are hidden. The desktop **Checker** places move history on the left and position evaluation beside the board. Long lists scroll independently and keep the current move visible. The evaluation pane offers **Candidate moves**, **Compare moves**, **Dice equity**, and **Game rolls** or **Match rolls**. In the rolls tab, select **Game rolls** to count the current game or **Match rolls** to count the entire match. With no game selected, the tab shows match totals. **Game rolls** loads the frequencies of recorded rolls on demand (`GET /api/matches/{id}/dice?game_no=…`) when you open the tab — these are observed roll counts, not an equity analysis — refreshes if the match source revision changes, and offers a retry button if loading fails. The board and move history are ready as soon as the game's positions load. In the native app, you can navigate the new board while move assessments and candidate moves load. The error count shows a dash until assessments are available. During a game switch the native client hides the previous board and keeps the last confirmed position saved. If the new game fails to load, retry the requested game once the database is available.
 
@@ -24,14 +24,18 @@ final roll only after validating the full batch so unexpected output markers
 cannot mark the run finished early; NeonGammon evaluates rolls one at a time. A
 roll without a legal play is evaluated as a forced pass.
 
-The grid shows the best play's equity for each of the 36 rolls. Cells at or
-above the weighted mean **Ø** use the success color, cells below it the
-warning color. The grid starts on the roll shown on the board, which stays
-outlined, or on 1-1 when the position has no roll. Below the grid, the selected
-roll shows its best play, equity and probability. Selecting a cell also shows
-that play on the board with its dice, like a candidate preview; **Reset preview**
-returns to the recorded move. Selecting another position starts again on its
-roll.
+The grid shows the best play's equity for each of the 36 rolls as a diverging
+heatmap centered on the weighted mean **Ø** (warm amber-red below **Ø**, neutral
+at **Ø**, emerald-green above it), scaled symmetrically to the position's largest
+deviation from **Ø**. Beside **Ø**, **σ** reports the weighted standard
+deviation (volatility) across all 36 rolls. The grid starts on the roll shown on
+the board, which stays outlined, or on 1-1 when the position has no roll. Below
+the grid, the scale bar shows the equity spread around **Ø**, clickable
+**Worst** and **Best** chips jump directly to the extreme rolls when equities
+differ, and the selected roll shows its best play, equity, delta **Δ** from
+**Ø**, and probability. Selecting a cell also shows that play on the board with
+its dice, like a candidate preview; **Reset preview** returns to the recorded
+move. Selecting another position starts again on its roll.
 
 **Delete dice equity** beside **Ø** permanently deletes the displayed
 calculation (`DELETE /api/positions/{id}/jobs/{job_id}`) after a confirmation.

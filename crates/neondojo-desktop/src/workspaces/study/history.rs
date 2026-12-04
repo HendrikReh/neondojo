@@ -310,9 +310,12 @@ pub fn render_practice_history(
                     let hover_bg = palette.surface_alt;
 
                     out.push(
-                        table::row(
-                            SharedString::from(format!("history-mistake-row-{idx}")),
-                            idx + 2,
+                        table::activatable(
+                            table::row(
+                                SharedString::from(format!("history-mistake-row-{idx}")),
+                                idx + 2,
+                                palette,
+                            ),
                             palette,
                         )
                         .aria_selected(active)
@@ -426,9 +429,12 @@ pub fn render_practice_history(
                     let on_sel = on_sel_cb.clone();
                     let hover_bg = palette.surface_alt;
                     out.push(
-                        table::row(
-                            SharedString::from(format!("history-similar-row-{idx}")),
-                            idx + 2,
+                        table::activatable(
+                            table::row(
+                                SharedString::from(format!("history-similar-row-{idx}")),
+                                idx + 2,
+                                palette,
+                            ),
                             palette,
                         )
                         .aria_selected(active)
@@ -530,9 +536,12 @@ pub fn render_practice_history(
                     let on_sel = on_sel_cb.clone();
                     let hover_bg = palette.surface_alt;
                     out.push(
-                        table::row(
-                            SharedString::from(format!("history-transfer-row-{idx}")),
-                            idx + 2,
+                        table::activatable(
+                            table::row(
+                                SharedString::from(format!("history-transfer-row-{idx}")),
+                                idx + 2,
+                                palette,
+                            ),
                             palette,
                         )
                         .aria_selected(active)

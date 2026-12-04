@@ -139,7 +139,8 @@ pub fn open_window(
             let _ = window.update(cx, |_, w, cx| {
                 if !w.has_active_dialog(cx) {
                     crate::shell::open_about_modal_dialog(
-                        neondojo::api::version_info().release,
+                        &neondojo::api::version_info(),
+                        false,
                         w,
                         cx,
                     );
@@ -1372,7 +1373,7 @@ mod tests {
     #[gpui_kit::test]
     async fn standalone_about_menu_action_shows_copyright_modal(cx: &mut TestAppContext) {
         use crate::keybindings::OpenAbout;
-        use crate::shell::APP_COPYRIGHT;
+        use crate::shell::{APP_COPYRIGHT, APP_LICENSE};
         use gpui_kit::{component::WindowExt, test::TestWindowExt};
 
         let dir = tempfile::tempdir().unwrap();
@@ -1391,11 +1392,27 @@ mod tests {
             window.render_frame(cx);
             assert!(window.has_active_dialog(cx));
             assert!(window.find("about-modal-body").visible());
+            assert!(window.find("about-modal-version").visible());
+            assert_eq!(
+                window.find("about-modal-tagline").label(),
+                Some(I18n::t(Locale::En, "app", "about.tagline"))
+            );
             assert!(window.find("about-modal-copyright").visible());
             assert_eq!(
                 window.find("about-modal-copyright").label(),
                 Some(APP_COPYRIGHT)
             );
+            assert!(window.find("about-modal-license").visible());
+            assert_eq!(
+                window.find("about-modal-license").label(),
+                Some(APP_LICENSE)
+            );
+            assert!(window.find("version-info-view").visible());
+            assert!(window.find("version-open-github").visible());
+            assert!(window.find("version-details-toggle").visible());
+            assert!(window.try_find("version-check-gnubg").is_none());
+            assert!(window.try_find("version-check-sage").is_none());
+            assert!(window.try_find("version-copy-btn").is_none());
         })
         .unwrap();
     }

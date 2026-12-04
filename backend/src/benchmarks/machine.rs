@@ -69,6 +69,22 @@ pub(super) async fn snapshot(pool: &PgPool) -> anyhow::Result<Machine> {
     Ok(tokio::task::spawn_blocking(move || collect(id)).await?)
 }
 
+/// [`current`] on the store a job or estimate runs on.
+pub(super) async fn current_in(
+    store: crate::jobs::JobStore<'_>,
+) -> anyhow::Result<Option<Machine>> {
+    let id = match store {
+        crate::jobs::JobStore::Postgres(pool) => return current(pool).await,
+        crate::jobs::JobStore::Library(library) => library.read(super::sqlite::machine_id).await?,
+    };
+    match id {
+        Some(id) => Ok(Some(
+            tokio::task::spawn_blocking(move || collect(id)).await?,
+        )),
+        None => Ok(None),
+    }
+}
+
 /// Read an existing installation identity without creating metadata on a GET.
 pub(super) async fn current(pool: &PgPool) -> anyhow::Result<Option<Machine>> {
     let id: Option<Uuid> =

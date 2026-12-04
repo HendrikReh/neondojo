@@ -106,7 +106,8 @@ pub async fn create_match_job_scoped(
     create_match_job_scoped_with_snapshot(pool, match_id, plies, total_games, game_no, None).await
 }
 
-async fn parse_fallback_match_games(source: String) -> Result<Vec<i32>> {
+/// The game numbers of a match source without a game catalog.
+pub(crate) async fn parse_fallback_match_games(source: String) -> Result<Vec<i32>> {
     tokio::task::spawn_blocking(move || {
         crate::import::sgf::parse_sgf_with_context(&source).map(|(imported, _)| {
             imported
