@@ -755,7 +755,7 @@ const TABLES: [(&str, &str, &str); 17] = [
 ];
 
 /// Revision tokens the scenario did not write.
-const REVISIONS: (&str, &str) = (
+pub(super) const REVISIONS: (&str, &str) = (
     "SELECT revision FROM imported_analysis_revisions
      UNION ALL SELECT revision FROM native_analysis_revisions",
     "SELECT revision FROM imported_analysis_revisions
@@ -821,7 +821,7 @@ pub(super) fn rows_on_library(
 
 /// Name a revision token `kept` or `new` instead of by its value: each
 /// store writes its own tokens.
-fn revisions(rows: &mut [Value], before: &HashSet<String>) {
+pub(super) fn revisions(rows: &mut [Value], before: &HashSet<String>) {
     for row in rows {
         let last = row.as_array_mut().unwrap().last_mut().unwrap();
         let token = last.as_str().unwrap().to_owned();

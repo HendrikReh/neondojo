@@ -1,6 +1,7 @@
 //! One persisted choice over immutable imported and native analysis histories.
 mod results;
 mod selection;
+mod sqlite;
 
 pub use results::{
     NativeCheckerEquityKind, PositionJobsQuery, PositionResultQuery, SelectedPositionAnalysis,
@@ -91,6 +92,61 @@ struct Cursor {
     created_at: DateTime<Utc>,
     id: String,
 }
+
+impl Cursor {
+    /// The cursor of `query`, which has to belong to the match `id` at its
+    /// source revision `revision` and to the query's position filter.
+    fn read(
+        query: &AnalysisCatalogQuery,
+        id: Uuid,
+        revision: i64,
+    ) -> Result<Option<Self>, DomainError> {
+        let Some(encoded) = query.cursor.as_deref() else {
+            return Ok(None);
+        };
+        let cursor: Cursor = crate::cursor::decode(
+            encoded,
+            crate::cursor::DEFAULT_MAX_LEN,
+            "Invalid catalog cursor",
+        )?;
+        if cursor.match_id != id
+            || cursor.position_id != query.position_id
+            || cursor.revision != revision
+        {
+            return Err(DomainError::invalid(
+                "Catalog cursor does not match the current source and filters",
+            ));
+        }
+        Ok(Some(cursor))
+    }
+
+    /// Drop the extra entry read past a page of `limit` entries, and the
+    /// cursor after the page's last entry when there was one.
+    fn after(
+        items: &mut Vec<AnalysisCatalogEntry>,
+        limit: i64,
+        query: &AnalysisCatalogQuery,
+        id: Uuid,
+        revision: i64,
+    ) -> Result<Option<String>, DomainError> {
+        if items.len() <= limit as usize {
+            return Ok(None);
+        }
+        items.pop();
+        Ok(items
+            .last()
+            .map(|last| {
+                crate::cursor::encode(&Cursor {
+                    match_id: id,
+                    position_id: query.position_id,
+                    revision,
+                    created_at: last.created_at,
+                    id: last.id.clone(),
+                })
+            })
+            .transpose()?)
+    }
+}
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnalysisSelectionUpdate {
@@ -163,6 +219,9 @@ pub(crate) async fn list_catalog(
     if !(1..=100).contains(&limit) {
         return Err(DomainError::invalid("limit must be between 1 and 100"));
     }
+    if state.library().is_some() {
+        return sqlite::list_catalog(state, id, query, limit).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     crate::play::require_review_available_on(&mut *tx, id).await?;
     let (revision, imported_loaded): (i64, bool) =
@@ -190,26 +249,7 @@ pub(crate) async fn list_catalog(
             ));
         }
     }
-    let cursor = query
-        .cursor
-        .as_deref()
-        .map(|encoded| -> Result<Cursor, DomainError> {
-            let cursor: Cursor = crate::cursor::decode(
-                encoded,
-                crate::cursor::DEFAULT_MAX_LEN,
-                "Invalid catalog cursor",
-            )?;
-            if cursor.match_id != id
-                || cursor.position_id != query.position_id
-                || cursor.revision != revision
-            {
-                return Err(DomainError::invalid(
-                    "Catalog cursor does not match the current source and filters",
-                ));
-            }
-            Ok(cursor)
-        })
-        .transpose()?;
+    let cursor = Cursor::read(&query, id, revision)?;
     let selected_id: Option<String> =
         sqlx::query_scalar("SELECT analysis_id FROM analysis_selections WHERE match_id=$1")
             .bind(id)
@@ -242,23 +282,7 @@ pub(crate) async fn list_catalog(
     .fetch_all(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    let next_cursor = if items.len() > limit as usize {
-        items.pop();
-        items
-            .last()
-            .map(|last| {
-                crate::cursor::encode(&Cursor {
-                    match_id: id,
-                    position_id: query.position_id,
-                    revision,
-                    created_at: last.created_at,
-                    id: last.id.clone(),
-                })
-            })
-            .transpose()?
-    } else {
-        None
-    };
+    let next_cursor = Cursor::after(&mut items, limit, &query, id, revision)?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(AnalysisCatalogPage {
         match_id: id,
@@ -287,6 +311,9 @@ pub(crate) async fn delete_analysis_entry(
 ) -> Result<(), DomainError> {
     if source_revision < 0 {
         return Err(DomainError::invalid("Source revision must be nonnegative"));
+    }
+    if state.library().is_some() {
+        return sqlite::delete_entry(state, id, analysis_id.to_owned(), source_revision).await;
     }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let revision: i64 =
@@ -356,6 +383,9 @@ pub(crate) async fn select_analysis(
     id: Uuid,
     request: AnalysisSelectionUpdate,
 ) -> Result<AnalysisSelection, DomainError> {
+    if state.library().is_some() {
+        return sqlite::select_analysis(state, id, request).await;
+    }
     crate::play::require_review_available(&state.pool, id).await?;
     if !crate::imported_analysis::ensure_catalog(&state.pool, id).await? {
         return Err(DomainError::missing());

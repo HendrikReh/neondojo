@@ -61,7 +61,8 @@ fn required_move(row: &Row<'_>) -> rusqlite::Result<StoredMove> {
     stored_move(row, 0).map(|found| found.expect("a match_moves row"))
 }
 
-fn review_blocked(db: &Connection, match_id: Uuid) -> Result<(), DomainError> {
+/// Refuse to review a match of an unfinished competition.
+pub(crate) fn review_blocked(db: &Connection, match_id: Uuid) -> Result<(), DomainError> {
     if crate::play::review_blocked(db, match_id)? {
         return Err(DomainError::invalid(
             "Complete the competition match before requesting analysis",
