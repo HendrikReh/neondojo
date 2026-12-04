@@ -63,7 +63,7 @@ use crate::workspaces::play::dialogs::{
 };
 use crate::workspaces::play::history::{
     PlayHistoryCallbacks, PlayHistoryReviewState, render_play_history_panel,
-    render_play_history_review_toolbar,
+    render_play_history_review_toolbar, should_autofocus_history,
 };
 use crate::workspaces::play::interruption::{
     PlayActionKind, PlayInterruption, PlayInterruptionInput, PlayTurnStatusContext, action_frames,
@@ -77,8 +77,8 @@ use crate::workspaces::play::setup_dialog::{
 use crate::workspaces::play::turn::PlayTurnEntity;
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyContext, ParentElement, Render, SharedString, Styled,
-    Subscription, TestSupportExt, Window,
+    InteractiveElement, IntoElement, KeyContext, ParentElement, Render, ScrollHandle, SharedString,
+    Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::{
         WindowExt,
@@ -259,6 +259,8 @@ pub struct PlayWorkspace {
 
     // Version-pinned history review
     review: PlayHistoryReviewState,
+    history_scroll: ScrollHandle,
+    pending_history_scroll_to_bottom: bool,
     _history_read: Option<ReadTask<()>>,
 
     // Automatic phase progression & money-game review de-duplication
@@ -499,6 +501,8 @@ impl PlayWorkspace {
             selected_candidate: None,
             preview_mode: BoardViewMode::Arrows,
             review: PlayHistoryReviewState::default(),
+            history_scroll: ScrollHandle::new(),
+            pending_history_scroll_to_bottom: false,
             _history_read: None,
             auto_money_reviews: HashSet::new(),
             auto_opening_tokens: HashSet::new(),
@@ -879,7 +883,17 @@ impl PlayWorkspace {
             self.threshold_saved_indicator = true;
         }
 
-        self.review.reset();
+        let review_reset = self.review.reset();
+        if review_reset
+            || should_autofocus_history(
+                accepted.previous.as_ref(),
+                session,
+                accepted.same_session,
+                accepted.same_game,
+            )
+        {
+            self.pending_history_scroll_to_bottom = true;
+        }
         if !accepted.same_session
             || accepted.previous.as_ref().is_none_or(|previous| {
                 previous.play_mode != session.play_mode
@@ -1392,6 +1406,7 @@ impl PlayWorkspace {
         if !self.review.select(&session, index) {
             return;
         }
+        self.pending_history_scroll_to_bottom = false;
         if !self.review.has_cached_for(&session) {
             self.fetch_history_snapshots(&session, window, cx);
         }
@@ -1461,6 +1476,7 @@ impl PlayWorkspace {
 
     fn exit_history_review(&mut self, cx: &mut Context<Self>) {
         if self.review.reset() {
+            self.pending_history_scroll_to_bottom = true;
             // Uncommitted local checker steps in `turn_entity` stay completely untouched!
             self.push_stage_snapshot(cx);
             cx.notify();
@@ -2328,6 +2344,9 @@ impl Render for PlayWorkspace {
 
         let narrow = window.viewport_size().width < px(900.0);
         let history_panel = session.as_ref().map(|s| {
+            if std::mem::take(&mut self.pending_history_scroll_to_bottom) {
+                self.history_scroll.scroll_to_bottom();
+            }
             let fb = play_feedback_state(Some(s));
             let money_finished = is_money_game_finished(Some(s));
             let show_decisions =
@@ -2341,6 +2360,7 @@ impl Render for PlayWorkspace {
                 &white,
                 &black,
                 self.review.selected_index(Some(s)),
+                &self.history_scroll,
                 ui_busy || fb.awaiting,
                 show_decisions,
                 show_review_actions,
@@ -4541,5 +4561,244 @@ pub(crate) mod tests {
             );
         })
         .expect("verify variable-height move history rows do not overlap");
+    }
+
+    #[gpui_kit::test]
+    async fn move_history_autofocuses_last_move_after_human_and_bot_moves_in_match_and_money_games(
+        cx: &mut TestAppContext,
+    ) {
+        use gpui_kit::{Bounds, WindowBounds, point, size};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Graphite, ThemeMode::Dark, true, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.0), px(0.0)),
+                size(px(1280.0), px(720.0)),
+            ))),
+            ..WindowOptions::default()
+        };
+        let (window, play) = cx
+            .update(|cx| {
+                gpui_kit::open_window(opts, cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play window");
+
+        let make_moves = |count: usize| -> Vec<PlayHistory> {
+            (0..count)
+                .map(|i| PlayHistory {
+                    player: (i % 2) as i32,
+                    dice: vec![((i % 6) + 1) as i32, (((i + 2) % 6) + 1) as i32],
+                    notation: format!("{}/{} {}/{}", 24 - (i % 6), 20 - (i % 6), 13, 11),
+                })
+                .collect()
+        };
+
+        for (label, match_length) in [("point match", 7), ("money game", 0)] {
+            let mut session = make_session(PlayPhase::Roll, PlayMode::Coach);
+            let session_id = session.id;
+            session.match_length = match_length;
+            session.game_no = 1;
+            session.version = 20;
+            session.history = make_moves(24);
+
+            // 1. Opening a session with overflowing history scrolls to and selects the last move.
+            cx.update(|cx| {
+                let se = play.read(cx).session_entity().clone();
+                se.update(cx, |se, cx| {
+                    se.set_session_for_test(session.clone(), false, cx);
+                });
+            });
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let scroll = play.read(cx).history_scroll.clone();
+                assert!(
+                    scroll.max_offset().y > px(50.0),
+                    "{label}: expected overflowing history list, got max_offset={:?}",
+                    scroll.max_offset()
+                );
+                assert!(
+                    scroll.offset().y <= -scroll.max_offset().y + px(1.0),
+                    "{label}: expected initial scroll at bottom, offset={:?} max={:?}",
+                    scroll.offset(),
+                    scroll.max_offset()
+                );
+                let list_bounds = window.find("play-history-list").bounds();
+                let last_row = window.find(format!("play-history-row-{session_id}-23"));
+                assert_eq!(
+                    last_row.selected(),
+                    Some(true),
+                    "{label}: last row selected"
+                );
+                assert!(
+                    last_row.bounds().bottom() <= list_bounds.bottom() + px(1.0)
+                        && last_row.bounds().top() >= list_bounds.top() - px(1.0),
+                    "{label}: last row {:?} should be visible inside list {:?}",
+                    last_row.bounds(),
+                    list_bounds
+                );
+
+                // Scroll to top and select an earlier move to simulate user reviewing history.
+                scroll.set_offset(point(px(0.0), px(0.0)));
+                play.update(cx, |ws, cx| {
+                    ws.select_history_index(0, window, cx);
+                });
+                window.render_frame(cx);
+                assert_eq!(scroll.offset().y, px(0.0));
+                assert_eq!(
+                    window
+                        .find(format!("play-history-row-{session_id}-0"))
+                        .selected(),
+                    Some(true)
+                );
+            })
+            .expect("verify initial scroll and manual review selection");
+
+            // 2. Human makes a move -> exits review, selects the new human move, and scrolls to bottom.
+            session.version += 1;
+            session.history.push(PlayHistory {
+                player: 0,
+                dice: vec![6, 5],
+                notation: "24/13".into(),
+            });
+            cx.update(|cx| {
+                let se = play.read(cx).session_entity().clone();
+                se.update(cx, |se, cx| {
+                    se.set_session_for_test(session.clone(), false, cx);
+                });
+            });
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let scroll = play.read(cx).history_scroll.clone();
+                assert!(
+                    scroll.offset().y <= -scroll.max_offset().y + px(1.0),
+                    "{label}: expected scroll at bottom after human move, offset={:?} max={:?}",
+                    scroll.offset(),
+                    scroll.max_offset()
+                );
+                let list_bounds = window.find("play-history-list").bounds();
+                let human_row = window.find(format!("play-history-row-{session_id}-24"));
+                assert_eq!(
+                    human_row.selected(),
+                    Some(true),
+                    "{label}: new human move should be selected"
+                );
+                assert_eq!(
+                    window
+                        .find(format!("play-history-row-{session_id}-0"))
+                        .selected(),
+                    Some(false)
+                );
+                assert!(
+                    human_row.bounds().bottom() <= list_bounds.bottom() + px(1.0)
+                        && human_row.bounds().top() >= list_bounds.top() - px(1.0),
+                    "{label}: human move row {:?} should be visible inside list {:?}",
+                    human_row.bounds(),
+                    list_bounds
+                );
+
+                // Scroll back to top before the bot moves.
+                scroll.set_offset(point(px(0.0), px(0.0)));
+                window.render_frame(cx);
+                assert_eq!(scroll.offset().y, px(0.0));
+            })
+            .expect("verify autofocus after human move");
+
+            // 3. Bot makes a move -> selects the new bot move and scrolls to bottom.
+            session.version += 1;
+            session.history.push(PlayHistory {
+                player: 1,
+                dice: vec![3, 1],
+                notation: "8/5 6/5".into(),
+            });
+            cx.update(|cx| {
+                let se = play.read(cx).session_entity().clone();
+                se.update(cx, |se, cx| {
+                    se.set_session_for_test(session.clone(), false, cx);
+                });
+            });
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let scroll = play.read(cx).history_scroll.clone();
+                assert!(
+                    scroll.offset().y <= -scroll.max_offset().y + px(1.0),
+                    "{label}: expected scroll at bottom after bot move, offset={:?} max={:?}",
+                    scroll.offset(),
+                    scroll.max_offset()
+                );
+                let list_bounds = window.find("play-history-list").bounds();
+                let bot_row = window.find(format!("play-history-row-{session_id}-25"));
+                assert_eq!(
+                    bot_row.selected(),
+                    Some(true),
+                    "{label}: new bot move should be selected"
+                );
+                assert!(
+                    bot_row.bounds().bottom() <= list_bounds.bottom() + px(1.0)
+                        && bot_row.bounds().top() >= list_bounds.top() - px(1.0),
+                    "{label}: bot move row {:?} should be visible inside list {:?}",
+                    bot_row.bounds(),
+                    list_bounds
+                );
+
+                // 4. Scrolling up without a new move is preserved across non-move updates (e.g., pause).
+                scroll.set_offset(point(px(0.0), px(0.0)));
+                window.render_frame(cx);
+                assert_eq!(scroll.offset().y, px(0.0));
+            })
+            .expect("verify autofocus after bot move");
+
+            session.version += 1;
+            session.paused = true;
+            cx.update(|cx| {
+                let se = play.read(cx).session_entity().clone();
+                se.update(cx, |se, cx| {
+                    se.set_session_for_test(session.clone(), false, cx);
+                });
+            });
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let scroll = play.read(cx).history_scroll.clone();
+                assert_eq!(
+                    scroll.offset().y,
+                    px(0.0),
+                    "{label}: non-move pause update should not yank manual scroll position"
+                );
+
+                // 5. Exiting history review returns selection and scroll to the live last move.
+                play.update(cx, |ws, cx| {
+                    ws.select_history_index(1, window, cx);
+                });
+                window.render_frame(cx);
+                assert_eq!(
+                    window
+                        .find(format!("play-history-row-{session_id}-1"))
+                        .selected(),
+                    Some(true)
+                );
+                play.update(cx, |ws, cx| {
+                    ws.exit_history_review(cx);
+                });
+                window.render_frame(cx);
+                assert!(
+                    scroll.offset().y <= -scroll.max_offset().y + px(1.0),
+                    "{label}: exiting history review should scroll back to the last move"
+                );
+                assert_eq!(
+                    window
+                        .find(format!("play-history-row-{session_id}-25"))
+                        .selected(),
+                    Some(true)
+                );
+            })
+            .expect("verify non-move scroll preservation and exit_history_review autofocus");
+        }
     }
 }
