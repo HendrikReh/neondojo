@@ -52,7 +52,7 @@ fn write_error(error: rusqlite::Error) -> DomainError {
     }
 }
 
-fn require_database(db: &Connection, id: Option<Uuid>) -> Result<(), DomainError> {
+pub(super) fn require_database(db: &Connection, id: Option<Uuid>) -> Result<(), DomainError> {
     if let Some(id) = id
         && !crate::databases::library_database_exists_on_library(db, id)?
     {

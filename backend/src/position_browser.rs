@@ -20,6 +20,8 @@ mod browse_performance;
 mod filters;
 mod routes;
 mod sqlite;
+#[cfg(test)]
+pub(crate) use browse::explain as browse_explain;
 pub(crate) use browse::search_saved_positions;
 use browse::*;
 use filters::*;

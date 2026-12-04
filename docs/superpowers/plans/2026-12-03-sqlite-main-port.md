@@ -79,7 +79,7 @@ Version 1 holds tables and B-tree indexes. Each area adds the objects below to v
 | Note search text | `annotations_search_text`: Rust in `library::derived`, written by every note save and copy (done) | 3 |
 | Name and note search | 8 trigram indexes on `matches` and `annotations`: a `LIKE` scan (done; [timings](#notes-bookmarks-and-saved-filters-as-built)) | 3 |
 | Tag lookup | `annotations_tags`: `json_each` over the tag array (done); `learning_cards_tags` | 3 and 5 |
-| Either-die filter | `positions_browser_dice_any` | 3 |
+| Either-die filter | `positions_browser_dice_any`: none, the browse checks both dice of each saved row (done) | 3 |
 | Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update` | 4 |
 | Analysis revisions and review hits | `imported_analyses_revision_*` (the import's insert done in `library::derived`), `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*`, `move_analyses_revision_*`, `move_analyses_drop_review_hits` | 4 |
 | Decision index invalidation | `matches_invalidate_decision_index`: Rust in `library::derived`, written by the metadata edit (done) and by later writes to players or import instants | 3 and 4 |
@@ -148,7 +148,7 @@ Match import for all formats, collections, browse and search, match edits, delet
 - [x] **Library browse and metadata.** `search_matches` with every filter, sort, numbered page and cursor; name and note search; the match row with analysis status, performance rating, notes and play session; reading and editing match metadata; the Library's analysis status of visible rows. The analysis catalog and player side views.
 - [x] **Library actions.** Copy, move, delete with retention, tags, emptying and deleting collections with matches, duplicates, export, and the progress of tracked whole-match jobs. Copying carries completed jobs, checkpoints, move analyses and job events, so this slice also writes the job and analysis revision rows PostgreSQL derives in triggers.
 - [x] **Notes, saved positions and bookmarks.** Annotations with tags and search text, saved positions, bookmarks and saved searches.
-- [ ] **Position browser.** Filters, the either-die filter, the move catalog reads.
+- [x] **Position browser.** Filters, the either-die filter, the move catalog reads.
 - [ ] **Players.** Player directory, merges and aliases, virtual profiles, `player_match_sides` and `virtual_player_sides`, `player_scope`.
 
 #### Collections and import as built
@@ -161,7 +161,7 @@ Match import for all formats, collections, browse and search, match edits, delet
 
 #### Browse and metadata as built
 
-**Views.** `schema_v1.sql` holds `primary_imported_analyses`, `analysis_catalog_sources`, `effective_analysis_selections`, `player_match_sides` and `virtual_player_sides`. They keep PostgreSQL's rules, with changes forced by SQLite: lateral joins become correlated subqueries, `DISTINCT ON` becomes `row_number()`, and the effective selection returns the chosen analysis id and derives the job id and source from it instead of a composite value. The catalog is three views, `analysis_catalog_match_jobs`, `analysis_catalog_position_jobs` and `analysis_catalog_imported`, and `analysis_catalog_sources` is their union: SQLite does not push a correlated `match_id` into a compound view, so a lookup through the union built the catalog of every match. The selection and the browse status look up each branch and pick the newest entry by a fixed-width text key. Every `->>` that PostgreSQL compares as text is cast to text.
+**Views.** `schema_v1.sql` holds `primary_imported_analyses`, `analysis_catalog_sources`, `effective_analysis_selections`, `player_match_sides` and `virtual_player_sides`. They keep PostgreSQL's rules, with changes forced by SQLite: lateral joins become correlated subqueries, `primary_imported_analyses` keeps a record when no record of the same decision ranks before it ([why](#position-browser-as-built)), and the effective selection returns the chosen analysis id and derives the job id and source from it instead of a composite value. The catalog is three views, `analysis_catalog_match_jobs`, `analysis_catalog_position_jobs` and `analysis_catalog_imported`, and `analysis_catalog_sources` is their union: SQLite does not push a correlated `match_id` into a compound view, so a lookup through the union built the catalog of every match. The selection and the browse status look up each branch and pick the newest entry by a fixed-width text key. Every `->>` that PostgreSQL compares as text is cast to text.
 
 **Column order.** `original` and `sgf` are the last columns of `matches`, `result` of `jobs`, and `state` and `sgf` of `play_sessions`. Reading a column stored after a large value walks the row's overflow pages; before the move, the occurrences of one position took 2 s on the real library because each one read its match's source file to reach `database_id`. The transfer maps columns by name, so the order is free.
 
@@ -226,7 +226,7 @@ Match import for all formats, collections, browse and search, match edits, delet
 
 **Search and tags.** The note search scans `search_text` with `LIKE … ESCAPE '\'` on the pattern [`literal_pattern`](../../../backend/src/annotations.rs) builds for PostgreSQL, filters a tag with `EXISTS (… json_each(a.tags) …)` and pages by id, after a cursor or at an offset with a total. There is no tag table and no FTS5 index: with 5,000 notes every search stays under 8 ms. [`sqlite_store::sql::Sql`](../../../backend/src/sqlite_store/sql.rs), shared with the browse, assembles the optional filters with numbered parameters.
 
-**Saved positions.** [`position_bookmarks/sqlite.rs`](../../../backend/src/position_bookmarks/sqlite.rs) saves a position and, in the same write, its game plan ([`position_game_plans/sqlite.rs`](../../../backend/src/position_game_plans/sqlite.rs)) and the projection of its imported checker analysis ([`imported_analysis/projections/sqlite.rs`](../../../backend/src/imported_analysis/projections/sqlite.rs)). Saving it again keeps its time. A position of a match imported before the move and analysis catalogs existed first gets them from the stored source ([`ensure_source_catalogs`](../../../backend/src/store/matches/sqlite.rs)): parsed outside the write, written only if still missing, and logged and skipped on failure, as PostgreSQL does. The projection binds the position as a constant, so SQLite filters the window of `primary_imported_analyses` to it before ranking (`SEARCH a USING INDEX imported_analyses_position`).
+**Saved positions.** [`position_bookmarks/sqlite.rs`](../../../backend/src/position_bookmarks/sqlite.rs) saves a position and, in the same write, its game plan ([`position_game_plans/sqlite.rs`](../../../backend/src/position_game_plans/sqlite.rs)) and the projection of its imported checker analysis ([`imported_analysis/projections/sqlite.rs`](../../../backend/src/imported_analysis/projections/sqlite.rs)). Saving it again keeps its time. A position of a match imported before the move and analysis catalogs existed first gets them from the stored source ([`ensure_source_catalogs`](../../../backend/src/store/matches/sqlite.rs)): parsed outside the write, written only if still missing, and logged and skipped on failure, as PostgreSQL does. The projection finds the position's primary record through `imported_analyses_position`.
 
 **Saved filters.** [`position_browser/sqlite.rs`](../../../backend/src/position_browser/sqlite.rs) lists, creates, renames and deletes saved position filters with the same limit of 200, version checks and refusal of a missing collection. A unique violation on the name is the same conflict. The single writer replaces PostgreSQL's advisory lock around the count.
 
@@ -250,6 +250,47 @@ Match import for all formats, collections, browse and search, match edits, delet
 | Save a note | 5.0 ms | | |
 
 `library::notes_tests::notes_timings_on_a_library_file` measures them; it is ignored, needs `NEONDOJO_LIBRARY`, and with `NEONDOJO_POSTGRES` also reads the source database.
+
+#### Position browser as built
+
+**Browse.** [`position_browser/browse/sqlite.rs`](../../../backend/src/position_browser/browse/sqlite.rs) answers `search_saved_positions` with the same filters, 15 sorts, directions, numbered pages, cursors and refusals. The parent module's `BrowsePlan` validates the cursor and assembles hits, cursors and error classes for both stores, so only the row query differs. One CTE `filtered` holds each visible saved row's sort value, name, match, ordinal and id; the page reads the ids after the cursor's anchor with a row-value comparison and `NULLS LAST`, then the page's columns, notes and deck memberships by id. A cursor whose anchor left the results is the same refusal.
+
+**Analysis.** PostgreSQL chooses each row's analysis in lateral joins. The library reads [`effective_analysis_selections`](#schema-objects-owed-by-the-area-ports) once per match in a materialized CTE, then each row's latest checker move analysis of the selected job or its current imported projection, and from them the engine, depth, loss and card readiness. The CTE covers every saved row when the Loss sort or the analysis or loss filters read it, and the page rows otherwise. The engine falls back to the catalog views `analysis_catalog_match_jobs` and `analysis_catalog_position_jobs`, read separately instead of through the union view.
+
+**Sort encodings.** Dice sort by `min * 10 + max` and Score by `white * 65536 + black`, which order like PostgreSQL's two-element arrays; Tags sort by the sorted tags joined with `char(1)`, Decks and Comment by their texts joined with `char(10)`. The either-die filter checks `die1` and `die2` of each saved row; PostgreSQL's GIN index `positions_browser_dice_any` has no counterpart, since the browse starts from the saved positions. Both dice use `positions_browser_dice`, an expression index on `min(die1, die2), max(die1, die2)`.
+
+**Catch-up.** PostgreSQL answers 503 while saved positions lack their game plans or imported projections, or their match lacks its move and analysis catalogs, until its browse-index worker has filled them in. A library runs no such worker, so the browse fills them in first: it catalogs such matches from their stored source, logging and skipping a source that fails, then classifies and projects every saved position still missing a row, in one write. The game decisions of an uncatalogued match are catalogued when read, and a source that fails there is an error. Readiness ([`learning/content/sqlite.rs`](../../../backend/src/learning/content/sqlite.rs)) shares the card mapping with PostgreSQL. A source that cannot be catalogued stays pending, so each browse tries it again; PostgreSQL's worker retries it too.
+
+**Move catalog.** [`move_catalog/sqlite.rs`](../../../backend/src/move_catalog/sqlite.rs) reads a game's decisions and a single move with the competition review guard.
+
+**Known differences.** Text sorts compare by code point after `nd_lower`; PostgreSQL uses its collation. The 503 answers above do not occur.
+
+**Parity.** [`library/positions_tests.rs`](../../../backend/src/library/positions_tests.rs) adds to the browse seed native decisions with forced, unsolved and inconsistent forced records, later analyses of two positions in the same job (one without a best move), a position analysis with a usable candidate, in a match whose analysis is its import a second checker record of one position and a record of the same move whose position is gone, notes on a game, a position (with an umlaut) and a checker move, saved positions across eight matches including the first position of every game, two decks, and a match of Events deleted with its saved positions, which a host match keeps. It transfers the seed and runs one scenario on both stores: every sort in every direction walked by cursor, numbered pages, 38 filter cases, a walk of ready positions by loss, refusals, readiness, game decisions and moves, and a cursor whose anchor was unbookmarked. A second test strips game plans, projections and the move catalogs of the gnubg match and of every match whose saved positions have imported checker records from a transferred library, reads a game's decisions first and then three browses, and compares them with the complete library.
+
+**Mutations.** 54 mutations of the SQLite code (browse filters, sorts, cursor, analysis choice, catch-up, move catalog, readiness, refreshes and the primary-record view) were caught in 50 cases by the library tests. The first run caught 37: the seed then gained what the survivors needed (an inconsistent forced record, later move analyses, imported records in a match selected by its import, a match kept by a host, an umlaut note, game starts with other scores, positions in both decks, a usable position job, and an unsaved position with an analysis), and the catch-up test gained matches whose projections need their catalogs and reads the game decisions first. The four survivors change nothing observable: the readiness of a position job checks its first candidate's notation, which an empty candidate list already lacks; the selected job's engine and the catalog's engine are the same expression; a game job holds only its own game's decisions; and an imported card does not read the catalog engine.
+
+**Primary imported records.** `primary_imported_analyses` first ranked every imported record in a window, as PostgreSQL does. SQLite cannot filter a window by a correlated position or match before ranking, so each read that touched the view ranked all 116,682 records of the real library, and every browse took 4 to 7 s even with no saved position. The view now keeps a record when no record of the same decision ranks before it. It flattens into the query, a correlated filter reaches `imported_analyses_position`, and `+match_uuid` keeps SQLite off the match's unique index, which would read every record of the match. On the real library the view holds the same 116,682 rows as the window, checked with the real `nd_analysis_has_values`, and a full read takes 0.25 s instead of 3.5 s. The browse also starts its joins from `saved_positions` (`CROSS JOIN`), not from all 136,859 positions.
+
+**Timings.** On a clone of the real library (230 matches, 136,859 positions), facade calls in one process, release build. The clone held no saved position, so the test then saved every 68th position (2,000). PostgreSQL ran only the reads, on the live database, which holds no saved position:
+
+| Case | SQLite, none saved | SQLite, 2,000 saved | PostgreSQL, none saved |
+| --- | --- | --- | --- |
+| Default, first page of 50 | 2.3 ms | 48 ms | 36 ms |
+| Default, page 3 with total | 1.5 ms | 58 ms | 35 ms |
+| By loss, first page | 2.6 ms | 276 ms | 4,878 ms |
+| By loss, page 3 with total | 3.5 ms | 338 ms | 4,734 ms |
+| By tags | 1.3 ms | 92 ms | 197 ms |
+| By decks, descending | 1.3 ms | 47 ms | 186 ms |
+| Ready, first page | 2.4 ms | 182 ms | 351 ms |
+| Ready, page 3 with total | 3.5 ms | 338 ms | 4,168 ms |
+| Text | 1.4 ms | 46 ms | 108 ms |
+| Either die | 1.3 ms | 39 ms | 49 ms |
+| Opening plan | 1.3 ms | 40 ms | 140 ms |
+| First browse after saving, filling in 2,000 plans and projections | | 939 ms | |
+| Readiness of 100 | | 85 ms | |
+| Decisions of a game | | 0.3 ms | |
+
+About 22 ms of each browse with 2,000 saved positions is the check for missing plans and projections. Before the view changed, the same browses took 7 to 18 s and readiness of 100 took 9 s. `library::positions_tests::browse_timings_on_a_library_file` measures them and prints the query plans; it is ignored, needs `NEONDOJO_LIBRARY`, takes `NEONDOJO_SAVED` for the number of positions to save, and with `NEONDOJO_POSTGRES` also reads the source database.
 
 ### 4. Analysis and jobs
 

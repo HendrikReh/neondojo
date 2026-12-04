@@ -1,5 +1,6 @@
 mod decision_batch;
 mod match_cards;
+pub(crate) mod sqlite;
 pub(super) use decision_batch::decision_cards;
 use match_cards::MatchCardSource;
 
@@ -169,7 +170,7 @@ async fn position_cards(
         crate::imported_analysis::ensure_catalog(pool, match_id).await?;
     }
     #[derive(FromRow)]
-    struct Row {
+    struct PgRow {
         position: sqlx::types::Json<Position>,
         white: String,
         black: String,
@@ -185,16 +186,56 @@ async fn position_cards(
         imported: Option<serde_json::Value>,
         event: Option<sqlx::types::Json<crate::move_catalog::StoredMove>>,
     }
-    let rows = sqlx::query_as::<_, Row>(&position_cards_sql())
+    let rows = sqlx::query_as::<_, PgRow>(&position_cards_sql())
         .bind(ids)
         .bind(requested)
         .bind(saved_only)
         .fetch_all(pool)
         .await
         .map_err(anyhow::Error::from)?;
+    Ok(cards_of_rows(rows.into_iter().map(|row| CardRow {
+        position: row.position.0,
+        white: row.white,
+        black: row.black,
+        format: row.format,
+        analysis_id: row.analysis_id,
+        job_id: row.job_id,
+        job_kind: row.job_kind,
+        engine: row.engine,
+        plies: row.plies,
+        result: row.result,
+        decision: row.decision,
+        imported_id: row.imported_id,
+        imported: row.imported,
+        event: row.event.map(|event| event.0),
+    })))
+}
+
+/// One occurrence with its chosen analysis, as either store reads it.
+pub(super) struct CardRow {
+    pub(super) position: Position,
+    pub(super) white: String,
+    pub(super) black: String,
+    pub(super) format: MatchFormat,
+    pub(super) analysis_id: Option<String>,
+    pub(super) job_id: Option<Uuid>,
+    pub(super) job_kind: Option<String>,
+    pub(super) engine: Option<String>,
+    pub(super) plies: Option<i32>,
+    pub(super) result: Option<serde_json::Value>,
+    pub(super) decision: Option<serde_json::Value>,
+    pub(super) imported_id: Option<Uuid>,
+    pub(super) imported: Option<serde_json::Value>,
+    pub(super) event: Option<crate::move_catalog::StoredMove>,
+}
+
+/// The card content of each occurrence, or `None` without a usable solution.
+pub(super) fn cards_of_rows(
+    rows: impl ExactSizeIterator<Item = CardRow>,
+) -> std::collections::HashMap<Uuid, Option<CardContent>> {
     let mut output = std::collections::HashMap::with_capacity(rows.len());
     for row in rows {
-        let position = row.position.0;
+        let position = row.position;
         let id = position.id;
         let players = [row.white, row.black];
         let card = if let (Some(imported_id), Some(value), Some(event)) =
@@ -203,7 +244,7 @@ async fn position_cards(
             imported_card(
                 imported_id,
                 value,
-                event.0,
+                event,
                 Some(position.ply),
                 players,
                 row.format,
@@ -262,7 +303,7 @@ async fn position_cards(
         };
         output.insert(id, card);
     }
-    Ok(output)
+    output
 }
 
 fn imported_card(

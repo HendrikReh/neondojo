@@ -82,8 +82,8 @@ pub(super) async fn create(library: &Store, id: Uuid) -> Result<PositionBookmark
                  ON CONFLICT (position_uuid) DO NOTHING",
                 params![Id(id), Micros(tx.now())],
             )?;
-            crate::position_game_plans::sqlite::refresh(tx, id)?;
-            crate::imported_analysis::projections::sqlite::refresh(tx, id)?;
+            crate::position_game_plans::sqlite::refresh(tx, Some(id))?;
+            crate::imported_analysis::projections::sqlite::refresh(tx, Some(id))?;
             Ok(bookmark(tx, id)?)
         })
         .await

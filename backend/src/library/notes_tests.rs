@@ -850,7 +850,7 @@ async fn notes_timings_on_a_library_file() {
             for line in db
                 .prepare(&format!(
                     "EXPLAIN QUERY PLAN {}",
-                    crate::imported_analysis::projections::sqlite::SOURCES
+                    crate::imported_analysis::projections::sqlite::sources("?2")
                 ))?
                 .query_map(
                     rusqlite::params![crate::imported_analysis::projections::REVISION, analysed],

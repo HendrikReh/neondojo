@@ -916,7 +916,8 @@ pub(super) async fn library_clone() -> (tempfile::TempDir, super::Library, Backe
     let path = folder.path().join("library.neondojo-sqlite");
     std::fs::copy(&source, &path).unwrap();
     let library = super::Library::open(path).await.unwrap();
-    // Measure the indexes of this build, not those the file was created with.
+    // Measure the indexes and views of this build, not those the file was
+    // created with.
     library
         .store()
         .write(|tx| -> anyhow::Result<()> {
@@ -930,7 +931,7 @@ pub(super) async fn library_clone() -> (tempfile::TempDir, super::Library, Backe
                     1,
                 ))?;
             }
-            Ok(())
+            super::browse_tests::recreate_views(tx)
         })
         .await
         .unwrap();
