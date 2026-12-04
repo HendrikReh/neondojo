@@ -3,7 +3,7 @@
 //! ```sh
 //! DATABASE_URL=postgres://user:password@host:port/database \
 //!     tools/with_standalone_sqlite.sh cargo run --release --locked -p neondojo \
-//!     --example transfer_postgres_library -- /path/to/library.neondojo-sqlite
+//!     --example transfer_postgres_library -- /path/to/library.sqlite3
 //! ```
 //!
 //! PostgreSQL is only read. The destination must not exist; it appears once

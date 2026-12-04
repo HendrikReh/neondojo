@@ -90,7 +90,7 @@ pub(crate) struct OnLibrary {
 impl OnLibrary {
     pub(crate) async fn open(gnubg: &str, configure: impl FnOnce(AppState) -> AppState) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let library = Library::open(folder.path().join("library.neondojo-sqlite"))
+        let library = Library::open(folder.path().join("library.sqlite3"))
             .await
             .unwrap();
         let state = AppState::on_library(

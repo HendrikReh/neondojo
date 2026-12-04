@@ -371,6 +371,13 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
             .await
             .context("Marking restored games for cube-rule replay")?;
     }
+    // Games whose rules are already known correct their retained NeonGammon
+    // labels with the restore. Games still pending correct theirs when the
+    // backfill resolves them.
+    sqlx::query("SELECT repair_legacy_retained_checker_labels(NULL)")
+        .execute(&mut *tx)
+        .await
+        .context("Correcting restored NeonGammon checker labels")?;
 
     let default: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM public.databases WHERE is_default")
@@ -424,26 +431,33 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
     preserve_host_settings(&mut tx, state.engine.binary()).await?;
     retire_source_work(&mut tx).await?;
     tx.commit().await.context("Committing restored database")?;
-
-    // Replay legacy game cube rules and retained checker labels immediately
-    // post-commit so SGF parsing never runs under the ACCESS EXCLUSIVE restore
-    // lock.
-    let mut post_tx = state
-        .pool
-        .begin()
-        .await
-        .context("Starting post-restore legacy cube-rule backfill")?;
-    crate::schema_migrations::resolve_game_cube_rules(&mut post_tx).await?;
-    sqlx::query("SELECT repair_legacy_retained_checker_labels(NULL)")
-        .execute(&mut *post_tx)
-        .await
-        .context("Correcting restored NeonGammon checker labels")?;
-    post_tx
-        .commit()
-        .await
-        .context("Committing post-restore legacy cube-rule backfill")?;
-    state.notify_database_restored();
     Ok(())
+}
+
+/// Replays legacy game cube rules from each match's SGF after the restore
+/// has committed and its guards are released, so SGF parsing neither runs
+/// under the ACCESS EXCLUSIVE restore locks nor keeps requests out. The
+/// restore has succeeded at this point, so a failure is only logged: every
+/// start resolves the remaining rules, and each resolved match corrects its
+/// retained checker labels.
+pub(super) async fn backfill_game_cube_rules(state: &AppState) {
+    let backfill = async {
+        let mut tx = state
+            .pool
+            .begin()
+            .await
+            .context("Starting post-restore cube-rule backfill")?;
+        crate::schema_migrations::resolve_game_cube_rules(&mut tx).await?;
+        tx.commit()
+            .await
+            .context("Committing post-restore cube-rule backfill")
+    };
+    if let Err(error) = backfill.await {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "Could not replay legacy game cube rules after the restore; the next start retries"
+        );
+    }
 }
 
 #[cfg(test)]

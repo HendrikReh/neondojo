@@ -30,7 +30,7 @@ use crate::i18n::{current_locale, format_domain_error, localized_input};
 use crate::local_state::LocalUiState;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::ui::drop_zone::{DroppedMatchBatch, collect_dropped_match_files};
+use crate::ui::drop_zone::{DroppedMatchBatch, collect_match_files_in_background};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
@@ -498,12 +498,17 @@ impl LibraryWorkspace {
     }
 
     /// Imports files and/or recursive folders (for example from Finder drop or menu actions).
+    /// The folder walk runs on the background executor; the import starts once it finishes.
     pub fn import_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
-        let batch = collect_dropped_match_files(&paths);
-        self.start_import_batch(batch, cx);
+        let walk = collect_match_files_in_background(paths, cx);
+        cx.spawn(async move |this, cx| {
+            let batch = walk.await;
+            let _ = this.update(cx, |ws, cx| ws.start_import_batch(batch, cx));
+        })
+        .detach();
     }
 
     /// Refreshes databases, match table, and active duplicate results after an external mutation.
@@ -1414,20 +1419,9 @@ impl Render for LibraryWorkspace {
             .bg(p.bg)
             .text_color(p.text)
             .when(!import_running, |this| {
-                this.on_drop::<gpui_kit::ExternalPaths>(move |paths, window, cx| {
+                this.on_drop::<gpui_kit::ExternalPaths>(move |paths, _window, cx| {
                     let dropped = paths.paths().to_vec();
-                    let ent = ent_drop.clone();
-                    let bg_task = cx.background_executor().spawn(async move {
-                        crate::ui::drop_zone::collect_dropped_match_files(&dropped)
-                    });
-                    window
-                        .spawn(cx, async move |cx| {
-                            let batch = bg_task.await;
-                            let _ = cx.update(|_window, cx| {
-                                ent.update(cx, |ws, cx| ws.start_import_batch(batch, cx));
-                            });
-                        })
-                        .detach();
+                    ent_drop.update(cx, |ws, cx| ws.import_paths(dropped, cx));
                 })
             })
             .child(self.render_database_sidebar(p, locale, window, cx))

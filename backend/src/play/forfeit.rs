@@ -1,5 +1,8 @@
 //! A match concession ends point play without adding an engine move or game result.
-use super::{PlayActionRequest, PlayPhase, PlaySession, Saved, pause, persist_session};
+use super::{
+    PlayActionRequest, PlayCheckpoint, PlayPhase, PlaySession, Saved, pause, persist_session,
+    push_take_back_checkpoint,
+};
 use crate::{api::AppState, domain_error::DomainError, import::sgf::MATCH_FORFEIT_PROPERTY};
 
 pub(super) async fn finish(
@@ -16,11 +19,15 @@ pub(super) async fn finish(
             "Forfeiting a match only requires a session version",
         ));
     }
-    let mut session = saved.state.0;
+    let checkpoint = PlayCheckpoint::capture(&saved.state, &saved.sgf, &saved.native_id);
+    let mut session = saved.state;
+    let mut undo_stack = saved.undo_stack;
     concede(&mut session)?;
+    push_take_back_checkpoint(&session, &mut undo_stack, checkpoint);
     persist_session(
         state,
         &session,
+        &undo_stack,
         &saved.sgf,
         &saved.native_id,
         request.version,

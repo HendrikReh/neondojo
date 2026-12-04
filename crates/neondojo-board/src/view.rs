@@ -8,13 +8,13 @@ mod accessibility;
 use crate::animation::{ActiveVisual, BoardAnimationState, DieHalf, DieUsage, PlayFrame};
 use crate::audio::PlayAudioEngine;
 use crate::geometry::{
-    ArrowGeometry, BoardGeometry, BoardHitboxes, BoardTransform, BoardViewMode, CheckerMotion,
-    DiePlacement, LogicalPoint, LogicalRect, MovePreview, MovePreviewStep, NATIVE_FIELD,
-    NATIVE_HEIGHT, NATIVE_OFF_TRAY, NATIVE_POINT_PITCH, NATIVE_WIDTH, NumberOrientation,
-    POINT_COLUMNS, PlayOrientation, board_flips, borne_off_counts, checker_center,
-    checker_face_rect, cube_rect, decode_match_context, dice_placements, move_arrow_geometry,
-    move_preview_steps_from_pairs, number_image_rect, pip_counts, point_stack_geometry,
-    relative_point, tray_counts_for_frame, underlay_board,
+    ARROW_HEAD_LENGTH, ARROW_HEAD_WING, ArrowGeometry, BoardGeometry, BoardHitboxes,
+    BoardTransform, BoardViewMode, CheckerMotion, DiePlacement, LogicalPoint, LogicalRect,
+    MovePreview, MovePreviewStep, NATIVE_FIELD, NATIVE_HEIGHT, NATIVE_OFF_TRAY, NATIVE_POINT_PITCH,
+    NATIVE_WIDTH, NumberOrientation, POINT_COLUMNS, PlayOrientation, board_flips, borne_off_counts,
+    checker_center, checker_face_rect, cube_rect, decode_match_context, dice_placements,
+    move_arrow_geometry, move_preview_steps_from_pairs, number_image_rect, pip_counts,
+    point_stack_geometry, relative_point, tray_counts_for_frame, underlay_board,
 };
 use crate::themes::{
     BgBlitzThemeEntry, BoardThemeConfig, BuiltInGalleryAssets, BuiltInThemeId,
@@ -26,10 +26,10 @@ use crate::themes::{
 use gpui_kit::{
     App, BorderStyle, BorrowAppContext, Bounds, BoxShadow, Context, Corners, ElementId,
     EventEmitter, Font, FontFeatures, FontWeight, Global, Hsla, InteractiveElement, IntoElement,
-    LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Path, PathBuilder, PathStyle, Pixels, Point, Render, RenderImage, ShapedLine, SharedString,
-    StatefulInteractiveElement, StrokeOptions, Styled, TestSupportExt, TextAlign, TextRun, Window,
-    canvas, div, fill, img, linear_color_stop, linear_gradient, point, px, quad, rgb, rgba, size,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Path, PathBuilder,
+    Pixels, Point, Render, RenderImage, ShapedLine, SharedString, StatefulInteractiveElement,
+    Styled, TestSupportExt, TextAlign, TextRun, Window, canvas, div, fill, img, linear_color_stop,
+    linear_gradient, point, px, quad, rgb, rgba, size,
 };
 use neondojo_rules::backgammon::initial_board;
 use std::collections::{BTreeMap, HashMap};
@@ -129,6 +129,7 @@ pub enum BoardEvent {
     SourceHovered(Option<i32>),
     DiceClicked,
     CubeClicked,
+    RightClicked,
 }
 
 /// Emitted by [`BoardView`] when the drawn board's insets inside its canvas or
@@ -727,6 +728,22 @@ impl BoardView {
                 cx.emit(BoardEvent::PointClicked(pt));
                 cx.notify();
             }
+        }
+    }
+
+    fn handle_right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.button != MouseButton::Right {
+            return;
+        }
+        if self.interaction.is_some() && self.last_hitboxes().board_bounds.contains(&event.position)
+        {
+            cx.emit(BoardEvent::RightClicked);
+            cx.stop_propagation();
         }
     }
 
@@ -1496,6 +1513,10 @@ impl Render for BoardView {
             .min_h(px(Self::MIN_CANVAS_HEIGHT))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(Self::handle_right_mouse_down),
+            )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .child(board_canvas);
 
@@ -2007,9 +2028,15 @@ fn paint_board(
     }
 }
 
-/// Paints quadratic Bézier move-preview arrows in the NeonDojo 3-layer analysis
-/// style (dark outer outline, light inner halo, vivid fill). Painting all shafts
-/// before arrowheads keeps intermediate arrowheads crisp on chained multi-die moves.
+/// Paints quadratic Bézier move-preview arrows in the NeonDojo 3-layer style
+/// (dark outer outline, light inner halo, vivid fill) as unified closed
+/// contours so the shaft terminates cleanly into the arrowhead base with no
+/// underlying line protruding past the tip or cutting across the neck.
+///
+/// Chained arrows are painted in reverse order so each earlier arrowhead sits
+/// cleanly on top of the following arrow's start. Translucent arrows use
+/// `EvenOdd` non-overlapping rings so every pixel is composited once at the
+/// requested opacity.
 #[allow(clippy::too_many_arguments)]
 fn paint_move_arrows(
     window: &mut Window,
@@ -2022,70 +2049,322 @@ fn paint_move_arrows(
     opacity: f32,
 ) {
     let alpha = opacity.clamp(0.0, 1.0);
+    if alpha <= 0.0 || arrow_scale <= 0.0 {
+        return;
+    }
     let opaque = alpha >= 0.999;
     let mut dark: Hsla = rgb(outline_rgb).into();
     let mut light: Hsla = rgb(halo_rgb).into();
     let mut fill_color: Hsla = rgb(fill_rgb).into();
     if !opaque {
-        // Scale outer layers slightly softer than the core when translucent so
-        // stacked strokes do not compound into a dark muddy center.
-        dark.a *= alpha * alpha;
-        light.a *= alpha * 0.7;
+        dark.a *= alpha;
+        light.a *= alpha;
         fill_color.a *= alpha;
     }
 
-    // Pass 1: all curved shafts (outer → halo → core).
-    for arrow in arrows {
+    for idx in (0..arrows.len()).rev() {
+        let arrow = &arrows[idx];
         let p0 = transform.map_point(arrow.start);
         let ctrl = transform.map_point(arrow.control);
         let p1 = transform.map_point(arrow.end);
-        for (color, width_factor) in [(dark, 10.0), (light, 7.0), (fill_color, 4.0)] {
-            let mut builder = PathBuilder::stroke(px(width_factor * arrow_scale)).with_style(
-                PathStyle::Stroke(StrokeOptions {
-                    line_width: width_factor * arrow_scale,
-                    line_cap: LineCap::Round,
-                    line_join: LineJoin::Round,
-                    miter_limit: 4.0,
-                }),
-            );
-            builder.move_to(p0);
-            builder.curve_to(p1, ctrl);
-            if let Ok(path) = builder.build() {
-                window.paint_path(path, color);
-            }
-        }
-    }
+        let chained_from_prev = idx > 0
+            && (arrow.start.x - arrows[idx - 1].end.x).hypot(arrow.start.y - arrows[idx - 1].end.y)
+                < 1.0;
 
-    // Pass 2: all arrowheads on top so intermediate chained tips remain unobstructed.
-    for arrow in arrows {
-        let p1 = transform.map_point(arrow.end);
-        let hl = transform.map_point(arrow.head_left);
-        let hr = transform.map_point(arrow.head_right);
+        let outer = build_arrow_contour(
+            p0,
+            ctrl,
+            p1,
+            arrow_scale,
+            3.0 * arrow_scale,
+            chained_from_prev,
+        );
+        let mid = build_arrow_contour(
+            p0,
+            ctrl,
+            p1,
+            arrow_scale,
+            1.5 * arrow_scale,
+            chained_from_prev,
+        );
+        let inner = build_arrow_contour(p0, ctrl, p1, arrow_scale, 0.0, chained_from_prev);
 
-        let head_strokes: &[(Hsla, f32)] = if opaque {
-            &[(dark, 6.0), (light, 3.0), (fill_color, 1.0)]
+        if opaque {
+            paint_filled_contours(window, &[&outer], dark);
+            paint_filled_contours(window, &[&mid], light);
+            paint_filled_contours(window, &[&inner], fill_color);
         } else {
-            &[(dark, 6.0), (light, 3.0)]
+            paint_filled_contours(window, &[&outer, &mid], dark);
+            paint_filled_contours(window, &[&mid, &inner], light);
+            paint_filled_contours(window, &[&inner], fill_color);
+        }
+    }
+}
+
+fn paint_filled_contours(window: &mut Window, contours: &[&[Point<Pixels>]], color: Hsla) {
+    let mut builder = PathBuilder::fill();
+    let mut added = false;
+    for pts in contours {
+        if let Some((&first, rest)) = pts.split_first() {
+            builder.move_to(first);
+            for &pt in rest {
+                builder.line_to(pt);
+            }
+            builder.close();
+            added = true;
+        }
+    }
+    if added && let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// Builds a single closed screen-space silhouette for a curved arrow (shaft +
+/// round tail cap + arrowhead) expanded uniformly outward by `expand` pixels.
+fn build_arrow_contour(
+    p0: Point<Pixels>,
+    ctrl: Point<Pixels>,
+    p1: Point<Pixels>,
+    scale: f32,
+    expand: f32,
+    chained_from_prev: bool,
+) -> Vec<Point<Pixels>> {
+    #[inline]
+    fn quad_pt(p0: (f32, f32), ctrl: (f32, f32), p1: (f32, f32), t: f32) -> (f32, f32) {
+        let u = 1.0 - t;
+        (
+            u * u * p0.0 + 2.0 * u * t * ctrl.0 + t * t * p1.0,
+            u * u * p0.1 + 2.0 * u * t * ctrl.1 + t * t * p1.1,
+        )
+    }
+
+    #[inline]
+    fn quad_tan(p0: (f32, f32), ctrl: (f32, f32), p1: (f32, f32), t: f32) -> (f32, f32) {
+        let u = 1.0 - t;
+        (
+            2.0 * u * (ctrl.0 - p0.0) + 2.0 * t * (p1.0 - ctrl.0),
+            2.0 * u * (ctrl.1 - p0.1) + 2.0 * t * (p1.1 - ctrl.1),
+        )
+    }
+
+    #[inline]
+    fn norm(v: (f32, f32)) -> (f32, f32) {
+        let len = v.0.hypot(v.1);
+        if len < 1e-6 {
+            (1.0, 0.0)
+        } else {
+            (v.0 / len, v.1 / len)
+        }
+    }
+
+    #[inline]
+    fn left_n(v: (f32, f32)) -> (f32, f32) {
+        (-v.1, v.0)
+    }
+
+    fn push_arc(
+        out: &mut Vec<Point<Pixels>>,
+        center: (f32, f32),
+        radius: f32,
+        n_from: (f32, f32),
+        n_to: (f32, f32),
+        steps: usize,
+        skip_ends: bool,
+    ) {
+        if radius <= 1e-4 {
+            if !skip_ends {
+                out.push(point(px(center.0), px(center.1)));
+            }
+            return;
+        }
+        let a0 = n_from.1.atan2(n_from.0);
+        let a1 = n_to.1.atan2(n_to.0);
+        let mut delta = a1 - a0;
+        while delta < 0.0 {
+            delta += std::f32::consts::TAU;
+        }
+        let start_i = usize::from(skip_ends);
+        let end_i = if skip_ends {
+            steps.saturating_sub(1)
+        } else {
+            steps
         };
-        for &(color, width_factor) in head_strokes {
-            let mut head_stroke = PathBuilder::stroke(px(width_factor * arrow_scale)).with_style(
-                PathStyle::Stroke(StrokeOptions {
-                    line_width: width_factor * arrow_scale,
-                    line_cap: LineCap::Round,
-                    line_join: LineJoin::Round,
-                    miter_limit: 4.0,
-                }),
-            );
-            head_stroke.move_to(hl);
-            head_stroke.line_to(p1);
-            head_stroke.line_to(hr);
-            head_stroke.close();
-            if let Ok(path) = head_stroke.build() {
-                window.paint_path(path, color);
+        for i in start_i..=end_i {
+            let a = a0 + delta * (i as f32 / steps as f32);
+            out.push(point(
+                px(center.0 + a.cos() * radius),
+                px(center.1 + a.sin() * radius),
+            ));
+        }
+    }
+
+    let p0 = (f32::from(p0.x), f32::from(p0.y));
+    let ctrl = (f32::from(ctrl.x), f32::from(ctrl.y));
+    let p1 = (f32::from(p1.x), f32::from(p1.y));
+
+    let head_len = ARROW_HEAD_LENGTH * scale;
+    let head_wing = ARROW_HEAD_WING * scale;
+    let r_shaft = 2.0 * scale + expand;
+
+    let chord = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+    let arrowhead_only = |u: (f32, f32)| -> Vec<Point<Pixels>> {
+        let neck = (p1.0 - u.0 * head_len, p1.1 - u.1 * head_len);
+        let lu = left_n(u);
+        let neg_u = (-u.0, -u.1);
+        let hl = (neck.0 + lu.0 * head_wing, neck.1 + lu.1 * head_wing);
+        let hr = (neck.0 - lu.0 * head_wing, neck.1 - lu.1 * head_wing);
+        let n_left = norm(left_n((p1.0 - hl.0, p1.1 - hl.1)));
+        let n_right = norm(left_n((hr.0 - p1.0, hr.1 - p1.1)));
+        let mut pts = Vec::with_capacity(24);
+        push_arc(&mut pts, hr, expand, neg_u, n_right, 5, false);
+        push_arc(&mut pts, p1, expand, n_right, n_left, 7, false);
+        push_arc(&mut pts, hl, expand, n_left, neg_u, 5, false);
+        pts
+    };
+
+    if chord <= head_len + 6.0 * scale {
+        let u = norm((p1.0 - p0.0, p1.1 - p0.1));
+        return arrowhead_only(u);
+    }
+
+    let mut lo = 0.0_f32;
+    let mut hi = 1.0_f32;
+    for _ in 0..18 {
+        let mid = 0.5 * (lo + hi);
+        let q = quad_pt(p0, ctrl, p1, mid);
+        if (p1.0 - q.0).hypot(p1.1 - q.1) > head_len {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let t_neck = 0.5 * (lo + hi);
+    let neck = quad_pt(p0, ctrl, p1, t_neck);
+
+    let mut t_start = 0.0_f32;
+    if chained_from_prev && (neck.0 - p0.0).hypot(neck.1 - p0.1) > 9.5 * scale {
+        let trim = 3.5 * scale;
+        let mut s_lo = 0.0_f32;
+        let mut s_hi = t_neck;
+        for _ in 0..16 {
+            let mid = 0.5 * (s_lo + s_hi);
+            let q = quad_pt(p0, ctrl, p1, mid);
+            if (q.0 - p0.0).hypot(q.1 - p0.1) < trim {
+                s_lo = mid;
+            } else {
+                s_hi = mid;
             }
         }
-        paint_triangle(window, hl, p1, hr, fill_color);
+        t_start = 0.5 * (s_lo + s_hi);
     }
+
+    let start_pt = quad_pt(p0, ctrl, p1, t_start);
+    let u = norm((p1.0 - neck.0, p1.1 - neck.1));
+    if (neck.0 - start_pt.0).hypot(neck.1 - start_pt.1) <= 6.0 * scale {
+        return arrowhead_only(u);
+    }
+
+    let lu = left_n(u);
+    let neg_u = (-u.0, -u.1);
+    let hl = (neck.0 + lu.0 * head_wing, neck.1 + lu.1 * head_wing);
+    let hr = (neck.0 - lu.0 * head_wing, neck.1 - lu.1 * head_wing);
+    let n_left = norm(left_n((p1.0 - hl.0, p1.1 - hl.1)));
+    let n_right = norm(left_n((hr.0 - p1.0, hr.1 - p1.1)));
+    let back_exp = (neck.0 - u.0 * expand, neck.1 - u.1 * expand);
+
+    let signed_past_back =
+        |pt: (f32, f32)| -> f32 { (pt.0 - back_exp.0) * u.0 + (pt.1 - back_exp.1) * u.1 };
+
+    const SAMPLES: usize = 24;
+    let t_max = (t_neck + 0.12).min(0.98);
+    let mut left_raw = Vec::with_capacity(SAMPLES + 1);
+    let mut right_raw = Vec::with_capacity(SAMPLES + 1);
+    for i in 0..=SAMPLES {
+        let t = t_start + (t_max - t_start) * (i as f32 / SAMPLES as f32);
+        let q = quad_pt(p0, ctrl, p1, t);
+        let tan = norm(quad_tan(p0, ctrl, p1, t));
+        let nl = left_n(tan);
+        left_raw.push((q.0 + nl.0 * r_shaft, q.1 + nl.1 * r_shaft));
+        right_raw.push((q.0 - nl.0 * r_shaft, q.1 - nl.1 * r_shaft));
+    }
+
+    let clamp_join = |pt: (f32, f32), side_sign: f32| -> (f32, f32) {
+        let raw_lat = (pt.0 - back_exp.0) * lu.0 + (pt.1 - back_exp.1) * lu.1;
+        let max_lat = (head_wing - 0.1 * scale).max(0.0);
+        let lat = if side_sign > 0.0 {
+            raw_lat.clamp(0.0, max_lat)
+        } else {
+            raw_lat.clamp(-max_lat, 0.0)
+        };
+        (back_exp.0 + lu.0 * lat, back_exp.1 + lu.1 * lat)
+    };
+
+    let clip_side = |raw: &[(f32, f32)], side_sign: f32| -> (Vec<(f32, f32)>, (f32, f32)) {
+        let mut kept = Vec::with_capacity(raw.len());
+        let mut join = None;
+        for (i, &pt) in raw.iter().enumerate() {
+            let d = signed_past_back(pt);
+            if d < 0.0 {
+                kept.push(pt);
+            } else {
+                join = if i > 0 {
+                    let prev = raw[i - 1];
+                    let d_prev = signed_past_back(prev);
+                    let denom = d - d_prev;
+                    let frac = if denom > 1e-6 { (-d_prev) / denom } else { 0.0 };
+                    Some(clamp_join(
+                        (
+                            prev.0 + (pt.0 - prev.0) * frac,
+                            prev.1 + (pt.1 - prev.1) * frac,
+                        ),
+                        side_sign,
+                    ))
+                } else {
+                    Some(clamp_join(
+                        (
+                            back_exp.0 + lu.0 * (side_sign * r_shaft),
+                            back_exp.1 + lu.1 * (side_sign * r_shaft),
+                        ),
+                        side_sign,
+                    ))
+                };
+                break;
+            }
+        }
+        let join = join.unwrap_or_else(|| {
+            clamp_join(
+                (
+                    back_exp.0 + lu.0 * (side_sign * r_shaft),
+                    back_exp.1 + lu.1 * (side_sign * r_shaft),
+                ),
+                side_sign,
+            )
+        });
+        (kept, join)
+    };
+
+    let (left_kept, left_join) = clip_side(&left_raw, 1.0);
+    let (right_kept, right_join) = clip_side(&right_raw, -1.0);
+
+    let mut pts = Vec::with_capacity(left_kept.len() + right_kept.len() + 32);
+    pts.push(point(px(left_join.0), px(left_join.1)));
+    for &(x, y) in left_kept.iter().rev() {
+        pts.push(point(px(x), px(y)));
+    }
+
+    let start_tan = norm(quad_tan(p0, ctrl, p1, t_start));
+    let nl0 = left_n(start_tan);
+    let nr0 = (-nl0.0, -nl0.1);
+    push_arc(&mut pts, start_pt, r_shaft, nl0, nr0, 8, true);
+
+    for &(x, y) in &right_kept {
+        pts.push(point(px(x), px(y)));
+    }
+    pts.push(point(px(right_join.0), px(right_join.1)));
+    push_arc(&mut pts, hr, expand, neg_u, n_right, 5, false);
+    push_arc(&mut pts, p1, expand, n_right, n_left, 7, false);
+    push_arc(&mut pts, hl, expand, n_left, neg_u, 5, false);
+    pts
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2931,7 +3210,7 @@ mod tests {
                             BoardEvent::CubeClicked => {
                                 cc.fetch_add(1, Ordering::SeqCst);
                             }
-                            BoardEvent::SourceHovered(_) => {}
+                            BoardEvent::SourceHovered(_) | BoardEvent::RightClicked => {}
                         },
                     )
                     .detach();
@@ -3461,5 +3740,67 @@ mod tests {
             window.render_frame(cx);
         })
         .expect("render hover and demo arrows");
+    }
+
+    #[test]
+    fn arrow_contour_never_protrudes_past_arrowhead_tip() {
+        let scale = 1.5_f32;
+        let cases = [
+            // Normal curved move
+            (
+                point(px(60.0), px(120.0)),
+                point(px(190.0), px(60.0)),
+                point(px(320.0), px(120.0)),
+                false,
+            ),
+            // Short 1-pip move
+            (
+                point(px(60.0), px(120.0)),
+                point(px(82.0), px(90.0)),
+                point(px(104.0), px(120.0)),
+                false,
+            ),
+            // Chained continuation
+            (
+                point(px(200.0), px(200.0)),
+                point(px(270.0), px(240.0)),
+                point(px(350.0), px(210.0)),
+                true,
+            ),
+            // Very short fallback
+            (
+                point(px(100.0), px(100.0)),
+                point(px(106.0), px(95.0)),
+                point(px(112.0), px(100.0)),
+                false,
+            ),
+        ];
+
+        for (p0, ctrl, p1, chained) in cases {
+            for expand in [0.0_f32, 1.5 * scale, 3.0 * scale] {
+                let pts = build_arrow_contour(p0, ctrl, p1, scale, expand, chained);
+                assert!(pts.len() >= 3, "contour must form a closed polygon");
+                assert!(
+                    pts.iter()
+                        .all(|p| f32::from(p.x).is_finite() && f32::from(p.y).is_finite()),
+                    "all contour vertices must be finite"
+                );
+                // The arrowhead tip lies at `p1`; no vertex may extend past `p1`
+                // along the tip's forward direction beyond `expand`.
+                let dx = f32::from(p1.x) - f32::from(ctrl.x);
+                let dy = f32::from(p1.y) - f32::from(ctrl.y);
+                let len = dx.hypot(dy).max(1e-6);
+                let ux = dx / len;
+                let uy = dy / len;
+                for pt in &pts {
+                    let past_tip = (f32::from(pt.x) - f32::from(p1.x)) * ux
+                        + (f32::from(pt.y) - f32::from(p1.y)) * uy;
+                    assert!(
+                        past_tip <= expand + 0.05,
+                        "vertex protruded {past_tip} past tip (max allowed {expand})"
+                    );
+                }
+            }
+        }
     }
 }

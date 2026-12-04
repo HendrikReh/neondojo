@@ -662,6 +662,12 @@ impl PlayWorkspace {
                     {
                         let w = w.clone();
                         Rc::new(move |win, cx| {
+                            let _ = w.update(cx, |ws, cx| ws.take_back_turn(win, cx));
+                        })
+                    },
+                    {
+                        let w = w.clone();
+                        Rc::new(move |win, cx| {
                             let _ = w.update(cx, |ws, cx| ws.request_pause(win, cx));
                         })
                     },
@@ -803,6 +809,12 @@ impl PlayWorkspace {
                                     cx,
                                 );
                             });
+                        })
+                    },
+                    on_take_back: {
+                        let w = w.clone();
+                        Rc::new(move |win, cx| {
+                            let _ = w.update(cx, |ws, cx| ws.take_back_turn(win, cx));
                         })
                     },
                     on_pause: {

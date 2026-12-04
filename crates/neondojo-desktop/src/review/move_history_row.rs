@@ -174,16 +174,14 @@ impl RenderOnce for MoveHistoryRow {
             }
             _ => I18n::t(locale, "app", "matchAnalysis.unavailable").to_string(),
         };
-        let accessible_name = (!self.show_player_name).then(|| {
-            let dice = dice_str
-                .as_ref()
-                .map(|dice| format!(" · {dice}"))
-                .unwrap_or_default();
-            format!(
-                "{} · {notation} · {}{dice} · {assessment_details}",
-                self.ply_label, self.player_name,
-            )
-        });
+        let dice = dice_str
+            .as_ref()
+            .map(|dice| format!(" · {dice}"))
+            .unwrap_or_default();
+        let accessible_name = format!(
+            "{} · {notation} · {}{dice} · {assessment_details}",
+            self.ply_label, self.player_name,
+        );
         let tooltip_text = if self.show_player_name {
             assessment_details
         } else {
@@ -306,9 +304,7 @@ impl RenderOnce for MoveHistoryRow {
 
         gpui_kit::base::Button::new(self.id)
             .aria_selected(self.selected)
-            .when_some(accessible_name, |this, label| {
-                this.accessibility_label(label)
-            })
+            .accessibility_label(accessible_name)
             .h_flex()
             .items_center()
             .gap(px(10.0))

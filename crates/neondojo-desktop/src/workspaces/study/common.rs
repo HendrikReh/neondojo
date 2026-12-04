@@ -465,7 +465,7 @@ impl CheckerExerciseController {
         self.turn.swap_dice(true)
     }
 
-    /// Updates hovered checker source for live destination dot preview.
+    /// Updates hovered checker source for live move-preview arrows.
     pub fn set_hover(&mut self, point: Option<i32>) -> bool {
         self.turn.set_hover(point)
     }

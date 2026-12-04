@@ -183,6 +183,85 @@ pub enum PlayOpponent {
     Bot,
     Human,
 }
+pub(super) const MAX_TAKE_BACK_DEPTH: usize = 500;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct PlayCheckpoint {
+    pub(super) sgf: String,
+    pub(super) native_id: String,
+    pub(super) position: Position,
+    pub(super) phase: PlayPhase,
+    pub(super) can_double: bool,
+    pub(super) legal_moves: Vec<PlayMove>,
+    pub(super) history: Vec<PlayHistory>,
+    pub(super) scores: [i32; 2],
+    pub(super) game_no: i32,
+    pub(super) winner: Option<i32>,
+    #[serde(default)]
+    pub(super) opening: Option<OpeningRoll>,
+    #[serde(default)]
+    pub(super) decisions_len: usize,
+    #[serde(default)]
+    pub(super) learning_used: bool,
+    #[serde(default)]
+    pub(super) game_learning_used: bool,
+    #[serde(default)]
+    pub(super) money_session_ended: bool,
+    #[serde(default)]
+    pub(super) match_forfeited: bool,
+}
+impl PlayCheckpoint {
+    pub(super) fn capture(session: &PlaySession, sgf: &str, native_id: &str) -> Self {
+        Self {
+            sgf: sgf.to_owned(),
+            native_id: native_id.to_owned(),
+            position: session.position.clone(),
+            phase: session.phase.clone(),
+            can_double: session.can_double,
+            legal_moves: session.legal_moves.clone(),
+            history: session.history.clone(),
+            scores: session.scores,
+            game_no: session.game_no,
+            winner: session.winner,
+            opening: session.opening.clone(),
+            decisions_len: session.decisions.len(),
+            learning_used: session.learning_used,
+            game_learning_used: session.game_learning_used,
+            money_session_ended: session.money_session_ended,
+            match_forfeited: session.match_forfeited,
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct StoredPlaySession {
+    #[serde(flatten)]
+    pub(super) session: PlaySession,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) undo_stack: Vec<PlayCheckpoint>,
+}
+#[derive(Serialize)]
+pub(super) struct StoredPlaySessionRef<'a> {
+    #[serde(flatten)]
+    pub(super) session: &'a PlaySession,
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    pub(super) undo_stack: &'a [PlayCheckpoint],
+}
+fn slice_is_empty<T>(slice: &[T]) -> bool {
+    slice.is_empty()
+}
+pub(super) fn push_take_back_checkpoint(
+    session: &PlaySession,
+    undo_stack: &mut Vec<PlayCheckpoint>,
+    checkpoint: PlayCheckpoint,
+) {
+    if !session.supports_take_back() {
+        return;
+    }
+    if undo_stack.len() >= MAX_TAKE_BACK_DEPTH {
+        let excess = undo_stack.len() + 1 - MAX_TAKE_BACK_DEPTH;
+        undo_stack.drain(..excess);
+    }
+    undo_stack.push(checkpoint);
+}
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlaySession {
     /// Whether the opponent is an engine bot or a second human player.
@@ -194,6 +273,12 @@ pub struct PlaySession {
     /// When true, dice are entered manually before each opening and regular roll.
     #[serde(default)]
     pub manual_dice: bool,
+    /// True when at least one committed turn can be undone via `take_back`.
+    #[serde(default)]
+    pub can_take_back: bool,
+    /// Number of committed turns currently available to undo via `take_back`.
+    #[serde(default)]
+    pub take_back_count: usize,
     /// The saved checkpoint is available for explicit resumption.
     #[serde(default)]
     pub paused: bool,
@@ -288,6 +373,56 @@ impl PlaySession {
     }
     pub fn is_human_vs_human(&self) -> bool {
         self.opponent == PlayOpponent::Human
+    }
+    pub fn supports_take_back(&self) -> bool {
+        self.is_human_vs_human() || self.manual_dice
+    }
+    pub(super) fn project_take_back(&mut self, undo_depth: usize) {
+        let available = self.supports_take_back() && !self.paused && !self.money_session_ended;
+        self.take_back_count = if available { undo_depth } else { 0 };
+        self.can_take_back = self.take_back_count > 0;
+    }
+    pub(super) fn restore_checkpoint(&mut self, checkpoint: PlayCheckpoint) -> (String, String) {
+        let PlayCheckpoint {
+            sgf,
+            native_id,
+            position,
+            phase,
+            can_double,
+            legal_moves,
+            history,
+            scores,
+            game_no,
+            winner,
+            opening,
+            decisions_len,
+            learning_used,
+            game_learning_used,
+            money_session_ended,
+            match_forfeited,
+        } = checkpoint;
+        self.position = position;
+        self.phase = phase;
+        self.can_double = can_double;
+        self.legal_moves = legal_moves;
+        self.legal_turns = None;
+        self.history = history;
+        self.scores = scores;
+        self.game_no = game_no;
+        self.winner = winner;
+        self.opening = opening;
+        self.decisions.truncate(decisions_len);
+        self.pending_decision = None;
+        self.review = None;
+        self.study_report_id = None;
+        self.study_report_version = None;
+        self.review_game_no = None;
+        self.game_results = None;
+        self.learning_used = learning_used;
+        self.game_learning_used = game_learning_used;
+        self.money_session_ended = money_session_ended;
+        self.match_forfeited = match_forfeited;
+        (sgf, native_id)
     }
     pub fn is_human_turn(&self) -> bool {
         self.is_human_vs_human() || self.position.player == self.human_player
@@ -462,6 +597,7 @@ pub enum PlayAction {
     EndSession,
     Pause,
     Resume,
+    TakeBack,
 }
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]

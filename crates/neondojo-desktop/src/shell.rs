@@ -60,7 +60,8 @@ use gpui_kit::{
     Anchor, AnyElement, App, AppContext, BorrowAppContext, ClipboardItem, Context, Entity,
     EntityId, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, PathPromptOptions, PromptButton, PromptLevel, Render,
-    SharedString, StyleRefinement, Styled, Task, TestSupportExt, WeakEntity, Window,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, TestSupportExt,
+    WeakEntity, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -76,6 +77,58 @@ use neondojo_i18n::{I18n, Locale, Param};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// Copyright line displayed in NeonDojo's About dialog and macOS app metadata.
+pub const APP_COPYRIGHT: &str = "Hendrik Reh (c)2026";
+
+/// Opens NeonDojo's About dialog showing the app name, release, summary, and copyright.
+pub(crate) fn open_about_modal_dialog(release: &'static str, window: &mut Window, cx: &mut App) {
+    let config =
+        ModalConfig::new(AppNoticeText::localized("app", "menu.about")).size(ModalSize::Compact);
+    open_modal_dialog(
+        window,
+        cx,
+        config,
+        move |_, cx| {
+            let p = NeonTheme::current_palette(cx);
+            div()
+                .id("about-modal-body")
+                .test_support()
+                .v_flex()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(brand_logo(28.0))
+                        .child(
+                            div()
+                                .text_subject()
+                                .text_color(p.text)
+                                .child(format!("NeonDojo {release}")),
+                        ),
+                )
+                .child(div().text_body().text_color(p.muted).child(I18n::t(
+                    current_locale(cx),
+                    "workspace",
+                    "welcomeDescription",
+                )))
+                .child(
+                    div()
+                        .id("about-modal-copyright")
+                        .aria_label(APP_COPYRIGHT)
+                        .test_support()
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(APP_COPYRIGHT),
+                )
+                .into_any_element()
+        },
+        None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+        None,
+    );
+}
 
 /// External documentation links surfaced in the Help menu.
 pub const USER_GUIDE_URL: &str = "https://hendrikreh.github.io/neondojo/user-guide/";
@@ -1941,43 +1994,7 @@ impl AppShell {
     }
 
     fn open_about_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let release = self.version.release;
-        let config = ModalConfig::new(AppNoticeText::localized("app", "menu.about"))
-            .size(ModalSize::Compact);
-        open_modal_dialog(
-            window,
-            cx,
-            config,
-            move |_, cx| {
-                let p = NeonTheme::current_palette(cx);
-                div()
-                    .id("about-modal-body")
-                    .test_support()
-                    .v_flex()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(brand_logo(28.0))
-                            .child(
-                                div()
-                                    .text_subject()
-                                    .text_color(p.text)
-                                    .child(format!("NeonDojo {release}")),
-                            ),
-                    )
-                    .child(div().text_body().text_color(p.muted).child(I18n::t(
-                        current_locale(cx),
-                        "workspace",
-                        "welcomeDescription",
-                    )))
-                    .into_any_element()
-            },
-            None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
-            None,
-        );
+        open_about_modal_dialog(self.version.release, window, cx);
     }
 
     /// Builds a privacy-safe diagnostics snapshot summarizing storage mode/health,
@@ -3746,7 +3763,7 @@ mod tests {
     async fn first_run_persists_language_changes_across_restarts_on_a_library() {
         let folder = tempfile::tempdir().unwrap();
         let bootstrap = crate::app_context::ResolvedBootstrap {
-            library: Some(folder.path().join("library.neondojo-sqlite")),
+            library: Some(folder.path().join("library.sqlite3")),
             ..crate::app_context::resolve_bootstrap_from_path(
                 &LocalUiState::default(),
                 &folder.path().join("bootstrap.json"),
@@ -3755,11 +3772,7 @@ mod tests {
         };
         assert_eq!(
             bootstrap.redacted_database_url(),
-            folder
-                .path()
-                .join("library.neondojo-sqlite")
-                .display()
-                .to_string()
+            folder.path().join("library.sqlite3").display().to_string()
         );
         language_survives_restarts(|| bootstrap.to_core_config().unwrap()).await;
     }
@@ -4101,6 +4114,11 @@ mod tests {
             window.render_frame(cx);
             assert!(window.has_active_dialog(cx));
             assert!(window.find("about-modal-body").visible());
+            assert!(window.find("about-modal-copyright").visible());
+            assert_eq!(
+                window.find("about-modal-copyright").label(),
+                Some(APP_COPYRIGHT)
+            );
             assert!(window.try_find("diagnostics-modal-body").is_none());
 
             window.close_dialog(cx);

@@ -19,7 +19,7 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("library.neondojo-sqlite");
+    let path = directory.path().join("library.sqlite3");
     Fixture {
         _directory: directory,
         path,
@@ -79,6 +79,25 @@ async fn a_new_library_holds_every_table_and_its_seed_rows() -> Result<()> {
 /// alone. Without an index that leads with the key and whose condition is at
 /// most `key IS NOT NULL`, each parent row scans the whole child table:
 /// deleting a match of 5,735 positions then took 40 s.
+#[tokio::test]
+async fn a_library_from_an_earlier_draft_of_version_1_is_refused() -> Result<()> {
+    let fixture = fixture();
+    open(fixture.path.clone()).await?.close().await?;
+    // Libraries created before the browse port lack its views.
+    rusqlite::Connection::open(&fixture.path)?
+        .execute_batch("DROP VIEW effective_analysis_selections")?;
+    let error = Library::open(fixture.path.clone())
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("view effective_analysis_selections is missing"),
+        "{error}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn every_foreign_key_leads_an_index_its_lookups_can_use() -> Result<()> {
     let fixture = fixture();
@@ -254,7 +273,7 @@ async fn another_process_cannot_open_an_open_library() -> Result<()> {
 async fn a_library_needs_an_existing_folder_and_a_file_name() {
     let fixture = fixture();
     let folder = fixture.path.parent().unwrap();
-    let missing = folder.join("missing").join("library.neondojo-sqlite");
+    let missing = folder.join("missing").join("library.sqlite3");
     let refused = Library::open(missing).await.err().unwrap();
     assert!(
         refused.to_string().contains("Open the library folder"),

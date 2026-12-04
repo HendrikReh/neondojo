@@ -808,6 +808,117 @@ async fn host_settings_scenario(facade: &BackendFacade, t: &mut Transcript) {
     assert_eq!(loaded.snapshot, Some(installed));
 }
 
+/// Two first initializations at once, from a configuration that names a
+/// collection and a deck that do not exist: one profile, and the call that
+/// created it carries both warnings.
+async fn initialization_race_scenario(facade: &BackendFacade, t: &mut Transcript) {
+    let settings = facade.get_settings().await.unwrap();
+    let book = facade.get_opening_book().await.unwrap().config;
+    let mut wanted = base();
+    wanted.library.database_id = "11111111-1111-4111-8111-111111111111".into();
+    wanted.learning.deck_id = "22222222-2222-4222-8222-222222222222".into();
+    let initialize = || InitializeConfiguration {
+        expected_settings_version: settings.version,
+        expected_book_version: book.version,
+        configuration: wanted.clone(),
+    };
+    let (first, second) = tokio::join!(
+        facade.initialize_configuration(initialize()),
+        facade.initialize_configuration(initialize()),
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+    assert_eq!(first.active_profile.id, second.active_profile.id);
+    // Which call creates the profile depends on timing: record the outcome only.
+    let (created, found) = if first.initialization_warnings.is_empty() {
+        (second, first)
+    } else {
+        (first, second)
+    };
+    assert!(found.initialization_warnings.is_empty());
+    let created = t
+        .step("initialize twice at once", Ok::<_, DomainError>(created))
+        .unwrap();
+    let warnings: Vec<_> = created
+        .initialization_warnings
+        .iter()
+        .map(|issue| (issue.path.as_str(), issue.code.as_str()))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            ("library.database_id", "legacy_reference_missing"),
+            ("learning.deck_id", "legacy_reference_missing"),
+        ]
+    );
+    assert_eq!(created.current_configuration.library.database_id, "");
+    assert_eq!(created.current_configuration.learning.deck_id, "__all__");
+    let profiles = t.step("profiles", facade.list_profiles().await).unwrap();
+    assert_eq!(profiles.len(), 1);
+}
+
+/// A save whose second projection fails leaves the configuration and the
+/// settings as they were. The router test
+/// `a_failure_in_the_second_projection_rolls_back_the_first` covers PostgreSQL.
+async fn rollback_scenario(facade: &BackendFacade, t: &mut Transcript) {
+    let state = initialized(facade, t, base()).await;
+    let settings = facade.get_settings().await.unwrap();
+    facade
+        .state()
+        .library()
+        .unwrap()
+        .write(|tx| -> anyhow::Result<()> {
+            tx.execute_batch(
+                "CREATE TRIGGER reject_book BEFORE UPDATE ON opening_book_settings
+                 BEGIN SELECT RAISE(ABORT, 'injected second projection failure'); END",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut config = state.current_configuration.clone();
+    config.general.player_name = "Must roll back".into();
+    config.opening_book.path = "/new/book/path".into();
+    let failed = facade
+        .save_configuration(update(state.revision, &config))
+        .await
+        .unwrap_err();
+    assert_eq!(failed.kind, ErrorKind::Internal);
+    let after = facade.get_configuration().await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&after).unwrap(),
+        serde_json::to_value(&state).unwrap()
+    );
+    let settings_after = facade.get_settings().await.unwrap();
+    assert_eq!(settings_after.player_name, settings.player_name);
+    assert_eq!(settings_after.version, settings.version);
+}
+
+#[tokio::test]
+async fn initialization_race_on_a_library() {
+    parity::on_library(MISSING_GNUBG, |state| state, initialization_race_scenario).await;
+}
+
+#[tokio::test]
+async fn a_failed_projection_rolls_back_on_a_library() {
+    parity::on_library(
+        MISSING_GNUBG,
+        AppState::assuming_resources,
+        rollback_scenario,
+    )
+    .await;
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn initialization_race_matches_postgres(pool: PgPool) {
+    parity::compare(
+        pool,
+        MISSING_GNUBG,
+        |state| state,
+        initialization_race_scenario,
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn configuration_on_a_library() {
     parity::on_library(MISSING_GNUBG, |state| state, configuration_scenario).await;

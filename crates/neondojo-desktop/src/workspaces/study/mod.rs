@@ -250,6 +250,20 @@ impl StudyWorkspace {
                 }
             }
             BoardEvent::CubeClicked => {}
+            BoardEvent::RightClicked => {
+                if this.fsrs.read(cx).active
+                    && this.fsrs.read(cx).effective_revealed().is_none()
+                    && this
+                        .fsrs
+                        .as_mut(cx)
+                        .checker
+                        .as_mut()
+                        .is_some_and(|ctrl| ctrl.undo_step())
+                {
+                    this.fsrs.update(cx, |state, cx| state.sync_visuals(cx));
+                    cx.notify();
+                }
+            }
         });
         let round_sub = cx.subscribe(
             &round_board,
@@ -293,6 +307,25 @@ impl StudyWorkspace {
                     }
                 }
                 BoardEvent::CubeClicked => {}
+                BoardEvent::RightClicked => {
+                    if this
+                        .practice_round
+                        .read(cx)
+                        .round
+                        .as_ref()
+                        .is_some_and(|r| r.result.is_none())
+                        && this
+                            .practice_round
+                            .as_mut(cx)
+                            .checker
+                            .as_mut()
+                            .is_some_and(|ctrl| ctrl.undo_step())
+                    {
+                        this.practice_round
+                            .update(cx, |state, cx| state.sync_visuals(cx));
+                        cx.notify();
+                    }
+                }
             },
         );
 
@@ -3290,6 +3323,12 @@ impl StudyWorkspace {
                         }
                     }
                     BoardEvent::CubeClicked => {}
+                    BoardEvent::RightClicked => {
+                        if ctrl.undo_step() {
+                            s.sync_board(cx);
+                            cx.notify();
+                        }
+                    }
                 }
             });
         });
@@ -3547,6 +3586,47 @@ impl StudyWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.keystroke.key == "space"
+            && !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.alt
+            && !event.keystroke.modifiers.platform
+            && !event.keystroke.modifiers.function
+            && !event.keystroke.modifiers.shift
+        {
+            if self.fsrs.read(cx).active
+                && self.fsrs.read(cx).effective_revealed().is_none()
+                && self
+                    .fsrs
+                    .as_mut(cx)
+                    .checker
+                    .as_mut()
+                    .is_some_and(|ctrl| ctrl.swap_dice())
+            {
+                self.fsrs.update(cx, |state, cx| state.sync_visuals(cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if self
+                .practice_round
+                .read(cx)
+                .round
+                .as_ref()
+                .is_some_and(|r| r.result.is_none())
+                && self
+                    .practice_round
+                    .as_mut(cx)
+                    .checker
+                    .as_mut()
+                    .is_some_and(|ctrl| ctrl.swap_dice())
+            {
+                self.practice_round
+                    .update(cx, |state, cx| state.sync_visuals(cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         if self.active_tab == StudyTab::Reports
             && self.report_find_open
             && event.keystroke.key == "escape"
@@ -5391,6 +5471,8 @@ mod tests {
                     opponent: neondojo::play::PlayOpponent::Bot,
                     opponent_name: None,
                     manual_dice: false,
+                    can_take_back: false,
+                    take_back_count: 0,
                     paused: false,
                     engine_snapshots: None,
                     game_results: None,

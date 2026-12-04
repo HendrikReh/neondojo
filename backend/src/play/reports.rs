@@ -80,6 +80,8 @@ pub(super) async fn archive(
         Uuid::new_v4()
     };
     let mut snapshot = session.clone();
+    snapshot.can_take_back = false;
+    snapshot.take_back_count = 0;
     snapshot.phase = PlayPhase::MatchOver;
     snapshot.study_report_id = Some(id);
     snapshot.study_report_version = Some(session.version);
@@ -92,4 +94,32 @@ pub(super) async fn archive(
     sqlx::query("INSERT INTO study_report_snapshots(id,session_id,game_no,library_match_id,state,sgf) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(session_id,game_no) DO NOTHING")
         .bind(id).bind(session.id).bind(game).bind(session.library_match_id).bind(sqlx::types::Json(snapshot)).bind(sgf).execute(&mut **tx).await?;
     Ok(sqlx::query_as("SELECT id,(state->>'version')::bigint FROM study_report_snapshots WHERE session_id=$1 AND game_no=$2").bind(session.id).bind(game).fetch_one(&mut **tx).await?)
+}
+
+/// Remove archived study report snapshots invalidated when rewinding out of a completed game or match.
+pub(super) async fn prune_after_rewind(
+    tx: &mut Transaction<'_, Postgres>,
+    session: &PlaySession,
+) -> Result<()> {
+    if session.match_length > 0 {
+        if !matches!(session.phase, PlayPhase::MatchOver) {
+            sqlx::query("DELETE FROM study_report_snapshots WHERE session_id=$1 AND game_no=0")
+                .bind(session.id)
+                .execute(&mut **tx)
+                .await?;
+        }
+    } else if matches!(session.phase, PlayPhase::GameOver | PlayPhase::MatchOver) {
+        sqlx::query("DELETE FROM study_report_snapshots WHERE session_id=$1 AND game_no>$2")
+            .bind(session.id)
+            .bind(session.game_no)
+            .execute(&mut **tx)
+            .await?;
+    } else {
+        sqlx::query("DELETE FROM study_report_snapshots WHERE session_id=$1 AND game_no>=$2")
+            .bind(session.id)
+            .bind(session.game_no)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
 }

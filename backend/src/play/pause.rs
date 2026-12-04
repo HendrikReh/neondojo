@@ -17,7 +17,8 @@ pub(super) async fn transition(
     saved: Saved,
     pausing: bool,
 ) -> Result<PlaySession, DomainError> {
-    let mut session = saved.state.0;
+    let mut session = saved.state;
+    let undo_depth = saved.undo_stack.len();
     if pausing {
         require_active(&session)?;
         if session.money_session_ended
@@ -122,6 +123,7 @@ pub(super) async fn transition(
             &session,
             prepared,
             library::ArchiveTarget::NewIn(paused_db),
+            library::SyncMode::AppendOnly,
         )
         .await?;
         invalidated_jobs = outcome.invalidated_jobs;
@@ -146,6 +148,7 @@ pub(super) async fn transition(
     }
     session.version += 1;
     session.paused = pausing;
+    session.project_take_back(undo_depth);
     let session = present_with_results(session, saved.sgf).await?;
     super::open_sage::schedule_warmup(&session, state);
     Ok(session)

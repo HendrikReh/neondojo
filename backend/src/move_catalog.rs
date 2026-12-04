@@ -103,6 +103,32 @@ pub(crate) async fn insert_moves(
     Ok(())
 }
 
+/// Remove tail moves after rewinding a live play session while preserving surviving move identities.
+pub(crate) async fn trim_moves(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    match_id: Uuid,
+    games: &[crate::model::MatchGame],
+    moves: &[crate::import::sgf::SourceMove],
+) -> Result<()> {
+    let mut max_move_by_game: HashMap<i32, i32> = HashMap::new();
+    for event in moves {
+        max_move_by_game
+            .entry(event.game_no)
+            .and_modify(|max_no| *max_no = (*max_no).max(event.move_no))
+            .or_insert(event.move_no);
+    }
+    for game in games {
+        let max_move_no = max_move_by_game.get(&game.game_no).copied().unwrap_or(0);
+        sqlx::query("DELETE FROM match_moves WHERE match_uuid=$1 AND game_no=$2 AND move_no>$3")
+            .bind(match_id)
+            .bind(game.game_no)
+            .bind(max_move_no)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Backfill legacy sources once under the immutable source's match lock. The completion
 /// marker also records empty games without relying on the presence of rows.
 pub async fn ensure_catalog(pool: &PgPool, match_id: Uuid) -> Result<bool> {
