@@ -988,16 +988,119 @@ echo '       0.551 0.174 0.013 - 0.449 0.124 0.005'
     }
 }
 
-#[gpui_kit::test]
-async fn apply_draft_rebases_partial_commit_revision_and_retry_avoids_409(cx: &mut TestAppContext) {
+/// Backend stand-in that keeps the version rules of the real stores: a
+/// profile save that changes a copied default (here the player name) raises
+/// the host settings version, and `save_settings` refuses an older version.
+struct FakeSettingsStore {
+    revision: std::cell::Cell<i64>,
+    host: std::cell::RefCell<neondojo::settings::AppSettings>,
+    host_versions_sent: std::cell::RefCell<Vec<i64>>,
+}
+
+/// Runs the Apply steps the way `apply_draft` does, against `store`.
+async fn apply_against(
+    cx: &mut TestAppContext,
+    window: gpui_kit::AnyWindowHandle,
+    settings: &Entity<SettingsDialogView>,
+    store: &Rc<FakeSettingsStore>,
+) -> ApplyDraftOutcome {
     use chrono::Utc;
-    use neondojo::configuration::{ConfigurationLocale, ConfigurationProfile, ConfigurationState};
+    use neondojo::configuration::{ConfigurationProfile, ConfigurationState};
     use neondojo::domain_error::DomainError;
+
+    let (update_cfg, host_payload, saved_host) = settings.read_with(cx, |view, _| {
+        let destinations = view.draft.dirty_destinations();
+        (
+            destinations.profile_config.then(|| UpdateConfiguration {
+                expected_revision: view.draft.config_revision,
+                configuration: view.draft.draft_config.clone(),
+            }),
+            destinations
+                .host_engines
+                .then(|| view.draft.host_settings_payload()),
+            view.draft.saved_host.clone(),
+        )
+    });
+    let (cfg_store, load_store, host_store) = (store.clone(), store.clone(), store.clone());
+    let outcome = execute_apply_draft_steps(
+        update_cfg,
+        host_payload,
+        saved_host,
+        None,
+        None,
+        move |input| async move {
+            if input.expected_revision != cfg_store.revision.get() {
+                return Err(DomainError::conflict("revision conflict"));
+            }
+            let revision = cfg_store.revision.get() + 1;
+            cfg_store.revision.set(revision);
+            let mut host = cfg_store.host.borrow_mut();
+            if host.player_name != input.configuration.general.player_name {
+                host.player_name = input.configuration.general.player_name.clone();
+                host.version += 1;
+            }
+            let now = Utc::now();
+            Ok(ConfigurationState {
+                revision,
+                active_profile: ConfigurationProfile {
+                    id: Uuid::nil(),
+                    name: "Standard".into(),
+                    revision,
+                    configuration: input.configuration.clone(),
+                    created_at: now,
+                    updated_at: now,
+                },
+                current_configuration: input.configuration,
+                dirty: false,
+                differences: vec![],
+                profile: None,
+                initialization_warnings: vec![],
+            })
+        },
+        move || async move { Ok(load_store.host.borrow().clone()) },
+        move |payload| async move {
+            host_store
+                .host_versions_sent
+                .borrow_mut()
+                .push(payload.version);
+            let mut host = host_store.host.borrow_mut();
+            if payload.version != host.version {
+                return Err(DomainError::conflict("settings changed"));
+            }
+            if payload.gnubg_path == "/invalid/gnubg" {
+                return Err(DomainError::invalid("GNUbg binary not found"));
+            }
+            host.gnubg_path = payload.gnubg_path;
+            host.gnubg_threads = payload.gnubg_threads;
+            host.version += 1;
+            Ok(host.clone())
+        },
+        |_, _| async { unreachable!("the NeonGammon path is unchanged") },
+        |_| async { unreachable!("My player profile is unchanged") },
+    )
+    .await;
+    let failed_step = outcome.failed_step;
+    cx.update_window(window, |_, window, cx| {
+        settings.update(cx, |view, cx| {
+            view.apply_draft_outcome(outcome, None, window, cx);
+        });
+    })
+    .unwrap();
+    ApplyDraftOutcome {
+        failed_step,
+        ..Default::default()
+    }
+}
+
+#[gpui_kit::test]
+async fn apply_keeps_saved_steps_and_never_reports_its_own_profile_save_as_a_conflict(
+    cx: &mut TestAppContext,
+) {
+    use neondojo::configuration::ConfigurationLocale;
     use std::cell::RefCell;
 
     let applied_events: Rc<RefCell<Vec<AppliedSettingsEvent>>> = Rc::new(RefCell::new(Vec::new()));
     let applied_capture = Rc::clone(&applied_events);
-
     let (window, settings) = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::configure_app(LocalUiState::default(), false, cx);
@@ -1018,171 +1121,102 @@ async fn apply_draft_rebases_partial_commit_revision_and_retry_avoids_409(cx: &m
         })
         .unwrap()
     });
-
-    let profile_id = Uuid::new_v4();
-    let server_revision = Rc::new(std::cell::Cell::new(1i64));
-    let expected_revisions_seen: Rc<RefCell<Vec<i64>>> = Rc::new(RefCell::new(Vec::new()));
-
-    // Edit both profile config (player_name + locale) and host settings (invalid gnubg_path).
-    let (update_cfg_1, host_payload_1) = cx
-        .update_window(window, |_, _, cx| {
-            settings.update(cx, |view, cx| {
-                assert_eq!(view.draft.config_revision, 1);
-                view.draft.draft_config.general.player_name = "Alice".into();
-                view.draft.draft_config.general.locale = ConfigurationLocale::De;
-                view.draft.draft_host.gnubg_path = "/invalid/gnubg".into();
-                cx.notify();
-                (
-                    Some(UpdateConfiguration {
-                        expected_revision: view.draft.config_revision,
-                        configuration: view.draft.draft_config.clone(),
-                    }),
-                    Some(view.draft.host_settings_payload()),
-                )
-            })
+    let store = settings.read_with(cx, |view, _| {
+        let mut host = view.draft.saved_host.clone();
+        host.player_name = view.draft.saved_config.general.player_name.clone();
+        Rc::new(FakeSettingsStore {
+            revision: std::cell::Cell::new(view.draft.config_revision),
+            host: std::cell::RefCell::new(host),
+            host_versions_sent: RefCell::new(Vec::new()),
         })
-        .unwrap();
+    });
+    let edit = |cx: &mut TestAppContext, f: &dyn Fn(&mut SettingsDraft)| {
+        settings.update(cx, |view, _| f(&mut view.draft));
+    };
 
-    // Step 1 (save_configuration) succeeds (rev 1 -> 2), Step 2 (save_settings) fails.
-    let seen_1 = Rc::clone(&expected_revisions_seen);
-    let rev_1 = Rc::clone(&server_revision);
-    let partial_outcome = execute_apply_draft_steps(
-        update_cfg_1,
-        host_payload_1,
-        None,
-        None,
-        move |input| async move {
-            seen_1.borrow_mut().push(input.expected_revision);
-            if input.expected_revision != rev_1.get() {
-                return Err(DomainError::conflict("revision conflict"));
-            }
-            let next_rev = rev_1.get() + 1;
-            rev_1.set(next_rev);
-            let now = Utc::now();
-            Ok(ConfigurationState {
-                revision: next_rev,
-                active_profile: ConfigurationProfile {
-                    id: profile_id,
-                    name: "Standard".into(),
-                    revision: next_rev,
-                    configuration: input.configuration.clone(),
-                    created_at: now,
-                    updated_at: now,
-                },
-                current_configuration: input.configuration,
-                dirty: false,
-                differences: vec![],
-                profile: None,
-                initialization_warnings: vec![],
-            })
-        },
-        |_settings| async { Err(DomainError::invalid("GNUbg binary not found")) },
-        |_, _| async { unreachable!("open_sage step should not run after host failure") },
-        |_| async { unreachable!("my_profile step should not run after host failure") },
-    )
-    .await;
-
-    assert!(partial_outcome.saved_cfg.is_some());
-    assert!(partial_outcome.saved_host.is_none());
-    assert_eq!(
-        partial_outcome.failed_step,
-        Some(ApplyDraftStep::HostSettings)
-    );
-    assert!(partial_outcome.error.is_some());
-
-    // Apply partial outcome: config_revision must advance to 2, profile config is no longer dirty,
-    // host_engines remains dirty, live UI/shell gets the committed profile, and error is shown.
-    cx.update_window(window, |_, window, cx| {
-        settings.update(cx, |view, cx| {
-            view.apply_draft_outcome(partial_outcome, Some(GuardedDestination::Close), window, cx);
-        });
-        let view = settings.read(cx);
-        assert_eq!(view.draft.config_revision, 2);
+    // 1. The profile saves, then the GNUbg path is refused. The refusal is the
+    //    path error, not a conflict caused by Apply's own profile save.
+    let start_revision = store.revision.get();
+    edit(cx, &|draft| {
+        draft.draft_config.general.player_name = "Alice".into();
+        draft.draft_config.general.locale = ConfigurationLocale::De;
+        draft.draft_host.gnubg_path = "/invalid/gnubg".into();
+    });
+    let outcome = apply_against(cx, window, &settings, &store).await;
+    assert_eq!(outcome.failed_step, Some(ApplyDraftStep::HostSettings));
+    settings.read_with(cx, |view, _| {
+        assert_eq!(view.draft.config_revision, start_revision + 1);
         assert_eq!(view.draft.saved_config.general.player_name, "Alice");
         assert!(!view.draft.dirty_destinations().profile_config);
         assert!(view.draft.dirty_destinations().host_engines);
-        assert!(!view.conflict);
+        assert!(!view.conflict, "{:?}", view.save_error);
         assert!(view.save_error.is_some());
-    })
-    .unwrap();
-
+        assert_eq!(view.draft.saved_host.version, store.host.borrow().version);
+    });
     assert_eq!(applied_events.borrow().len(), 1);
-    assert_eq!(applied_events.borrow()[0].play_defaults.revision, 2);
+    assert_eq!(
+        applied_events.borrow()[0].play_defaults.revision,
+        start_revision + 1
+    );
     assert_eq!(applied_events.borrow()[0].locale, Locale::De);
 
-    // Fix the failed host field and also modify another profile setting, then retry:
-    // expected_revision must be 2 (not stale 1), succeeding without 409 Conflict!
-    let (update_cfg_2, host_payload_2) = cx
-        .update_window(window, |_, _, cx| {
-            settings.update(cx, |view, cx| {
-                view.draft.draft_host.gnubg_path = "/valid/gnubg".into();
-                view.draft.draft_config.general.play_sounds = false;
-                cx.notify();
-                (
-                    Some(UpdateConfiguration {
-                        expected_revision: view.draft.config_revision,
-                        configuration: view.draft.draft_config.clone(),
-                    }),
-                    Some(view.draft.host_settings_payload()),
-                )
-            })
-        })
-        .unwrap();
-
-    let seen_2 = Rc::clone(&expected_revisions_seen);
-    let rev_2 = Rc::clone(&server_revision);
-    let retry_outcome = execute_apply_draft_steps(
-        update_cfg_2,
-        host_payload_2,
-        None,
-        None,
-        move |input| async move {
-            seen_2.borrow_mut().push(input.expected_revision);
-            if input.expected_revision != rev_2.get() {
-                return Err(DomainError::conflict("revision conflict"));
-            }
-            let next_rev = rev_2.get() + 1;
-            rev_2.set(next_rev);
-            let now = Utc::now();
-            Ok(ConfigurationState {
-                revision: next_rev,
-                active_profile: ConfigurationProfile {
-                    id: profile_id,
-                    name: "Standard".into(),
-                    revision: next_rev,
-                    configuration: input.configuration.clone(),
-                    created_at: now,
-                    updated_at: now,
-                },
-                current_configuration: input.configuration,
-                dirty: false,
-                differences: vec![],
-                profile: None,
-                initialization_warnings: vec![],
-            })
-        },
-        |settings| async move { Ok(settings) },
-        |_, _| async { unreachable!("open_sage not dirty") },
-        |_| async { unreachable!("my_profile not dirty") },
-    )
-    .await;
-
-    assert!(retry_outcome.error.is_none());
-    assert_eq!(expected_revisions_seen.borrow().as_slice(), &[1, 2]);
-
-    cx.update_window(window, |_, window, cx| {
-        settings.update(cx, |view, cx| {
-            view.apply_draft_outcome(retry_outcome, None, window, cx);
-        });
-        let view = settings.read(cx);
-        assert_eq!(view.draft.config_revision, 3);
+    // 2. Retrying with a valid path and another profile edit saves both.
+    edit(cx, &|draft| {
+        draft.draft_host.gnubg_path = "/valid/gnubg".into();
+        draft.draft_config.general.play_sounds = false;
+    });
+    let outcome = apply_against(cx, window, &settings, &store).await;
+    assert_eq!(outcome.failed_step, None);
+    settings.read_with(cx, |view, _| {
         assert!(!view.conflict);
         assert!(view.save_error.is_none());
         assert!(!view.draft.is_dirty());
+        assert_eq!(view.draft.config_revision, start_revision + 2);
         assert_eq!(view.draft.saved_host.gnubg_path, "/valid/gnubg");
-        assert!(!view.draft.saved_config.general.play_sounds);
-    })
-    .unwrap();
+    });
+
+    // 3. A profile-only Apply followed by a host-only Apply: the second one
+    //    used to send the version from before the profile save.
+    edit(cx, &|draft| {
+        draft.draft_config.general.player_name = "Bob".into()
+    });
+    assert_eq!(
+        apply_against(cx, window, &settings, &store)
+            .await
+            .failed_step,
+        None
+    );
+    edit(cx, &|draft| draft.draft_host.gnubg_threads = Some(2));
+    let outcome = apply_against(cx, window, &settings, &store).await;
+    assert_eq!(outcome.failed_step, None);
+    settings.read_with(cx, |view, _| {
+        assert!(!view.conflict, "{:?}", view.save_error);
+        assert!(!view.draft.is_dirty());
+    });
+    assert_eq!(store.host.borrow().gnubg_threads, Some(2));
+
+    // 4. A host field changed elsewhere is still a conflict, and the unapplied
+    //    host edit stays in the draft.
+    {
+        let mut host = store.host.borrow_mut();
+        host.gnubg_path = "/elsewhere/gnubg".into();
+        host.version += 1;
+    }
+    edit(cx, &|draft| {
+        draft.draft_config.general.player_name = "Carol".into();
+        draft.draft_host.gnubg_threads = Some(4);
+    });
+    let outcome = apply_against(cx, window, &settings, &store).await;
+    assert_eq!(outcome.failed_step, Some(ApplyDraftStep::HostSettings));
+    settings.read_with(cx, |view, _| {
+        assert!(view.conflict);
+        assert_eq!(view.draft.saved_config.general.player_name, "Carol");
+        assert_eq!(view.draft.draft_host.gnubg_threads, Some(4));
+        assert_eq!(view.draft.saved_host.gnubg_path, "/valid/gnubg");
+    });
+    assert_eq!(store.host.borrow().gnubg_threads, Some(2));
+    let sent = store.host_versions_sent.borrow();
+    assert_eq!(sent.len(), 4, "host saves in steps 1, 2, 3 and 4");
 }
 
 #[gpui_kit::test]
@@ -1216,6 +1250,13 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
     }
+    settings.read_with(cx, |view, _| {
+        assert!(
+            view.profile_error
+                .as_ref()
+                .is_some_and(|e| e.contains("panic"))
+        );
+    });
 
     // 2. verify_sage clears `verifying_sage` and `busy` on JoinError.
     let verify_task = cx
@@ -1237,6 +1278,11 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
     settings.read_with(cx, |view, cx| {
         assert!(!view.verifying_sage);
         assert!(!view.busy.is_busy_cx(cx));
+        assert!(
+            view.sage_error
+                .as_ref()
+                .is_some_and(|e| e.contains("panic"))
+        );
     });
 
     // 3. check_gnubg clears `checking_gnubg` on JoinError.
@@ -1284,6 +1330,34 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
     load_task.await;
     settings.read_with(cx, |view, _| {
         assert!(!view.loading);
+    });
+
+    // 5. apply_draft clears `saving` and `busy` and reports the failure on JoinError.
+    let apply_task = cx
+        .update_window(window, |_, window, cx| {
+            settings.update(cx, |view, cx| {
+                view.saving = true;
+                view.busy.set_busy_cx(true, cx);
+                view.conflict = true;
+                let panicking = TokioBridge::spawn_write(cx, async move {
+                    panic!("simulated settings apply panic");
+                });
+                view.observe_apply_draft(panicking, Some(GuardedDestination::Close), window, cx)
+            })
+        })
+        .unwrap();
+    apply_task.await;
+    settings.read_with(cx, |view, cx| {
+        assert!(!view.saving);
+        assert!(!view.busy.is_busy_cx(cx));
+        assert!(!view.conflict);
+        assert!(
+            view.save_error
+                .as_ref()
+                .is_some_and(|e| e.contains("panic")),
+            "Apply should report the failed task, got {:?}",
+            view.save_error
+        );
     });
 }
 
