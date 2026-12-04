@@ -7,6 +7,9 @@
 //                and the resulting Equity.
 //   flip <XGID>  the same, with the Equity reported for the other side (y).
 //   nets         the loaded networks with their dimensions.
+//   moves <XGID> <d1> <d2>  BGBlitz's legal plays for the side on roll, in
+//                generation order, as absolute boards (index p = White's
+//                point p, 0 = Black's bar, 25 = White's bar, White positive).
 //   bebop on|off           switch the Bebop bearoff database (setUseBebop).
 //   bebop-tiebreak on|off  set Bebop's tie-break flag (bgblitz.bebop.c.C).
 //                          It defaults to "not plain forward pass", so it is
@@ -53,6 +56,9 @@ public final class TachiOracle {
                     System.out.println(raw(line.substring(4).trim(), false));
                 } else if (line.startsWith("flip ")) {
                     System.out.println(raw(line.substring(5).trim(), true));
+                } else if (line.startsWith("moves ")) {
+                    String[] a = line.split(" ");
+                    System.out.println(moves(a[1], Integer.parseInt(a[2]), Integer.parseInt(a[3])));
                 } else if (line.startsWith("bebop ")) {
                     useBebop = line.endsWith(" on");
                     Class.forName("bgblitz.bot.tachiai.o").getMethod("setUseBebop", boolean.class)
@@ -68,6 +74,9 @@ public final class TachiOracle {
                     System.out.println("{\"error\":\"unknown command\"}");
                 }
             } catch (Throwable t) {
+                while (t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null) {
+                    t = t.getCause();
+                }
                 System.out.println("{\"error\":" + quote(t.toString()) + "}");
             }
             System.out.flush();
@@ -159,6 +168,40 @@ public final class TachiOracle {
         sb.append(",\"math_exp\":").append(array(mathExp));
         sb.append(",\"strict_exp\":").append(array(strictExp));
         return sb.append('}').toString();
+    }
+
+    private static String moves(String xgid, int d1, int d2) throws Exception {
+        Class<?> xgidClass = Class.forName("bgblitz.XGID");
+        Class<?> positionClass = Class.forName("bgblitz.Position");
+        Object position = positionClass.getConstructor(xgidClass)
+            .newInstance(xgidClass.getConstructor(String.class).newInstance(xgid));
+        Object board = positionClass.getField("board").get(position);
+        int who = positionClass.getField("whosOn").getShort(position);
+        Class<?> boardClass = Class.forName("bgblitz.Board");
+        Class<?> moveClass = Class.forName("bgblitz.Move");
+        List<Object> plays = new ArrayList<>();
+        int count = (int) boardClass.getMethod("a", int.class, int.class, int.class, List.class)
+            .invoke(board, who, d1, d2, plays);
+        Method apply = boardClass.getMethod("a", moveClass);
+        Method at = boardClass.getMethod("at", int.class, int.class);
+        StringBuilder sb = new StringBuilder("{\"xgid\":").append(quote(xgid));
+        sb.append(",\"who\":").append(who).append(",\"dice\":[").append(d1).append(',').append(d2).append(']');
+        sb.append(",\"count\":").append(count).append(",\"moves\":[");
+        for (int k = 0; k < count; k++) {
+            // Board.a(Move) changes the board it is called on; play on a copy.
+            Object copy = boardClass.getConstructor().newInstance();
+            boardClass.getMethod("a", boardClass).invoke(copy, board);
+            Object after = apply.invoke(copy, plays.get(k));
+            if (k > 0) {
+                sb.append(',');
+            }
+            sb.append('[').append(at.invoke(after, -1, 25));
+            for (int p = 1; p <= 24; p++) {
+                sb.append(',').append(at.invoke(after, 1, p));
+            }
+            sb.append(',').append(at.invoke(after, 1, 25)).append(']');
+        }
+        return sb.append("]}").toString();
     }
 
     private static boolean bebopTiebreak() throws Exception {
