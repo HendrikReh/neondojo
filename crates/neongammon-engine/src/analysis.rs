@@ -10,6 +10,7 @@
 //! position.
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use crate::EngineError;
 use crate::bearoff::BearoffDb;
@@ -141,13 +142,19 @@ pub struct PostMove {
 /// The `stage11r` networks with the optional one-sided bearoff database:
 /// NeonGammon's 1-ply strategy (`BearoffStrategy` around the routed
 /// networks).
+#[derive(Clone)]
 pub struct Engine {
-    pub(crate) model: Stage11,
-    pub(crate) bearoff: Option<BearoffDb>,
+    pub(crate) model: Arc<Stage11>,
+    pub(crate) bearoff: Option<Arc<BearoffDb>>,
 }
 
 impl Engine {
     pub fn new(model: Stage11, bearoff: Option<BearoffDb>) -> Self {
+        Self::shared(Arc::new(model), bearoff.map(Arc::new))
+    }
+
+    /// An engine over networks and a database other engines also use.
+    pub fn shared(model: Arc<Stage11>, bearoff: Option<Arc<BearoffDb>>) -> Self {
         Self { model, bearoff }
     }
 
@@ -156,7 +163,7 @@ impl Engine {
     }
 
     fn bearoff_for(&self, board: &Board) -> Option<&BearoffDb> {
-        self.bearoff.as_ref().filter(|db| db.is_bearoff(board))
+        self.bearoff.as_deref().filter(|db| db.is_bearoff(board))
     }
 
     fn lookup(db: &BearoffDb, board: &Board) -> Probs {
@@ -175,7 +182,7 @@ impl Engine {
     /// Unclamped probabilities of each candidate, evaluated as one batch
     /// (`batch_evaluate_candidates_equity_probs`).
     pub fn candidate_probs(&self, candidates: &[Board], pre_move: &Board) -> Vec<Probs> {
-        let Some(db) = self.bearoff.as_ref() else {
+        let Some(db) = self.bearoff.as_deref() else {
             return self.model.score_candidates(candidates, pre_move).probs;
         };
         if !candidates.iter().any(|c| db.is_bearoff(c)) {

@@ -586,6 +586,7 @@ for line in sys.stdin:
         one_ply_verified: true,
         rollouts: None,
         cubeless: false,
+        native: false,
     };
     sqlx::query(
         "UPDATE engine_installations SET version=1,python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",
@@ -675,6 +676,7 @@ async fn engine_catalog_reports_an_unusable_saved_installation_during_a_benchmar
         one_ply_verified: false,
         rollouts: None,
         cubeless: false,
+        native: false,
     };
     sqlx::query(
         "UPDATE engine_installations SET version=1,python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",

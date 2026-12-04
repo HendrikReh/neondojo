@@ -53,7 +53,10 @@ pub(crate) async fn submit_position_job(
     let position = position_in(state, request.position_id)
         .await?
         .ok_or_else(DomainError::missing)?;
-    if snapshot.provider() == Some(crate::engines::EngineId::NeonGammon) {
+    if snapshot
+        .provider()
+        .is_some_and(crate::engines::EngineId::is_neongammon)
+    {
         crate::engines::validate_match_id_away(&position.gnubg_match_id)
             .map_err(|e| DomainError::invalid(format!("{e:#}")))?;
     }

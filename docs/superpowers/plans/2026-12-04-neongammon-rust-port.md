@@ -1,6 +1,6 @@
 # NeonGammon Rust port
 
-Status: phases 1–5 complete (2026-12-04). Branch `claude/neongammon-rs`.
+Status: phases 1–6 complete (2026-12-04). Branch `claude/neongammon-rs`.
 
 ## Decisions
 
@@ -8,7 +8,9 @@ Status: phases 1–5 complete (2026-12-04). Branch `claude/neongammon-rs`.
 | --- | --- |
 | Scope | The runtime engine that `backend/src/engines/worker.py` uses: evaluation, 1–4 ply checker play and cube decisions, match equity, bearoff, rollouts, difficulty presets and the top-two search. Training (TD, MLX), simulation and the XG tools stay in NeonGammon. |
 | Location | `crates/neongammon-engine` in this repository, called in-process by the backend. The ported files keep NeonGammon's MPL-2.0 licence and attribution. |
-| Engine identity | A new engine ID next to `bgsage`, still displayed as NeonGammon. Saved `bgsage` snapshots, jobs and duels keep running on their pinned wheel. |
+| Engine identity | A new engine ID `neongammon` next to `bgsage`, displayed as **NeonGammon (native)** beside the Python **NeonGammon**. Saved `bgsage` snapshots, jobs and duels keep running on their pinned wheel. |
+| Assets | Bundled in the app (`NeonDojo.app/Contents/Resources/neongammon`), copied from the locked 4.1.0 install when the app is packaged. |
+| Integration scope | Everything the wheel serves at once: analysis, match jobs, practice, bot play with difficulty presets, duels, rollouts and benchmarks. |
 | Parity bar | Against NeonGammon 4.1.0: same move ranking and cube action on a reference corpus at 1–4 ply, equities within about 1e-5, and identical seeded rollouts. Where the wheel's arithmetic is reproducible, the port aims for bit-identical results. |
 
 The source is NeonGammon tag `v4.1.0` (commit `913890d1`), the release NeonDojo pins in `shared/neongammon-releases.json`.
@@ -80,11 +82,42 @@ When a fixture fails by one ulp, disassemble the wheel function before changing 
 | 3 | 2–4 ply search: move filters, `force_boards`, root pinning, top-two promotion | `multipy`, `cube_eval`, `analyzer_session`, `pubeval`, `strategies.py`, `cubeful.py` | Done: bit-identical on 372 cubeful and 342 cubeless checker plays, 396 cube actions, 372 post-move evaluations and 32 three-ply endpoint pairs at 2–4 ply. The search runs serially: the wheel adds its threads' per-roll results in roll order, so threads change speed, not values |
 | 4 | Rollouts: seeded stratified dice, variance reduction, truncation, cache, cancellation and progress | `rollout_*`, `rollout_vr.h`, `rollout.py` | Done: bit-identical on 150 rollouts (50 cubeful and 50 cubeless post-move rollouts, 50 cube actions) at 1 and 2 ply, truncated after 1, 2, 3 or 5 half-moves or played out, with 36–300 trials and with and without the bearoff database. Each rollout runs serially and on 8 threads, including the 36 whose threaded result differs from the serial one. Progress reports and cancellation are covered too. Not ported: per-phase `TrialEvalConfig` settings and inner cube rollouts, target standard error batches, the automatic thread count and rollout checker play (candidate filter and prefilter). NeonDojo's worker uses none of them: it rolls out each checker play as a single post-move position |
 | 5 | Difficulty presets with the wheel's seeded sampling | `difficulty.py` | Done: identical choices in 350 checker and cube decisions over 25 policies (Beginner, Casual and Intermediate at 1-ply, Full Strength with 2- and 3-ply checker play and 2-ply cube decisions) and five seeds up to 2^64 - 1, half of the cube decisions within a preset's loss limit, with and without reseeding between calls. The fixture's choices include 37 plays and 14 cube decisions that differ from the engine's best. Python's random draws and weighted choices are bit-identical. Not ported: policies over rollout analyzers, which NeonDojo does not create |
-| 6 | Backend integration: new engine provider and ID, asset location and integrity probe, settings, job and duel snapshots, documentation | `backend/src/engines/` | Next |
+| 6 | Backend integration: new engine provider and ID, asset location and integrity probe, settings, job and duel snapshots, documentation | `backend/src/engines/`, `text_export.py` | Done: the native runtime answers the sidecar protocol in process. 656 requests through both transports give identical JSON: checker play (plain, all legal, forced board, top two), cube actions and decisions, resignations, opponent presets, checker and cube rollouts and verified batches, at 1–4 ply cubeful and 1–3 ply cubeless. Move notation is bit-identical on 18,096 plays |
 | 7 | Parity corpus at 1–4 ply including cube decisions and match scores, parallel roll evaluation and performance comparison, then the decision to make it the default for new work | — | — |
 
 Phases 2–5 each extend the fixture generator with the operations they port and keep the bit-exact standard where the wheel's path is reproducible.
 
 ## Assets
 
-The networks and the bearoff database are loaded at runtime from a NeonGammon `models` directory and checked against the SHA-256 digests NeonGammon 4.1.0 pins (`model::STAGE11R_SHA256`, `bearoff::BEAROFF_SHA256`). The model fingerprint is the SHA-256 over the 24 slot digests in slot order. Phase 6 decides where the app finds these files and whether they ship with NeonDojo.
+The networks and the bearoff database are loaded at runtime from a NeonGammon `models` directory and checked against the SHA-256 digests NeonGammon 4.1.0 pins (`model::STAGE11R_SHA256`, `bearoff::BEAROFF_SHA256`). The model fingerprint is the SHA-256 over the 24 slot digests in slot order. The fingerprint of an asset set is the SHA-256 of the model fingerprint and the bearoff digest, each followed by a newline. `Assets::pinned_fingerprint` derives it from the pinned digests, so a snapshot can be checked without loading the files.
+
+The backend looks for the assets in this order:
+
+1. `NEONDOJO_NEONGAMMON_ASSETS`, a directory laid out like the wheel's `_assets` (`models/*.weights.best`, `data/bearoff_1sided.db`).
+2. `Contents/Resources/neongammon` next to the app's executable. `tools/package_macos_app.sh` copies the files there from the locked 4.1.0 install in this checkout or a parent checkout, or from `--neongammon-assets DIR`.
+3. The locked install `local-data/neongammon-4.1.0/…/neongammon/_assets` in the checkout the backend was built from, for development runs.
+
+The files are loaded and verified once per process. A failed load is not kept, so installing the assets needs no restart.
+
+## Backend integration
+
+- **Engine ID.** `EngineId::NeonGammonNative` (`neongammon`) has the capabilities of `bgsage`. Both runtimes share the NeonGammon thread settings. `SageSnapshot` carries `native: true` and no Python path. Existing snapshots serialise unchanged, so their fingerprints and saved jobs are unaffected.
+- **Transport.** `process::Worker` has a sidecar or a native transport. Worker slots, verified batches, duel workers, timeouts, the CPU budget and response validation are shared. A native request runs on a blocking thread. Rollout progress comes through a channel, and dropping the request cancels a rollout.
+- **Protocol.** `engines/native.rs` answers the worker's JSON operations with the same fields and the same order. Move notation is a port of `compute_move_notation` (`neongammon_engine::notation`).
+- **Stores.** Migration `0109_neongammon_native_engine.sql` and the SQLite `schema_v1.sql` accept `neongammon` in the settings constraints and name it in the analysis catalog. 0109 changes only constraints and a view, so `.neondojo` archives keep their layout.
+
+### Parity check
+
+`native_matches_the_wheel` in `backend/src/engines/native_tests.rs` starts a sidecar and a native worker and sends both the same requests:
+
+```sh
+NEONDOJO_SAGE_PYTHON="$PWD/local-data/neongammon-4.1.0/venv/bin/python" \
+  cargo test -p neondojo --lib native_matches_the_wheel -- --ignored
+```
+
+serde_json's default float parser can round a shortest decimal one ULP away from the value Python wrote. The comparison therefore passes the native result through the same JSON text and parser as the sidecar's.
+
+### Known limitations
+
+- Cancelling native work other than a rollout stops waiting for it, but the computation finishes on its blocking thread. Its runtime is then discarded. The CPU reservation ends when the request is abandoned, not when that thread finishes.
+- The reported engine cost is the process's CPU time during the request (`getrusage`), so it includes other threads' work.

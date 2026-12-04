@@ -63,14 +63,14 @@ impl Engine {
     /// A cube tree over the 1-ply strategy (networks plus database) rooted
     /// at `root`.
     fn checker_tree(&self, root: &Board) -> Tree<'_> {
-        Tree::new(&self.model, self.bearoff.as_ref(), false, Some(root))
+        Tree::new(&self.model, self.bearoff.as_deref(), false, Some(root))
     }
 
     /// Cubeless N-ply probabilities of a post-move board
     /// (`MultiPlyStrategy::evaluate_probs` with the database attached).
     pub fn cubeless_probs(&self, board: &Board, pre_move: &Board, plies: u8) -> Probs {
         let mut probs =
-            cubeless_post_probs(&self.model, self.bearoff.as_ref(), board, pre_move, plies);
+            cubeless_post_probs(&self.model, self.bearoff.as_deref(), board, pre_move, plies);
         clamp_probs_to_board(&mut probs, board);
         probs
     }
@@ -232,9 +232,10 @@ impl Engine {
         Ok(moves)
     }
 
-    /// Cubeless checker play at `plies` (2–4), best play first
-    /// (`_MultiPlyAnalyzer.checker_play_analytics` without a cube owner).
-    /// `cubeful_equity` and `cubeless_equity` both hold the cubeless value.
+    /// Cubeless checker play at `plies` (1–4), best play first
+    /// (`_OnePlyAnalyzer` and `_MultiPlyAnalyzer.checker_play_analytics`
+    /// without a cube owner). `cubeful_equity` and `cubeless_equity` both
+    /// hold the cubeless value.
     pub fn checker_play_cubeless(
         &self,
         board: &Board,
@@ -245,6 +246,28 @@ impl Engine {
     ) -> Result<Vec<ScoredMove>, EngineError> {
         validate_plies(plies)?;
         let candidates = possible_boards(board, die1, die2)?;
+        if plies == 1 {
+            // Every play at 1-ply (`evaluate_board`): clamped probabilities.
+            let mut moves: Vec<ScoredMove> = candidates
+                .iter()
+                .map(|c| {
+                    let mut probs = self.evaluate_probs(c, board);
+                    clamp_probs_to_board(&mut probs, c);
+                    let equity = compute_equity(&probs);
+                    ScoredMove {
+                        board: *c,
+                        probs: probs.map(f64::from),
+                        cubeless_equity: equity,
+                        cubeful_equity: equity,
+                        equity_diff: 0.0,
+                        plies: 1,
+                    }
+                })
+                .collect();
+            moves.sort_by(compare_by_cubeful);
+            set_equity_diffs(&mut moves);
+            return Ok(moves);
+        }
         let mut scored: Vec<(f64, Board, Probs)> = candidates
             .iter()
             .map(|c| {
@@ -317,7 +340,7 @@ impl Engine {
         }
         cube.validate()?;
         let ci = cube.cube_info(plies);
-        let tree = Tree::new(&self.model, self.bearoff.as_ref(), true, Some(board));
+        let tree = Tree::new(&self.model, self.bearoff.as_deref(), true, Some(board));
         let (decision, probs) = cube_decision(&tree, board, &ci, plies);
         Ok(CubeAction {
             probs,

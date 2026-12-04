@@ -155,7 +155,7 @@ pub fn stage11r_files() -> Vec<String> {
     files
 }
 
-fn expected_sha256(file: &str) -> Option<&'static str> {
+pub(crate) fn expected_sha256(file: &str) -> Option<&'static str> {
     STAGE11R_SHA256
         .iter()
         .find(|(name, _)| *name == file)

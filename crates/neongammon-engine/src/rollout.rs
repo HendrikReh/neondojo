@@ -490,7 +490,7 @@ struct Runner<'a> {
 
 impl<'a> Runner<'a> {
     fn new(engine: &'a Engine, plan: &'a Plan) -> Self {
-        let db = engine.bearoff.as_ref();
+        let db = engine.bearoff.as_deref();
         Self {
             engine,
             db,
@@ -2036,7 +2036,7 @@ impl Engine {
             nd_se: f64::from(nd_se),
             dt_se: f64::from(dt_se),
         };
-        if let Some(db) = self.bearoff.as_ref().filter(|db| db.is_bearoff(board)) {
+        if let Some(db) = self.bearoff.as_deref().filter(|db| db.is_bearoff(board)) {
             let probs = db.lookup_probs(board, false)?;
             result.probs = probs;
             result.cubeless_equity = compute_equity(&probs);

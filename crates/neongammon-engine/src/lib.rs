@@ -15,6 +15,7 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod analysis;
+pub mod assets;
 pub mod bearoff;
 pub mod board;
 pub mod cube;
@@ -25,6 +26,7 @@ pub mod match_equity;
 pub mod model;
 pub mod moves;
 pub mod nn;
+pub mod notation;
 pub mod nply;
 pub mod pubeval;
 pub mod rollout;
@@ -32,12 +34,14 @@ pub mod routing;
 mod tree;
 
 pub use analysis::{CubeAction, CubeContext, Engine, PostMove, ScoredMove};
+pub use assets::Assets;
 pub use board::{Board, GameResult, STARTING_BOARD};
 pub use cube::{CubeDecision, CubeInfo, CubeOwner};
 pub use difficulty::{Difficulty, DifficultyPolicy};
 pub use match_equity::MatchInfo;
 pub use model::Stage11;
 pub use nn::Probs;
+pub use notation::move_notation;
 pub use rollout::{CubeActionRollout, PostMoveRollout, RolloutConfig, RolloutControl};
 
 /// Errors the engine reports instead of substituting a result.
