@@ -438,3 +438,133 @@ async fn native_matches_the_wheel_on_the_reference_match() {
         mismatches[..mismatches.len().min(20)].join("\n")
     );
 }
+
+/// The profiles and request counts of the differential comparison:
+/// depth, cubeless, requests per profile, with rollouts.
+const PROFILES: [(i32, bool, usize, bool); 7] = [
+    (1, false, 48, true),
+    (2, false, 32, true),
+    (3, false, 12, false),
+    (4, false, 3, false),
+    (1, true, 24, false),
+    (2, true, 12, false),
+    (3, true, 6, false),
+];
+
+/// Records the 4.1.0 wheel's answers as the golden fixtures the native
+/// runtime is compared with once NeonDojo no longer runs the wheel: every
+/// request of the differential comparison with the sidecar's response, and
+/// the WC2014 reference match analysed at 1–4 ply. Written to
+/// `backend/tests/fixtures/neongammon-4.1.0/`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the locked NeonGammon 4.1.0 interpreter in NEONDOJO_SAGE_PYTHON; records fixtures"]
+async fn record_wheel_answers() {
+    use crate::engines::replay::PreparedMatch;
+    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
+    let threads = 8;
+    let mut entries = Vec::new();
+    for (plies, cubeless, count, with_rollouts) in PROFILES {
+        let mut profile = SageEngine::probe_profile(python.clone(), plies, threads)
+            .await
+            .unwrap();
+        assert_eq!(profile.package_version, "4.1.0", "needs the 4.1.0 wheel");
+        profile.cubeless = cubeless;
+        let mut wheel = Worker::initialize(&profile).await.unwrap();
+        let mut requests = requests(&profile, count);
+        let bearing_in = [
+            1, 2, 2, -5, 3, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 0, -2, -4, 0,
+        ];
+        requests.push(
+            json!({"operation": "checker", "board": bearing_in, "dice": [3, 1],
+                             "context": context(4), "all_legal": true}),
+        );
+        if !cubeless {
+            requests.push(json!({"operation": "cube", "board": bearing_in, "context": context(4)}));
+        }
+        if with_rollouts {
+            requests.extend(rollouts());
+        }
+        for request in &requests {
+            let rollout = request["operation"]
+                .as_str()
+                .is_some_and(|op| op.starts_with("rollout_"));
+            let response = if rollout {
+                wheel.exchange(request.clone()).await.unwrap().0
+            } else {
+                wheel.validated_exchange(request.clone()).await.unwrap().0
+            };
+            entries.push(json!({"plies": plies, "cubeless": cubeless, "batch": false,
+                                "request": request, "response": response}));
+        }
+        let rows: Vec<Value> = requests
+            .iter()
+            .filter(|r| r["operation"] == "checker" && r.get("top_two").is_none())
+            .take(8)
+            .cloned()
+            .collect();
+        let mut batches = vec![json!({"operation": "checker_batch", "rows": rows})];
+        if !cubeless {
+            let cubes: Vec<Value> = requests
+                .iter()
+                .filter(|r| r["operation"] == "cube" && r.get("decision_only").is_none())
+                .take(6)
+                .cloned()
+                .collect();
+            batches.push(json!({"operation": "cube_batch_nply", "rows": cubes}));
+        }
+        wheel
+            .validated_exchange(json!({"operation": "begin_batch"}))
+            .await
+            .unwrap();
+        for batch in batches {
+            let (response, _) = wheel.validated_exchange(batch.clone()).await.unwrap();
+            entries.push(json!({"plies": plies, "cubeless": cubeless, "batch": true,
+                                "request": batch, "response": response}));
+        }
+        wheel
+            .validated_exchange(json!({"operation": "end_batch"}))
+            .await
+            .unwrap();
+        wheel.shutdown().await.unwrap();
+        eprintln!("{plies}-ply cubeless={cubeless}: recorded");
+    }
+    let replay = PreparedMatch::parse(crate::benchmarks::REFERENCE_SGF).unwrap();
+    let mut corpus = serde_json::Map::new();
+    for plies in 1..=4 {
+        let mut profile = SageEngine::probe_profile(python.clone(), plies, threads)
+            .await
+            .unwrap();
+        profile.one_ply_verified = true;
+        let wheel = SageEngine::new(profile).unwrap();
+        let mut games = Vec::new();
+        for game_no in 1..=10 {
+            let game = wheel
+                .analyze_prepared_game(&replay, game_no, plies, None)
+                .await
+                .unwrap();
+            games.push(serde_json::to_value(&game).unwrap());
+        }
+        corpus.insert(plies.to_string(), Value::Array(games));
+        eprintln!("corpus {plies}-ply: recorded");
+    }
+    crate::engines::shutdown_workers().await;
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/neongammon-4.1.0");
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, value: Value| {
+        use std::io::Write;
+        let file = std::fs::File::create(dir.join(name)).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(file, flate2::Compression::best());
+        gz.write_all((serde_json::to_string(&value).unwrap() + "\n").as_bytes())
+            .unwrap();
+        gz.finish().unwrap();
+    };
+    write(
+        "worker-requests.json.gz",
+        json!({"wheel": "4.1.0", "entries": entries}),
+    );
+    write(
+        "wc2014-analysis.json.gz",
+        json!({"wheel": "4.1.0", "games": corpus}),
+    );
+}
