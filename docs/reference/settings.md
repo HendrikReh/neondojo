@@ -25,7 +25,7 @@ NeonGammon requires a locked native ARM64 Python 3.12 environment. In **Settings
 | Blunder | 0.080 |
 | Large Blunder | 0.120 |
 
-The thresholds are part of the current configuration and can be saved in a profile. Applying changes updates the classification of existing analysis results from their stored equity losses. New matches capture the scale for feedback.
+The thresholds are part of the current configuration and can be saved in a profile. Applying changes updates the classification of existing analysis results from their stored equity losses. New matches capture the scale for feedback. Practice answers in **Study** count as errors from the **Error** threshold on.
 
 In the native app, each thread limit and the simultaneous analysis job limit is a one-click radio group. Choose **Default** to follow the configured default or a number to set an explicit limit, then select **Apply**.
 

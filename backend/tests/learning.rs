@@ -511,6 +511,82 @@ async fn learning_summary_counts_unique_due_cards(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn practice_verdicts_follow_the_configured_error_threshold(pool: PgPool) {
+    let (app, profile) = crate::profile_support::initialized(&pool, false).await;
+    let (_, deck) = call(
+        app.clone(),
+        "POST",
+        "/api/decks",
+        json!({"name":"Thresholds"}),
+    )
+    .await;
+    let deck_id = Uuid::parse_str(deck["id"].as_str().unwrap()).unwrap();
+    let parsed = import::parse_sgf("(;GM[6]MI[length:7];W[31hefe])").unwrap();
+    let game = &parsed.positions[0];
+    // A pre-roll offer: the stored analysis prefers no double by 0.03.
+    let position = json!({
+        "id": Uuid::nil(), "match_uuid":Uuid::new_v4(), "ordinal":1, "game_no":1,
+        "ply":1,"player":game.player,"dice":[0,0],"board":game.board,
+        "position_id":game.position_id,"gnubg_match_id":game.match_id,"notation":""
+    });
+    let mut verdicts = Vec::new();
+    for thresholds in [
+        None,
+        Some(json!({"questionable":0.01,"error":0.05,"blunder":0.1,"large_blunder":0.2})),
+    ] {
+        if let Some(thresholds) = thresholds {
+            let mut configuration = profile["current_configuration"].clone();
+            configuration["analysis"]["error_thresholds"] = thresholds;
+            let (status, saved) = call(
+                app.clone(),
+                "PUT",
+                "/api/configuration",
+                json!({"expected_revision":profile["revision"],"configuration":configuration}),
+            )
+            .await;
+            assert_eq!(status, 200, "{saved}");
+        }
+        let card = Uuid::new_v4();
+        let payload = json!({
+            "kind":"cube_offer","position":position,"players":["White","Black"],"prompt":"Answer",
+            "source":{"kind":"match","job_id":Uuid::new_v4(),"match_id":position["match_uuid"],"position_id":null,"game_no":1,"decision_no":1},
+            "solution":{"engine":"Fixture Engine","plies":2,"candidates":[],"decision":{
+                "decision_no":1,"checker_no":null,"player":0,"kind":"cube",
+                "played":"double","best":"no double","played_equity":0.0,"best_equity":0.03,
+                "equity_loss":0.03,"severity":"bad","dice":null,"evaluation_status":"evaluated"
+            }},"played":"double"
+        });
+        sqlx::query("INSERT INTO learning_cards(id,signature,payload) VALUES($1,$2,$3)")
+            .bind(card)
+            .bind(card.to_string())
+            .bind(payload)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO deck_cards(deck_id,card_id) VALUES($1,$2)")
+            .bind(deck_id)
+            .bind(card)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (status, result) = call(
+            app.clone(),
+            "POST",
+            &format!("/api/cards/{card}/attempt"),
+            json!({"expected_version":0,"request_id":Uuid::new_v4(),
+                "answer":{"kind":"cube_offer","action":"double"}}),
+        )
+        .await;
+        assert_eq!(status, 200, "{result}");
+        assert_eq!(result["evaluation"]["equity_loss"], 0.03);
+        verdicts.push(result["evaluation"]["verdict"].clone());
+    }
+    // The default error threshold is 0.02, so a loss of 0.03 is an error. With
+    // the error threshold raised to 0.05 the same answer is playable.
+    assert_eq!(verdicts, [json!("error"), json!("playable")]);
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn active_attempts_are_resumable_and_share_the_existing_review_transaction(pool: PgPool) {
     let app = api::router(api::AppState::new(
         pool.clone(),
