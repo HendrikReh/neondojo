@@ -443,6 +443,7 @@
     "analysis.confirmClearDice": "Das gespeicherte Würfel-Equity-Ergebnis für alle 21 Würfe dieser Stellung löschen? Das Ergebnis bleibt gelöscht, bis du es erneut berechnest.",
     "database.connection": "PostgreSQL-Verbindung",
     "database.connectionHelp": "NeonDojo konnte keine Verbindung zu PostgreSQL herstellen. Aktualisiere die Verbindungsadresse und versuche es erneut.",
+    "about.tagline": "Backgammon-Training und Spiel für macOS.",
     "menu.about": "Über NeonDojo",
     "menu.services": "Dienste",
     "menu.hide": "NeonDojo ausblenden",
