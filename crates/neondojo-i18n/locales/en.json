@@ -758,7 +758,7 @@
     "alreadyInDeck": "Already in “{name}”.",
     "compareMoves": "Compare moves",
     "selectMoveToCompare": "Select a checker move to compare engines.",
-    "noComparisonResults": "Analyze the move with GNUbg or NeonGammon, or import XG evaluations to compare moves.",
+    "noComparisonResults": "Analyze the move with GNUbg, NeonGammon or TachiAI, or import XG evaluations to compare moves.",
     "comparisonSource": "{engine} analysis",
     "xgComparison": "Δ shows engine equity minus XG. Arrows mark a higher or lower rank than XG.",
     "sortByXgDifference": "Sort {engine} by absolute equity difference to XG",

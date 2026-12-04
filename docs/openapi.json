@@ -15863,7 +15863,8 @@
         "type": "string",
         "enum": [
           "gnubg",
-          "bgsage"
+          "bgsage",
+          "tachiai"
         ]
       },
       "ConfigurationGeneral": {
@@ -17941,6 +17942,16 @@
                 "$ref": "#/components/schemas/SageSnapshot"
               }
             ]
+          },
+          "tachiai": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TachiSnapshot"
+              }
+            ]
           }
         }
       },
@@ -19703,7 +19714,8 @@
         "type": "string",
         "enum": [
           "gnubg",
-          "bgsage"
+          "bgsage",
+          "tachiai"
         ]
       },
       "MatchAnalysisRequest": {
@@ -25270,6 +25282,51 @@
             "minimum": 0
           }
         }
+      },
+      "TachiSnapshot": {
+        "type": "object",
+        "description": "A verified TachiAI installation, saved with every job that uses it.",
+        "required": [
+          "bgblitz_home",
+          "weight_set",
+          "weights_fingerprint",
+          "port_version",
+          "threads"
+        ],
+        "properties": {
+          "bgblitz_home": {
+            "type": "string",
+            "description": "The BGBlitz install the weights are read from."
+          },
+          "bgblitz_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "BGBlitz's version (its app bundle), when it reports one."
+          },
+          "cubeless": {
+            "type": "boolean",
+            "description": "Checker plays valued without the cube (games without a cube)."
+          },
+          "port_version": {
+            "type": "string",
+            "description": "Version of NeonDojo's port."
+          },
+          "threads": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "weight_set": {
+            "type": "string"
+          },
+          "weights_fingerprint": {
+            "type": "string",
+            "description": "SHA-256 over the weight and bearoff database files, in the order\n`neondojo_tachiai::data_files` lists them."
+          }
+        },
+        "additionalProperties": false
       },
       "TagCard": {
         "type": "object",

@@ -29,6 +29,7 @@ Run the following commands from the repository root on your Mac.
 - Docker Compose for the bundled PostgreSQL 17 database, or an existing PostgreSQL database for your library. The main app needs PostgreSQL until it has moved to SQLite. NeonDojo Standalone runs without it.
 - GNUbg with its neural-network weights for analysis. Playing with GNUbg also requires its embedded Python module. Analysis and play have been tested with GNUbg 1.08.003.
 - Optional NeonGammon engine. Install the locked ARM64 Python 3.12 environment. After launching the native app, enter the full path to that environment’s Python interpreter in **Settings → Engines → NeonGammon** and choose **Verify and save**. [Local NeonGammon installation](docs/open-sage-local.md#reproducible-installation)
+- Optional TachiAI analysis. Install BGBlitz in `/Applications/BGBlitz`; TachiAI reads its weights from there. [TachiAI](docs/reference/settings.md#tachiai)
 
 ### Database and engine
 
@@ -94,7 +95,7 @@ In **Match library**, choose **Delete match…** and confirm the named match. Sa
 
 - **Match library.** Import MAT (including plain-text `.txt` transcripts), XG, SGF, BGF, and OGXM files individually or by folder. Review import notes, find duplicate matches, and export the original file, SGF, or XG. [Match library](docs/reference/library.md#match-databases)
 - **Positions.** Search for an exact GNUbg Position ID to find each occurrence in its game and match context. Search analyzed decisions, save positions and searches, and practice similar positions. [Saved positions](docs/reference/library.md#saved-positions-and-searches)
-- **Analysis.** Evaluate positions, games, and matches with GNUbg up to 5-ply or NeonGammon up to 4-ply. Review dice equity, error statistics, and opening books. Inspect imported XG rollouts or use a verified NeonGammon 4.0.0 or later installation to roll out two checker plays or a cube decision. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
+- **Analysis.** Evaluate positions, games, and matches with GNUbg up to 5-ply, NeonGammon up to 4-ply, or [TachiAI](docs/reference/settings.md#tachiai), NeonDojo's port of BGBlitz's evaluator, up to 4-ply with the weights of a local BGBlitz install. Review dice equity, error statistics, and opening books. Inspect imported XG rollouts or use a verified NeonGammon 4.0.0 or later installation to roll out two checker plays or a cube decision. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
 - **Playing.** Play in Competition, Training, Coach, or Tutor mode. NeonGammon offers difficulty presets and a 2-ply + Top-2 option for close checker decisions. [Playing](docs/reference/playing.md#playing-against-an-engine)
 - **Study.** Review reports, optional AI assessments, and recurring mistakes. Practice with FSRS-scheduled flashcards and exchange decks and reviews with Anki. [Study](docs/reference/study.md#study)
 - **Players and extras.** Merge player aliases, group profiles, run engine benchmarks and duels, or back up your library. [Player database](docs/reference/library.md#player-database) · [Extras](docs/reference/extras.md)

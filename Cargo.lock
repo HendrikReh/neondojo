@@ -4861,6 +4861,7 @@ dependencies = [
  "http-body-util",
  "libc",
  "neondojo-rules",
+ "neondojo-tachiai",
  "regex",
  "rusqlite",
  "serde",

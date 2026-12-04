@@ -17,8 +17,12 @@
 //!   table and the `.met` files it reads);
 //! * the cube decisions ([`Evaluator::money_cube_decision`],
 //!   [`Evaluator::match_cube_decision`]; `tests/cube.rs`).
+//!
+//! [`Evaluator::rank_plays`] and [`Evaluator::analyze_cube`] combine them
+//! for an analysis (see [`analysis`] for what is not compared with BGBlitz).
 
 mod activation;
+pub mod analysis;
 mod bebop;
 mod board;
 mod cube;
@@ -34,9 +38,10 @@ mod select;
 mod zobrist;
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use activation::SigmoidTable;
+pub use analysis::{CubeAnalysis, RankedPlay, Scoring};
 pub use bebop::{Bebop, BebopError};
 pub use board::{Board, BoardError, Side};
 pub use cube::{CubeAction, CubeDecision, CubeParams, CubeResponse, CubeState, MetError};
@@ -47,11 +52,26 @@ pub use net::{Net, NetKind, Weights, WeightsError};
 pub use outputs::Equity;
 pub use search::{FilterLevel, Play, SearchEquity, SearchFilter};
 
+/// This port's version, saved with analyses so that results stay traceable.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Where BGBlitz installs itself on macOS.
 pub const DEFAULT_BGBLITZ_HOME: &str = "/Applications/BGBlitz";
 
 /// The weight set the current TachiAI ("TachiAI6_nf") loads.
 pub const DEFAULT_WEIGHT_SET: &str = "v6_192_nf";
+
+/// The files [`Evaluator::load`] reads for weight set `set`, in a fixed
+/// order: one per network, then the Bebop database. Hash them to identify
+/// an installation.
+pub fn data_files(bgblitz_home: &Path, set: &str) -> Vec<PathBuf> {
+    let nets = bgblitz_home.join("system/bot/tachiai");
+    NetKind::ALL
+        .iter()
+        .map(|kind| nets.join(format!("{set}.{}", kind.suffix())))
+        .chain(std::iter::once(bgblitz_home.join("system/bebop/bebop.dat")))
+        .collect()
+}
 
 impl Board {
     /// The inputs TachiAI feeds network `kind` when `on_roll` is to play,

@@ -230,6 +230,9 @@ pub struct Play {
     /// The position after the play.
     pub position: Board,
     pub equity: SearchEquity,
+    /// The depth `equity` comes from: below the requested one when the
+    /// search stops early in a race.
+    pub ply: u32,
 }
 
 /// One entry of BGBlitz's top-n array while plays are ranked.
@@ -238,6 +241,7 @@ struct Candidate {
     steps: movegen::Steps,
     position: Board,
     equity: SearchEquity,
+    ply: u32,
 }
 
 impl Candidate {
@@ -250,6 +254,7 @@ impl Candidate {
             steps,
             position: self.position,
             equity: self.equity,
+            ply: self.ply,
         }
     }
 }
@@ -313,7 +318,31 @@ impl Evaluator {
     ) -> Vec<Play> {
         assert!(ply <= 5, "chooseMove searches at most 5 plies, not {ply}");
         let (x, y) = (on_roll.sign(), view.sign());
-        self.choose(board, x, y, dice, ply as i32, results, game)
+        self.choose(board, x, y, dice, ply as i32, results, results, game)
+            .into_iter()
+            .map(Candidate::into_play)
+            .collect()
+    }
+
+    /// Every play the search keeps to the end when it looks for the best
+    /// one (`chooseMove` with one result): the plays within the filter's
+    /// reach at the last depth, best for the mover first, with their
+    /// equities for the mover. Empty when no checker can move.
+    ///
+    /// # Panics
+    ///
+    /// If `ply` is above 5.
+    pub fn search_plays(
+        &self,
+        board: &Board,
+        on_roll: Side,
+        dice: (i32, i32),
+        ply: u32,
+        game: Option<&MatchContext>,
+    ) -> Vec<Play> {
+        assert!(ply <= 5, "chooseMove searches at most 5 plies, not {ply}");
+        let x = on_roll.sign();
+        self.choose(board, x, x, dice, ply as i32, 1, usize::MAX, game)
             .into_iter()
             .map(Candidate::into_play)
             .collect()
@@ -383,6 +412,7 @@ impl Evaluator {
                 steps,
                 position,
                 equity,
+                ply: 1,
             };
             if top[n - 1].is_none() {
                 top[count] = Some(candidate);
@@ -477,7 +507,8 @@ impl Evaluator {
         sum
     }
 
-    /// `chooseMove(board, x, y, d1, d2, eq, ply, nResults, ctx)`.
+    /// `chooseMove(board, x, y, d1, d2, eq, ply, nResults, ctx)`, returning
+    /// at most `output` of the plays left at the end.
     #[allow(clippy::too_many_arguments)]
     fn choose(
         &self,
@@ -487,6 +518,7 @@ impl Evaluator {
         dice: (i32, i32),
         ply: i32,
         results: usize,
+        output: usize,
         game: Option<&MatchContext>,
     ) -> Vec<Candidate> {
         let same_view = x == y;
@@ -544,7 +576,9 @@ impl Evaluator {
                     self.search(child, -x, y, level, false, game)
                 });
                 for (slot, value) in top.iter_mut().zip(values) {
-                    slot.as_mut().expect("an evaluated candidate").equity = value;
+                    let candidate = slot.as_mut().expect("an evaluated candidate");
+                    candidate.equity = value;
+                    candidate.ply = level as u32;
                 }
                 if i < top.len() && top[i].is_none() {
                     top = truncate(top, i);
@@ -558,7 +592,7 @@ impl Evaluator {
                 }
             }
         }
-        truncate(top, results).into_iter().flatten().collect()
+        truncate(top, output).into_iter().flatten().collect()
     }
 
     /// Applies `f` to every item on up to `self.threads` threads; the

@@ -444,6 +444,7 @@ mod tests {
             gnubg_threads: None,
             gnubg_move_filter: None,
             open_sage: Some(sample_snapshot("4.0.0", &"a".repeat(64), 4, None)),
+            tachiai: None,
         };
         let result = LocalRolloutResult {
             subject: RolloutSubject::Cube,

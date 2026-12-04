@@ -154,6 +154,7 @@ pub(crate) async fn create_series(
                     gnubg_threads,
                     gnubg_move_filter: None,
                     open_sage: None,
+                    tachiai: None,
                 })
             } else {
                 let mut snapshot =

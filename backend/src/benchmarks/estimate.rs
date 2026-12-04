@@ -269,6 +269,10 @@ pub(crate) async fn estimate_match_analysis(
         return Ok(result.unavailable(EstimateUnavailableReason::NoCheckerMoves));
     }
     let identity = match provider {
+        // No benchmarks measure TachiAI yet.
+        EngineId::TachiAi => {
+            return Ok(result.unavailable(EstimateUnavailableReason::NoMatchingBenchmark));
+        }
         EngineId::NeonGammon => {
             if let Some(engine) = crate::settings::open_sage::load(state)
                 .await

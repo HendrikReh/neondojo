@@ -145,6 +145,12 @@ fn normalize_analysis(analysis: &ConfigurationAnalysis) -> Result<()> {
 
 fn normalize_play(play: &ConfigurationPlay) -> Result<()> {
     let engine = crate::engines::EngineId::from(&play.engine);
+    if !engine.plays() {
+        return Err(ConfigurationError::invalid(
+            "play.engine",
+            "The selected engine cannot play",
+        ));
+    }
     if !crate::settings::valid_engine_depth(engine.id(), "play", play.plies) {
         return Err(ConfigurationError::invalid(
             "play.plies",
@@ -661,6 +667,16 @@ async fn unavailable(
                     engine: Some(selected.clone()),
                 });
             }
+        }
+        if config.analysis.engine == ConfigurationEngine::TachiAi
+            && crate::engines::TachiSnapshot::probe(1).await.is_err()
+        {
+            issues.push(ConfigurationIssue {
+                path: "analysis.engine".into(),
+                code: "engine_unavailable".into(),
+                message: "The BGBlitz install TachiAI reads its weights from is unavailable".into(),
+                engine: Some(ConfigurationEngine::TachiAi),
+            });
         }
     }
     if book && config.opening_book.provider != ConfigurationBookProvider::Off {

@@ -1752,13 +1752,13 @@ mod tests {
                     }
                 };
             let gnubg_depths = ["1-ply", "2-ply", "3-ply", "4-ply", "5-ply"];
-            assert_radios(window, engines, &["GNUbg", "NeonGammon"], 0);
+            assert_radios(window, engines, &["GNUbg", "NeonGammon", "TachiAI"], 0);
             assert_radios(window, depths, &gnubg_depths, 2);
             window.within(depths).click(4usize, cx);
             assert_eq!(modal.read(cx).selected_plies, 5);
             window.within(engines).click(1usize, cx);
             window.render_frame(cx);
-            assert_radios(window, engines, &["GNUbg", "NeonGammon"], 1);
+            assert_radios(window, engines, &["GNUbg", "NeonGammon", "TachiAI"], 1);
             assert_radios(window, depths, &["2-ply", "4-ply"], 0);
             assert_eq!(modal.read(cx).selected_plies, 2);
             window.within(depths).click(1usize, cx);
@@ -1789,7 +1789,8 @@ mod tests {
                 cx.notify();
             });
             window.render_frame(cx);
-            assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 2);
+            // The three engines; GNUbg reports no depths.
+            assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 3);
             window.click("library-bulk-start", cx);
             assert!(!modal.read(cx).busy.is_busy_cx(cx));
         })

@@ -47,6 +47,7 @@ pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngi
     match engine {
         ConfigurationEngine::Gnubg => MatchAnalysisEngine::Gnubg,
         ConfigurationEngine::OpenSage => MatchAnalysisEngine::Bgsage,
+        ConfigurationEngine::TachiAi => MatchAnalysisEngine::Tachiai,
     }
 }
 
@@ -54,6 +55,7 @@ pub(crate) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
     match engine {
         MatchAnalysisEngine::Gnubg => "gnubg",
         MatchAnalysisEngine::Bgsage => "bgsage",
+        MatchAnalysisEngine::Tachiai => "tachiai",
     }
 }
 
@@ -68,6 +70,7 @@ pub(crate) fn configuration_engine(engine: MatchAnalysisEngine) -> Configuration
     match engine {
         MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
         MatchAnalysisEngine::Bgsage => ConfigurationEngine::OpenSage,
+        MatchAnalysisEngine::Tachiai => ConfigurationEngine::TachiAi,
     }
 }
 
@@ -78,6 +81,22 @@ pub(crate) enum EnginePurpose {
 }
 
 impl EnginePurpose {
+    /// The engines offered for this purpose, with their default names.
+    /// TachiAI analyses only.
+    pub(crate) fn engines(self) -> &'static [(MatchAnalysisEngine, &'static str)] {
+        match self {
+            Self::Analysis => &[
+                (MatchAnalysisEngine::Gnubg, "GNUbg"),
+                (MatchAnalysisEngine::Bgsage, "NeonGammon"),
+                (MatchAnalysisEngine::Tachiai, "TachiAI"),
+            ],
+            Self::Play => &[
+                (MatchAnalysisEngine::Gnubg, "GNUbg"),
+                (MatchAnalysisEngine::Bgsage, "NeonGammon"),
+            ],
+        }
+    }
+
     pub(crate) fn supported_depths(
         self,
         engines: &[EngineInfo],
@@ -119,27 +138,27 @@ pub(crate) fn engine_radios(
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
-    let options = [
-        (MatchAnalysisEngine::Gnubg, "GNUbg"),
-        (MatchAnalysisEngine::Bgsage, "NeonGammon"),
-    ];
-    let choices = options.map(|(engine, default_name)| {
-        let info = engine_info(engines, engine);
-        let name = info.map_or(default_name, |info| info.name.as_str());
-        let available = purpose.engine_available(engines, engine);
-        let label = if available {
-            name.to_owned()
-        } else {
-            format!(
-                "{name} ({})",
-                I18n::t(locale, "app", "versions.unavailable")
-            )
-        };
-        (label, available)
-    });
+    let options = purpose.engines();
+    let choices: Vec<(String, bool)> = options
+        .iter()
+        .map(|&(engine, default_name)| {
+            let info = engine_info(engines, engine);
+            let name = info.map_or(default_name, |info| info.name.as_str());
+            let available = purpose.engine_available(engines, engine);
+            let label = if available {
+                name.to_owned()
+            } else {
+                format!(
+                    "{name} ({})",
+                    I18n::t(locale, "app", "versions.unavailable")
+                )
+            };
+            (label, available)
+        })
+        .collect();
     engine_choice_group(
         id,
-        choices.into(),
+        choices,
         options.iter().position(|(engine, _)| *engine == selected),
         move |index, window, cx| on_change(&options[index].0, window, cx),
     )

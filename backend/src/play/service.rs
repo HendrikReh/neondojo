@@ -350,6 +350,7 @@ pub(super) async fn start_session(
         }),
         gnubg_move_filter: None,
         open_sage: None,
+        tachiai: None,
     };
     let play_snapshot = async |id: &str,
                                gnubg_threads: Option<i32>,

@@ -90,8 +90,9 @@ fn reference_for(
                 value.move_filter = format!("gnubg-{native}ply-top14");
             }
         }
-        // Unsupported engine IDs keep the base protocol, which no run of theirs records.
-        None => {}
+        // Engines without benchmarks and unsupported engine IDs keep the base
+        // protocol, which no run of theirs records.
+        Some(EngineId::TachiAi) | None => {}
     }
     reference
 }
@@ -279,6 +280,11 @@ pub(crate) async fn start_analysis_benchmarks(
     state: &AppState,
     request: BenchmarkRequest,
 ) -> Result<Vec<BenchmarkRun>, DomainError> {
+    if !EngineId::parse(&request.engine_id).is_some_and(EngineId::plays) {
+        return Err(DomainError::invalid(
+            "Benchmarks are not available for this engine",
+        ));
+    }
     if request.plies.is_empty()
         || request.plies.len() > 5
         || request.plies.iter().any(|p| {

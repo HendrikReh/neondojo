@@ -2,7 +2,7 @@
 //! capabilities of every supported engine.
 //!
 //! Stored data, settings and HTTP contracts keep the engine ID strings
-//! (`gnubg`, `bgsage`). Code parses them into [`EngineId`] and asks a
+//! (`gnubg`, `bgsage`, `tachiai`). Code parses them into [`EngineId`] and asks a
 //! capability instead of comparing strings, so each rule that differs between
 //! engines is decided once here and a new engine is a compile error at every
 //! decision it has to make. Unknown IDs parse to `None` and fail closed; no
@@ -16,6 +16,9 @@ use anyhow::{Result, anyhow};
 pub(crate) enum EngineId {
     Gnubg,
     NeonGammon,
+    /// The native port of BGBlitz's evaluator, reading the weights of a
+    /// local BGBlitz install. Analysis only so far.
+    TachiAi,
 }
 
 impl EngineId {
@@ -24,6 +27,7 @@ impl EngineId {
         match self {
             Self::Gnubg => "gnubg",
             Self::NeonGammon => "bgsage",
+            Self::TachiAi => "tachiai",
         }
     }
 
@@ -31,6 +35,7 @@ impl EngineId {
         match id {
             "gnubg" => Some(Self::Gnubg),
             "bgsage" => Some(Self::NeonGammon),
+            "tachiai" => Some(Self::TachiAi),
             _ => None,
         }
     }
@@ -45,6 +50,7 @@ impl EngineId {
         match self {
             Self::Gnubg => "GNUbg",
             Self::NeonGammon => "NeonGammon",
+            Self::TachiAi => "TachiAI",
         }
     }
 
@@ -53,6 +59,7 @@ impl EngineId {
         match self {
             Self::Gnubg => "GNU Backgammon",
             Self::NeonGammon => "NeonGammon",
+            Self::TachiAi => "TachiAI",
         }
     }
 
@@ -76,7 +83,16 @@ impl EngineId {
     pub(crate) const fn is_rules_engine(self) -> bool {
         match self {
             Self::Gnubg => true,
-            Self::NeonGammon => false,
+            Self::NeonGammon | Self::TachiAi => false,
+        }
+    }
+
+    /// Whether the engine can play: bot play, engine duels, benchmarks and
+    /// rollouts. TachiAI analyses only; selecting it elsewhere fails.
+    pub(crate) const fn plays(self) -> bool {
+        match self {
+            Self::Gnubg | Self::NeonGammon => true,
+            Self::TachiAi => false,
         }
     }
 
@@ -90,7 +106,7 @@ impl EngineId {
     /// profile for the requested depth and thread count.
     pub(crate) const fn requires_verified_profile(self) -> bool {
         match self {
-            Self::Gnubg => false,
+            Self::Gnubg | Self::TachiAi => false,
             Self::NeonGammon => true,
         }
     }
@@ -99,7 +115,7 @@ impl EngineId {
     /// package decides availability (`SageSnapshot::supports_difficulty_presets`).
     pub(crate) const fn has_difficulty_presets(self) -> bool {
         match self {
-            Self::Gnubg => false,
+            Self::Gnubg | Self::TachiAi => false,
             Self::NeonGammon => true,
         }
     }
@@ -107,17 +123,17 @@ impl EngineId {
     /// Whether the selective top-2 bot search is available at this depth.
     pub(crate) const fn supports_top_two(self, plies: i32) -> bool {
         match self {
-            Self::Gnubg => false,
+            Self::Gnubg | Self::TachiAi => false,
             Self::NeonGammon => plies == 2,
         }
     }
 
     /// Deepest depth for practice answers, which stay quick: GNUbg 3-ply
-    /// (its native 2-ply) or NeonGammon 2-ply.
+    /// (its native 2-ply), NeonGammon or TachiAI 2-ply.
     pub(crate) const fn practice_max_plies(self) -> i32 {
         match self {
             Self::Gnubg => 3,
-            Self::NeonGammon => 2,
+            Self::NeonGammon | Self::TachiAi => 2,
         }
     }
 
@@ -126,7 +142,7 @@ impl EngineId {
     /// depth if this engine verifies it, else the shallowest verified depth.
     pub(crate) const fn play_plies_for_override(self) -> Option<i32> {
         match self {
-            Self::Gnubg => None,
+            Self::Gnubg | Self::TachiAi => None,
             Self::NeonGammon => Some(2),
         }
     }
@@ -141,7 +157,7 @@ pub(crate) fn display_name(engine_id: &str) -> Option<&'static str> {
 mod tests {
     use super::EngineId;
 
-    const ALL: [EngineId; 2] = [EngineId::Gnubg, EngineId::NeonGammon];
+    const ALL: [EngineId; 3] = [EngineId::Gnubg, EngineId::NeonGammon, EngineId::TachiAi];
 
     #[test]
     fn stored_ids_round_trip() {
@@ -149,6 +165,8 @@ mod tests {
             assert_eq!(EngineId::parse(engine.id()), Some(engine));
         }
         assert_eq!(EngineId::NeonGammon.id(), "bgsage");
+        assert_eq!(EngineId::TachiAi.id(), "tachiai");
+        assert_eq!(EngineId::parse("TachiAI"), None);
         assert_eq!(EngineId::parse("NeonGammon"), None);
         assert_eq!(EngineId::parse("GNUbg"), None);
         assert!(EngineId::require("other").is_err());
@@ -158,6 +176,7 @@ mod tests {
     fn names_stay_user_facing() {
         assert_eq!(super::display_name("gnubg"), Some("GNUbg"));
         assert_eq!(super::display_name("bgsage"), Some("NeonGammon"));
+        assert_eq!(super::display_name("tachiai"), Some("TachiAI"));
         assert_eq!(super::display_name("xg"), None);
         assert_eq!(EngineId::Gnubg.product_name(), "GNU Backgammon");
     }
@@ -165,8 +184,13 @@ mod tests {
     #[test]
     fn every_engine_has_verified_depths_and_threads() {
         for engine in ALL {
-            for purpose in ["analysis", "play", "duel"] {
-                assert!(!engine.depths(purpose).is_empty(), "{engine:?} {purpose}");
+            assert!(!engine.depths("analysis").is_empty(), "{engine:?}");
+            for purpose in ["play", "duel"] {
+                assert_eq!(
+                    engine.depths(purpose).is_empty(),
+                    !engine.plays(),
+                    "{engine:?} {purpose}"
+                );
             }
             assert!(engine.min_threads() >= 1);
             for purpose in ["analysis", "play"] {
@@ -196,5 +220,9 @@ mod tests {
         assert!(!EngineId::Gnubg.supports_top_two(2));
         assert!(EngineId::NeonGammon.requires_verified_profile());
         assert!(!EngineId::Gnubg.has_difficulty_presets());
+        assert!(!EngineId::TachiAi.plays());
+        assert!(!EngineId::TachiAi.is_rules_engine());
+        assert!(!EngineId::TachiAi.requires_verified_profile());
+        assert!(!EngineId::TachiAi.supports_top_two(2));
     }
 }

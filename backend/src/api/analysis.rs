@@ -13,6 +13,7 @@ use uuid::Uuid;
 pub enum MatchAnalysisEngine {
     Gnubg,
     Bgsage,
+    Tachiai,
 }
 
 impl MatchAnalysisEngine {
@@ -26,6 +27,7 @@ impl From<&MatchAnalysisEngine> for crate::engines::EngineId {
         match engine {
             MatchAnalysisEngine::Gnubg => Self::Gnubg,
             MatchAnalysisEngine::Bgsage => Self::NeonGammon,
+            MatchAnalysisEngine::Tachiai => Self::TachiAi,
         }
     }
 }

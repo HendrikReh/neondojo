@@ -30,6 +30,16 @@ use neondojo_i18n::{I18n, Locale};
 
 pub const NEONDOJO_GITHUB_URL: &str = "https://github.com/HendrikReh/neondojo";
 
+/// The source in TachiAI's engine name: `"TachiAI (BGBlitz 3.4.2, v6_192_nf)"`
+/// gives `"BGBlitz 3.4.2, v6_192_nf"`.
+pub fn tachiai_source(version: &str) -> String {
+    version
+        .strip_prefix("TachiAI (")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or(version)
+        .to_owned()
+}
+
 /// Extracts a concise numeric version token (e.g. `"1.08.003"` or `"3.2.2"`)
 /// from a full engine version details string.
 pub fn short_engine_version(engine_id: &str, details: Option<&str>) -> Option<String> {
@@ -308,6 +318,19 @@ impl VersionInfoView {
         }
     }
 
+    /// Whether TachiAI is available, and its source: the BGBlitz version and
+    /// weight set it reads (`"BGBlitz 3.4.2, v6_192_nf"`).
+    fn tachiai_info(&self) -> (bool, Option<String>) {
+        let engine = self
+            .engines
+            .as_ref()
+            .and_then(|list| list.iter().find(|e| e.id == "tachiai"));
+        match engine {
+            Some(e) if e.available => (true, e.version.as_deref().map(tachiai_source)),
+            _ => (false, None),
+        }
+    }
+
     fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
         let locale = current_locale(cx);
         let (gnubg_avail, gnubg_details) = self.gnubg_info();
@@ -414,6 +437,7 @@ impl Render for VersionInfoView {
 
         let (sage_avail, sage_details, fork) = self.sage_info();
         let sage_short = short_engine_version("bgsage", sage_details.as_deref());
+        let (tachiai_avail, tachiai_source) = self.tachiai_info();
         let sage_checking = matches!(self.sage_install, CheckStatus::Checking);
         let fork_url = fork
             .as_ref()
@@ -562,6 +586,8 @@ impl Render for VersionInfoView {
                             .items_center()
                             .justify_between()
                             .py(px(6.0))
+                            .border_b_1()
+                            .border_color(p.border)
                             .child(
                                 div()
                                     .text_label()
@@ -596,6 +622,37 @@ impl Render for VersionInfoView {
                                                 ent_sage.update(cx, |v, cx| v.run_sage_check(cx));
                                             }),
                                     ),
+                            ),
+                    )
+                    // TachiAI row: the evaluator and the BGBlitz install it reads.
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .py(px(6.0))
+                            .child(
+                                div()
+                                    .text_label()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child("TachiAI"),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .when_some(tachiai_source, |this, source| {
+                                        this.child(
+                                            div()
+                                                .mono_font()
+                                                .text_body()
+                                                .text_color(p.text)
+                                                .child(source),
+                                        )
+                                    })
+                                    .child(status_badge(tachiai_avail, false)),
                             ),
                     ),
             )
@@ -730,6 +787,15 @@ impl Render for VersionInfoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tachiai_source_names_bgblitz() {
+        assert_eq!(
+            tachiai_source("TachiAI (BGBlitz 3.4.2, v6_192_nf)"),
+            "BGBlitz 3.4.2, v6_192_nf"
+        );
+        assert_eq!(tachiai_source("other"), "other");
+    }
 
     #[test]
     fn extracts_short_engine_version_and_formats_diagnostics_clipboard() {

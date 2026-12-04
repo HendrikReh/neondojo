@@ -64,6 +64,7 @@ else:
             rollouts: None,
             cubeless: false,
         }),
+        tachiai: None,
     };
     let competitor = |plies| Competitor {
         engine_id: "bgsage".into(),
@@ -239,6 +240,7 @@ async fn runner_rejects_unverified_host_paths_without_spawning(pool: PgPool) {
             rollouts: None,
             cubeless: false,
         }),
+        tachiai: None,
     };
     let config = SeriesConfig {
         a: Competitor {
