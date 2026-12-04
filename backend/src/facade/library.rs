@@ -61,6 +61,21 @@ impl BackendFacade {
         })
     }
 
+    /// The matches "Analyze unrated matches" queues for a real profile, or a
+    /// virtual profile when `virtual_profile` is set: rated sides without a
+    /// complete performance rating and no whole-match analysis queued,
+    /// running or completed. Newest played first.
+    pub fn unrated_match_ids(
+        &self,
+        player_id: Uuid,
+        virtual_profile: bool,
+    ) -> FacadeFuture<'_, Vec<Uuid>> {
+        Box::pin(async move {
+            let _guard = self.db_access_guard()?;
+            Ok(databases::unrated_match_ids_in(&self.state, player_id, virtual_profile).await?)
+        })
+    }
+
     pub fn library_analysis_statuses<'a>(
         &'a self,
         match_ids: &'a [Uuid],

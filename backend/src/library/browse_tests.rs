@@ -58,7 +58,7 @@ fn rated_result(engine: &str, plies: i32, profile: &str, white: f64, black: f64)
 /// What the scenario needs to know about the seeded database.
 pub(super) struct Seeded {
     pub(super) events: Uuid,
-    matches: Vec<Uuid>,
+    pub(super) matches: Vec<Uuid>,
     profile: Uuid,
     position_id: String,
 }
@@ -405,6 +405,16 @@ async fn browse_and_metadata(facade: &BackendFacade, t: &mut Transcript, seeded:
                 walk(facade, t, &format!("player {sort} {direction}"), query).await;
             }
         }
+        let player = if virtual_profile {
+            VIRTUAL_PLAYER
+        } else {
+            seeded.profile
+        };
+        t.step(
+            "unrated matches",
+            facade.unrated_match_ids(player, virtual_profile).await,
+        )
+        .unwrap();
     }
     for sort in [
         "occurrence_database",
@@ -938,24 +948,7 @@ async fn timings_on_a_library_file() {
     // Measure the views of this build, not those the file was created with.
     library
         .store()
-        .write(|tx| -> anyhow::Result<()> {
-            let schema = include_str!("schema_v1.sql");
-            let views = &schema[schema.find("CREATE VIEW").unwrap()..];
-            for name in [
-                "virtual_player_sides",
-                "player_match_sides",
-                "effective_analysis_selections",
-                "analysis_catalog_sources",
-                "analysis_catalog_imported",
-                "analysis_catalog_position_jobs",
-                "analysis_catalog_match_jobs",
-                "primary_imported_analyses",
-            ] {
-                tx.execute_batch(&format!("DROP VIEW IF EXISTS {name}"))?;
-            }
-            tx.execute_batch(views)?;
-            Ok(())
-        })
+        .write(|tx| recreate_views(tx))
         .await
         .unwrap();
     let (matches, position_id) = library
@@ -1098,4 +1091,74 @@ async fn measure(facade: &BackendFacade, position_id: &str) {
     let started = std::time::Instant::now();
     facade.get_match_metadata(ids[0]).await.unwrap();
     println!("one match row: {:?}", started.elapsed());
+}
+
+/// "Analyze unrated matches" takes every match of the player that can enter a
+/// performance rating, has none yet and has no whole-match analysis queued,
+/// running or completed, newest played first, on both stores.
+#[sqlx::test]
+async fn unrated_matches_follow_the_rating_rules(pool: PgPool) {
+    let seeded = seed(&pool).await;
+    // The running competition is finished; an assisted competition never rates.
+    for statement in [
+        "UPDATE play_sessions SET state = jsonb_set(state, '{phase}', '\"match_over\"')
+         WHERE library_match_id = (SELECT id FROM matches WHERE filename = 'WC2014.xg')",
+        "UPDATE matches SET play_mode = 'competition', play_assisted = true
+         WHERE filename = 'analysis-game1.sgf'",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let names = async |facade: &BackendFacade, player: Uuid, virtual_profile: bool| {
+        let mut names = Vec::new();
+        for id in facade
+            .unrated_match_ids(player, virtual_profile)
+            .await
+            .unwrap()
+        {
+            names.push(facade.get_match_metadata(id).await.unwrap().filename);
+        }
+        names
+    };
+    let expected_virtual = ["WC2014.xg", "rollout-54.sgf"];
+    let on_postgres = BackendFacade::new(AppState::new(
+        pool.clone(),
+        Engine::new(MISSING_GNUBG.into()),
+    ));
+    assert_eq!(
+        names(&on_postgres, VIRTUAL_PLAYER, true).await,
+        expected_virtual
+    );
+    assert!(names(&on_postgres, seeded.profile, false).await.is_empty());
+
+    let library = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
+    assert_eq!(
+        names(&library.facade, VIRTUAL_PLAYER, true).await,
+        expected_virtual
+    );
+    assert!(
+        names(&library.facade, seeded.profile, false)
+            .await
+            .is_empty()
+    );
+    library.close().await;
+}
+
+/// Replace the views of a library file with those of this build.
+pub(super) fn recreate_views(tx: &rusqlite::Connection) -> anyhow::Result<()> {
+    let schema = include_str!("schema_v1.sql");
+    let views = &schema[schema.find("CREATE VIEW").unwrap()..];
+    for name in [
+        "virtual_player_sides",
+        "player_match_sides",
+        "effective_analysis_selections",
+        "analysis_catalog_sources",
+        "analysis_catalog_imported",
+        "analysis_catalog_position_jobs",
+        "analysis_catalog_match_jobs",
+        "primary_imported_analyses",
+    ] {
+        tx.execute_batch(&format!("DROP VIEW IF EXISTS {name}"))?;
+    }
+    tx.execute_batch(views)?;
+    Ok(())
 }

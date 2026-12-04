@@ -8,6 +8,8 @@ use serde_json::Value;
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
+pub(crate) mod sqlite;
+
 pub(crate) const REVISION: i32 = 3;
 const BATCH: usize = 2_000;
 

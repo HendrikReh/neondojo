@@ -2,6 +2,8 @@
 use crate::game_plan::{self, GamePlan};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
+pub(crate) mod sqlite;
+
 const BATCH: i64 = 512;
 const MISSING: &str = "FROM saved_positions s
     JOIN positions p ON p.id=s.position_uuid JOIN matches m ON m.id=p.match_uuid

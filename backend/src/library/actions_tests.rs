@@ -13,9 +13,10 @@ use super::{
 };
 use crate::{
     databases::{DatabaseWrite, ExportFormat, LibraryAction, LibraryQuery},
+    domain_error::DomainError,
     duplicate_matches::DuplicateMatchQuery,
     engine_matches::ENGINE_DUELS_DATABASE_ID,
-    facade::BackendFacade,
+    facade::{BackendFacade, LibraryJobScope},
     play::PAUSED_MATCHES_DATABASE_ID,
 };
 use serde_json::{Value, json};
@@ -423,6 +424,11 @@ async fn actions(facade: &BackendFacade, t: &mut Transcript, seeded: &Seeded) {
             .collect::<Vec<_>>()
     });
     t.step("bulk job statuses", job_statuses).unwrap();
+    t.step(
+        "followed rows and bulk jobs",
+        first_job_snapshot(facade, seeded.matches.clone(), jobs.clone()).await,
+    )
+    .unwrap();
     let folder = tempfile::tempdir().unwrap();
     for (name, ids, format) in [
         ("export original", vec![rollout], ExportFormat::Original),
@@ -756,7 +762,44 @@ const REVISIONS: (&str, &str) = (
      UNION ALL SELECT revision FROM native_analysis_revisions",
 );
 
-async fn rows_on_postgres(pool: &PgPool, sql: &str) -> Vec<Value> {
+/// The first snapshot [`BackendFacade::follow_library_jobs`] sends for the
+/// Library rows and bulk jobs, read together.
+async fn first_job_snapshot(
+    facade: &BackendFacade,
+    rows: Vec<Uuid>,
+    bulk: Vec<Uuid>,
+) -> Result<Value, DomainError> {
+    let scope = LibraryJobScope {
+        rows,
+        bulk,
+        pending: false,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    // A failed read only logs and waits for the next hint, so it sends nothing.
+    let snapshot = tokio::select! {
+        () = facade.follow_library_jobs(&scope, tx) => None,
+        snapshot = rx.recv() => snapshot,
+        () = tokio::time::sleep(std::time::Duration::from_secs(10)) => None,
+    }
+    .ok_or_else(|| DomainError::invalid("No Library job snapshot"))?;
+    // Neither store promises an order for the rows.
+    let mut rows = snapshot.rows;
+    rows.sort();
+    Ok(json!({
+        "rows": rows,
+        "missing_row": snapshot.missing_row,
+        "bulk": snapshot.bulk.iter().map(|row| json!([
+            row.id,
+            row.match_id,
+            row.status,
+            row.progress,
+            row.completed_games,
+            row.total_games
+        ])).collect::<Vec<_>>(),
+    }))
+}
+
+pub(super) async fn rows_on_postgres(pool: &PgPool, sql: &str) -> Vec<Value> {
     let rows: Vec<String> = sqlx::query_scalar(sql)
         .fetch_all(pool)
         .await
@@ -766,7 +809,10 @@ async fn rows_on_postgres(pool: &PgPool, sql: &str) -> Vec<Value> {
         .collect()
 }
 
-fn rows_on_library(db: &rusqlite::Connection, sql: &str) -> rusqlite::Result<Vec<Value>> {
+pub(super) fn rows_on_library(
+    db: &rusqlite::Connection,
+    sql: &str,
+) -> rusqlite::Result<Vec<Value>> {
     db.prepare(sql)?
         .query_map([], |row| row.get::<_, String>(0))?
         .map(|row| row.map(|row| serde_json::from_str(&row).unwrap()))
@@ -871,7 +917,7 @@ async fn library_actions_match_postgres(pool: PgPool) {
 }
 
 /// Time `work` and print the time under `name`.
-async fn timed<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
+pub(super) async fn timed<T>(name: &str, work: impl std::future::Future<Output = T>) -> T {
     let started = std::time::Instant::now();
     let result = work.await;
     println!("  {name}: {:?}", started.elapsed());
@@ -905,20 +951,16 @@ async fn measure_reads(facade: &BackendFacade, jobs: &[Uuid], exports: &[Uuid]) 
     .unwrap();
 }
 
-/// Times the library actions on a real library. It clones `NEONDOJO_LIBRARY`
-/// into a new folder beside it and changes only the clone. With
-/// `NEONDOJO_POSTGRES`, the database the file was transferred from, it also
-/// times the read-only cases there; that database is only read. Opt-in:
-/// `NEONDOJO_LIBRARY=<file> cargo test --release -p neondojo --lib library::actions_tests::action_timings -- --ignored --nocapture`
-#[tokio::test]
-#[ignore = "needs NEONDOJO_LIBRARY, a library file to measure"]
-async fn action_timings_on_a_library_file() {
+/// A clone of `NEONDOJO_LIBRARY` in a new folder beside it, with the indexes
+/// of this build, and a facade on it. Timings change only the clone.
+pub(super) async fn library_clone() -> (tempfile::TempDir, super::Library, BackendFacade) {
     let source = std::path::PathBuf::from(std::env::var("NEONDOJO_LIBRARY").unwrap());
     let folder = tempfile::tempdir_in(source.parent().unwrap()).unwrap();
     let path = folder.path().join("library.neondojo-sqlite");
     std::fs::copy(&source, &path).unwrap();
     let library = super::Library::open(path).await.unwrap();
-    // Measure the indexes of this build, not those the file was created with.
+    // Measure the indexes and views of this build, not those the file was
+    // created with.
     library
         .store()
         .write(|tx| -> anyhow::Result<()> {
@@ -932,7 +974,7 @@ async fn action_timings_on_a_library_file() {
                     1,
                 ))?;
             }
-            Ok(())
+            super::browse_tests::recreate_views(tx)
         })
         .await
         .unwrap();
@@ -945,7 +987,17 @@ async fn action_timings_on_a_library_file() {
     )
     .await
     .unwrap();
-    let facade = BackendFacade::new(state);
+    (folder, library, BackendFacade::new(state))
+}
+
+/// Times the library actions on a clone of a real library ([`library_clone`]).
+/// With `NEONDOJO_POSTGRES`, the database the file was transferred from, it
+/// also times the read-only cases there; that database is only read. Opt-in:
+/// `NEONDOJO_LIBRARY=<file> cargo test --release -p neondojo --lib library::actions_tests::action_timings -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "needs NEONDOJO_LIBRARY, a library file to measure"]
+async fn action_timings_on_a_library_file() {
+    let (_folder, library, facade) = library_clone().await;
     let library_ids = format!(
         "SELECT m.id FROM matches m WHERE NOT m.collection_only
              AND m.database_id NOT IN (x'{}', x'{}')",

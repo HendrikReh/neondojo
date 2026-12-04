@@ -7,6 +7,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+
+pub(crate) mod sqlite;
 use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -138,7 +140,26 @@ impl RunningJobs {
 /// and `Some(false)` when it has already finished. Results a match job saved
 /// for completed games stay with the job, as after any other failure.
 pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, Job)>> {
-    let mut tx = state.pool.begin().await?;
+    let cancelled = match state.library() {
+        Some(library) => sqlite::cancel(library, id).await?,
+        None => cancel_on_postgres(&state.pool, id).await?,
+    };
+    let Some((true, job)) = cancelled else {
+        return Ok(cancelled);
+    };
+    state.notify_job_status(id);
+    state.running_jobs.cancel(id);
+    state.wake.notify_one();
+    if let Some(match_id) = job.match_uuid {
+        state.wake_browse_match(match_id);
+    } else {
+        state.wake_browse_full();
+    }
+    Ok(Some((true, job)))
+}
+
+async fn cancel_on_postgres(pool: &PgPool, id: Uuid) -> Result<Option<(bool, Job)>> {
+    let mut tx = pool.begin().await?;
     let cancelled = sqlx::query_as::<_, Job>("UPDATE jobs SET status='failed',error=$2,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND status IN ('queued','running') RETURNING *")
         .bind(id)
         .bind(CANCELLED_ERROR)
@@ -146,9 +167,7 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
         .await?;
     let Some(job) = cancelled else {
         tx.rollback().await?;
-        return Ok(store::get_job(&state.pool, id)
-            .await?
-            .map(|job| (false, job)));
+        return Ok(store::get_job(pool, id).await?.map(|job| (false, job)));
     };
     sqlx::query("UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1")
         .bind(id)
@@ -160,14 +179,6 @@ pub(crate) async fn cancel(state: &AppState, id: Uuid) -> Result<Option<(bool, J
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    state.notify_job_status(id);
-    state.running_jobs.cancel(id);
-    state.wake.notify_one();
-    if let Some(match_id) = job.match_uuid {
-        state.wake_browse_match(match_id);
-    } else {
-        state.wake_browse_full();
-    }
     Ok(Some((true, job)))
 }
 
@@ -218,8 +229,7 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
     running.shutdown().await;
     let claims: Vec<(Uuid, Uuid)> = owned_claims.into_values().collect();
     if !claims.is_empty() {
-        match tokio::time::timeout(Duration::from_secs(5), release_leases(&state.pool, &claims))
-            .await
+        match tokio::time::timeout(Duration::from_secs(5), release_leases_in(&state, claims)).await
         {
             Ok(Ok(released)) if !released.is_empty() => {
                 for job_id in &released {
@@ -253,8 +263,10 @@ async fn fill(
     if benchmark.is_some() {
         return Ok(());
     }
-    let slots = crate::settings::load_analysis_job_slots(&state.pool).await?;
-    if crate::benchmarks::needs_worker(&state.pool).await? {
+    let slots = crate::settings::load_analysis_job_slots_in(state).await?;
+    // Benchmarks run on PostgreSQL only until their port; a library leaves
+    // a queued benchmark queued.
+    if state.library().is_none() && crate::benchmarks::needs_worker(&state.pool).await? {
         // Wait for all in-flight analysis/rollout jobs to drain before spawning
         // the exclusive benchmark so it does not contend with active jobs.
         // Returning early prevents new analysis jobs from claiming slots.
@@ -299,7 +311,7 @@ async fn fill(
 
 /// Runs one queued benchmark or analysis job to completion.
 pub async fn run_one(state: &AppState) -> Result<bool> {
-    if crate::benchmarks::run_one(state).await? {
+    if state.library().is_none() && crate::benchmarks::run_one(state).await? {
         return Ok(true);
     }
     let Some(claimed) = claim(state).await? else {
@@ -369,6 +381,17 @@ async fn recover_expired_in_tx(
     Ok(expired)
 }
 
+/// [`release_leases`] on the store `state` runs on.
+pub(crate) async fn release_leases_in(
+    state: &AppState,
+    claims: Vec<(Uuid, Uuid)>,
+) -> Result<Vec<Uuid>> {
+    match state.library() {
+        Some(library) => sqlite::release_leases(library, claims).await,
+        None => release_leases(&state.pool, &claims).await,
+    }
+}
+
 /// Releases running leases owned by this worker back to `'queued'` during clean
 /// shutdown. Each release is fenced by `(id, lease_token)` so other processes'
 /// leases and finished/cancelled jobs are untouched, and decrements `attempts`
@@ -427,14 +450,33 @@ pub(crate) async fn release_leases(pool: &PgPool, claims: &[(Uuid, Uuid)]) -> Re
 
 async fn claim(state: &AppState) -> Result<Option<Claimed>> {
     let token = Uuid::new_v4();
-    let mut tx = state.pool.begin().await?;
+    let (expired, job) = match state.library() {
+        Some(library) => {
+            let claim = sqlite::claim(library, token).await?;
+            (claim.expired, claim.job)
+        }
+        None => claim_on_postgres(&state.pool, token).await?,
+    };
+    for &id in &expired {
+        state.notify_job_status(id);
+    }
+    if let Some(ref job) = job {
+        state.notify_job_status(job.id);
+    }
+    if !expired.is_empty() {
+        state.wake_browse_full();
+    }
+    Ok(job.map(|job| Claimed { job, token }))
+}
+
+async fn claim_on_postgres(pool: &PgPool, token: Uuid) -> Result<(Vec<Uuid>, Option<Job>)> {
+    let mut tx = pool.begin().await?;
     // Serialize claims so concurrent claimers observe each other's running rows.
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(crate::advisory_locks::ANALYSIS_JOB_CLAIM)
         .execute(&mut *tx)
         .await?;
     let expired = recover_expired_in_tx(&mut tx).await?;
-    let recovered = !expired.is_empty();
     // NeonGammon analyses share one sidecar process; run them one at a time
     // and let GNUbg jobs use the remaining slots.
     let job = sqlx::query_as::<_, Job>(CLAIM_NEXT)
@@ -454,16 +496,7 @@ async fn claim(state: &AppState) -> Result<Option<Claimed>> {
             .await?;
     }
     tx.commit().await?;
-    for &id in &expired {
-        state.notify_job_status(id);
-    }
-    if let Some(ref job) = job {
-        state.notify_job_status(job.id);
-    }
-    if recovered {
-        state.wake_browse_full();
-    }
-    Ok(job.map(|job| Claimed { job, token }))
+    Ok((expired, job))
 }
 
 #[cfg(test)]
@@ -480,19 +513,14 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
         Ok(data) => ("completed", Some(data), None),
         Err(error) => ("failed", None, Some(format!("{error:#}"))),
     };
-    let mut tx = state.pool.begin().await?;
-    let changed = sqlx::query("UPDATE jobs SET status=$3,result=COALESCE($4,result),error=$5,progress=CASE WHEN $3='completed' THEN 100 ELSE progress END,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
-        .bind(job.id).bind(token).bind(status).bind(&data).bind(&error).execute(&mut *tx).await?;
-    if changed.rows_affected() == 1 {
-        sqlx::query("UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1 AND lease_token=$2").bind(job.id).bind(token).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO job_events(job_id,event,data) SELECT id,status,jsonb_build_object('status',status,'progress',progress,'error',error,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1")
-            .bind(job.id).execute(&mut *tx).await?;
-    }
-    tx.commit().await?;
-    if changed.rows_affected() == 1 {
+    let changed = match state.library() {
+        Some(library) => sqlite::finish(library, job.id, token, status, data, error).await?,
+        None => finish_on_postgres(&state.pool, job.id, token, status, data, error).await?,
+    };
+    if changed {
         state.notify_job_status(job.id);
     }
-    if job.kind == "match" && changed.rows_affected() == 1 {
+    if job.kind == "match" && changed {
         if let Some(match_id) = job.match_uuid {
             state.wake_browse_match(match_id);
         } else {
@@ -502,11 +530,32 @@ async fn run_claimed(state: &AppState, claimed: Claimed) -> Result<bool> {
     Ok(true)
 }
 
+async fn finish_on_postgres(
+    pool: &PgPool,
+    id: Uuid,
+    token: Uuid,
+    status: &str,
+    data: Option<Value>,
+    error: Option<String>,
+) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    let changed = sqlx::query("UPDATE jobs SET status=$3,result=COALESCE($4,result),error=$5,progress=CASE WHEN $3='completed' THEN 100 ELSE progress END,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
+        .bind(id).bind(token).bind(status).bind(&data).bind(&error).execute(&mut *tx).await?;
+    let changed = changed.rows_affected() == 1;
+    if changed {
+        sqlx::query("UPDATE match_analysis_timing SET active_started_at=NULL,active_elapsed_ms=0 WHERE job_id=$1 AND lease_token=$2").bind(id).bind(token).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO job_events(job_id,event,data) SELECT id,status,jsonb_build_object('status',status,'progress',progress,'error',error,'completed_games',completed_games,'total_games',total_games) FROM jobs WHERE id=$1")
+            .bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(changed)
+}
+
 async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
     let claim = state.running_jobs.register(job.id, token);
     // The job future is large; keep it on the heap rather than in this frame.
     let work = Box::pin(with_heartbeat(
-        &state.pool,
+        JobStore::of(state),
         job.id,
         token,
         execute(state, job, token),
@@ -523,13 +572,58 @@ async fn execute_with_heartbeat(state: &AppState, job: &Job, token: Uuid) -> Res
     }
 }
 
-async fn with_heartbeat(
-    pool: &PgPool,
+/// The store a running job writes its leases, timing and checkpoints to.
+#[derive(Clone, Copy)]
+pub(crate) enum JobStore<'a> {
+    Postgres(&'a PgPool),
+    Library(&'a crate::sqlite_store::Store),
+}
+
+impl<'a> From<&'a PgPool> for JobStore<'a> {
+    fn from(pool: &'a PgPool) -> Self {
+        Self::Postgres(pool)
+    }
+}
+
+impl<'a> From<&'a crate::sqlite_store::Store> for JobStore<'a> {
+    fn from(library: &'a crate::sqlite_store::Store) -> Self {
+        Self::Library(library)
+    }
+}
+
+impl<'a> JobStore<'a> {
+    /// The store `state` runs on.
+    pub(crate) fn of(state: &'a AppState) -> Self {
+        match state.library() {
+            Some(library) => Self::Library(library),
+            None => Self::Postgres(&state.pool),
+        }
+    }
+
+    /// Extend a running job's lease; whether it was still held.
+    async fn renew(self, id: Uuid, token: Uuid) -> Result<bool> {
+        match self {
+            Self::Library(library) => sqlite::renew(library, id, token).await,
+            Self::Postgres(pool) => Ok(sqlx::query("UPDATE jobs SET lease_until=now()+make_interval(secs=>$3) WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
+                .bind(id)
+                .bind(token)
+                .bind(LEASE.as_secs_f64())
+                .execute(pool)
+                .await?
+                .rows_affected()
+                == 1),
+        }
+    }
+}
+
+async fn with_heartbeat<'a>(
+    leases: impl Into<JobStore<'a>>,
     id: Uuid,
     token: Uuid,
     execution: impl std::future::Future<Output = Result<Value>>,
     interval: Duration,
 ) -> Result<Value> {
+    let leases = leases.into();
     // Keep polling the work while renewal waits for its row lock. A checkpoint
     // can own that lock until its transaction commits; awaiting renewal inside
     // an execution-select branch would stop polling the commit and deadlock.
@@ -540,25 +634,20 @@ async fn with_heartbeat(
         loop {
             tokio::time::sleep(interval).await;
             let attempt = std::time::Instant::now();
-            match sqlx::query("UPDATE jobs SET lease_until=now()+make_interval(secs=>$3) WHERE id=$1 AND lease_token=$2 AND status='running' AND lease_until>now()")
-                .bind(id)
-                .bind(token)
-                .bind(LEASE.as_secs_f64())
-                .execute(pool)
-                .await
-            {
-                Ok(updated) => {
-                    ensure!(updated.rows_affected() == 1, "Job lease was lost");
+            match leases.renew(id, token).await {
+                Ok(held) => {
+                    ensure!(held, "Job lease was lost");
                     renewed = attempt;
                 }
                 // A busy pool or a dropped connection says nothing about the
                 // lease. The database still fences every write by its token.
                 Err(error)
-                    if transient(&error) && may_retry_renewal(renewed.elapsed(), interval) =>
+                    if is_transient_error(&error)
+                        && may_retry_renewal(renewed.elapsed(), interval) =>
                 {
                     tracing::warn!(job = %id, %error, "Retrying the job lease renewal");
                 }
-                Err(error) => return Err(error.into()),
+                Err(error) => return Err(error),
             }
         }
     };
@@ -580,24 +669,36 @@ fn may_retry_renewal(since_renewal: Duration, interval: Duration) -> bool {
 }
 
 async fn execute(state: &AppState, job: &Job, token: Uuid) -> Result<Value> {
-    let configured_engine =
-        store::claimed_job_engine(&state.pool, job.id, token, &state.engine).await?;
+    let configured_engine = match state.library() {
+        Some(library) => match sqlite::claimed_engine_snapshot(library, job.id, token).await? {
+            Some(snapshot) => snapshot.engine()?,
+            None => crate::engines::AnalysisEngine::Gnubg(state.engine.clone()),
+        },
+        None => store::claimed_job_engine(&state.pool, job.id, token, &state.engine).await?,
+    };
     if job.kind == "rollout" {
         return crate::position_rollouts::execute(state, job, token, configured_engine).await;
     }
     if job.kind == "match" {
         return crate::match_jobs::execute(state, job, token, &configured_engine).await;
     }
-    let position = store::get_position(
-        &state.pool,
-        job.position_uuid
-            .context("Position job has no position target")?,
-    )
-    .await?
+    let position_id = job
+        .position_uuid
+        .context("Position job has no position target")?;
+    let position = match state.library() {
+        Some(library) => {
+            library
+                .read(move |db| store::matches_sqlite::get_position(db, position_id))
+                .await?
+        }
+        None => store::get_position(&state.pool, position_id).await?,
+    }
     .context("Position no longer exists")?;
-    let cube_enabled = store::evaluation_cube_rule(&state.pool, &position)
-        .await?
-        .native_cube_enabled()?;
+    let cube_enabled = match state.library() {
+        Some(library) => store::matches_sqlite::evaluation_cube_rule(library, &position).await?,
+        None => store::evaluation_cube_rule(&state.pool, &position).await?,
+    }
+    .native_cube_enabled()?;
     let configured_engine =
         configured_engine.for_checker_rules(cube_enabled, &position.gnubg_match_id)?;
     if job.kind == "analysis" {
@@ -656,7 +757,11 @@ pub(crate) fn is_transient_error(error: &anyhow::Error) -> bool {
 }
 
 pub(crate) async fn progress(state: &AppState, id: Uuid, token: Uuid, progress: i32) -> Result<()> {
-    match progress_once(&state.pool, id, token, progress).await {
+    let updated = match state.library() {
+        Some(library) => sqlite::progress(library, id, token, progress).await,
+        None => progress_once(&state.pool, id, token, progress).await,
+    };
+    match updated {
         Ok(()) => {
             state.notify_job_progress(id);
             Ok(())

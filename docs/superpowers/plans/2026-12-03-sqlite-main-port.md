@@ -72,16 +72,16 @@ Version 1 holds tables and B-tree indexes. Each area adds the objects below to v
 
 | Object | PostgreSQL | Step |
 | --- | --- | --- |
-| Job event notification | `job_events_notify` | 4, as a [post-commit hook](#runtime-as-built) of the job writes |
+| Job event notification | `job_events_notify`: none, every job write already notifies in Rust after its commit (done) | 4 |
 | Player catalog and source platform | `catalog_match_players` and `set_match_player_platform` as Rust in [`library::derived`](../../../backend/src/library/derived.rs) (done); views `player_match_sides`, `virtual_player_sides` (done) | 3 |
 | Played-record fingerprint | `positions_played_record_insert`, `_update`, `_delete`; Rust in `library::derived`, written by the import (done) and by every later write to positions | 3 |
 | System collections | `databases_protect_system`: two SQLite triggers (done) | 3 |
-| Note search text | `annotations_search_text` | 3 |
-| Name and note search | 8 trigram indexes on `matches` and `annotations` | 3 |
-| Tag lookup | `annotations_tags`, `learning_cards_tags` | 3 and 5 |
-| Either-die filter | `positions_browser_dice_any` | 3 |
-| Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update` | 4 |
-| Analysis revisions and review hits | `imported_analyses_revision_*` (the import's insert done in `library::derived`), `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*`, `move_analyses_revision_*`, `move_analyses_drop_review_hits` | 4 |
+| Note search text | `annotations_search_text`: Rust in `library::derived`, written by every note save and copy (done) | 3 |
+| Name and note search | 8 trigram indexes on `matches` and `annotations`: a `LIKE` scan (done; [timings](#notes-bookmarks-and-saved-filters-as-built)) | 3 |
+| Tag lookup | `annotations_tags`: `json_each` over the tag array (done); `learning_cards_tags` | 3 and 5 |
+| Either-die filter | `positions_browser_dice_any`: none, the browse checks both dice of each saved row (done) | 3 |
+| Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update`: Rust in [`jobs::sqlite`](../../../backend/src/jobs/sqlite.rs), written by every job write (done) | 4 |
+| Analysis revisions and review hits | `imported_analyses_revision_*` (the import's insert done in `library::derived`), `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*` and `move_analyses_revision_*` (inserts done in [`match_jobs::sqlite`](../../../backend/src/match_jobs/sqlite.rs); deletes with the catalog; nothing updates them), `move_analyses_drop_review_hits` (none: nothing updates a saved decision) | 4 |
 | Decision index invalidation | `matches_invalidate_decision_index`: Rust in `library::derived`, written by the metadata edit (done) and by later writes to players or import instants | 3 and 4 |
 | Analysis catalog | views `primary_imported_analyses`, `analysis_catalog_sources`, `effective_analysis_selections` (done, for the browse) | 3 |
 
@@ -147,9 +147,9 @@ Match import for all formats, collections, browse and search, match edits, delet
 - [x] **Collections and import.** List, create and rename collections; delete or empty a collection without matches. Import of every format with positions, game and move catalogs, imported analyses, the player catalog, the source platform, the played-record fingerprint and the analysis revision. The match summary and the competition review guard.
 - [x] **Library browse and metadata.** `search_matches` with every filter, sort, numbered page and cursor; name and note search; the match row with analysis status, performance rating, notes and play session; reading and editing match metadata; the Library's analysis status of visible rows. The analysis catalog and player side views.
 - [x] **Library actions.** Copy, move, delete with retention, tags, emptying and deleting collections with matches, duplicates, export, and the progress of tracked whole-match jobs. Copying carries completed jobs, checkpoints, move analyses and job events, so this slice also writes the job and analysis revision rows PostgreSQL derives in triggers.
-- [ ] **Notes, saved positions and bookmarks.** Annotations with tags and search text, saved positions, bookmarks and saved searches.
-- [ ] **Position browser.** Filters, the either-die filter, the move catalog reads.
-- [ ] **Players.** Player directory, merges and aliases, virtual profiles, `player_match_sides` and `virtual_player_sides`, `player_scope`.
+- [x] **Notes, saved positions and bookmarks.** Annotations with tags and search text, saved positions, bookmarks and saved searches.
+- [x] **Position browser.** Filters, the either-die filter, the move catalog reads.
+- [x] **Players.** Player directory, merges and aliases, virtual profiles, `player_match_sides` and `virtual_player_sides`, `player_scope`.
 
 #### Collections and import as built
 
@@ -161,7 +161,7 @@ Match import for all formats, collections, browse and search, match edits, delet
 
 #### Browse and metadata as built
 
-**Views.** `schema_v1.sql` holds `primary_imported_analyses`, `analysis_catalog_sources`, `effective_analysis_selections`, `player_match_sides` and `virtual_player_sides`. They keep PostgreSQL's rules, with changes forced by SQLite: lateral joins become correlated subqueries, `DISTINCT ON` becomes `row_number()`, and the effective selection returns the chosen analysis id and derives the job id and source from it instead of a composite value. The catalog is three views, `analysis_catalog_match_jobs`, `analysis_catalog_position_jobs` and `analysis_catalog_imported`, and `analysis_catalog_sources` is their union: SQLite does not push a correlated `match_id` into a compound view, so a lookup through the union built the catalog of every match. The selection and the browse status look up each branch and pick the newest entry by a fixed-width text key. Every `->>` that PostgreSQL compares as text is cast to text.
+**Views.** `schema_v1.sql` holds `primary_imported_analyses`, `analysis_catalog_sources`, `effective_analysis_selections`, `player_match_sides` and `virtual_player_sides`. They keep PostgreSQL's rules, with changes forced by SQLite: lateral joins become correlated subqueries, `primary_imported_analyses` keeps a record when no record of the same decision ranks before it ([why](#position-browser-as-built)), and the effective selection returns the chosen analysis id and derives the job id and source from it instead of a composite value. The catalog is three views, `analysis_catalog_match_jobs`, `analysis_catalog_position_jobs` and `analysis_catalog_imported`, and `analysis_catalog_sources` is their union: SQLite does not push a correlated `match_id` into a compound view, so a lookup through the union built the catalog of every match. The selection and the browse status look up each branch and pick the newest entry by a fixed-width text key. Every `->>` that PostgreSQL compares as text is cast to text.
 
 **Column order.** `original` and `sgf` are the last columns of `matches`, `result` of `jobs`, and `state` and `sgf` of `play_sessions`. Reading a column stored after a large value walks the row's overflow pages; before the move, the occurrences of one position took 2 s on the real library because each one read its match's source file to reach `database_id`. The transfer maps columns by name, so the order is free.
 
@@ -198,7 +198,7 @@ Match import for all formats, collections, browse and search, match edits, delet
 
 **Derived rows.** Besides the rows of the earlier slices, these writes produce what PostgreSQL derives in triggers: `native_analysis_revisions` for jobs whose saved decisions or checkpoints change ([`derived::mark_native_analysis_rows`](../../../backend/src/library/derived.rs)), the imported analysis revision and dropped review hits when retention moves imported analyses, the player catalog of a copy and of a moved match, the platform of a host, and the search text of a note whose tags change or that is copied.
 
-**Duplicates, export and job progress.** The duplicate finder groups by match length and played record with `row_number()` and lists the first 50 members of a group, read from `matches_played_record_idx`. Export reads the sources from one snapshot. The progress of tracked whole-match jobs keeps the competition review guard.
+**Duplicates, export and job progress.** The duplicate finder groups by match length and played record with `row_number()` and lists the first 50 members of a group, read from `matches_played_record_idx`. Export reads the sources from one snapshot. The progress of tracked whole-match jobs keeps the competition review guard. When the Library follows the analysis status of its rows and tracked jobs together, `databases::library_job_statuses_in` reads both in one library read, as PostgreSQL reads them in one snapshot; the parity scenario takes the first snapshot `follow_library_jobs` sends.
 
 **Parity.** [`library/actions_tests.rs`](../../../backend/src/library/actions_tests.rs) adds to the browse seed saved positions in four matches, notes on every target, rollouts of a retained position, a retained move and a dropped position, analysis choices of a job and of imported analyses, a match without a game catalog or rollout rules whose place names a source platform, a whole-match analysis of a running competition, and matches in Paused Matches and Engine Duels. It transfers the seed into a library and runs one scenario on both stores: tags with every outcome, copies and moves with every outcome and refusal, duplicates walked by cursor, job progress, exports of every format, deletions that are busy, retain context or recover a game catalog, refused and permitted collection deletions, and emptying Engine Duels. It then compares 17 tables row by row, with new ids numbered by first appearance and each store's revision tokens named `kept` or `new`. Mutations of the SQLite code were caught in 24 of 25 cases. The survivor copies a note's search text instead of deriving it; both give the same text.
 
@@ -220,9 +220,154 @@ Match import for all formats, collections, browse and search, match edits, delet
 
 `library::actions_tests::action_timings_on_a_library_file` measures them on a clone of `NEONDOJO_LIBRARY` with this build's indexes; it is ignored, and with `NEONDOJO_POSTGRES` it also reads the source database.
 
+#### Notes, bookmarks and saved filters as built
+
+**Notes.** [`annotations/sqlite.rs`](../../../backend/src/annotations/sqlite.rs) reads, saves and searches notes. A checker move's note is its position's note, as on PostgreSQL. A save at version 0 inserts and gives way to a note saved first (`ON CONFLICT DO NOTHING`, then a conflict); a later save updates at the expected version. Both write the search text with [`derived::annotation_search_text`](../../../backend/src/library/derived.rs), as the `annotations_search_text` trigger does. The library has one writer, so the row lock PostgreSQL takes on the target during a save is not needed. The notes of a game keep the competition review guard.
+
+**Search and tags.** The note search scans `search_text` with `LIKE … ESCAPE '\'` on the pattern [`literal_pattern`](../../../backend/src/annotations.rs) builds for PostgreSQL, filters a tag with `EXISTS (… json_each(a.tags) …)` and pages by id, after a cursor or at an offset with a total. There is no tag table and no FTS5 index: with 5,000 notes every search stays under 8 ms. [`sqlite_store::sql::Sql`](../../../backend/src/sqlite_store/sql.rs), shared with the browse, assembles the optional filters with numbered parameters.
+
+**Saved positions.** [`position_bookmarks/sqlite.rs`](../../../backend/src/position_bookmarks/sqlite.rs) saves a position and, in the same write, its game plan ([`position_game_plans/sqlite.rs`](../../../backend/src/position_game_plans/sqlite.rs)) and the projection of its imported checker analysis ([`imported_analysis/projections/sqlite.rs`](../../../backend/src/imported_analysis/projections/sqlite.rs)). Saving it again keeps its time. A position of a match imported before the move and analysis catalogs existed first gets them from the stored source ([`ensure_source_catalogs`](../../../backend/src/store/matches/sqlite.rs)): parsed outside the write, written only if still missing, and logged and skipped on failure, as PostgreSQL does. The projection finds the position's primary record through `imported_analyses_position`.
+
+**Saved filters.** [`position_browser/sqlite.rs`](../../../backend/src/position_browser/sqlite.rs) lists, creates, renames and deletes saved position filters with the same limit of 200, version checks and refusal of a missing collection. A unique violation on the name is the same conflict. The single writer replaces PostgreSQL's advisory lock around the count.
+
+**Known differences.** Filter names sort by `nd_lower` and then by code point, and tags by code point; PostgreSQL uses its database collation.
+
+**Parity.** [`library/notes_tests.rs`](../../../backend/src/library/notes_tests.rs) adds to the browse seed notes on a game, a cube move and a checker move, a long note, a tag outside Events, and an XG match without its move and analysis catalogs. It transfers the seed and runs one scenario on both stores: reads and saves with every refusal and conflict and a note kept as created, searches by text (umlauts, `%`, `_`), tag, kind and collection on numbered pages and by cursor, tags, game notes including a running competition, bookmarks of a legacy, an analysed and a missing position and of one whose game plan differs by side, repeated and batch removals, and saved filters with renames, a deleted collection and refusals. It then compares eight tables row by row and checks the legacy match's new revision token. Mutations of the SQLite code were caught in all 34 cases, after the seed gained the note kept as created and the position whose plan differs by side; before, a note inserted without its search text and a plan classified for the other player both survived.
+
+**Timings.** On a clone of the real library (230 matches), facade calls in one process; PostgreSQL ran only the reads, on the live database with one note:
+
+| Case | SQLite, 1 note | SQLite, 5,001 notes | PostgreSQL, 1 note |
+| --- | --- | --- | --- |
+| Text search | 0.5 ms | 4.3 ms | 12.4 ms |
+| Tag search | 0.1 ms | 2.8 ms | 11.9 ms |
+| Page 3 with total | 0.1 ms | 7.2 ms | 2.4 ms |
+| Absent text | 0.04 ms | 1.0 ms | 1.8 ms |
+| All tags | 0.7 ms | 5.0 ms (50 tags) | 3.1 ms |
+| Notes of the longest game | 2.0 ms | 0.2 ms | 5.6 ms |
+| Saved filters | 0.08 ms | 0.03 ms | 1.7 ms |
+| Save a position with an imported checker analysis | 8.9 ms | | |
+| Save a position without one | 6.9 ms | | |
+| Save a note | 5.0 ms | | |
+
+`library::notes_tests::notes_timings_on_a_library_file` measures them; it is ignored, needs `NEONDOJO_LIBRARY`, and with `NEONDOJO_POSTGRES` also reads the source database.
+
+#### Position browser as built
+
+**Browse.** [`position_browser/browse/sqlite.rs`](../../../backend/src/position_browser/browse/sqlite.rs) answers `search_saved_positions` with the same filters, 15 sorts, directions, numbered pages, cursors and refusals. The parent module's `BrowsePlan` validates the cursor and assembles hits, cursors and error classes for both stores, so only the row query differs. One CTE `filtered` holds each visible saved row's sort value, name, match, ordinal and id; the page reads the ids after the cursor's anchor with a row-value comparison and `NULLS LAST`, then the page's columns, notes and deck memberships by id. A cursor whose anchor left the results is the same refusal.
+
+**Analysis.** PostgreSQL chooses each row's analysis in lateral joins. The library reads [`effective_analysis_selections`](#schema-objects-owed-by-the-area-ports) once per match in a materialized CTE, then each row's latest checker move analysis of the selected job or its current imported projection, and from them the engine, depth, loss and card readiness. The CTE covers every saved row when the Loss sort or the analysis or loss filters read it, and the page rows otherwise. The engine falls back to the catalog views `analysis_catalog_match_jobs` and `analysis_catalog_position_jobs`, read separately instead of through the union view.
+
+**Sort encodings.** Dice sort by `min * 10 + max` and Score by `white * 65536 + black`, which order like PostgreSQL's two-element arrays; Tags sort by the sorted tags joined with `char(1)`, Decks and Comment by their texts joined with `char(10)`. The either-die filter checks `die1` and `die2` of each saved row; PostgreSQL's GIN index `positions_browser_dice_any` has no counterpart, since the browse starts from the saved positions. Both dice use `positions_browser_dice`, an expression index on `min(die1, die2), max(die1, die2)`.
+
+**Catch-up.** PostgreSQL answers 503 while saved positions lack their game plans or imported projections, or their match lacks its move and analysis catalogs, until its browse-index worker has filled them in. A library runs no such worker, so the browse fills them in first: it catalogs such matches from their stored source, logging and skipping a source that fails, then classifies and projects every saved position still missing a row, in one write. The game decisions of an uncatalogued match are catalogued when read, and a source that fails there is an error. Readiness ([`learning/content/sqlite.rs`](../../../backend/src/learning/content/sqlite.rs)) shares the card mapping with PostgreSQL. A source that cannot be catalogued stays pending, so each browse tries it again; PostgreSQL's worker retries it too.
+
+**Move catalog.** [`move_catalog/sqlite.rs`](../../../backend/src/move_catalog/sqlite.rs) reads a game's decisions and a single move with the competition review guard.
+
+**Known differences.** Text sorts compare by code point after `nd_lower`; PostgreSQL uses its collation. The 503 answers above do not occur.
+
+**Parity.** [`library/positions_tests.rs`](../../../backend/src/library/positions_tests.rs) adds to the browse seed native decisions with forced, unsolved and inconsistent forced records, later analyses of two positions in the same job (one without a best move), a position analysis with a usable candidate, in a match whose analysis is its import a second checker record of one position and a record of the same move whose position is gone, notes on a game, a position (with an umlaut) and a checker move, saved positions across eight matches including the first position of every game, two decks, and a match of Events deleted with its saved positions, which a host match keeps. It transfers the seed and runs one scenario on both stores: every sort in every direction walked by cursor, numbered pages, 38 filter cases, a walk of ready positions by loss, refusals, readiness, game decisions and moves, and a cursor whose anchor was unbookmarked. A second test strips game plans, projections and the move catalogs of the gnubg match and of every match whose saved positions have imported checker records from a transferred library, reads a game's decisions first and then three browses, and compares them with the complete library.
+
+**Mutations.** 54 mutations of the SQLite code (browse filters, sorts, cursor, analysis choice, catch-up, move catalog, readiness, refreshes and the primary-record view) were caught in 50 cases by the library tests. The first run caught 37: the seed then gained what the survivors needed (an inconsistent forced record, later move analyses, imported records in a match selected by its import, a match kept by a host, an umlaut note, game starts with other scores, positions in both decks, a usable position job, and an unsaved position with an analysis), and the catch-up test gained matches whose projections need their catalogs and reads the game decisions first. The four survivors change nothing observable: the readiness of a position job checks its first candidate's notation, which an empty candidate list already lacks; the selected job's engine and the catalog's engine are the same expression; a game job holds only its own game's decisions; and an imported card does not read the catalog engine.
+
+**Primary imported records.** `primary_imported_analyses` first ranked every imported record in a window, as PostgreSQL does. SQLite cannot filter a window by a correlated position or match before ranking, so each read that touched the view ranked all 116,682 records of the real library, and every browse took 4 to 7 s even with no saved position. The view now keeps a record when no record of the same decision ranks before it. It flattens into the query, a correlated filter reaches `imported_analyses_position`, and `+match_uuid` keeps SQLite off the match's unique index, which would read every record of the match. On the real library the view holds the same 116,682 rows as the window, checked with the real `nd_analysis_has_values`, and a full read takes 0.25 s instead of 3.5 s. The browse also starts its joins from `saved_positions` (`CROSS JOIN`), not from all 136,859 positions.
+
+**Timings.** On a clone of the real library (230 matches, 136,859 positions), facade calls in one process, release build. The clone held no saved position, so the test then saved every 68th position (2,000). PostgreSQL ran only the reads, on the live database, which holds no saved position:
+
+| Case | SQLite, none saved | SQLite, 2,000 saved | PostgreSQL, none saved |
+| --- | --- | --- | --- |
+| Default, first page of 50 | 2.3 ms | 48 ms | 36 ms |
+| Default, page 3 with total | 1.5 ms | 58 ms | 35 ms |
+| By loss, first page | 2.6 ms | 276 ms | 4,878 ms |
+| By loss, page 3 with total | 3.5 ms | 338 ms | 4,734 ms |
+| By tags | 1.3 ms | 92 ms | 197 ms |
+| By decks, descending | 1.3 ms | 47 ms | 186 ms |
+| Ready, first page | 2.4 ms | 182 ms | 351 ms |
+| Ready, page 3 with total | 3.5 ms | 338 ms | 4,168 ms |
+| Text | 1.4 ms | 46 ms | 108 ms |
+| Either die | 1.3 ms | 39 ms | 49 ms |
+| Opening plan | 1.3 ms | 40 ms | 140 ms |
+| First browse after saving, filling in 2,000 plans and projections | | 939 ms | |
+| Readiness of 100 | | 85 ms | |
+| Decisions of a game | | 0.3 ms | |
+
+About 22 ms of each browse with 2,000 saved positions is the check for missing plans and projections. Before the view changed, the same browses took 7 to 18 s and readiness of 100 took 9 s. `library::positions_tests::browse_timings_on_a_library_file` measures them and prints the query plans; it is ignored, needs `NEONDOJO_LIBRARY`, takes `NEONDOJO_SAVED` for the number of positions to save, and with `NEONDOJO_POSTGRES` also reads the source database.
+
+#### Players as built
+
+**Directory.** [`player_directory/sqlite.rs`](../../../backend/src/player_directory/sqlite.rs) lists, searches, pages and sorts profiles with the same filters, cursor and refusals. The parent module's `ListPlan` validates a request and assembles the page for both stores. Details read the aliases, the rateable matches from `player_match_sides` and the ratings. Renames, aliases and merges keep the version checks and refusals. A merge moves the aliases, gives the destination the source's virtual profile when it has none, bumps that virtual profile and deletes the source, in one write. The library has one writer, so the row locks PostgreSQL takes are not needed. The game count looks the games up by match (`g.match_uuid IN (…)`); PostgreSQL's `EXISTS` form scanned every game once per profile and took 33 ms for the first page of the real library instead of 3 ms.
+
+**Ratings.** `RatingHistory` builds a scope's ratings for both stores from the rated sides of each match's latest complete whole-match analysis per rating profile. The library finds that analysis as the one without a newer analysis of the same profile, where PostgreSQL uses `DISTINCT ON`. A side's saved checker losses are added in `move_analyses.id` order on both stores: PostgreSQL now sums with `ORDER BY a.id`, and the library adds the values in Rust. SQLite's `sum()` compensates rounding and PostgreSQL's does not, so `sum()` would differ in the last bits. The points of one match follow by rating profile and side; before, PostgreSQL's plan decided their order. A match without a played date uses its import date in UTC.
+
+**Virtual profiles.** [`player_directory/virtual_profiles/sqlite.rs`](../../../backend/src/player_directory/virtual_profiles/sqlite.rs) creates, renames, fills, empties and deletes virtual profiles and chooses "me", with the same version checks and refusals. A name another virtual profile has without regard to case is the same conflict, through the unique index on `nd_lower(name)`.
+
+**Player scope.** [`player_scope/sqlite.rs`](../../../backend/src/player_scope/sqlite.rs) holds the side SQL the ratings use and the name resolution: names, display names, choices and "me". Their callers, the mistake statistics, the decision search and transfer practice, move with steps 4 and 5. Until then only the parity test calls the name functions, and `expect(dead_code)` marks them, so the first caller has to remove the mark.
+
+**Known differences.** Names sort by `nd_lower` and then by code point, aliases and platforms by code point; PostgreSQL uses its database collation.
+
+**Parity.** [`library/players_tests.rs`](../../../backend/src/library/players_tests.rs) adds to the browse seed nine rated whole-match analyses: the latest and an older one of one rating profile, a second rating profile of the same match, saved decisions whose sum depends on the order they are added in, one without saved decisions, an incomplete one, one of an older source, one of a running competition, a finished money game with a side without decisions, and one of a match whose two sides are one profile. It adds 63 profiles listed by their own name (one with an umlaut, one with `%` and `_`), a profile sharing another's display name, one without aliases that comes to share a display name with one that has them, a second name for one of two profiles with the same match name, an alias moved to another profile, and a match without its game catalog. It transfers the seed and runs one scenario on both stores: the player scope's names, display names, choices and "me" for every match name, before and after; the directory walked by cursor and on numbered pages in every sort and direction, with searches and refusals; details; renames, aliases and merges with every refusal; virtual profiles created, renamed, filled, emptied and deleted; and "me" chosen, switched and cleared. It then compares profiles, virtual profiles and match sides row by row, and checks that the scenario reached its cases.
+
+**Mutations.** 42 mutations of the SQLite code (display name, listing and alias search, counts, sorts, cursor, exclusion, shared names and platforms, rating selection and history, merges, aliases, virtual profiles, "me" and the player scope) were caught in 41 cases by the parity test. The first run caught 35: the seed then gained what the survivors needed (an alias in capitals with an umlaut, a profile with two matches and a match without games, a name with `%` and `_`, two aliases that match one search, a profile without aliases sharing a display name, and a second name for one of two profiles with the same match name). The survivor drops the side from the order of a match's rating points; that ordering is shared Rust code, so both stores change together and parity cannot see it.
+
+**Timings.** On a clone of the real library (230 matches, 195 profiles), facade calls in one process, release build. PostgreSQL ran only the reads, on the live database, which had gained 5 matches and 2 profiles since the transfer:
+
+| Case | SQLite | PostgreSQL |
+| --- | --- | --- |
+| Directory, first page of 50 | 3.0 ms | 12.6 ms |
+| By matches, first page | 1.3 ms | 16.2 ms |
+| By games, page 2 with total | 1.2 ms | 7.2 ms |
+| Search names and aliases | 1.2 ms | 4.6 ms |
+| Details of the profile with the most matches (43 matches, 42 rating points) | 7.6 ms | 13.9 ms |
+| Virtual profiles | 8.2 ms | 12.3 ms |
+| Details of a virtual profile with 2 members and 19 matches | 2.4 ms | |
+| Names of one match name | 0.25 ms | 3.3 ms |
+| Choices of all 196 match names | 5.2 ms | 12.2 ms |
+
+`library::players_tests::players_timings_on_a_library_file` measures them and prints the plan of the game count; it is ignored, needs `NEONDOJO_LIBRARY`, and with `NEONDOJO_POSTGRES` also reads the source database.
+
 ### 4. Analysis and jobs
 
-Job queue, claims, leases, checkpoints and recovery; match analysis; imported analyses and the analysis catalog; statistics and timing; review decisions and hits; browse indexes; similar positions; recurring mistakes; position rollouts; benchmarks; match assessments. About 330 statements. Workers claim inside one write closure and keep `lease_token` fencing for restarts.
+Job queue, claims, leases, checkpoints and recovery; match analysis; imported analyses and the analysis catalog; statistics and timing; review decisions and hits; browse indexes; similar positions; recurring mistakes; position rollouts; benchmarks; match assessments. About 330 statements. Workers claim inside one write closure and keep `lease_token` fencing for restarts. It lands in slices, each a pull request; the job queue comes first because every other slice runs on it:
+
+- [x] **Job queue and position jobs.** Submission, reads, the status batch and event streams, cancellation, claims, lease recovery and release, heartbeat, progress and completion. The job worker runs on a library and executes position analysis and dice jobs.
+- [x] **Match analysis.** Match job submission with its game scope, checkpoints, move analyses and game summaries, timing, remaining time and estimates, the latest analysis and the comparison runs. The worker then claims match jobs.
+- [ ] **Analysis catalog and imported analyses.** The catalog with its selection and deletion, the position jobs it lists, imported analysis reads and position analysis results.
+- [ ] **Statistics and assessments.** Match and job statistics, move assessments and the match assessment worker.
+- [ ] **Review decisions and browse indexes.** Review decisions and hits, the browse index worker and similar positions.
+- [ ] **Recurring mistakes.** The index and its search, with the player scope's names and choices.
+- [ ] **Position rollouts.** Rollout targets, submission and execution. The worker then claims rollouts.
+- [ ] **Benchmarks.** Benchmark runs and their worker, which takes priority over analysis jobs.
+
+#### Job queue as built
+
+**Queue.** [`jobs::sqlite`](../../../backend/src/jobs/sqlite.rs) holds each transition of [`jobs`](../../../backend/src/jobs.rs) as one write: submission, cancellation, the claim with lease recovery, release on shutdown, completion, lease renewal and progress. Each is fenced by `(id, lease_token)` and by the lease's expiry against the transaction's `now()`, as on PostgreSQL. The library has one writer, so the claim needs neither the advisory lock nor `FOR UPDATE SKIP LOCKED`. The services in [`api::jobs`](../../../backend/src/api/jobs.rs) and the competition guard in [`play::review_gate`](../../../backend/src/play/review_gate.rs) read the store `state` runs on. Notifications, cancellation of running work and the browse wake-ups stay shared by both stores.
+
+**Triggers.** Submission reads the source revision of the position's match (`jobs_source_revision`). Every write that finishes a job deletes its progress events (`jobs_prune_finished_progress`). Every status change of a match job gives its saved analysis a new revision through `library::derived::mark_native_analysis_rows` (`jobs_revision_update`).
+
+**Worker.** The runtime starts the job worker on a library; the other four workers still start on PostgreSQL only. When it opens a library, it recovers every job still running, not only those whose lease expired: the file lock makes this process the library's only owner and its worker has not started, so each of those leases belongs to a process that is gone. The jobs are requeued at once, or failed after their third attempt, as an expired lease is (`runtime::tests::a_library_recovers_interrupted_jobs_when_it_opens`). PostgreSQL waits for the lease because another process may still hold it. A worker on a library claims analysis, dice and match jobs. Rollouts stay queued there until their slice, and a queued benchmark stays queued until the benchmark slice. The slot count reads the library's settings. Running a position job reads the position and its cube rule there; a match without a game catalog gets one from its source first, as on PostgreSQL.
+
+**Known differences.** Claims break ties on the creation time by id; PostgreSQL leaves their order open. Lease recovery fails a checker rollout without lines at progress 99, as PostgreSQL's `least(99, NULL)` does. Event ids differ after a transfer, since PostgreSQL's sequence counts the pruned progress events.
+
+**Parity.** [`library/jobs_tests.rs`](../../../backend/src/library/jobs_tests.rs) adds to the browse seed running jobs whose lease expired after one attempt and after three (an analysis, a dice job with progress events, three rollouts with one, three and no lines, and a whole-match job with its timing and a saved revision), running jobs whose lease holds (a GNU Backgammon and a NeonGammon analysis), a queued NeonGammon and a queued legacy analysis, and a finished analysis of a position in an unfinished competition. It transfers the seed and runs one scenario on both stores: reads of jobs and positions with every refusal, the status batch, submissions with deduplication and refusals, event streams before, during and after work and resumed after an event, cancellation of queued and running jobs, two claims with progress fenced by the lease and a release, and every remaining job run. It then compares jobs, events, timings and revisions row by row, and checks that the scenario reached its cases. On a library a queued rollout then stays queued. With `GNUBG_BIN` the ignored `job_queue_with_gnubg_matches_postgres` runs the same scenario with GNU Backgammon, and the analysis and dice jobs complete with the same results on both stores.
+
+**Mutations.** 40 mutations of the SQLite queue (submission and deduplication, source revision, events and their pruning, cancellation, lease recovery and its timing reset, claims, release, completion, progress, the status batch, event streams, the position and cube rule a job reads, and the competition guard) were all caught by the parity test. The first run caught 37: the scenario then gained a resubmission after a cancelled job with the same key, progress on a claim that is released and later fails, and a stream that starts after a finished job's last event while later jobs have newer ones.
+
+#### Match analysis as built
+
+**Queue.** [`match_jobs::sqlite`](../../../backend/src/match_jobs/sqlite.rs) holds the match analysis's writes and reads on a library: submission with its game scope and deduplication, the latest job, the comparison runs, the worker's timing and game checkpoints, the remaining-time sample and the pages of move analyses. Submission refuses a missing or collection-only match, a game the match does not have and a match without games, with PostgreSQL's messages. A match without a game catalog takes its games from its source, parsed outside the write and checked against the source revision and hash inside it. The handlers in [`api::analysis`](../../../backend/src/api/analysis.rs), [`analysis_timing`](../../../backend/src/analysis_timing.rs) and [`benchmarks::estimate`](../../../backend/src/benchmarks/estimate.rs) read the store `state` runs on, and the worker's [`match_jobs::checkpoint`](../../../backend/src/match_jobs.rs) validates a game once and writes it to either store. `jobs::JobStore` names the store a lease, timing or checkpoint write goes to.
+
+**Fences.** Each checkpoint is one write: the lease check, the game's decisions and summary, the confirmed timing, the job's progress with a renewed lease and the progress event. Timing writes are fenced by the lease token and attempt as on PostgreSQL. `start_game` stamps the wall clock, PostgreSQL's `clock_timestamp()`; every other write uses the transaction's `now()`.
+
+**Triggers.** A checkpoint gives the job's saved analysis a new revision through `library::derived::mark_native_analysis_rows` (`move_analyses_revision_insert`, `match_analysis_games_revision_insert`). `move_analyses_drop_review_hits` needs nothing: it acts on updates, and nothing updates a saved decision. Deleting saved analyses comes with the catalog slice.
+
+**Comparison runs.** PostgreSQL's `DISTINCT ON` becomes the first row of each engine, depth, status and scope under `row_number()` in the same order.
+
+**Estimates.** [`benchmarks::sqlite`](../../../backend/src/benchmarks/sqlite.rs) reads the machine id and the completed runs that match an engine installation, depth, machine and reference. Benchmarks do not run on a library yet, so an estimate there never waits for a running benchmark of the engine version.
+
+**Known gaps.** A comparison run of a whole-match job whose game checkpoint has no summary falls back to the job's statistics, which stay on PostgreSQL until the statistics slice; on a library that run fails as it would with the PostgreSQL store closed. Benchmarks and their worker wait for the benchmark slice.
+
+**Parity.** [`library/match_analysis_tests.rs`](../../../backend/src/library/match_analysis_tests.rs) adds to the browse seed a stand-in NeonGammon installation, a completed benchmark run that matches it, a full game summary for a finished whole-match job, and three running match jobs: one with observed timing, one timed by the benchmark's rate and one without timing. It transfers the seed and runs one scenario on both stores: estimates at several depths and scopes, the latest job per scope and engine, the comparison runs per scope, remaining time, the refusals of a match in an unfinished competition, a queued match job run to completion, submissions of a game and of the whole match with deduplication and every refusal, a claim with timing initialization, game starts, sampling and checkpoints, each also tried with another lease, a release, two further runs, and pages of move analyses with every filter, cursor and refusal. It then compares jobs, events, timings, decisions, game checkpoints and revisions row by row, and checks that the scenario reached its cases. With `GNUBG_BIN` the ignored `match_analysis_with_gnubg_matches_postgres` runs the same scenario with GNU Backgammon, and the whole-match job completes with the same results on both stores.
+
+**Mutations.** A first pass ran 43 of 96 mutations of the SQLite code (submission through the checkpoint's lease check); the parity test caught 10. Seven survivors are equivalent through the facade: the handler refuses a missing match, a removed source, a game outside the match and a match without games before the store's own guards, as on PostgreSQL; every write that takes a job out of `running` clears its lease token, so the status fence never decides alone; and nothing reads the instant `start_game` stamps, only whether it is set. The other 26 need the scenario to reach more cases: the active job's status and scope on resubmission, the latest job's source revision and order, every filter and the ordering of the comparison runs, the moves in a game's scope, an expired lease for every timing write, the progress events and touch of timing writes while a job runs, re-initialized timing with a benchmark rate and completed moves, initialization for another lease, a game started without timing or on a stale attempt, and sampling before a game starts. The remaining 53 mutations run after those cases are added.
 
 ### 5. Study
 

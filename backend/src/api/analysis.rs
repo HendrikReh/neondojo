@@ -47,7 +47,7 @@ pub(crate) async fn submit_match_analysis(
     id: Uuid,
     request: MatchAnalysisRequest,
 ) -> Result<Job, DomainError> {
-    crate::play::require_review_available(&state.pool, id).await?;
+    crate::play::require_review_available_in(state, id).await?;
     submit_match_analysis_checked(state, id, request).await
 }
 
@@ -56,7 +56,7 @@ async fn submit_match_analysis_checked(
     id: Uuid,
     request: MatchAnalysisRequest,
 ) -> Result<Job, DomainError> {
-    let source = store::get_match(&state.pool, id)
+    let source = store::get_match_on(state, id)
         .await?
         .ok_or_else(DomainError::missing)?;
     if !source.source_available {
@@ -94,15 +94,30 @@ async fn submit_match_analysis_checked(
     } else {
         games.len() as i32
     };
-    let job = store::create_match_job_scoped_with_snapshot(
-        &state.pool,
-        id,
-        plies,
-        total,
-        request.game_no,
-        Some(&snapshot),
-    )
-    .await?;
+    let job = match state.library() {
+        Some(library) => {
+            crate::match_jobs::sqlite::create_match_job(
+                library,
+                id,
+                plies,
+                total,
+                request.game_no,
+                Some(snapshot),
+            )
+            .await?
+        }
+        None => {
+            store::create_match_job_scoped_with_snapshot(
+                &state.pool,
+                id,
+                plies,
+                total,
+                request.game_no,
+                Some(&snapshot),
+            )
+            .await?
+        }
+    };
     state.notify_job_status(job.id);
     state.wake.notify_one();
     Ok(job)
@@ -114,7 +129,7 @@ pub(super) async fn create_match_analysis(
     Path(id): Path<Uuid>,
     payload: Result<Json<MatchAnalysisRequest>, ApiError>,
 ) -> ApiResult<(StatusCode, Json<Job>)> {
-    crate::play::require_review_available(&state.pool, id).await?;
+    crate::play::require_review_available_in(&state, id).await?;
     let Json(request) = payload?;
     Ok((
         StatusCode::ACCEPTED,
@@ -136,7 +151,7 @@ pub(crate) async fn get_latest_match_analysis(
     id: Uuid,
     query: MatchAnalysisQuery,
 ) -> Result<Option<Job>, DomainError> {
-    crate::play::require_review_available(&state.pool, id).await?;
+    crate::play::require_review_available_in(state, id).await?;
     get_latest_match_analysis_checked(state, id, query).await
 }
 
@@ -147,13 +162,17 @@ async fn get_latest_match_analysis_checked(
 ) -> Result<Option<Job>, DomainError> {
     let game_no = query.game_no;
     validate_game(state, id, game_no).await?;
-    Ok(store::latest_match_job_scoped(
-        &state.pool,
-        id,
-        game_no,
-        query.engine_id.as_ref().map(MatchAnalysisEngine::id),
-    )
-    .await?)
+    let engine_id = query.engine_id.as_ref().map(MatchAnalysisEngine::id);
+    Ok(match state.library() {
+        Some(library) => {
+            library
+                .read(move |db| {
+                    crate::match_jobs::sqlite::latest_match_job(db, id, game_no, engine_id)
+                })
+                .await?
+        }
+        None => store::latest_match_job_scoped(&state.pool, id, game_no, engine_id).await?,
+    })
 }
 
 #[utoipa::path(get, path="/api/matches/{id}/analysis", params(("id"=Uuid, Path), MatchAnalysisQuery), responses((status=200, body=Option<Job>,description="Latest analysis job for the selected engine and scope, or null if none has been submitted. Includes persisted partial summary during execution."),(status=404,body=ErrorBody),(status=422,body=ErrorBody)), tag="Match analysis")]
@@ -162,7 +181,7 @@ pub(super) async fn latest_match_analysis(
     Path(id): Path<Uuid>,
     query: Result<Query<MatchAnalysisQuery>, ApiError>,
 ) -> ApiResult<Json<Option<Job>>> {
-    crate::play::require_review_available(&state.pool, id).await?;
+    crate::play::require_review_available_in(&state, id).await?;
     let Query(query) = query?;
     Ok(Json(
         get_latest_match_analysis_checked(&state, id, query).await?,
@@ -174,7 +193,7 @@ pub(crate) async fn get_match_analysis_jobs(
     id: Uuid,
     game_no: Option<i32>,
 ) -> Result<Vec<AnalysisComparisonRun>, DomainError> {
-    crate::play::require_review_available(&state.pool, id).await?;
+    crate::play::require_review_available_in(state, id).await?;
     get_match_analysis_jobs_checked(state, id, game_no).await
 }
 
@@ -186,11 +205,18 @@ async fn get_match_analysis_jobs_checked(
     if game_no.is_some() {
         validate_game(state, id, game_no).await?;
     } else {
-        store::get_match(&state.pool, id)
+        store::get_match_on(state, id)
             .await?
             .ok_or_else(DomainError::missing)?;
     }
-    let mut runs = store::match_analysis_jobs_for_scope(&state.pool, id, game_no).await?;
+    let mut runs = match state.library() {
+        Some(library) => {
+            library
+                .read(move |db| crate::match_jobs::sqlite::comparison_runs(db, id, game_no))
+                .await?
+        }
+        None => store::match_analysis_jobs_for_scope(&state.pool, id, game_no).await?,
+    };
     if let Some(game_no) = game_no {
         for run in runs
             .iter_mut()
@@ -215,7 +241,7 @@ pub(super) async fn match_analysis_jobs(
     Path(id): Path<Uuid>,
     query: Result<Query<GameScope>, ApiError>,
 ) -> ApiResult<Json<Vec<AnalysisComparisonRun>>> {
-    crate::play::require_review_available(&state.pool, id).await?;
+    crate::play::require_review_available_in(&state, id).await?;
     let Query(query) = query?;
     Ok(Json(
         get_match_analysis_jobs_checked(&state, id, query.game_no).await?,
@@ -247,10 +273,10 @@ pub(crate) async fn list_move_analyses(
     id: Uuid,
     query: MoveAnalysisQuery,
 ) -> Result<MoveAnalysisPage, DomainError> {
-    let job = store::get_job(&state.pool, id)
+    let job = super::jobs::job_in(state, id)
         .await?
         .ok_or_else(DomainError::missing)?;
-    crate::play::require_job_review_available(&state.pool, &job).await?;
+    crate::play::require_job_review_available_in(state, &job).await?;
     if job.kind != "match" {
         return Err(DomainError::invalid("This job is not a match analysis"));
     }
@@ -278,6 +304,31 @@ pub(crate) async fn list_move_analyses(
         )
         .await?;
     }
+    if let Some(library) = state.library() {
+        let thresholds = library
+            .read(|db| Ok::<_, anyhow::Error>(crate::configuration::sqlite::error_thresholds(db)?))
+            .await?;
+        if let Some(after) = query.after.filter(|n| *n > 0) {
+            let row = library
+                .read(move |db| crate::match_jobs::sqlite::move_cursor(db, after))
+                .await?;
+            check_cursor(id, &query, thresholds, row)?;
+        }
+        let filter = crate::match_jobs::sqlite::MoveFilter {
+            job_id: id,
+            after: query.after.unwrap_or(0),
+            limit: limit(query.limit)?,
+            errors_only: query.errors_only,
+            player: query.player,
+            kind: query.kind,
+            game_no: query.game_no,
+            severity: query.severity.map(MoveSeverity::as_str),
+            thresholds,
+        };
+        return Ok(library
+            .read(move |db| crate::match_jobs::sqlite::move_page(db, &filter))
+            .await?);
+    }
     let thresholds = crate::configuration::store::error_thresholds(&state.pool).await?;
     if let Some(after) = query.after.filter(|n| *n > 0) {
         let row: Option<(Uuid, i32, i32, String, f64, String)> = sqlx::query_as(
@@ -287,23 +338,7 @@ pub(crate) async fn list_move_analyses(
         .fetch_optional(&state.pool)
         .await
         .map_err(anyhow::Error::from)?;
-        let Some((job_id, game_no, player, kind, loss, evaluation_status)) = row else {
-            return Err(DomainError::invalid("Unknown cursor"));
-        };
-        let severity = if matches!(evaluation_status.as_str(), "forced" | "unavailable") {
-            MoveSeverity::None
-        } else {
-            thresholds.classify(loss)
-        };
-        if job_id != id
-            || query.game_no.is_some_and(|n| n != game_no)
-            || query.player.is_some_and(|n| n != player)
-            || query.kind.as_ref().is_some_and(|k| *k != kind)
-            || (query.errors_only && severity == MoveSeverity::None)
-            || query.severity.is_some_and(|grade| grade != severity)
-        {
-            return Err(DomainError::invalid("Cursor does not match the filters"));
-        }
+        check_cursor(id, &query, thresholds, row)?;
     }
     Ok(store::move_analyses_with_thresholds(
         &state.pool,
@@ -318,6 +353,33 @@ pub(crate) async fn list_move_analyses(
         thresholds,
     )
     .await?)
+}
+
+/// Refuse a cursor that names an unknown decision or one the filters exclude.
+fn check_cursor(
+    id: Uuid,
+    query: &MoveAnalysisQuery,
+    thresholds: crate::configuration::ErrorThresholds,
+    row: Option<crate::match_jobs::sqlite::CursorRow>,
+) -> Result<(), DomainError> {
+    let Some((job_id, game_no, player, kind, loss, evaluation_status)) = row else {
+        return Err(DomainError::invalid("Unknown cursor"));
+    };
+    let severity = if matches!(evaluation_status.as_str(), "forced" | "unavailable") {
+        MoveSeverity::None
+    } else {
+        thresholds.classify(loss)
+    };
+    if job_id != id
+        || query.game_no.is_some_and(|n| n != game_no)
+        || query.player.is_some_and(|n| n != player)
+        || query.kind.as_ref().is_some_and(|k| *k != kind)
+        || (query.errors_only && severity == MoveSeverity::None)
+        || query.severity.is_some_and(|grade| grade != severity)
+    {
+        return Err(DomainError::invalid("Cursor does not match the filters"));
+    }
+    Ok(())
 }
 
 #[utoipa::path(get, path="/api/jobs/{id}/moves", params(("id"=Uuid, Path),MoveAnalysisQuery), responses((status=200,body=MoveAnalysisPage),(status=404,body=ErrorBody),(status=422,body=ErrorBody)), tag="Match analysis")]

@@ -2172,6 +2172,10 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.click("checker-subtab-dice", cx);
         window.render_frame(cx);
         assert!(window.find("dice-equity-6x6-grid").visible());
+        assert!(window.find("dice-equity-heatmap-scale").visible());
+        assert!(window.find("dice-equity-volatility").visible());
+        assert!(window.find("dice-equity-extremes").visible());
+        assert!(window.find("dice-selected-roll-delta").visible());
         for first in 1..=6 {
             for second in 1..=6 {
                 assert!(window.find(format!("dice-cell-{first}-{second}")).visible());
@@ -2207,6 +2211,12 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                 .best_notation,
             "13/7 8/7"
         );
+        window.click("dice-best-roll-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).selected_dice_cell, Some([6, 1]));
+        window.click("dice-worst-roll-btn", cx);
+        window.render_frame(cx);
+        assert!(entity.read(cx).selected_dice_cell.is_some());
         window.click("dice-cell-2-6", cx);
         assert!(entity.read(cx).preview.hypothetical_dice.is_none());
         assert!(window.try_find("dice-selected-roll-caption").is_none());
@@ -4023,4 +4033,180 @@ fn statistics_renders_partial_coverage_em_dash_breakdown_and_comparison_without_
         assert!(window.find("analysis-match-comparison").visible());
     })
     .unwrap();
+}
+
+#[test]
+fn dice_heatmap_normalization_is_symmetric_monotonic_and_floored() {
+    use super::candidates::{dice_heatmap_half_span, dice_heatmap_intensity};
+
+    // Flat distribution uses the minimum floor so tiny noise stays near neutral.
+    let flat = DiceDistributionSnapshot {
+        engine: "gnubg".into(),
+        plies: 2,
+        mean_equity: 0.125,
+        rolls: vec![super::state::DiceRollEntry {
+            dice: [6, 1],
+            weight: 2,
+            probability: 2.0 / 36.0,
+            best: Candidate {
+                rank: 1,
+                notation: "13/7 8/7".into(),
+                path: None,
+                equity: 0.130,
+                probabilities: vec![0.5, 0.1, 0.0, 0.5, 0.1, 0.0],
+                plies: Some(2),
+            },
+        }],
+    };
+    let flat_span = dice_heatmap_half_span(&flat);
+    assert!((flat_span - 0.05).abs() < 1e-9);
+    assert!(dice_heatmap_intensity(0.130, 0.125, flat_span) < 0.25);
+
+    // Skewed distribution takes the largest absolute deviation symmetrically.
+    let mut skewed = flat.clone();
+    skewed.rolls[0].best.equity = 0.525; // +0.400 above mean
+    skewed.rolls.push(super::state::DiceRollEntry {
+        dice: [2, 1],
+        weight: 2,
+        probability: 2.0 / 36.0,
+        best: Candidate {
+            rank: 1,
+            notation: "6/5 24/22".into(),
+            path: None,
+            equity: 0.025, // -0.100 below mean
+            probabilities: vec![0.5, 0.1, 0.0, 0.5, 0.1, 0.0],
+            plies: Some(2),
+        },
+    });
+    let span = dice_heatmap_half_span(&skewed);
+    assert!((span - 0.40).abs() < 1e-9);
+
+    // Zero delta maps to neutral 0.0; symmetric deltas have opposite intensities.
+    assert_eq!(dice_heatmap_intensity(0.125, 0.125, span), 0.0);
+    assert_eq!(dice_heatmap_intensity(f64::NAN, 0.125, span), 0.0);
+    let pos_small = dice_heatmap_intensity(0.225, 0.125, span);
+    let neg_small = dice_heatmap_intensity(0.025, 0.125, span);
+    assert!((pos_small + neg_small).abs() < 1e-6);
+
+    // Strict monotonicity across equity values.
+    let neg_max = dice_heatmap_intensity(-0.275, 0.125, span);
+    let pos_max = dice_heatmap_intensity(0.525, 0.125, span);
+    assert!((neg_max + 1.0).abs() < 1e-6);
+    assert!((pos_max - 1.0).abs() < 1e-6);
+    assert!(neg_max < neg_small && neg_small < 0.0 && 0.0 < pos_small && pos_small < pos_max);
+}
+
+#[gpui_kit::test]
+async fn library_changes_close_a_deleted_match_and_refresh_an_edited_one(cx: &mut TestAppContext) {
+    use crate::events::ChangedMatches;
+    use neondojo::domain_error::DomainError;
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let match_id = Uuid::new_v4();
+    let summary = move |white: &str| MatchSummary {
+        id: match_id,
+        source_available: true,
+        filename: "analysis.xg".into(),
+        format: "xg".into(),
+        white: white.into(),
+        black: "Bob".into(),
+        match_length: 5,
+        position_count: 1,
+        created_at: Utc::now(),
+    };
+    let opened = summary("Alice");
+    workspace.update(cx, |ws, cx| {
+        ws.welcome_mode = false;
+        ws.match_id = Some(match_id);
+        ws.match_summary = Some(opened);
+        // Imports and changes to other matches leave the open match alone.
+        ws.on_library_changed(&ChangedMatches::None, cx);
+        ws.on_library_changed(&ChangedMatches::Some(vec![Uuid::new_v4()]), cx);
+        assert_eq!(ws.match_id, Some(match_id));
+    });
+    let observe = |result: Result<
+        (MatchSummary, Option<neondojo::databases::DatabaseMatch>),
+        DomainError,
+    >,
+                   cx: &mut TestAppContext| {
+        cx.update_window(window, |_, _, cx| {
+            workspace.update(cx, |ws, cx| {
+                let read = TokioBridge::spawn_read(cx, async move { result });
+                ws.observe_library_change(match_id, read, cx)
+            })
+        })
+        .unwrap()
+    };
+
+    // An edited match stays open with its new summary.
+    observe(Ok((summary("Alicia"), None)), cx).await;
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.match_id, Some(match_id));
+        assert!(!ws.welcome_mode);
+        assert_eq!(ws.match_summary.as_ref().unwrap().white, "Alicia");
+    });
+
+    // A reply for a match that has since been replaced is ignored.
+    let stale = observe(Err(DomainError::missing()), cx);
+    workspace.update(cx, |ws, _| ws.match_epoch = ws.match_epoch.wrapping_add(1));
+    stale.await;
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.match_id, Some(match_id)));
+
+    // A deleted match closes and Analysis returns to the start view.
+    observe(Err(DomainError::missing()), cx).await;
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.match_id, None);
+        assert!(ws.match_summary.is_none());
+        assert!(ws.welcome_mode);
+    });
+}
+
+#[test]
+fn dice_volatility_and_extremes_weight_doubles_once_and_skip_flat_positions() {
+    use super::candidates::{dice_equity_extremes, dice_equity_std_dev};
+
+    let make_entry = |dice: [i32; 2], weight: i32, equity: f64| super::state::DiceRollEntry {
+        dice,
+        weight,
+        probability: f64::from(weight) / 36.0,
+        best: Candidate {
+            rank: 1,
+            notation: "13/7 8/7".into(),
+            path: None,
+            equity,
+            probabilities: vec![0.5, 0.1, 0.0, 0.5, 0.1, 0.0],
+            plies: Some(2),
+        },
+    };
+
+    // Flat distribution: zero volatility and no distinct extremes.
+    let flat = DiceDistributionSnapshot {
+        engine: "gnubg".into(),
+        plies: 2,
+        mean_equity: -0.5,
+        rolls: vec![make_entry([6, 6], 1, -0.5), make_entry([6, 1], 2, -0.5)],
+    };
+    assert_eq!(dice_equity_std_dev(&flat), Some(0.0));
+    assert!(dice_equity_extremes(&flat).is_none());
+
+    // Weighted volatility: weight 1 at +0.6 and weight 2 at -0.3 -> mean = 0.0,
+    // variance = (1*0.36 + 2*0.09) / 3 = 0.18 -> std_dev = sqrt(0.18).
+    let weighted = DiceDistributionSnapshot {
+        engine: "gnubg".into(),
+        plies: 2,
+        mean_equity: 0.0,
+        rolls: vec![make_entry([6, 6], 1, 0.6), make_entry([2, 1], 2, -0.3)],
+    };
+    let sigma = dice_equity_std_dev(&weighted).unwrap();
+    assert!((sigma - 0.18_f64.sqrt()).abs() < 1e-9);
+    let (worst, best) = dice_equity_extremes(&weighted).unwrap();
+    assert_eq!(worst.dice, [2, 1]);
+    assert_eq!(best.dice, [6, 6]);
 }

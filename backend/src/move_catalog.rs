@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
+pub(crate) mod sqlite;
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, sqlx::FromRow)]
 pub struct StoredMove {
     pub id: Uuid,
@@ -175,6 +177,9 @@ pub(crate) async fn load_game_decisions(
     id: Uuid,
     game_no: i32,
 ) -> Result<GameDecisions, crate::domain_error::DomainError> {
+    if state.library().is_some() {
+        return sqlite::game_decisions(state, id, game_no).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     crate::play::require_review_available_on(&mut *tx, id).await?;
     let cataloged: Option<bool> =
@@ -225,6 +230,9 @@ pub(crate) async fn load_move(
     state: &AppState,
     id: Uuid,
 ) -> Result<StoredMove, crate::domain_error::DomainError> {
+    if state.library().is_some() {
+        return sqlite::load_move(state, id).await;
+    }
     let event: Option<StoredMove> = sqlx::query_as("SELECT * FROM match_moves WHERE id=$1")
         .bind(id)
         .fetch_optional(&state.pool)

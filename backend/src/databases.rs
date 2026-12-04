@@ -49,12 +49,25 @@ pub(crate) use routes::{
     update_database_service, update_metadata_service,
 };
 pub use source_metadata::{SourceMetadata, backfill_source_metadata, source_metadata};
+pub(crate) use sqlite::library_database_exists as library_database_exists_on_library;
 
 /// [`browse`] on the store `state` runs on.
 pub async fn browse_in(state: &AppState, query: LibraryQuery) -> ApiResult<LibraryPage> {
     match state.library() {
         Some(library) => browse_library(library, query).await,
         None => browse(&state.pool, query).await,
+    }
+}
+
+/// [`unrated_match_ids`] on the store `state` runs on.
+pub(crate) async fn unrated_match_ids_in(
+    state: &AppState,
+    player_id: Uuid,
+    virtual_profile: bool,
+) -> ApiResult<Vec<Uuid>> {
+    match state.library() {
+        Some(library) => unrated_match_ids_on_library(library, player_id, virtual_profile).await,
+        None => unrated_match_ids(&state.pool, player_id, virtual_profile).await,
     }
 }
 
@@ -81,6 +94,33 @@ pub(crate) async fn library_bulk_job_statuses_in(
         Some(library) => sqlite::bulk_job_statuses(library, job_ids.to_vec()).await,
         None => library_bulk_job_statuses(&state.pool, job_ids).await,
     }
+}
+
+/// [`library_analysis_statuses_in`] and [`library_bulk_job_statuses_in`]
+/// from one snapshot, so a commit between the reads cannot give a row and the
+/// bulk panel different statuses.
+pub(crate) async fn library_job_statuses_in(
+    state: &AppState,
+    match_ids: &[Uuid],
+    changed_job: Option<Uuid>,
+    job_ids: &[Uuid],
+) -> anyhow::Result<(Vec<(Uuid, Option<String>)>, Vec<LibraryBulkJobStatus>)> {
+    if let Some(library) = state.library() {
+        let (match_ids, job_ids) = (match_ids.to_vec(), job_ids.to_vec());
+        return library
+            .read(move |db| {
+                Ok((
+                    library_analysis_statuses_on_connection(db, &match_ids, changed_job)?,
+                    sqlite::bulk_job_statuses_in(db, &job_ids)?,
+                ))
+            })
+            .await;
+    }
+    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
+    let rows = library_analysis_statuses(&mut *tx, match_ids, changed_job).await?;
+    let bulk = library_bulk_job_statuses(&mut *tx, job_ids).await?;
+    tx.commit().await?;
+    Ok((rows, bulk))
 }
 
 /// The library row of one match on the store `state` runs on.

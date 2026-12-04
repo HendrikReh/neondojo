@@ -25,12 +25,12 @@ mod table;
 mod tests;
 
 use crate::app_context::DesktopAppContext;
-use crate::events::WorkspaceEvent;
+use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::{current_locale, format_domain_error, localized_input};
 use crate::local_state::LocalUiState;
 use crate::theme::NeonTheme;
 use crate::tokio_bridge::{ReadTask, TokioBridge};
-use crate::ui::drop_zone::{DroppedMatchBatch, collect_dropped_match_files};
+use crate::ui::drop_zone::{DroppedMatchBatch, collect_match_files_in_background};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ParentElement,
@@ -498,12 +498,17 @@ impl LibraryWorkspace {
     }
 
     /// Imports files and/or recursive folders (for example from Finder drop or menu actions).
+    /// The folder walk runs on the background executor; the import starts once it finishes.
     pub fn import_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
-        let batch = collect_dropped_match_files(&paths);
-        self.start_import_batch(batch, cx);
+        let walk = collect_match_files_in_background(paths, cx);
+        cx.spawn(async move |this, cx| {
+            let batch = walk.await;
+            let _ = this.update(cx, |ws, cx| ws.start_import_batch(batch, cx));
+        })
+        .detach();
     }
 
     /// Refreshes databases, match table, and active duplicate results after an external mutation.
@@ -766,16 +771,23 @@ impl LibraryWorkspace {
         if !response.results.is_empty() {
             self.last_batch_banner = Some(BatchResult::Actions(summary));
         }
-        self.on_library_mutation_completed(cx);
+        let changed = response.results.iter().map(|item| item.match_id).collect();
+        self.on_library_mutation_completed(ChangedMatches::Some(changed), cx);
     }
 
-    pub(super) fn on_library_mutation_completed(&mut self, cx: &mut Context<Self>) {
+    /// Reloads the library and tells other workspaces which existing matches
+    /// the change may have deleted or edited.
+    pub(super) fn on_library_mutation_completed(
+        &mut self,
+        changed: ChangedMatches,
+        cx: &mut Context<Self>,
+    ) {
         self.reload_all(cx);
         if self.active_search_panel == Some(SearchPanelKind::Duplicates) && self.duplicates.searched
         {
             self.load_duplicates(false, cx);
         }
-        cx.emit(WorkspaceEvent::LibraryMutated);
+        cx.emit(WorkspaceEvent::LibraryMutated { changed });
         cx.notify();
     }
 
@@ -1266,7 +1278,7 @@ impl LibraryWorkspace {
                         else {
                             // A newer import owns the panel. Refresh the library when this run finishes.
                             if maybe_row.is_none() {
-                                ws.on_library_mutation_completed(cx);
+                                ws.on_library_mutation_completed(ChangedMatches::None, cx);
                             }
                             return;
                         };
@@ -1276,7 +1288,7 @@ impl LibraryWorkspace {
                             run.finish(stopped);
                             let open = run.completed_match_to_open();
                             if run.imported > 0 || run.duplicates > 0 {
-                                ws.on_library_mutation_completed(cx);
+                                ws.on_library_mutation_completed(ChangedMatches::None, cx);
                             }
                             if let Some(match_id) = open {
                                 cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
@@ -1414,20 +1426,9 @@ impl Render for LibraryWorkspace {
             .bg(p.bg)
             .text_color(p.text)
             .when(!import_running, |this| {
-                this.on_drop::<gpui_kit::ExternalPaths>(move |paths, window, cx| {
+                this.on_drop::<gpui_kit::ExternalPaths>(move |paths, _window, cx| {
                     let dropped = paths.paths().to_vec();
-                    let ent = ent_drop.clone();
-                    let bg_task = cx.background_executor().spawn(async move {
-                        crate::ui::drop_zone::collect_dropped_match_files(&dropped)
-                    });
-                    window
-                        .spawn(cx, async move |cx| {
-                            let batch = bg_task.await;
-                            let _ = cx.update(|_window, cx| {
-                                ent.update(cx, |ws, cx| ws.start_import_batch(batch, cx));
-                            });
-                        })
-                        .detach();
+                    ent_drop.update(cx, |ws, cx| ws.import_paths(dropped, cx));
                 })
             })
             .child(self.render_database_sidebar(p, locale, window, cx))

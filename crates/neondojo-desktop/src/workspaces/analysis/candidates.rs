@@ -16,7 +16,7 @@ use super::candidate_data::{
 };
 use super::state::{
     Action2Cb, ActionCb, CheckerSubTab, ClickCb, CompareEngineSlot, DiceDistributionSnapshot,
-    DiceTabState, same_roll,
+    DiceRollEntry, DiceTabState, same_roll,
 };
 use super::{AnalysisWorkspace, comparison_picker::comparison_picker};
 use crate::i18n::current_locale;
@@ -1470,6 +1470,153 @@ fn render_dice_subtab(props: &CheckerViewProps<'_>, cx: &App) -> impl IntoElemen
         .into_any_element()
 }
 
+/// Floor for the symmetric half-span around `mean_equity` so near-flat
+/// positions (e.g. closed boards or trivial bearoffs) stay softly tinted near
+/// neutral instead of saturating tiny rounding noise.
+const DICE_HEATMAP_MIN_HALF_SPAN: f64 = 0.05;
+
+/// Mild power curve (`|Δ / span|^0.75`) that keeps moderate swings legible
+/// even when one extreme double dominates the spread, while remaining strictly
+/// monotonic and symmetric around `mean_equity`.
+const DICE_HEATMAP_GAMMA: f64 = 0.75;
+
+pub(super) fn dice_heatmap_half_span(dist: &DiceDistributionSnapshot) -> f64 {
+    let max_abs_delta = dist
+        .rolls
+        .iter()
+        .map(|r| (r.best.equity - dist.mean_equity).abs())
+        .filter(|d| d.is_finite())
+        .fold(0.0_f64, f64::max);
+    max_abs_delta.max(DICE_HEATMAP_MIN_HALF_SPAN)
+}
+
+pub(super) fn dice_heatmap_intensity(equity: f64, mean_equity: f64, half_span: f64) -> f32 {
+    if !equity.is_finite() || !mean_equity.is_finite() || !half_span.is_finite() || half_span <= 0.0
+    {
+        return 0.0;
+    }
+    let delta = equity - mean_equity;
+    if delta == 0.0 {
+        return 0.0;
+    }
+    let normalized = (delta.abs() / half_span).clamp(0.0, 1.0);
+    let curved = normalized.powf(DICE_HEATMAP_GAMMA) as f32;
+    if delta > 0.0 { curved } else { -curved }
+}
+
+pub(super) fn dice_equity_std_dev(dist: &DiceDistributionSnapshot) -> Option<f64> {
+    if !dist.mean_equity.is_finite() {
+        return None;
+    }
+    let mut weighted_sq = 0.0_f64;
+    let mut total_weight = 0.0_f64;
+    for r in &dist.rolls {
+        if r.weight > 0 && r.best.equity.is_finite() {
+            let w = f64::from(r.weight);
+            let d = r.best.equity - dist.mean_equity;
+            weighted_sq += w * d * d;
+            total_weight += w;
+        }
+    }
+    if total_weight <= 0.0 {
+        return None;
+    }
+    Some((weighted_sq / total_weight).sqrt())
+}
+
+pub(super) fn dice_equity_extremes(
+    dist: &DiceDistributionSnapshot,
+) -> Option<(&DiceRollEntry, &DiceRollEntry)> {
+    let canonical = |dice: [i32; 2]| (dice[0].max(dice[1]), dice[0].min(dice[1]));
+    let mut worst: Option<&DiceRollEntry> = None;
+    let mut best: Option<&DiceRollEntry> = None;
+    for r in dist.rolls.iter().filter(|r| r.best.equity.is_finite()) {
+        worst = Some(match worst {
+            None => r,
+            Some(cur) => {
+                let cmp = r
+                    .best
+                    .equity
+                    .total_cmp(&cur.best.equity)
+                    .then_with(|| cur.weight.cmp(&r.weight))
+                    .then_with(|| canonical(r.dice).cmp(&canonical(cur.dice)));
+                if cmp.is_lt() { r } else { cur }
+            }
+        });
+        best = Some(match best {
+            None => r,
+            Some(cur) => {
+                let cmp = r
+                    .best
+                    .equity
+                    .total_cmp(&cur.best.equity)
+                    .then_with(|| r.weight.cmp(&cur.weight))
+                    .then_with(|| canonical(cur.dice).cmp(&canonical(r.dice)));
+                if cmp.is_gt() { r } else { cur }
+            }
+        });
+    }
+    let (w, b) = (worst?, best?);
+    if (b.best.equity - w.best.equity).abs() <= 1e-6 {
+        return None;
+    }
+    Some((w, b))
+}
+
+fn render_dice_heatmap_scale(half_span: f64, locale: Locale, p: NeonPalette) -> impl IntoElement {
+    const HALF_SEGMENTS: usize = 10;
+
+    let half_bar = |sign: f64| {
+        let mut bar = div()
+            .flex_1()
+            .h(px(7.0))
+            .h_flex()
+            .rounded(px(3.5))
+            .overflow_hidden()
+            .border_1()
+            .border_color(p.border);
+        for i in 0..HALF_SEGMENTS {
+            let frac = i as f64 / (HALF_SEGMENTS - 1) as f64;
+            let u = if sign < 0.0 { -(1.0 - frac) } else { frac };
+            let intensity = dice_heatmap_intensity(u * half_span, 0.0, half_span);
+            let (bg, _) = p.equity_heatmap_colors(intensity);
+            bar = bar.child(div().flex_1().h_full().bg(bg));
+        }
+        bar
+    };
+
+    div()
+        .id("dice-equity-heatmap-scale")
+        .test_support()
+        .h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_micro()
+                .tabular_nums()
+                .text_color(p.muted)
+                .child(format_equity(locale, -half_span)),
+        )
+        .child(half_bar(-1.0))
+        .child(
+            div()
+                .text_micro()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child("Ø"),
+        )
+        .child(half_bar(1.0))
+        .child(
+            div()
+                .text_micro()
+                .tabular_nums()
+                .text_color(p.muted)
+                .child(format_equity(locale, half_span)),
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_dice_matrix(
     position: &Position,
@@ -1489,6 +1636,9 @@ fn render_dice_matrix(
         .map(|dice| dice.map(i32::from))
         .or(actual_dice)
         .unwrap_or([1, 1]);
+    let half_span = dice_heatmap_half_span(dist);
+    let volatility = dice_equity_std_dev(dist);
+    let extremes = dice_equity_extremes(dist);
     let on_recalc = callbacks.on_dice_recalculate_dialog.clone();
 
     let summary_bar = div()
@@ -1507,10 +1657,31 @@ fn render_dice_matrix(
         .child(I18n::t(locale, "app", "analysis.combinations"))
         .child(
             div()
-                .text_table()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
-                .child(format!("Ø {}", format_equity(locale, dist.mean_equity))),
+                .h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .tabular_nums()
+                .child(
+                    div()
+                        .text_table()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(format!("Ø {}", format_equity(locale, dist.mean_equity))),
+                )
+                .when_some(volatility, |el, sigma| {
+                    let vol_tip = I18n::t(locale, "app", "analysis.volatilityTooltip").to_owned();
+                    el.child(
+                        div()
+                            .id("dice-equity-volatility")
+                            .test_support()
+                            .text_meta()
+                            .text_color(p.muted)
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(vol_tip.clone()).build(window, cx)
+                            })
+                            .child(format!("σ {}", format_decimal(locale, sigma, 3, 3))),
+                    )
+                }),
         )
         .child(
             div()
@@ -1561,8 +1732,11 @@ fn render_dice_matrix(
             let actual = actual_dice.is_some_and(|dice| same_roll(dice, [a, b]));
             let selected = same_roll(selected, [a, b]);
             let (bg, fg) = match roll {
-                Some(r) if r.best.equity >= dist.mean_equity => (p.success_bg, p.success_text),
-                Some(_) => (p.warning_bg, p.warning_text),
+                Some(r) => {
+                    let intensity =
+                        dice_heatmap_intensity(r.best.equity, dist.mean_equity, half_span);
+                    p.equity_heatmap_colors(intensity)
+                }
                 None => (p.surface_alt, p.muted),
             };
             let equity = roll
@@ -1582,6 +1756,10 @@ fn render_dice_matrix(
                     ("move", notation.into()),
                 ],
             );
+            if let Some(r) = roll {
+                let delta = r.best.equity - dist.mean_equity;
+                title.push_str(&format!(" · Δ {}", format_equity(locale, delta)));
+            }
             if actual {
                 title.push_str(&format!(" · {rolled_label}"));
             }
@@ -1610,12 +1788,12 @@ fn render_dice_matrix(
                             .w_full()
                             .v_flex()
                             .items_center()
-                            .py(px(4.0))
+                            .py(px(3.0))
                             .gap(px(1.0))
                             .bg(bg)
                             .text_color(fg)
                             .rounded(px(3.0))
-                            .border_1()
+                            .border_2()
                             .border_color(if selected { p.accent } else { bg })
                             .child(div().text_micro().child(format!("{a} · {b}")))
                             .child(
@@ -1630,9 +1808,69 @@ fn render_dice_matrix(
         grid = grid.child(row);
     }
 
+    let extremes_row = extremes.map(|(worst, best)| {
+        let extreme_chip = |id: &'static str, label_key: &'static str, entry: &DiceRollEntry| {
+            let [a, b] = entry.dice;
+            let eq = format_equity(locale, entry.best.equity);
+            let intensity = dice_heatmap_intensity(entry.best.equity, dist.mean_equity, half_span);
+            let (bg, fg) = p.equity_heatmap_colors(intensity);
+            let preview = Some(
+                entry
+                    .best
+                    .path
+                    .as_ref()
+                    .unwrap_or(&entry.best.notation)
+                    .clone(),
+            );
+            let on_select = callbacks.on_dice_cell_click.clone();
+            let label = format!("{}: {a}–{b} ({eq})", I18n::t(locale, "app", label_key));
+            gpui_kit::base::Button::new(id)
+                .h_flex()
+                .items_center()
+                .gap(px(5.0))
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .bg(bg)
+                .text_color(fg)
+                .text_micro()
+                .font_weight(FontWeight::SEMIBOLD)
+                .tabular_nums()
+                .cursor_pointer()
+                .role(gpui_kit::accesskit::Role::Button)
+                .aria_label(label.clone())
+                .on_click(move |_, w, cx| on_select([a as u8, b as u8], preview.clone(), w, cx))
+                .child(label)
+        };
+        div()
+            .id("dice-equity-extremes")
+            .test_support()
+            .h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(extreme_chip(
+                "dice-worst-roll-btn",
+                "analysis.worstRoll",
+                worst,
+            ))
+            .child(extreme_chip(
+                "dice-best-roll-btn",
+                "analysis.bestRoll",
+                best,
+            ))
+    });
+
     let detail = dist.find_roll(selected[0], selected[1]).map(|entry| {
         let [a, b] = entry.dice;
         let probability = format_percent(locale, entry.probability, 2);
+        let delta = entry.best.equity - dist.mean_equity;
+        let (delta_bg, delta_fg) = p.equity_heatmap_colors(dice_heatmap_intensity(
+            entry.best.equity,
+            dist.mean_equity,
+            half_span,
+        ));
         div()
             .id("dice-selected-roll-caption")
             .test_support()
@@ -1641,6 +1879,7 @@ fn render_dice_matrix(
             .items_center()
             .gap(px(10.0))
             .text_table()
+            .tabular_nums()
             .child(
                 div()
                     .font_weight(FontWeight::BOLD)
@@ -1651,6 +1890,19 @@ fn render_dice_matrix(
                 div()
                     .font_weight(FontWeight::BOLD)
                     .child(format_equity(locale, entry.best.equity)),
+            )
+            .child(
+                div()
+                    .id("dice-selected-roll-delta")
+                    .test_support()
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(3.0))
+                    .bg(delta_bg)
+                    .text_color(delta_fg)
+                    .text_micro()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("Δ {}", format_equity(locale, delta))),
             )
             .when(
                 actual_dice.is_some_and(|dice| same_roll(dice, selected)),
@@ -1681,6 +1933,8 @@ fn render_dice_matrix(
         .gap(px(9.0))
         .child(summary_bar)
         .child(grid)
+        .child(render_dice_heatmap_scale(half_span, locale, p))
+        .children(extremes_row)
         .children(detail)
         .child(div().text_meta().text_color(p.muted).child(legend))
 }

@@ -34,7 +34,7 @@ pub mod setup_dialog;
 pub mod turn;
 
 use crate::app_context::DesktopAppContext;
-use crate::events::WorkspaceEvent;
+use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::{current_locale, format_domain_error};
 use crate::keybindings::{
     CTX_BOARD_REVIEW, CTX_PLAY, CTX_PLAY_SETUP, OfferDouble, PrimaryPlayStep, RequestHint,
@@ -797,7 +797,9 @@ impl PlayWorkspace {
                 cx.emit(WorkspaceEvent::PlaySwitchedToCompetition { match_id });
             }
             PlaySessionEvent::LibraryMutated => {
-                cx.emit(WorkspaceEvent::LibraryMutated);
+                cx.emit(WorkspaceEvent::LibraryMutated {
+                    changed: ChangedMatches::None,
+                });
             }
             PlaySessionEvent::Error(err) => {
                 self.threshold_saving = false;
@@ -4002,5 +4004,354 @@ pub(crate) mod tests {
             assert!(window.try_find("play-result-take-back").is_none());
         })
         .expect("ended money session hides take back");
+    }
+
+    #[test]
+    fn visible_history_start_clears_prior_games_only_for_money_games() {
+        use crate::workspaces::play::history::visible_history_start;
+        use neondojo::model::{GameResult, GameResultReason};
+        use neondojo::play::PlayGameResult;
+
+        let game1_result = PlayGameResult {
+            game_no: 1,
+            history_index: 1,
+            result: GameResult {
+                winner: 0,
+                points: 1,
+                cube: 1,
+                multiplier: Some(1),
+                reason: GameResultReason::Single,
+                scores_after: [1, 0],
+            },
+        };
+        let game2_result = PlayGameResult {
+            game_no: 2,
+            history_index: 3,
+            result: GameResult {
+                winner: 1,
+                points: 2,
+                cube: 2,
+                multiplier: Some(1),
+                reason: GameResultReason::Drop,
+                scores_after: [1, 2],
+            },
+        };
+
+        let mut session = make_session(PlayPhase::GameOver, PlayMode::Competition);
+        session.match_length = 0;
+        session.game_no = 1;
+        session.history = vec![
+            PlayHistory {
+                player: 0,
+                dice: vec![3, 1],
+                notation: "8/5 6/5".into(),
+            },
+            PlayHistory {
+                player: 1,
+                dice: vec![],
+                notation: "resign".into(),
+            },
+        ];
+        session.game_results = Some(vec![game1_result.clone()]);
+        assert_eq!(visible_history_start(&session), 0);
+
+        // Next game starts -> move history clears to empty (starts at len == 2).
+        session.game_no = 2;
+        session.phase = PlayPhase::OpeningRoll;
+        assert_eq!(visible_history_start(&session), 2);
+
+        // Moves in Game 2 start right after Game 1's final move.
+        session.phase = PlayPhase::Move;
+        session.history.push(PlayHistory {
+            player: 0,
+            dice: vec![6, 1],
+            notation: "13/7 8/7".into(),
+        });
+        assert_eq!(visible_history_start(&session), 2);
+
+        // Review state rejects prior-game indices and accepts current-game indices.
+        let mut review = PlayHistoryReviewState::default();
+        assert!(!review.select(&session, 0));
+        assert!(!review.select(&session, 1));
+        assert!(review.select(&session, 2));
+        assert_eq!(review.selected_index(Some(&session)), Some(2));
+
+        // Finishing Game 2 keeps Game 2 visible (not Game 1).
+        session.history.push(PlayHistory {
+            player: 1,
+            dice: vec![],
+            notation: "drop".into(),
+        });
+        session.phase = PlayPhase::GameOver;
+        session.game_results = Some(vec![game1_result.clone(), game2_result.clone()]);
+        assert_eq!(visible_history_start(&session), 2);
+
+        // Ending the money session keeps the just-finished game's moves visible.
+        session.phase = PlayPhase::MatchOver;
+        session.money_session_ended = true;
+        assert_eq!(visible_history_start(&session), 2);
+
+        // Starting Game 3 clears Game 1 & Game 2.
+        session.money_session_ended = false;
+        session.game_no = 3;
+        session.phase = PlayPhase::OpeningRoll;
+        assert_eq!(visible_history_start(&session), 4);
+
+        // Fallback when game_results is missing on a fresh game opening clears history.
+        session.game_results = None;
+        assert_eq!(visible_history_start(&session), 4);
+
+        // Point matches keep the entire match history across games.
+        session.match_length = 5;
+        session.game_results = Some(vec![game1_result, game2_result]);
+        assert_eq!(visible_history_start(&session), 0);
+        assert!(review.select(&session, 0));
+    }
+
+    #[gpui_kit::test]
+    async fn money_game_move_history_panel_clears_on_new_game_while_point_match_retains_history(
+        cx: &mut TestAppContext,
+    ) {
+        use neondojo::model::{GameResult, GameResultReason};
+        use neondojo::play::PlayGameResult;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Paper, ThemeMode::Light, false, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let (window, play) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play window");
+
+        let game1_result = PlayGameResult {
+            game_no: 1,
+            history_index: 1,
+            result: GameResult {
+                winner: 0,
+                points: 1,
+                cube: 1,
+                multiplier: Some(1),
+                reason: GameResultReason::Single,
+                scores_after: [1, 0],
+            },
+        };
+
+        // 1. Money game Game 1 finished: shows Game 1's 2 moves and its result summary.
+        let mut money = make_session(PlayPhase::GameOver, PlayMode::Competition);
+        let session_id = money.id;
+        money.match_length = 0;
+        money.game_no = 1;
+        money.scores = [1, 0];
+        money.history = vec![
+            PlayHistory {
+                player: 0,
+                dice: vec![3, 1],
+                notation: "8/5 6/5".into(),
+            },
+            PlayHistory {
+                player: 1,
+                dice: vec![],
+                notation: "resign".into(),
+            },
+        ];
+        money.game_results = Some(vec![game1_result.clone()]);
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(money.clone(), false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("play-history-count").label(), Some("2"));
+            assert!(
+                window
+                    .find(format!("play-history-row-{session_id}-0"))
+                    .visible()
+            );
+            assert!(
+                window
+                    .find(format!("play-history-row-{session_id}-1"))
+                    .visible()
+            );
+            assert!(
+                window
+                    .find(format!("play-history-result-{session_id}-1"))
+                    .visible()
+            );
+        })
+        .expect("verify Game 1 money history");
+
+        // 2. Game 2 starts (OpeningRoll): Game 1's rows and result are cleared, count is 0.
+        let mut game2_opening = money.clone();
+        game2_opening.version += 1;
+        game2_opening.game_no = 2;
+        game2_opening.position.game_no = 2;
+        game2_opening.phase = PlayPhase::OpeningRoll;
+        game2_opening.manual_dice = true;
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(game2_opening.clone(), false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("play-history-count").label(), Some("0"));
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-0"))
+                    .is_none()
+            );
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-1"))
+                    .is_none()
+            );
+            assert!(
+                window
+                    .try_find(format!("play-history-result-{session_id}-1"))
+                    .is_none()
+            );
+        })
+        .expect("verify Game 2 opening clears money move history");
+
+        // 3. Game 2 first move plays: only Game 2's row appears, numbered 1, and reviewing it
+        //    labels it move 1 of Game 2 while still fetching global snapshot index 2.
+        let mut game2_move = game2_opening.clone();
+        game2_move.version += 1;
+        game2_move.phase = PlayPhase::Roll;
+        game2_move.manual_dice = false;
+        game2_move.history.push(PlayHistory {
+            player: 0,
+            dice: vec![6, 1],
+            notation: "13/7 8/7".into(),
+        });
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(game2_move.clone(), false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("play-history-count").label(), Some("1"));
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-0"))
+                    .is_none()
+            );
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-1"))
+                    .is_none()
+            );
+            let row = window.find(format!("play-history-row-{session_id}-2"));
+            assert!(row.visible());
+            assert_eq!(
+                row.label().map(|t| t.starts_with('1')),
+                Some(true),
+                "first row in Game 2 should be numbered 1, got {:?}",
+                row.label()
+            );
+
+            // Seed full backend snapshots (0..3) and verify reviewing Game 2 move 1 works
+            // while selecting prior-game indices is rejected.
+            play.update(cx, |ws, cx| {
+                let session = ws.session(cx).unwrap().clone();
+                ws.review
+                    .set_snapshots(neondojo::play::PlayHistorySnapshots {
+                        session_id: session.id,
+                        version: session.version,
+                        items: vec![
+                            neondojo::play::PlayHistorySnapshot {
+                                index: 0,
+                                game_no: 1,
+                                move_no: 1,
+                                kind: "checker".into(),
+                                before: session.position.clone(),
+                                after: session.position.clone(),
+                            },
+                            neondojo::play::PlayHistorySnapshot {
+                                index: 1,
+                                game_no: 1,
+                                move_no: 1,
+                                kind: "resign".into(),
+                                before: session.position.clone(),
+                                after: session.position.clone(),
+                            },
+                            neondojo::play::PlayHistorySnapshot {
+                                index: 2,
+                                game_no: 2,
+                                move_no: 1,
+                                kind: "checker".into(),
+                                before: session.position.clone(),
+                                after: session.position.clone(),
+                            },
+                        ],
+                    });
+                ws.select_history_index(0, window, cx);
+                assert!(!ws.review.is_active(Some(&session)));
+                ws.select_history_index(2, window, cx);
+                assert_eq!(ws.review.selected_index(Some(&session)), Some(2));
+            });
+            window.render_frame(cx);
+            let heading = window
+                .find("play-history-review-heading")
+                .label()
+                .unwrap_or_default()
+                .to_string();
+            assert!(
+                heading.contains("1") && heading.contains("2") && !heading.contains("3"),
+                "expected Game 2 move 1 heading, got {heading:?}"
+            );
+        })
+        .expect("verify Game 2 move row numbering and review");
+
+        // 4. Point match Game 2 still retains Game 1's rows and result divider.
+        let mut point_match = game2_move;
+        point_match.version += 1;
+        point_match.match_length = 5;
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(point_match, false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("play-history-count").label(), Some("3"));
+            assert!(
+                window
+                    .find(format!("play-history-row-{session_id}-0"))
+                    .visible()
+            );
+            assert!(
+                window
+                    .find(format!("play-history-result-{session_id}-1"))
+                    .visible()
+            );
+            assert!(
+                window
+                    .find(format!("play-history-row-{session_id}-2"))
+                    .visible()
+            );
+        })
+        .expect("verify point match retains full match history across games");
     }
 }

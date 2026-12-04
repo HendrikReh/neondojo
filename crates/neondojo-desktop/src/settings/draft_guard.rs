@@ -424,12 +424,7 @@ impl SettingsDraft {
             || serde_json::to_value(&self.draft_config).ok()
                 != serde_json::to_value(&self.saved_config).ok();
 
-        let host_dirty = self.draft_host.gnubg_path != self.saved_host.gnubg_path
-            || self.draft_host.gnubg_threads != self.saved_host.gnubg_threads
-            || self.draft_host.gnubg_play_threads != self.saved_host.gnubg_play_threads
-            || self.draft_host.open_sage_threads != self.saved_host.open_sage_threads
-            || self.draft_host.open_sage_play_threads != self.saved_host.open_sage_play_threads
-            || self.draft_host.parallel_analysis_jobs != self.saved_host.parallel_analysis_jobs
+        let host_dirty = !same_host_fields(&self.draft_host, &self.saved_host)
             || self.draft_sage_path.trim() != self.saved_sage_path.trim();
 
         let my_profile_dirty = self.draft_my_player_profile != self.saved_my_player_profile;
@@ -471,6 +466,28 @@ impl SettingsDraft {
         self.tutor_threshold_str = format_threshold(self.saved_config.play.tutor_threshold);
     }
 
+    /// Takes host settings read again after a profile change. Saving or
+    /// switching a profile copies its play and analysis defaults into the host
+    /// settings and raises their version, so the next host save would otherwise
+    /// be refused as a conflict. Unapplied host edits are kept. Returns `false`
+    /// and leaves the draft unchanged when another writer changed a host field
+    /// while edits are pending, so Apply still reports that conflict.
+    pub fn rebase_host(&mut self, latest: AppSettings) -> bool {
+        if same_host_fields(&latest, &self.saved_host) {
+            let mut draft = latest.clone();
+            copy_host_fields(&self.draft_host, &mut draft);
+            self.saved_host = latest;
+            self.draft_host = draft;
+            true
+        } else if same_host_fields(&self.draft_host, &self.saved_host) {
+            self.saved_host = latest.clone();
+            self.draft_host = latest;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Builds a synchronized [`AppSettings`] payload for `save_settings`.
     pub fn host_settings_payload(&self) -> AppSettings {
         let mut s = self.draft_host.clone();
@@ -495,6 +512,26 @@ impl SettingsDraft {
         };
         s
     }
+}
+
+/// Whether two host settings agree on the fields that only `save_settings`
+/// writes: the GNUbg path, thread limits and parallel analysis jobs.
+pub(crate) fn same_host_fields(a: &AppSettings, b: &AppSettings) -> bool {
+    a.gnubg_path == b.gnubg_path
+        && a.gnubg_threads == b.gnubg_threads
+        && a.gnubg_play_threads == b.gnubg_play_threads
+        && a.open_sage_threads == b.open_sage_threads
+        && a.open_sage_play_threads == b.open_sage_play_threads
+        && a.parallel_analysis_jobs == b.parallel_analysis_jobs
+}
+
+fn copy_host_fields(from: &AppSettings, to: &mut AppSettings) {
+    to.gnubg_path = from.gnubg_path.clone();
+    to.gnubg_threads = from.gnubg_threads;
+    to.gnubg_play_threads = from.gnubg_play_threads;
+    to.open_sage_threads = from.open_sage_threads;
+    to.open_sage_play_threads = from.open_sage_play_threads;
+    to.parallel_analysis_jobs = from.parallel_analysis_jobs;
 }
 
 /// Converts [`ConfigurationUiTheme`] into [`NeonPaletteId`].
@@ -698,5 +735,50 @@ mod tests {
         // Discard resets all 3 destinations cleanly
         draft.discard();
         assert!(!draft.is_dirty());
+    }
+
+    #[test]
+    fn rebase_host_takes_a_new_version_but_keeps_edits_and_real_conflicts() {
+        let draft_with = |host: AppSettings| {
+            let cfg = default_profile_configuration(
+                Locale::En,
+                NeonPaletteId::Graphite,
+                ThemeMode::System,
+                &LocalUiState::default(),
+            );
+            SettingsDraft::new(cfg, 1, host, None)
+        };
+        let saved = default_host_settings("gnubg");
+
+        // Only the version and the copied profile defaults changed: the
+        // pending thread edit is kept on top of the new version.
+        let mut draft = draft_with(saved.clone());
+        draft.draft_host.gnubg_threads = Some(2);
+        let mut latest = saved.clone();
+        latest.version += 1;
+        latest.player_name = "Bob".into();
+        assert!(draft.rebase_host(latest.clone()));
+        assert_eq!(draft.saved_host.version, latest.version);
+        assert_eq!(draft.saved_host.player_name, "Bob");
+        assert_eq!(draft.draft_host.version, latest.version);
+        assert_eq!(draft.draft_host.gnubg_threads, Some(2));
+        assert!(draft.dirty_destinations().host_engines);
+
+        // A host field changed elsewhere with no pending edits: adopt it.
+        let mut draft = draft_with(saved.clone());
+        let mut elsewhere = saved.clone();
+        elsewhere.version += 1;
+        elsewhere.gnubg_path = "/elsewhere/gnubg".into();
+        assert!(draft.rebase_host(elsewhere.clone()));
+        assert_eq!(draft.draft_host.gnubg_path, "/elsewhere/gnubg");
+        assert!(!draft.is_dirty());
+
+        // A host field changed elsewhere while edits are pending: keep the
+        // old version so the next Apply reports the conflict.
+        let mut draft = draft_with(saved.clone());
+        draft.draft_host.gnubg_threads = Some(2);
+        assert!(!draft.rebase_host(elsewhere));
+        assert_eq!(draft.saved_host.version, saved.version);
+        assert_eq!(draft.draft_host.gnubg_threads, Some(2));
     }
 }

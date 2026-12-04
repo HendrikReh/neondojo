@@ -49,7 +49,7 @@ use self::state::{
     MoveHistoryFilter, NoteDraft, NoteTargetKey, NotesDraftCache, build_interleaved_move_rows,
 };
 use crate::app_context::DesktopAppContext;
-use crate::events::WorkspaceEvent;
+use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::{UiText, localized_input};
 use crate::keybindings::{
     AnalyzeGame, AnalyzeMatch, CTX_ANALYSIS, CTX_BOARD_REVIEW, CopyPositionId, NextError,
@@ -69,8 +69,8 @@ use gpui_kit::{
     App, AppContext, BorrowAppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement, IntoElement, KeyContext, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, UniformListScrollHandle,
-    Window,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
+    UniformListScrollHandle, Window,
     base::StyledExt,
     component::input::{InputEvent, InputState, TextareaState},
     div, px,
@@ -685,6 +685,64 @@ impl AnalysisWorkspace {
             });
         }
         cx.notify();
+    }
+
+    /// Reacts to a Library change that may have deleted or edited the open
+    /// match: reads the match again, closes it when it no longer exists and
+    /// otherwise refreshes its summary and metadata in place.
+    pub fn on_library_changed(&mut self, changed: &ChangedMatches, cx: &mut Context<Self>) {
+        let Some(match_id) = self.match_id.filter(|id| changed.includes(*id)) else {
+            return;
+        };
+        let Some(facade) = cx
+            .try_global::<DesktopAppContext>()
+            .and_then(|ctx| ctx.facade())
+        else {
+            return;
+        };
+        let read = TokioBridge::read(cx, move || async move {
+            let (summary, meta) = tokio::join!(
+                facade.get_match(match_id),
+                facade.get_match_metadata(match_id)
+            );
+            summary.map(|summary| (summary, meta.ok()))
+        });
+        self.observe_library_change(match_id, read, cx).detach();
+    }
+
+    fn observe_library_change(
+        &mut self,
+        match_id: Uuid,
+        read: crate::tokio_bridge::ReadTask<
+            Result<(MatchSummary, Option<DatabaseMatch>), neondojo::domain_error::DomainError>,
+        >,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let epoch = self.match_epoch;
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = read.await else {
+                return;
+            };
+            let _ = this.update(cx, |ws, cx| {
+                if ws.match_epoch != epoch || ws.match_id != Some(match_id) {
+                    return;
+                }
+                match result {
+                    Ok((summary, meta)) => {
+                        ws.match_summary = Some(summary);
+                        if meta.is_some() {
+                            ws.match_meta = meta;
+                        }
+                        cx.emit(WorkspaceEvent::AnalysisMatchChanged);
+                        cx.notify();
+                    }
+                    Err(err) if err.kind == ErrorKind::NotFound => {
+                        ws.invalidate_match(match_id, cx);
+                    }
+                    Err(_) => {}
+                }
+            });
+        })
     }
 
     /// Switches to the Welcome drop zone to import a match directly into Analysis.

@@ -11,6 +11,8 @@
 //! define a real profile's sides and a virtual profile's members' sides, and
 //! which of them can enter a performance rating.
 
+pub(crate) mod sqlite;
+
 use crate::api::ApiResult;
 use crate::player_directory::DISPLAY_NAME;
 use sqlx::PgPool;

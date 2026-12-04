@@ -71,6 +71,7 @@ mod transfer;
 use crate::practice::evaluation::{self, PracticeAnswer, PracticeEvaluation, SavedEvaluation};
 #[cfg(test)]
 pub(crate) use content::position_cards_sql;
+pub(crate) use content::sqlite::saved_position_cards as saved_position_cards_on_library;
 pub(crate) use content::{saved_checker_move, saved_position_cards};
 pub use search::{
     CardBrowseContext, CardBrowseItem, CardDeck, CardKind, CardQuery, CardReviewState,

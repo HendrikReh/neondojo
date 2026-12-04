@@ -11,7 +11,7 @@ pub(crate) use analysis::{
 };
 pub use jobs::{JobRequest, JobStatusBatch, PositionJobKind};
 pub(crate) use jobs::{
-    cancel_job_by_id, get_job_by_id, get_job_status_batch, submit_position_job,
+    cancel_job_by_id, get_job_by_id, get_job_status_batch, job_in, submit_position_job,
     watch_job_events_checked,
 };
 pub use matches::{GameScope, ImportQuery, PositionQuery};
