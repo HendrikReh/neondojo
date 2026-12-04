@@ -29,6 +29,7 @@ pub use themes::{
     quantize_surface_dim, rasterize_surface_svg, rgba_to_bgra, warm_builtin_surface_trees,
 };
 pub use view::{
-    BoardAtlasGeneration, BoardDiceInteraction, BoardEvent, BoardGalleryTile,
-    BoardInteractionState, BoardLabels, BoardLayoutChanged, BoardPosition, BoardView,
+    BoardAtlasGeneration, BoardDiceInteraction, BoardEvent, BoardGalleryOverrides,
+    BoardGalleryTile, BoardInteractionState, BoardLabels, BoardLayoutChanged, BoardPosition,
+    BoardView,
 };
