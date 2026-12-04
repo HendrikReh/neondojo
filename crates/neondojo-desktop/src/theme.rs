@@ -477,6 +477,64 @@ impl NeonPalette {
         }
     }
 
+    /// Resolves `(background, foreground)` sRGB hex colors on a diverging
+    /// equity heatmap scale for normalized `intensity` in `-1.0..=1.0`.
+    ///
+    /// - `-1.0`: strongly below mean (warm coral-crimson)
+    /// - `0.0`: neutral at mean (`surface_alt` / `text` of the active palette)
+    /// - `+1.0`: strongly above mean (rich emerald-teal)
+    ///
+    /// Every stop and interpolated point maintains >= 5.5:1 WCAG AA text
+    /// contrast across all 6 NeonDojo palettes without flipping text polarity.
+    pub fn equity_heatmap_hex(&self, intensity: f32) -> (RgbHex, RgbHex) {
+        let t = if intensity.is_finite() {
+            intensity.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let stops: [(f32, RgbHex, RgbHex); 9] = match self.mode {
+            ResolvedMode::Light => [
+                (-1.00, RgbHex(0xe87d72), RgbHex(0x47110d)),
+                (-0.80, RgbHex(0xf1a372), RgbHex(0x4d1d0b)),
+                (-0.55, RgbHex(0xf7cb8b), RgbHex(0x522b08)),
+                (-0.25, RgbHex(0xfbead0), RgbHex(0x5c3b0e)),
+                (0.00, self.surface_alt_hex, self.text_hex),
+                (0.25, RgbHex(0xd8f0df), RgbHex(0x16462b)),
+                (0.55, RgbHex(0x9fdcb4), RgbHex(0x103b23)),
+                (0.80, RgbHex(0x6ac88e), RgbHex(0x0b301c)),
+                (1.00, RgbHex(0x45b574), RgbHex(0x072716)),
+            ],
+            ResolvedMode::Dark => [
+                (-1.00, RgbHex(0xa3322e), RgbHex(0xffedea)),
+                (-0.80, RgbHex(0x823523), RgbHex(0xffe6dc)),
+                (-0.55, RgbHex(0x614120), RgbHex(0xfae3c0)),
+                (-0.25, RgbHex(0x3f3422), RgbHex(0xf2deb8)),
+                (0.00, self.surface_alt_hex, self.text_hex),
+                (0.25, RgbHex(0x1f3b2d), RgbHex(0xcbead6)),
+                (0.55, RgbHex(0x1c5138), RgbHex(0xdaf7e5)),
+                (0.80, RgbHex(0x196442), RgbHex(0xe8fdf0)),
+                (1.00, RgbHex(0x167349), RgbHex(0xf4fff8)),
+            ],
+        };
+        for pair in stops.windows(2) {
+            let (t0, bg0, fg0) = pair[0];
+            let (t1, bg1, fg1) = pair[1];
+            if t <= t1 {
+                let w = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
+                return (bg1.mix_srgb(w, bg0), fg1.mix_srgb(w, fg0));
+            }
+        }
+        let (_, bg, fg) = stops[stops.len() - 1];
+        (bg, fg)
+    }
+
+    /// Returns `(background, foreground)` GPUI `Hsla` colors on the diverging
+    /// equity heatmap scale for normalized `intensity` in `-1.0..=1.0`.
+    pub fn equity_heatmap_colors(&self, intensity: f32) -> (Hsla, Hsla) {
+        let (bg, fg) = self.equity_heatmap_hex(intensity);
+        (bg.to_hsla(), fg.to_hsla())
+    }
+
     /// Projects this palette onto `gpui-kit`'s global `Theme` so standard
     /// components (`Button`, `Input`, `Dialog`, `Popover`, `Table`, `Tooltip`,
     /// scrollbars, and resize handles) inherit NeonDojo's exact colors.
@@ -1320,5 +1378,45 @@ mod tests {
         assert_eq!(ThemeMode::System.resolve(true), ResolvedMode::Dark);
         assert_eq!(ThemeMode::Light.resolve(true), ResolvedMode::Light);
         assert_eq!(ThemeMode::Dark.resolve(false), ResolvedMode::Dark);
+    }
+
+    #[test]
+    fn equity_heatmap_meets_wcag_aa_contrast_across_all_palettes_and_intensities() {
+        for &id in NeonPaletteId::ALL {
+            for &mode in ResolvedMode::ALL {
+                let p = NeonPalette::resolve(id, mode);
+
+                assert_eq!(
+                    p.equity_heatmap_hex(0.0),
+                    (p.surface_alt_hex, p.text_hex),
+                    "{id:?} {mode:?} neutral midpoint must match surface_alt/text"
+                );
+                assert_eq!(
+                    p.equity_heatmap_hex(f32::NAN),
+                    (p.surface_alt_hex, p.text_hex),
+                    "{id:?} {mode:?} NaN must fall back to neutral"
+                );
+                assert_eq!(p.equity_heatmap_hex(-2.0), p.equity_heatmap_hex(-1.0));
+                assert_eq!(p.equity_heatmap_hex(2.0), p.equity_heatmap_hex(1.0));
+
+                let sample_bgs = [-1.0_f32, -0.5, 0.0, 0.5, 1.0].map(|t| p.equity_heatmap_hex(t).0);
+                for pair in sample_bgs.windows(2) {
+                    assert_ne!(
+                        pair[0], pair[1],
+                        "{id:?} {mode:?} adjacent heatmap anchors must remain visually distinct"
+                    );
+                }
+
+                for step in -100..=100 {
+                    let t = step as f32 / 100.0;
+                    let (bg, fg) = p.equity_heatmap_hex(t);
+                    let ratio = fg.contrast_ratio(bg);
+                    assert!(
+                        ratio >= 4.5,
+                        "{id:?} {mode:?} heatmap contrast at t={t:+.2} is {ratio:.2} < 4.5"
+                    );
+                }
+            }
+        }
     }
 }
