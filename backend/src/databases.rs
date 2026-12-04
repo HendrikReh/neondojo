@@ -84,6 +84,33 @@ pub(crate) async fn library_bulk_job_statuses_in(
     }
 }
 
+/// [`library_analysis_statuses_in`] and [`library_bulk_job_statuses_in`]
+/// from one snapshot, so a commit between the reads cannot give a row and the
+/// bulk panel different statuses.
+pub(crate) async fn library_job_statuses_in(
+    state: &AppState,
+    match_ids: &[Uuid],
+    changed_job: Option<Uuid>,
+    job_ids: &[Uuid],
+) -> anyhow::Result<(Vec<(Uuid, Option<String>)>, Vec<LibraryBulkJobStatus>)> {
+    if let Some(library) = state.library() {
+        let (match_ids, job_ids) = (match_ids.to_vec(), job_ids.to_vec());
+        return library
+            .read(move |db| {
+                Ok((
+                    library_analysis_statuses_on_connection(db, &match_ids, changed_job)?,
+                    sqlite::bulk_job_statuses_in(db, &job_ids)?,
+                ))
+            })
+            .await;
+    }
+    let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
+    let rows = library_analysis_statuses(&mut *tx, match_ids, changed_job).await?;
+    let bulk = library_bulk_job_statuses(&mut *tx, job_ids).await?;
+    tx.commit().await?;
+    Ok((rows, bulk))
+}
+
 /// The library row of one match on the store `state` runs on.
 async fn match_row(state: &AppState, id: Uuid) -> ApiResult<DatabaseMatch> {
     match state.library() {

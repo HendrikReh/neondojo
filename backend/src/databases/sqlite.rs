@@ -266,35 +266,39 @@ pub(super) async fn bulk_job_statuses(
     library: &Store,
     ids: Vec<Uuid>,
 ) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
-    library
-        .read(move |db| {
-            let sql = format!(
-                "SELECT unhex(r.value), j.match_uuid, coalesce(j.status, 'missing'),
-                     coalesce(j.progress, 0), coalesce(j.completed_games, 0),
-                     coalesce(j.total_games, 0)
-                 FROM json_each(?1) r
-                 LEFT JOIN jobs j ON j.id = unhex(r.value) AND j.kind = 'match'
-                     AND j.game_no IS NULL
-                     AND NOT EXISTS (SELECT 1 FROM play_sessions live
-                         WHERE live.library_match_id = j.match_uuid AND {ACTIVE_COMPETITION_SQLITE})
-                 ORDER BY r.key"
-            );
-            let rows = db
-                .prepare(&sql)?
-                .query_map([Ids(&ids)], |row| {
-                    Ok(LibraryBulkJobStatus {
-                        id: row.get::<_, Id>(0)?.0,
-                        match_id: row.get::<_, Option<Id>>(1)?.map(Uuid::from),
-                        status: row.get(2)?,
-                        progress: row.get(3)?,
-                        completed_games: row.get(4)?,
-                        total_games: row.get(5)?,
-                    })
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(rows)
-        })
-        .await
+    library.read(move |db| bulk_job_statuses_in(db, &ids)).await
+}
+
+/// [`bulk_job_statuses`] inside a read the caller holds.
+pub(super) fn bulk_job_statuses_in(
+    db: &Connection,
+    ids: &[Uuid],
+) -> anyhow::Result<Vec<LibraryBulkJobStatus>> {
+    let sql = format!(
+        "SELECT unhex(r.value), j.match_uuid, coalesce(j.status, 'missing'),
+             coalesce(j.progress, 0), coalesce(j.completed_games, 0),
+             coalesce(j.total_games, 0)
+         FROM json_each(?1) r
+         LEFT JOIN jobs j ON j.id = unhex(r.value) AND j.kind = 'match'
+             AND j.game_no IS NULL
+             AND NOT EXISTS (SELECT 1 FROM play_sessions live
+                 WHERE live.library_match_id = j.match_uuid AND {ACTIVE_COMPETITION_SQLITE})
+         ORDER BY r.key"
+    );
+    let rows = db
+        .prepare(&sql)?
+        .query_map([Ids(ids)], |row| {
+            Ok(LibraryBulkJobStatus {
+                id: row.get::<_, Id>(0)?.0,
+                match_id: row.get::<_, Option<Id>>(1)?.map(Uuid::from),
+                status: row.get(2)?,
+                progress: row.get(3)?,
+                completed_games: row.get(4)?,
+                total_games: row.get(5)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
 }
 
 /// [`load_export_sources`](super::load_export_sources) on a library, from

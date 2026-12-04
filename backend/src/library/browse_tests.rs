@@ -58,7 +58,7 @@ fn rated_result(engine: &str, plies: i32, profile: &str, white: f64, black: f64)
 /// What the scenario needs to know about the seeded database.
 pub(super) struct Seeded {
     pub(super) events: Uuid,
-    matches: Vec<Uuid>,
+    pub(super) matches: Vec<Uuid>,
     profile: Uuid,
     position_id: String,
 }

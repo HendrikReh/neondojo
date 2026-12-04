@@ -13,9 +13,10 @@ use super::{
 };
 use crate::{
     databases::{DatabaseWrite, ExportFormat, LibraryAction, LibraryQuery},
+    domain_error::DomainError,
     duplicate_matches::DuplicateMatchQuery,
     engine_matches::ENGINE_DUELS_DATABASE_ID,
-    facade::BackendFacade,
+    facade::{BackendFacade, LibraryJobScope},
     play::PAUSED_MATCHES_DATABASE_ID,
 };
 use serde_json::{Value, json};
@@ -423,6 +424,11 @@ async fn actions(facade: &BackendFacade, t: &mut Transcript, seeded: &Seeded) {
             .collect::<Vec<_>>()
     });
     t.step("bulk job statuses", job_statuses).unwrap();
+    t.step(
+        "followed rows and bulk jobs",
+        first_job_snapshot(facade, seeded.matches.clone(), jobs.clone()).await,
+    )
+    .unwrap();
     let folder = tempfile::tempdir().unwrap();
     for (name, ids, format) in [
         ("export original", vec![rollout], ExportFormat::Original),
@@ -755,6 +761,43 @@ const REVISIONS: (&str, &str) = (
     "SELECT revision FROM imported_analysis_revisions
      UNION ALL SELECT revision FROM native_analysis_revisions",
 );
+
+/// The first snapshot [`BackendFacade::follow_library_jobs`] sends for the
+/// Library rows and bulk jobs, read together.
+async fn first_job_snapshot(
+    facade: &BackendFacade,
+    rows: Vec<Uuid>,
+    bulk: Vec<Uuid>,
+) -> Result<Value, DomainError> {
+    let scope = LibraryJobScope {
+        rows,
+        bulk,
+        pending: false,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    // A failed read only logs and waits for the next hint, so it sends nothing.
+    let snapshot = tokio::select! {
+        () = facade.follow_library_jobs(&scope, tx) => None,
+        snapshot = rx.recv() => snapshot,
+        () = tokio::time::sleep(std::time::Duration::from_secs(10)) => None,
+    }
+    .ok_or_else(|| DomainError::invalid("No Library job snapshot"))?;
+    // Neither store promises an order for the rows.
+    let mut rows = snapshot.rows;
+    rows.sort();
+    Ok(json!({
+        "rows": rows,
+        "missing_row": snapshot.missing_row,
+        "bulk": snapshot.bulk.iter().map(|row| json!([
+            row.id,
+            row.match_id,
+            row.status,
+            row.progress,
+            row.completed_games,
+            row.total_games
+        ])).collect::<Vec<_>>(),
+    }))
+}
 
 pub(super) async fn rows_on_postgres(pool: &PgPool, sql: &str) -> Vec<Value> {
     let rows: Vec<String> = sqlx::query_scalar(sql)
