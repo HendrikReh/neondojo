@@ -2137,3 +2137,55 @@ async fn library_disables_destination_radios_while_running_and_accepts_drops_whe
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+async fn batch_actions_report_the_matches_they_changed(cx: &mut gpui_kit::TestAppContext) {
+    use crate::events::ChangedMatches;
+    use neondojo::databases::{ActionItem, ActionResponse};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        configure_app(LocalUiState::default(), false, cx);
+    });
+    let emitted: Arc<Mutex<Vec<WorkspaceEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let emitted_sink = Arc::clone(&emitted);
+    let (window, workspace) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let entity = cx.new(|cx| LibraryWorkspace::new(window, cx));
+                cx.subscribe(&entity, move |_, event: &WorkspaceEvent, _| {
+                    emitted_sink.lock().unwrap().push(event.clone());
+                })
+                .detach();
+                entity
+            })
+        })
+        .expect("open library window");
+
+    let (deleted, busy) = (Uuid::new_v4(), Uuid::new_v4());
+    let item = |match_id, status: &str| ActionItem {
+        match_id,
+        status: status.into(),
+        created_id: None,
+        existing_id: None,
+        error: None,
+        error_code: None,
+    };
+    let response = ActionResponse {
+        results: vec![item(deleted, "deleted"), item(busy, "busy")],
+    };
+    cx.update_window(window, |_, _, cx| {
+        workspace.update(cx, |ws, cx| ws.apply_batch_action_response(&response, cx));
+    })
+    .unwrap();
+
+    let events = emitted.lock().unwrap();
+    let changed: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::LibraryMutated { changed } => Some(changed.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changed, [ChangedMatches::Some(vec![deleted, busy])]);
+}

@@ -4086,3 +4086,75 @@ fn dice_heatmap_normalization_is_symmetric_monotonic_and_floored() {
     assert!((pos_max - 1.0).abs() < 1e-6);
     assert!(neg_max < neg_small && neg_small < 0.0 && 0.0 < pos_small && pos_small < pos_max);
 }
+
+#[gpui_kit::test]
+async fn library_changes_close_a_deleted_match_and_refresh_an_edited_one(cx: &mut TestAppContext) {
+    use crate::events::ChangedMatches;
+    use neondojo::domain_error::DomainError;
+
+    init_headless_test_env(cx);
+    cx.update(|cx| cx.background_executor().allow_parking());
+    let (window, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AnalysisWorkspace::new(window, cx))
+        })
+        .unwrap()
+    });
+    let match_id = Uuid::new_v4();
+    let summary = move |white: &str| MatchSummary {
+        id: match_id,
+        source_available: true,
+        filename: "analysis.xg".into(),
+        format: "xg".into(),
+        white: white.into(),
+        black: "Bob".into(),
+        match_length: 5,
+        position_count: 1,
+        created_at: Utc::now(),
+    };
+    let opened = summary("Alice");
+    workspace.update(cx, |ws, cx| {
+        ws.welcome_mode = false;
+        ws.match_id = Some(match_id);
+        ws.match_summary = Some(opened);
+        // Imports and changes to other matches leave the open match alone.
+        ws.on_library_changed(&ChangedMatches::None, cx);
+        ws.on_library_changed(&ChangedMatches::Some(vec![Uuid::new_v4()]), cx);
+        assert_eq!(ws.match_id, Some(match_id));
+    });
+    let observe = |result: Result<
+        (MatchSummary, Option<neondojo::databases::DatabaseMatch>),
+        DomainError,
+    >,
+                   cx: &mut TestAppContext| {
+        cx.update_window(window, |_, _, cx| {
+            workspace.update(cx, |ws, cx| {
+                let read = TokioBridge::spawn_read(cx, async move { result });
+                ws.observe_library_change(match_id, read, cx)
+            })
+        })
+        .unwrap()
+    };
+
+    // An edited match stays open with its new summary.
+    observe(Ok((summary("Alicia"), None)), cx).await;
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.match_id, Some(match_id));
+        assert!(!ws.welcome_mode);
+        assert_eq!(ws.match_summary.as_ref().unwrap().white, "Alicia");
+    });
+
+    // A reply for a match that has since been replaced is ignored.
+    let stale = observe(Err(DomainError::missing()), cx);
+    workspace.update(cx, |ws, _| ws.match_epoch = ws.match_epoch.wrapping_add(1));
+    stale.await;
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.match_id, Some(match_id)));
+
+    // A deleted match closes and Analysis returns to the start view.
+    observe(Err(DomainError::missing()), cx).await;
+    workspace.read_with(cx, |ws, _| {
+        assert_eq!(ws.match_id, None);
+        assert!(ws.match_summary.is_none());
+        assert!(ws.welcome_mode);
+    });
+}

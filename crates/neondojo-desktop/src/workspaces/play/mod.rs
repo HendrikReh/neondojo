@@ -34,7 +34,7 @@ pub mod setup_dialog;
 pub mod turn;
 
 use crate::app_context::DesktopAppContext;
-use crate::events::WorkspaceEvent;
+use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::{current_locale, format_domain_error};
 use crate::keybindings::{
     CTX_BOARD_REVIEW, CTX_PLAY, CTX_PLAY_SETUP, OfferDouble, PrimaryPlayStep, RequestHint,
@@ -797,7 +797,9 @@ impl PlayWorkspace {
                 cx.emit(WorkspaceEvent::PlaySwitchedToCompetition { match_id });
             }
             PlaySessionEvent::LibraryMutated => {
-                cx.emit(WorkspaceEvent::LibraryMutated);
+                cx.emit(WorkspaceEvent::LibraryMutated {
+                    changed: ChangedMatches::None,
+                });
             }
             PlaySessionEvent::Error(err) => {
                 self.threshold_saving = false;

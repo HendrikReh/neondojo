@@ -1577,7 +1577,15 @@ impl AppShell {
                     library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
                 }
             }
-            WorkspaceEvent::LibraryMutated | WorkspaceEvent::AnnotationSaved { .. } => {
+            WorkspaceEvent::LibraryMutated { changed } => {
+                if let Some(library) = self.workspaces.library.clone() {
+                    library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
+                }
+                if let Some(analysis) = self.workspaces.analysis.clone() {
+                    analysis.update(cx, |ws, cx| ws.on_library_changed(&changed, cx));
+                }
+            }
+            WorkspaceEvent::AnnotationSaved { .. } => {
                 if let Some(library) = self.workspaces.library.clone() {
                     library.update(cx, |ws, cx| ws.refresh_on_library_mutated(cx));
                 }

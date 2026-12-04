@@ -5,6 +5,29 @@ use crate::shell::AppNotice;
 use gpui_kit::SharedString;
 use uuid::Uuid;
 
+/// Existing matches a library change may have deleted or edited, so views that
+/// show one of them can load it again or close it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ChangedMatches {
+    /// Only new matches were added, for example by an import.
+    #[default]
+    None,
+    /// These matches were deleted, moved, tagged or edited.
+    Some(Vec<Uuid>),
+    /// An unknown set, for example after a database was emptied or deleted.
+    Any,
+}
+
+impl ChangedMatches {
+    pub fn includes(&self, match_id: Uuid) -> bool {
+        match self {
+            Self::None => false,
+            Self::Some(ids) => ids.contains(&match_id),
+            Self::Any => true,
+        }
+    }
+}
+
 /// Events emitted by workspaces (`EventEmitter<WorkspaceEvent>`) and routed by [`crate::shell::AppShell`].
 #[derive(Debug, Clone)]
 pub enum WorkspaceEvent {
@@ -34,7 +57,7 @@ pub enum WorkspaceEvent {
     /// Open Study reports for a specific match.
     OpenStudyReport { match_id: Uuid },
     /// Notify listeners that library matches/databases changed.
-    LibraryMutated,
+    LibraryMutated { changed: ChangedMatches },
     /// Notify listeners that an analysis job started, progressed, completed, or failed.
     AnalysisJobChanged {
         match_id: Option<Uuid>,

@@ -25,7 +25,7 @@ mod table;
 mod tests;
 
 use crate::app_context::DesktopAppContext;
-use crate::events::WorkspaceEvent;
+use crate::events::{ChangedMatches, WorkspaceEvent};
 use crate::i18n::{current_locale, format_domain_error, localized_input};
 use crate::local_state::LocalUiState;
 use crate::theme::NeonTheme;
@@ -771,16 +771,23 @@ impl LibraryWorkspace {
         if !response.results.is_empty() {
             self.last_batch_banner = Some(BatchResult::Actions(summary));
         }
-        self.on_library_mutation_completed(cx);
+        let changed = response.results.iter().map(|item| item.match_id).collect();
+        self.on_library_mutation_completed(ChangedMatches::Some(changed), cx);
     }
 
-    pub(super) fn on_library_mutation_completed(&mut self, cx: &mut Context<Self>) {
+    /// Reloads the library and tells other workspaces which existing matches
+    /// the change may have deleted or edited.
+    pub(super) fn on_library_mutation_completed(
+        &mut self,
+        changed: ChangedMatches,
+        cx: &mut Context<Self>,
+    ) {
         self.reload_all(cx);
         if self.active_search_panel == Some(SearchPanelKind::Duplicates) && self.duplicates.searched
         {
             self.load_duplicates(false, cx);
         }
-        cx.emit(WorkspaceEvent::LibraryMutated);
+        cx.emit(WorkspaceEvent::LibraryMutated { changed });
         cx.notify();
     }
 
@@ -1271,7 +1278,7 @@ impl LibraryWorkspace {
                         else {
                             // A newer import owns the panel. Refresh the library when this run finishes.
                             if maybe_row.is_none() {
-                                ws.on_library_mutation_completed(cx);
+                                ws.on_library_mutation_completed(ChangedMatches::None, cx);
                             }
                             return;
                         };
@@ -1281,7 +1288,7 @@ impl LibraryWorkspace {
                             run.finish(stopped);
                             let open = run.completed_match_to_open();
                             if run.imported > 0 || run.duplicates > 0 {
-                                ws.on_library_mutation_completed(cx);
+                                ws.on_library_mutation_completed(ChangedMatches::None, cx);
                             }
                             if let Some(match_id) = open {
                                 cx.emit(WorkspaceEvent::OpenMatchInAnalysis {
