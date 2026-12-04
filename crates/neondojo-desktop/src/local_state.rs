@@ -370,10 +370,7 @@ impl LocalUiState {
         if let Some(width) = &mut self.card_preview_width {
             *width = (*width).clamp(240, 1680);
         }
-        if !matches!(
-            self.extras_tool.as_str(),
-            "benchmark" | "duels" | "backup" | "versions"
-        ) {
+        if !matches!(self.extras_tool.as_str(), "benchmark" | "duels" | "backup") {
             self.extras_tool = default_extras_tool();
         }
         if self.study.deck_id.trim().is_empty() {

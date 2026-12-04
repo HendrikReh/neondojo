@@ -503,7 +503,7 @@ minus sign, and zero uses the regular text color.
 After **Replace database**, the backend checks the archive again and validates
 the rows during the restore transaction. Reload NeonDojo after success.
 
-Versions shows the build and both engines. **Technical details** gives access
+**NeonDojo → About NeonDojo** shows the build, copyright and license, and both engines. **Technical details** gives access
 to the full commit, the engine version output, and the source commit for
 recognized NeonGammon forks. **Copy version information** copies the report.
 

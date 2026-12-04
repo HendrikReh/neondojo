@@ -136,6 +136,16 @@ struct ComparisonStatistics {
     task: Option<gpui_kit::Task<()>>,
 }
 
+/// A match whose first load failed for a reason other than its absence,
+/// with the target the user asked for so **Try again** can repeat it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MatchLoadFailure {
+    pub(crate) message: SharedString,
+    pub(crate) game_no: Option<i32>,
+    pub(crate) position_id: Option<Uuid>,
+    pub(crate) decision_no: Option<i32>,
+}
+
 /// Top-level native GPUI Analysis workspace entity.
 pub struct AnalysisWorkspace {
     visible: bool,
@@ -258,6 +268,7 @@ pub struct AnalysisWorkspace {
     game_epoch: u64,
     position_epoch: u64,
     match_load_task: Option<gpui_kit::Task<()>>,
+    match_load_failure: Option<MatchLoadFailure>,
     game_load_task: Option<gpui_kit::Task<()>>,
     position_load_task: Option<gpui_kit::Task<()>>,
     comparison: comparison_load::ComparisonLoad,
@@ -466,6 +477,7 @@ impl AnalysisWorkspace {
             game_epoch: 0,
             position_epoch: 0,
             match_load_task: None,
+            match_load_failure: None,
             game_load_task: None,
             position_load_task: None,
             comparison: Default::default(),
@@ -533,7 +545,9 @@ impl AnalysisWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let same_match = self.match_id == Some(match_id);
+        // A match whose summary never arrived (a failed or pending load) is
+        // opened afresh, so reopening it retries the load.
+        let same_match = self.match_id == Some(match_id) && self.match_summary.is_some();
         if position_id.is_some() && self.active_tab == AnalysisDetailTab::Cube {
             self.active_tab = AnalysisDetailTab::Overview;
         }
@@ -547,6 +561,7 @@ impl AnalysisWorkspace {
             self.game_epoch = self.game_epoch.wrapping_add(1);
             self.position_epoch = self.position_epoch.wrapping_add(1);
             self.match_load_task = None;
+            self.match_load_failure = None;
             self.game_load_task = None;
             self.game_navigation = None;
             self.loading_game = false;
@@ -635,6 +650,7 @@ impl AnalysisWorkspace {
         self.game_epoch = self.game_epoch.wrapping_add(1);
         self.position_epoch = self.position_epoch.wrapping_add(1);
         self.match_load_task = None;
+        self.match_load_failure = None;
         self.game_load_task = None;
         self.game_navigation = None;
         self.loading_game = false;
@@ -681,6 +697,10 @@ impl AnalysisWorkspace {
                     .is_some_and(|s| s.match_id == match_id)
                 {
                     state.workspace_selection = None;
+                    #[cfg(not(test))]
+                    {
+                        state.save_debounced(LocalUiState::default_path());
+                    }
                 }
             });
         }
@@ -1078,42 +1098,26 @@ impl AnalysisWorkspace {
             )
         });
         self.match_load_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok((summary, games))) = read.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |ws, window, cx| {
-                if ws.match_epoch != epoch || ws.match_id != Some(match_id) {
-                    return;
-                }
-                let retained = !summary.source_available;
-                ws.match_summary = Some(summary);
-                cx.emit(WorkspaceEvent::AnalysisMatchChanged);
-                if retained && !ws.active_tab.available_when_retained() {
-                    ws.active_tab = AnalysisDetailTab::Overview;
-                }
-                ws.games = games;
-
-                let target_game = requested_game
-                    .filter(|g| ws.games.iter().any(|mg| mg.game_no == *g))
-                    .or_else(|| ws.games.first().map(|g| g.game_no));
-
-                if let Some(gno) = target_game {
-                    ws.select_game(gno, requested_position, requested_decision, window, cx);
-                } else {
-                    ws.refresh_catalog(match_id, None, window, cx);
-                    if let Some(pid) = requested_position {
-                        ws.load_single_retained_position(pid, window, cx);
-                    }
-                }
-                ws.load_cube_decisions(match_id, window, cx);
-                if ws.active_tab == AnalysisDetailTab::Statistics {
-                    ws.load_statistics(match_id, cx);
-                }
-                if ws.active_tab == AnalysisDetailTab::Notes {
-                    ws.load_current_note(window, cx);
-                }
-                cx.notify();
+            let result = read.await.unwrap_or_else(|_| {
+                Err(neondojo::domain_error::DomainError::unavailable(
+                    "The match could not be read.",
+                ))
             });
+            let loaded = this
+                .update_in(cx, |ws, window, cx| {
+                    ws.apply_match_load(
+                        match_id,
+                        epoch,
+                        result,
+                        (requested_game, requested_position, requested_decision),
+                        window,
+                        cx,
+                    )
+                })
+                .unwrap_or(false);
+            if !loaded {
+                return;
+            }
             if let Ok((meta, warnings, decks)) = details.await {
                 let _ = this.update(cx, |ws, cx| {
                     if ws.match_epoch != epoch {
@@ -1133,6 +1137,101 @@ impl AnalysisWorkspace {
                 });
             }
         }));
+    }
+
+    /// Applies the first read of a match. A missing match closes and clears
+    /// the saved selection; any other failure keeps the match selected with a
+    /// load error that **Try again** repeats. Returns whether the match loaded.
+    fn apply_match_load(
+        &mut self,
+        match_id: Uuid,
+        epoch: u64,
+        result: Result<(MatchSummary, Vec<MatchGame>), neondojo::domain_error::DomainError>,
+        requested: (Option<i32>, Option<Uuid>, Option<i32>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.match_epoch != epoch || self.match_id != Some(match_id) {
+            return false;
+        }
+        let (requested_game, requested_position, requested_decision) = requested;
+        let (summary, games) = match result {
+            Ok(loaded) => loaded,
+            Err(err) if err.kind == ErrorKind::NotFound => {
+                self.invalidate_match(match_id, cx);
+                cx.emit(WorkspaceEvent::ShowNotice(AppNotice {
+                    id: SharedString::from("analysis-match-missing"),
+                    kind: BannerKind::Warning,
+                    title: None,
+                    message: UiText::localized("workspace", "matchMissing"),
+                    dismissible: true,
+                }));
+                return false;
+            }
+            Err(err) => {
+                self.match_load_failure = Some(MatchLoadFailure {
+                    message: err.to_string().into(),
+                    game_no: requested_game,
+                    position_id: requested_position,
+                    decision_no: requested_decision,
+                });
+                cx.notify();
+                return false;
+            }
+        };
+        self.match_load_failure = None;
+        let retained = !summary.source_available;
+        self.match_summary = Some(summary);
+        cx.emit(WorkspaceEvent::AnalysisMatchChanged);
+        if retained && !self.active_tab.available_when_retained() {
+            self.active_tab = AnalysisDetailTab::Overview;
+        }
+        self.games = games;
+
+        let target_game = requested_game
+            .filter(|g| self.games.iter().any(|mg| mg.game_no == *g))
+            .or_else(|| self.games.first().map(|g| g.game_no));
+
+        if let Some(gno) = target_game {
+            self.select_game(gno, requested_position, requested_decision, window, cx);
+        } else {
+            self.refresh_catalog(match_id, None, window, cx);
+            if let Some(pid) = requested_position {
+                self.load_single_retained_position(pid, window, cx);
+            }
+        }
+        self.load_cube_decisions(match_id, window, cx);
+        if self.active_tab == AnalysisDetailTab::Statistics {
+            self.load_statistics(match_id, cx);
+        }
+        if self.active_tab == AnalysisDetailTab::Notes {
+            self.load_current_note(window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Repeats a failed match load with the target the user asked for.
+    fn retry_match_load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(match_id), Some(failure)) = (self.match_id, self.match_load_failure.take())
+        else {
+            return;
+        };
+        self.open_match(
+            match_id,
+            failure.game_no,
+            failure.position_id,
+            failure.decision_no,
+            window,
+            cx,
+        );
+    }
+
+    /// Closes a match that could not be loaded and returns to the start view.
+    fn close_failed_match(&mut self, cx: &mut Context<Self>) {
+        if let Some(match_id) = self.match_id {
+            self.invalidate_match(match_id, cx);
+        }
     }
 
     fn load_single_retained_position(
@@ -3404,6 +3503,50 @@ impl Render for AnalysisWorkspace {
                                     cx.emit(WorkspaceEvent::ImportMatchFiles(batch))
                                 });
                             }),
+                    ),
+                )
+                .into_any_element();
+        }
+
+        // A match that could not be read stays selected with its error, so
+        // the user can try again or close it.
+        if let Some(failure) = self.match_load_failure.as_ref() {
+            let locale = crate::i18n::current_locale(cx);
+            let retry = cx.entity().downgrade();
+            let close = retry.clone();
+            return div()
+                .id("analysis-match-load-failure")
+                .test_support()
+                .track_focus(&self.focus_handle)
+                .v_flex()
+                .flex_1()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .p(px(32.0))
+                .bg(p.bg)
+                .child(
+                    div().w_full().max_w(px(640.0)).child(
+                        StatusBanner::new(
+                            "analysis-match-load-error",
+                            BannerKind::Error,
+                            failure.message.clone(),
+                        )
+                        .title(neondojo_i18n::I18n::t(
+                            locale,
+                            "workspace",
+                            "matchLoadFailed",
+                        ))
+                        .palette(p)
+                        .on_retry(
+                            neondojo_i18n::I18n::t(locale, "workspace", "retry"),
+                            move |_, window, cx| {
+                                let _ = retry.update(cx, |ws, cx| ws.retry_match_load(window, cx));
+                            },
+                        )
+                        .on_dismiss(move |_, _, cx| {
+                            let _ = close.update(cx, |ws, cx| ws.close_failed_match(cx));
+                        }),
                     ),
                 )
                 .into_any_element();
