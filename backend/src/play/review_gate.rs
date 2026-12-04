@@ -162,6 +162,50 @@ pub(crate) async fn require_job_review_available(
     Ok(())
 }
 
+/// [`require_position_review_available`] on the store `state` runs on.
+pub(crate) async fn require_position_review_available_in(
+    state: &AppState,
+    position_id: Uuid,
+) -> ApiResult<()> {
+    let Some(library) = state.library() else {
+        return require_position_review_available(&state.pool, position_id).await;
+    };
+    let match_id: Option<Uuid> = library
+        .read(move |db| -> anyhow::Result<_> {
+            use rusqlite::OptionalExtension as _;
+            Ok(db
+                .query_row(
+                    "SELECT match_uuid FROM positions WHERE id = ?1",
+                    [crate::sqlite_store::codec::Id(position_id)],
+                    |row| row.get::<_, crate::sqlite_store::codec::Id>(0),
+                )
+                .optional()?
+                .map(Uuid::from))
+        })
+        .await?;
+    match match_id {
+        Some(match_id) => require_review_available_in(state, match_id).await,
+        None => Ok(()),
+    }
+}
+
+/// [`require_job_review_available`] on the store `state` runs on.
+pub(crate) async fn require_job_review_available_in(
+    state: &AppState,
+    job: &crate::model::Job,
+) -> ApiResult<()> {
+    if state.library().is_none() {
+        return require_job_review_available(&state.pool, job).await;
+    }
+    if let Some(match_id) = job.match_uuid {
+        require_review_available_in(state, match_id).await?;
+    }
+    if let Some(position_id) = job.position_uuid {
+        require_position_review_available_in(state, position_id).await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

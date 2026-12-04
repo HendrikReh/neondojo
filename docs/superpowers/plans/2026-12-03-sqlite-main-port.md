@@ -72,7 +72,7 @@ Version 1 holds tables and B-tree indexes. Each area adds the objects below to v
 
 | Object | PostgreSQL | Step |
 | --- | --- | --- |
-| Job event notification | `job_events_notify` | 4, as a [post-commit hook](#runtime-as-built) of the job writes |
+| Job event notification | `job_events_notify`: none, every job write already notifies in Rust after its commit (done) | 4 |
 | Player catalog and source platform | `catalog_match_players` and `set_match_player_platform` as Rust in [`library::derived`](../../../backend/src/library/derived.rs) (done); views `player_match_sides`, `virtual_player_sides` (done) | 3 |
 | Played-record fingerprint | `positions_played_record_insert`, `_update`, `_delete`; Rust in `library::derived`, written by the import (done) and by every later write to positions | 3 |
 | System collections | `databases_protect_system`: two SQLite triggers (done) | 3 |
@@ -80,7 +80,7 @@ Version 1 holds tables and B-tree indexes. Each area adds the objects below to v
 | Name and note search | 8 trigram indexes on `matches` and `annotations`: a `LIKE` scan (done; [timings](#notes-bookmarks-and-saved-filters-as-built)) | 3 |
 | Tag lookup | `annotations_tags`: `json_each` over the tag array (done); `learning_cards_tags` | 3 and 5 |
 | Either-die filter | `positions_browser_dice_any`: none, the browse checks both dice of each saved row (done) | 3 |
-| Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update` | 4 |
+| Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update`: Rust in [`jobs::sqlite`](../../../backend/src/jobs/sqlite.rs), written by every job write (done) | 4 |
 | Analysis revisions and review hits | `imported_analyses_revision_*` (the import's insert done in `library::derived`), `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*`, `move_analyses_revision_*`, `move_analyses_drop_review_hits` | 4 |
 | Decision index invalidation | `matches_invalidate_decision_index`: Rust in `library::derived`, written by the metadata edit (done) and by later writes to players or import instants | 3 and 4 |
 | Analysis catalog | views `primary_imported_analyses`, `analysis_catalog_sources`, `effective_analysis_selections` (done, for the browse) | 3 |
@@ -326,7 +326,28 @@ About 22 ms of each browse with 2,000 saved positions is the check for missing p
 
 ### 4. Analysis and jobs
 
-Job queue, claims, leases, checkpoints and recovery; match analysis; imported analyses and the analysis catalog; statistics and timing; review decisions and hits; browse indexes; similar positions; recurring mistakes; position rollouts; benchmarks; match assessments. About 330 statements. Workers claim inside one write closure and keep `lease_token` fencing for restarts.
+Job queue, claims, leases, checkpoints and recovery; match analysis; imported analyses and the analysis catalog; statistics and timing; review decisions and hits; browse indexes; similar positions; recurring mistakes; position rollouts; benchmarks; match assessments. About 330 statements. Workers claim inside one write closure and keep `lease_token` fencing for restarts. It lands in slices, each a pull request; the job queue comes first because every other slice runs on it:
+
+- [x] **Job queue and position jobs.** Submission, reads, the status batch and event streams, cancellation, claims, lease recovery and release, heartbeat, progress and completion. The job worker runs on a library and executes position analysis and dice jobs.
+- [ ] **Match analysis.** Match job submission with its game scope, checkpoints, move analyses and game summaries, timing, remaining time and estimates, the latest analysis and the comparison runs. The worker then claims match jobs.
+- [ ] **Analysis catalog and imported analyses.** The catalog with its selection and deletion, the position jobs it lists, imported analysis reads and position analysis results.
+- [ ] **Statistics and assessments.** Match and job statistics, move assessments and the match assessment worker.
+- [ ] **Review decisions and browse indexes.** Review decisions and hits, the browse index worker and similar positions.
+- [ ] **Recurring mistakes.** The index and its search, with the player scope's names and choices.
+- [ ] **Position rollouts.** Rollout targets, submission and execution. The worker then claims rollouts.
+- [ ] **Benchmarks.** Benchmark runs and their worker, which takes priority over analysis jobs.
+
+#### Job queue as built
+
+**Queue.** [`jobs::sqlite`](../../../backend/src/jobs/sqlite.rs) holds each transition of [`jobs`](../../../backend/src/jobs.rs) as one write: submission, cancellation, the claim with lease recovery, release on shutdown, completion, lease renewal and progress. Each is fenced by `(id, lease_token)` and by the lease's expiry against the transaction's `now()`, as on PostgreSQL. The library has one writer, so the claim needs neither the advisory lock nor `FOR UPDATE SKIP LOCKED`. The services in [`api::jobs`](../../../backend/src/api/jobs.rs) and the competition guard in [`play::review_gate`](../../../backend/src/play/review_gate.rs) read the store `state` runs on. Notifications, cancellation of running work and the browse wake-ups stay shared by both stores.
+
+**Triggers.** Submission reads the source revision of the position's match (`jobs_source_revision`). Every write that finishes a job deletes its progress events (`jobs_prune_finished_progress`). Every status change of a match job gives its saved analysis a new revision through `library::derived::mark_native_analysis_rows` (`jobs_revision_update`).
+
+**Worker.** The runtime starts the job worker on a library and recovers expired leases when it opens one; the other four workers still start on PostgreSQL only. A worker on a library claims analysis and dice jobs. Match analyses and rollouts stay queued there until their slices, and a queued benchmark stays queued until the benchmark slice. The slot count reads the library's settings. Running a position job reads the position and its cube rule there; a match without a game catalog gets one from its source first, as on PostgreSQL.
+
+**Known differences.** Claims break ties on the creation time by id; PostgreSQL leaves their order open. Lease recovery fails a checker rollout without lines at progress 99, as PostgreSQL's `least(99, NULL)` does. Event ids differ after a transfer, since PostgreSQL's sequence counts the pruned progress events.
+
+**Parity.** [`library/jobs_tests.rs`](../../../backend/src/library/jobs_tests.rs) adds to the browse seed running jobs whose lease expired after one attempt and after three (an analysis, a dice job with progress events, three rollouts with one, three and no lines, and a whole-match job with its timing and a saved revision), running jobs whose lease holds (a GNU Backgammon and a NeonGammon analysis), a queued NeonGammon and a queued legacy analysis, and a finished analysis of a position in an unfinished competition. It transfers the seed and runs one scenario on both stores: reads of jobs and positions with every refusal, the status batch, submissions with deduplication and refusals, event streams before, during and after work and resumed after an event, cancellation of queued and running jobs, two claims with progress fenced by the lease and a release, and every remaining job run. It then compares jobs, events, timings and revisions row by row, and checks that the scenario reached its cases. On a library a queued whole-match job then stays queued. With `GNUBG_BIN` the ignored `job_queue_with_gnubg_matches_postgres` runs the same scenario with GNU Backgammon, and the analysis and dice jobs complete with the same results on both stores.
 
 ### 5. Study
 

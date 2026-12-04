@@ -447,3 +447,114 @@ pub(crate) async fn ensure_source_catalogs(library: &Store, match_id: Uuid) -> R
     }
     Ok(())
 }
+
+/// The columns [`position`] reads, from a `positions` row `p`.
+pub(crate) const POSITION: &str = "p.id, p.match_uuid, p.ordinal, p.game_no, p.ply, p.player,
+    p.die1, p.die2, p.board, p.position_id, p.gnubg_match_id, p.notation";
+
+/// A position read with [`POSITION`] starting at column `at`.
+pub(crate) fn position(row: &Row<'_>, at: usize) -> rusqlite::Result<crate::model::Position> {
+    Ok(crate::model::Position {
+        cube_enabled: None,
+        id: row.get::<_, Id>(at)?.0,
+        match_uuid: row.get::<_, Id>(at + 1)?.0,
+        ordinal: row.get(at + 2)?,
+        game_no: row.get(at + 3)?,
+        ply: row.get(at + 4)?,
+        player: row.get(at + 5)?,
+        dice: vec![row.get(at + 6)?, row.get(at + 7)?],
+        board: row.get::<_, Board>(at + 8)?.points(),
+        position_id: row.get(at + 9)?,
+        gnubg_match_id: row.get(at + 10)?,
+        notation: row.get(at + 11)?,
+    })
+}
+
+/// [`get_position`](super::get_position) inside a read.
+pub(crate) fn get_position(db: &Connection, id: Uuid) -> Result<Option<crate::model::Position>> {
+    Ok(db
+        .query_row(
+            &format!("SELECT {POSITION} FROM positions p WHERE p.id = ?1"),
+            [Id(id)],
+            |row| position(row, 0),
+        )
+        .optional()?)
+}
+
+/// A game's cube rule, its match's cube cap, and whether the match has a
+/// game catalog at all.
+type GameCubeRow = (Option<bool>, Option<i32>, bool);
+
+/// [`evaluation_cube_rule`](super::evaluation_cube_rule) on a library. A
+/// match without a game catalog gets one from its source first, as
+/// [`game_catalog`](super::game_catalog) builds it on PostgreSQL.
+pub(crate) async fn evaluation_cube_rule(
+    library: &Store,
+    position: &crate::model::Position,
+) -> Result<crate::import::EvaluationCubeRule> {
+    let (match_id, game_no) = (position.match_uuid, position.game_no);
+    let read = move |db: &Connection| -> Result<Option<GameCubeRow>> {
+        Ok(db
+            .query_row(
+                "SELECT g.cube_enabled, CASE WHEN m.format IN ('bgf', 'sgf') THEN m.max_cube_value END,
+                     EXISTS (SELECT 1 FROM match_games c WHERE c.match_uuid = m.id)
+                 FROM matches m LEFT JOIN match_games g ON g.match_uuid = m.id AND g.game_no = ?2
+                 WHERE m.id = ?1",
+                params![Id(match_id), game_no],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<Flag>>(0)?.map(|flag| flag.0),
+                        row.get(1)?,
+                        row.get::<_, Flag>(2)?.0,
+                    ))
+                },
+            )
+            .optional()?)
+    };
+    let row = match library.read(read).await? {
+        Some((None, cap, false)) => {
+            catalog_games(library, match_id).await?;
+            library
+                .read(read)
+                .await?
+                .map(|(enabled, _, _)| (enabled, cap))
+        }
+        row => row.map(|(enabled, cap, _)| (enabled, cap)),
+    };
+    super::cube_rule(position, row)
+}
+
+/// Catalog the games of a match whose catalog is empty, from its stored
+/// source, as [`game_catalog`](super::game_catalog) does on PostgreSQL.
+async fn catalog_games(library: &Store, match_id: Uuid) -> Result<()> {
+    let source: Option<String> = library
+        .read(move |db| -> Result<_> {
+            Ok(db
+                .query_row(
+                    "SELECT sgf FROM matches WHERE id = ?1",
+                    [Id(match_id)],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await?;
+    let Some(source) = source else {
+        return Ok(());
+    };
+    let games =
+        tokio::task::spawn_blocking(move || crate::import::parse_sgf(&source).map(|m| m.games))
+            .await??;
+    library
+        .write(move |tx| -> Result<()> {
+            let empty: bool = tx.query_row(
+                "SELECT NOT EXISTS (SELECT 1 FROM match_games WHERE match_uuid = ?1)",
+                [Id(match_id)],
+                |row| row.get(0),
+            )?;
+            if empty {
+                insert_games(tx, match_id, &games)?;
+            }
+            Ok(())
+        })
+        .await
+}
