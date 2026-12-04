@@ -10,7 +10,7 @@ use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::ui::icons::{ActionIconName, action_icon};
 use gpui_kit::{
     App, ClickEvent, ElementId, ExternalPaths, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, SharedString, Styled, Window,
+    ParentElement, RenderOnce, SharedString, Styled, Task, Window,
     base::{Button as BaseButton, StyledExt},
     div,
     prelude::FluentBuilder,
@@ -195,6 +195,13 @@ pub fn collect_dropped_match_files(paths: &[PathBuf]) -> DroppedMatchBatch {
     batch
 }
 
+/// Runs [`collect_dropped_match_files`] on the background executor, so walking a
+/// large folder never blocks the UI thread.
+pub fn collect_match_files_in_background(paths: Vec<PathBuf>, cx: &App) -> Task<DroppedMatchBatch> {
+    cx.background_executor()
+        .spawn(async move { collect_dropped_match_files(&paths) })
+}
+
 /// Interactive desktop drag-and-drop match import target (`min-height: 330px`).
 #[derive(IntoElement)]
 pub struct MatchDropZone {
@@ -298,9 +305,7 @@ impl RenderOnce for MatchDropZone {
                     el.on_drop::<ExternalPaths>(move |paths, window, cx| {
                         let dropped = paths.paths().to_vec();
                         let handler = Rc::clone(&handler);
-                        let bg_task = cx
-                            .background_executor()
-                            .spawn(async move { collect_dropped_match_files(&dropped) });
+                        let bg_task = collect_match_files_in_background(dropped, cx);
                         window
                             .spawn(cx, async move |cx| {
                                 let batch = bg_task.await;
