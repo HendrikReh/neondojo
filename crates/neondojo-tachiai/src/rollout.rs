@@ -326,6 +326,30 @@ impl RolloutPosition {
             _ => (stat.equity.equity, stat.std_error()),
         }
     }
+
+    /// The standard error of the difference between two plays in this
+    /// position that were rolled out on the same dice, in the unit of
+    /// [`RolloutPosition::shown`]: that of the mean difference per trial,
+    /// which the shared luck drops out of. `None` unless both have the same
+    /// trials, at least two.
+    pub fn shown_gap_error(&self, a: &Rollout, b: &Rollout) -> Option<f64> {
+        let n = a.samples.len();
+        if n < 2 || b.samples.len() != n {
+            return None;
+        }
+        let count = n as f64;
+        let differences = a.samples.iter().zip(&b.samples).map(|(x, y)| x - y);
+        let mean = differences.clone().sum::<f64>() / count;
+        let variance = differences.map(|d| (d - mean) * (d - mean)).sum::<f64>() / (count - 1.0);
+        let slope = match self.game.context(self.cube.value) {
+            Some(game) => {
+                let emg = game.emg(self.on_roll);
+                (emg.to_money(1.0) - emg.to_money(0.0)).abs()
+            }
+            None => 1.0,
+        };
+        Some((variance / count).sqrt() * slope)
+    }
 }
 
 /// `bgblitz.play.f.m`.
@@ -443,8 +467,10 @@ pub struct RolloutStat {
 }
 
 impl RolloutStat {
+    /// The standard deviation of the equity per trial. Rounding can leave
+    /// the variance of equal samples just below zero: that is none.
     pub fn std_dev(&self) -> f64 {
-        self.variance.sqrt()
+        self.variance.max(0.0).sqrt()
     }
 
     /// The standard error of the mean equity; BGBlitz shows 1.96 times it.
@@ -455,7 +481,7 @@ impl RolloutStat {
     /// The standard error of the mean match winning chance.
     pub fn match_std_error(&self) -> Option<f64> {
         self.match_variance
-            .map(|variance| variance.sqrt() / f64::from(self.count).sqrt())
+            .map(|variance| variance.max(0.0).sqrt() / f64::from(self.count).sqrt())
     }
 
     /// `getEffectiveEquity(true)`: what BGBlitz compares results by.
@@ -504,6 +530,12 @@ pub struct Rollout {
     /// [`CubeRollout::best`].
     pub cubeful: Option<RolloutStat>,
     pub cube: Option<CubeRollout>,
+    /// Not in BGBlitz: the result of each trial, in trial order, behind
+    /// `cubeful` (without the cube, `cubeless`): the match winning chance
+    /// in match play, else the points per cube value. Plays rolled out on
+    /// the same dice are compared trial by trial with it. Empty for a cube
+    /// decision.
+    pub samples: Vec<f64>,
 }
 
 // ---------------------------------------------------------- statistics
@@ -522,6 +554,9 @@ struct Stat {
     /// Not in BGBlitz: for [`RolloutStat::match_variance`].
     match_squares: f64,
     has_match: bool,
+    /// Not in BGBlitz: each sample as it enters the sums (the match winning
+    /// chance in match play), for [`Rollout::samples`].
+    samples: Vec<f64>,
     /// `q.o` and `q.p`: recomputes each sample's match equity.
     calculator: Option<(MatchContext, Side)>,
 }
@@ -538,6 +573,7 @@ impl Stat {
             match_sum: 0.0,
             match_squares: 0.0,
             has_match: false,
+            samples: Vec::new(),
             calculator,
         }
     }
@@ -563,6 +599,7 @@ impl Stat {
         for k in 0..3 {
             self.sums[k + 3][bucket] += second[k];
         }
+        let mut sample = None;
         if let Some(match_equity) = e.match_equity {
             self.has_match = true;
             let me = match &self.calculator {
@@ -572,11 +609,13 @@ impl Stat {
             let me = if self.invert { 1.0 - me } else { me };
             self.match_sum += me;
             self.match_squares += me * me;
+            sample = Some(me);
         }
         let equity = if self.invert { -p.equity } else { p.equity };
         let x = equity * f64::from(cube / self.base);
         self.sum += x;
         self.squares += x * x;
+        self.samples.push(sample.unwrap_or(x));
     }
 
     /// `q.c()` and `q.d()`.
@@ -1140,6 +1179,11 @@ impl Stats {
             }),
             None => self.cubeful.as_ref().map(Stat::mean),
         };
+        let samples = match (&cube, &self.cubeful) {
+            (Some(_), _) => Vec::new(),
+            (None, Some(cubeful)) => cubeful.samples.clone(),
+            (None, None) => self.cubeless.samples.clone(),
+        };
         Rollout {
             position: candidate.board,
             on_roll: candidate.on_roll,
@@ -1147,6 +1191,7 @@ impl Stats {
             cubeless: self.cubeless.mean(),
             cubeful,
             cube,
+            samples,
         }
     }
 }
@@ -1378,6 +1423,59 @@ mod tests {
         assert_eq!(mean.equity.equity, 2.0 / 3.0);
         assert!((mean.variance - 7.0 / 3.0).abs() < 1e-12);
         assert_eq!(mean.equity.win, 2.0 / 3.0);
+    }
+
+    #[test]
+    fn plays_on_the_same_dice_are_compared_trial_by_trial() {
+        let rollout = |results: &[bool]| {
+            let mut stat = Stat::new(1, false, None);
+            for &won in results {
+                stat.add(&single_game(won), 1);
+            }
+            Rollout {
+                position: Board::from_absolute(&[0; 26]).expect("an empty board"),
+                on_roll: Side::White,
+                trials: results.len() as u32,
+                cubeless: stat.mean(),
+                cubeful: None,
+                cube: None,
+                samples: stat.samples,
+            }
+        };
+        let position = RolloutPosition {
+            board: Board::from_absolute(&[0; 26]).expect("an empty board"),
+            on_roll: Side::White,
+            cube: CubeState {
+                value: 1,
+                owner: None,
+            },
+            game: RolloutGame::Money { jacoby: false },
+        };
+        // The same result in every trial: no doubt about the difference,
+        // whatever the luck of the trials.
+        let a = rollout(&[true, false, true, true]);
+        assert_eq!(a.samples, [1.0, -1.0, 1.0, 1.0]);
+        assert!(a.cubeless.std_error() > 0.4);
+        assert_eq!(position.shown_gap_error(&a, &a.clone()), Some(0.0));
+        // Differences 0, 2, 0, 0: mean 0.5, variance 1, error 0.5.
+        let b = rollout(&[true, true, true, true]);
+        assert_eq!(position.shown_gap_error(&b, &a), Some(0.5));
+        assert_eq!(position.shown_gap_error(&a, &rollout(&[true])), None);
+    }
+
+    #[test]
+    fn equal_samples_have_no_error() {
+        let mut stat = Stat::new(1, false, None);
+        stat.add(&single_game(true), 1);
+        stat.add(&single_game(true), 1);
+        let mut mean = stat.mean();
+        assert_eq!(mean.std_error(), 0.0);
+        // What rounding can leave of equal samples.
+        mean.variance = -1e-17;
+        mean.match_variance = Some(-1e-17);
+        assert_eq!(mean.std_dev(), 0.0);
+        assert_eq!(mean.std_error(), 0.0);
+        assert_eq!(mean.match_std_error(), Some(0.0));
     }
 
     #[test]
