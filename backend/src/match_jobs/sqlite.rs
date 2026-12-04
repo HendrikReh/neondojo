@@ -45,7 +45,7 @@ fn lease_until(now: DateTime<Utc>) -> Micros {
 /// What a submission found: the job, or a match without a game catalog
 /// whose source has to be parsed first.
 enum Submitted {
-    Job(Job),
+    Job(Box<Job>),
     Uncataloged {
         source_revision: i64,
         sha256: String,
@@ -90,7 +90,7 @@ pub(crate) async fn create_match_job(
             })
             .await?;
         match submitted {
-            Submitted::Job(job) => return Ok(job),
+            Submitted::Job(job) => return Ok(*job),
             Submitted::Uncataloged {
                 source_revision,
                 sha256,
@@ -182,9 +182,11 @@ fn submit(
             &json!({"status": "queued", "progress": 0, "total_games": total_games,
                 "completed_games": 0}),
         )?;
-        return Ok(Submitted::Job(get_job(tx, id)?.context("The new job")?));
+        return Ok(Submitted::Job(Box::new(
+            get_job(tx, id)?.context("The new job")?,
+        )));
     }
-    Ok(Submitted::Job(
+    Ok(Submitted::Job(Box::new(
         tx.query_row(
             &format!(
                 "SELECT {JOB} FROM jobs WHERE match_uuid = ?1 AND plies = ?2 AND game_no IS ?3
@@ -195,7 +197,7 @@ fn submit(
             job,
         )
         .context("The active job")?,
-    ))
+    )))
 }
 
 /// [`latest_match_job_scoped`](crate::store::latest_match_job_scoped) on a
