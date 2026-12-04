@@ -49,6 +49,22 @@ pub(super) fn source_line(locale: Locale, name: &str) -> String {
     }
 }
 
+/// The rules the trials were played under. BGBlitz's rollouts have no cube
+/// limit, so a TachiAI rollout names none.
+fn rules(locale: Locale, heading: &str, result: &LocalRolloutResult) -> String {
+    let yn = |value: bool| label(locale, if value { "on" } else { "off" });
+    [
+        Some(field(locale, "bearoff", yn(result.bearoff_db))),
+        Some(field(locale, "cubeAvailable", yn(result.cube_enabled))),
+        (heading != "tachiai").then(|| field(locale, "cubeLimit", result.max_cube_value)),
+        Some(field(locale, "beaver", yn(result.beaver))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
 /// The dice seeds of the lines; one seed when the plays share their dice.
 fn stream_seeds(locale: Locale, result: &LocalRolloutResult) -> String {
     match result.stream_seeds.as_slice() {
@@ -123,13 +139,7 @@ pub(super) fn local(
                 field(locale, "checkerPolicy", result.checker_plies),
                 field(locale, "cubePolicy", result.cube_plies)
             ),
-            format!(
-                "{} · {} · {} · {}",
-                field(locale, "bearoff", yn(result.bearoff_db)),
-                field(locale, "cubeAvailable", yn(result.cube_enabled)),
-                field(locale, "cubeLimit", result.max_cube_value),
-                field(locale, "beaver", yn(result.beaver))
-            ),
+            rules(locale, heading, result),
             stream_seeds(locale, result),
         ]));
     if result.variance_reduction {
@@ -378,4 +388,39 @@ pub(super) fn local(
         }
     }
     body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tachiai_rollout_names_no_cube_limit() {
+        let id = uuid::Uuid::nil();
+        let result: LocalRolloutResult = serde_json::from_value(serde_json::json!({
+            "subject": "checker", "occurrence_id": id, "match_uuid": id,
+            "source_revision": 1, "game_no": 1, "source_action": "",
+            "gnubg_match_id": "", "evaluation_match_id": "", "before_board": [],
+            "choices": [], "player": 0, "responder": false, "trials": 36,
+            "truncation_plies": null, "seed": 1, "stream_seeds": [1, 1],
+            "checker_plies": 1, "cube_plies": 1, "bearoff_db": true,
+            "cube_enabled": false, "beaver": false, "max_cube_value": 32768,
+            "equity_unit": "cubeless_equity", "lines": [],
+            "pre_roll_probabilities": null, "gap": null, "gap_interval": null,
+        }))
+        .unwrap();
+        let limit = label(Locale::En, "cubeLimit");
+        let neongammon = rules(Locale::En, "neongammon", &result);
+        assert!(
+            neongammon.contains(&format!("{limit} · 32768")),
+            "{neongammon}"
+        );
+        // BGBlitz's rollouts have none.
+        let tachiai = rules(Locale::En, "tachiai", &result);
+        assert!(
+            !tachiai.contains(limit) && !tachiai.contains("32768"),
+            "{tachiai}"
+        );
+        assert_eq!(tachiai.matches(" · ").count(), 5, "{tachiai}");
+    }
 }

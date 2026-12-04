@@ -81,8 +81,7 @@ pub(super) fn open(
             validation_error: None,
             load_task: None,
             watchers: HashMap::new(),
-            engine: MatchAnalysisEngine::Bgsage,
-            engine_chosen: false,
+            engine: None,
             engines: Vec::new(),
             cubeful: false,
             decision_plies: settings.decision_plies,
@@ -122,10 +121,9 @@ struct LocalDialog {
     validation_error: Option<String>,
     load_task: Option<Task<()>>,
     watchers: HashMap<Uuid, Task<()>>,
-    /// NeonGammon or TachiAI.
-    engine: MatchAnalysisEngine,
-    /// The user picked the engine: the settings no longer choose it.
-    engine_chosen: bool,
+    /// NeonGammon or TachiAI: the user's pick, else the engine a rollout
+    /// starts on. `None` while the installed engines are being read.
+    engine: Option<MatchAnalysisEngine>,
     engines: Vec<EngineInfo>,
     /// TachiAI checker plays with the cube, which BGBlitz rolls out without
     /// variance reduction.
@@ -255,6 +253,7 @@ impl LocalDialog {
     /// when it rolls out, else on the first installed one.
     fn load_engines(&mut self, cx: &mut Context<Self>) {
         let Some(facade) = facade(cx) else {
+            self.engines_read(Vec::new(), None);
             return;
         };
         let read = TokioBridge::read(cx, move || async move {
@@ -263,21 +262,27 @@ impl LocalDialog {
             Ok::<_, neondojo::domain_error::DomainError>((engines, settings))
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok((engines, settings))) = read.await else {
-                return;
+            let (engines, settings) = match read.await {
+                Ok(Ok(read)) => read,
+                _ => (Vec::new(), None),
             };
             let _ = this.update(cx, |s, cx| {
-                s.engines = engines;
-                if !s.engine_chosen {
-                    s.engine = default_engine(
-                        &s.engines,
-                        settings.as_ref().map(|s| s.analysis_engine.as_str()),
-                    );
-                }
+                s.engines_read(
+                    engines,
+                    settings.as_ref().map(|s| s.analysis_engine.as_str()),
+                );
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Takes the installed engines and, unless the user has picked an
+    /// engine meanwhile, the one a rollout starts on.
+    fn engines_read(&mut self, engines: Vec<EngineInfo>, analysis_engine: Option<&str>) {
+        let default = default_engine(&engines, analysis_engine);
+        self.engines = engines;
+        self.engine.get_or_insert(default);
     }
 
     fn watch(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -426,6 +431,7 @@ impl LocalDialog {
         (36..=subject.settings().max_trials)
             .contains(&trials)
             .then_some(())?;
+        let engine = self.engine?;
         Some(CreateRolloutRequest {
             position_id: self.position_id(),
             move_id: self.move_id,
@@ -435,9 +441,8 @@ impl LocalDialog {
             trials,
             truncation_plies,
             seed,
-            engine: Some(engine_id(self.engine).to_owned()),
-            cubeful: (self.engine == MatchAnalysisEngine::Tachiai
-                && subject == RolloutSubject::Checker)
+            engine: Some(engine_id(engine).to_owned()),
+            cubeful: (engine == MatchAnalysisEngine::Tachiai && subject == RolloutSubject::Checker)
                 .then_some(self.cubeful),
         })
     }
@@ -670,7 +675,7 @@ impl Render for LocalDialog {
                 )
                 .child(Input::new(state).id(key))
         };
-        let tachiai = self.engine == MatchAnalysisEngine::Tachiai;
+        let tachiai = self.engine == Some(MatchAnalysisEngine::Tachiai);
         let weak = cx.entity().downgrade();
         body = body.child(
             div()
@@ -686,8 +691,7 @@ impl Render for LocalDialog {
                     locale,
                     move |&engine, _, cx| {
                         let _ = weak.update(cx, |s, cx| {
-                            s.engine = engine;
-                            s.engine_chosen = true;
+                            s.engine = Some(engine);
                             cx.notify();
                         });
                     },
@@ -769,6 +773,7 @@ impl Render for LocalDialog {
                     .tab_stop()
                     .disabled(
                         self.busy
+                            || self.engine.is_none()
                             || (self.move_id.is_none()
                                 && (self.selected[0].is_none() || self.selected[1].is_none())),
                     )
@@ -1204,7 +1209,36 @@ mod tests {
                     assert_eq!(request.cubeful, Some(true));
                 }
                 // The settings no longer move a choice the user made.
-                assert!(dialog.read(cx).engine_chosen);
+                dialog.update(cx, |dialog, _| {
+                    dialog.engines_read(Vec::new(), Some("bgsage"))
+                });
+                assert_eq!(dialog.read(cx).engine, Some(MatchAnalysisEngine::Tachiai));
+                // Until the installed engines are known no engine is shown
+                // as chosen and no rollout starts.
+                dialog.update(cx, |dialog, cx| {
+                    dialog.engine = None;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                for engine in ["NeonGammon", "TachiAI"] {
+                    assert_ne!(
+                        window.within(group).find_by_label(engine).checked(),
+                        Some(true)
+                    );
+                }
+                assert!(window.try_find(cubeful).is_none());
+                assert_eq!(window.find("rollout-start").disabled(), Some(true));
+                assert!(dialog.read(cx).request(cx).is_none());
+                dialog.update(cx, |dialog, cx| {
+                    dialog.engines_read(Vec::new(), Some("tachiai"));
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(group).find_by_label("TachiAI").checked(),
+                    Some(true)
+                );
+                assert_ne!(window.find("rollout-start").disabled(), Some(true));
             })
             .unwrap();
         }

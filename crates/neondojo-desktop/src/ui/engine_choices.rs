@@ -137,7 +137,7 @@ pub(crate) fn engine_radios(
         purpose.engines(),
         |engine| purpose.engine_available(engines, engine),
         engines,
-        selected,
+        Some(selected),
         locale,
         on_change,
     )
@@ -157,10 +157,11 @@ pub(crate) fn rollout_engine_available(
     engine_info(engines, engine).is_none_or(|info| info.available)
 }
 
+/// `selected` is `None` while no engine has been chosen yet.
 pub(crate) fn rollout_engine_radios(
     id: &'static str,
     engines: &[EngineInfo],
-    selected: MatchAnalysisEngine,
+    selected: Option<MatchAnalysisEngine>,
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
@@ -180,7 +181,7 @@ fn radios_of(
     options: &'static [(MatchAnalysisEngine, &'static str)],
     available: impl Fn(MatchAnalysisEngine) -> bool,
     engines: &[EngineInfo],
-    selected: MatchAnalysisEngine,
+    selected: Option<MatchAnalysisEngine>,
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
@@ -204,7 +205,9 @@ fn radios_of(
     engine_choice_group(
         id,
         choices,
-        options.iter().position(|(engine, _)| *engine == selected),
+        options
+            .iter()
+            .position(|(engine, _)| Some(*engine) == selected),
         move |index, window, cx| on_change(&options[index].0, window, cx),
     )
 }
