@@ -49,6 +49,8 @@ Build the release bundle and open it.
 open target/local-desktop/NeonDojo.app
 ```
 
+When rebuilding while an older `NeonDojo.app` from that path is still open, pass `--restart` (`./tools/build_local_desktop.sh --restart --locked`) to quit the running instance cleanly before replacing the bundle and relaunch the new build; replacing a running macOS `.app` bundle on disk otherwise invalidates its code signature and breaks Accessibility window managers such as Raycast for the old process.
+
 In **Settings → Engines**, choose **Check installation**. It evaluates a real position to verify GNUbg and its weights. If Finder cannot locate GNUbg, enter its full executable path, run the check, and choose **Apply**. For development, `cargo run --locked -p neondojo-desktop` starts the app from the checkout.
 
 ### Standalone SQLite decision review
