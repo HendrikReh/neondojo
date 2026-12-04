@@ -146,6 +146,78 @@ fn validates_14_char_gnubg_position_ids_strictly() {
 }
 
 #[test]
+fn parses_iso_german_and_english_filter_dates() {
+    let dec_1 = NaiveDate::from_ymd_opt(2026, 12, 1);
+    assert_eq!(parse_filter_date("2026-12-01"), dec_1);
+    assert_eq!(parse_filter_date(" 2026-12-1 "), dec_1);
+    assert_eq!(parse_filter_date("01.12.2026"), dec_1);
+    assert_eq!(parse_filter_date("1.12.2026"), dec_1);
+    assert_eq!(parse_filter_date("12/1/2026"), dec_1);
+    assert_eq!(parse_filter_date("12/01/2026"), dec_1);
+    assert_eq!(
+        parse_filter_date("29.02.2028"),
+        NaiveDate::from_ymd_opt(2028, 2, 29)
+    );
+
+    for raw in [
+        "",
+        "abc",
+        "2026-13-01",
+        "31.02.2026",
+        "01.12.26",
+        "12/1/26",
+        "26-12-01",
+        "2026/12/01",
+        "1.12.2026.",
+        "+1.12.2026",
+        "1. 12.2026",
+        "001.12.2026",
+        "2026-12-01T10:00",
+    ] {
+        assert_eq!(parse_filter_date(raw), None, "{raw:?}");
+    }
+}
+
+#[test]
+fn date_filters_apply_locale_dates_and_drop_unreadable_ones() {
+    let mut filters = LibraryFilterState {
+        date_from: "01.12.2026".to_string(),
+        date_to: "12/31/2026".to_string(),
+        ..LibraryFilterState::default()
+    };
+    assert!(!filters.has_invalid_date());
+    let query = filters.to_library_query(None, "created_at", SortDirection::Desc, 1);
+    assert_eq!(query.date_from, NaiveDate::from_ymd_opt(2026, 12, 1));
+    assert_eq!(query.date_to, NaiveDate::from_ymd_opt(2026, 12, 31));
+    let values = |filters: &LibraryFilterState, locale| {
+        filters
+            .applied_chips(locale)
+            .into_iter()
+            .map(|chip| format!("{}={}", chip.id, chip.value.unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        values(&filters, Locale::De),
+        ["date_from=01.12.2026", "date_to=31.12.2026"]
+    );
+    assert_eq!(
+        values(&filters, Locale::En),
+        ["date_from=Dec 1, 2026", "date_to=Dec 31, 2026"]
+    );
+
+    // An unreadable date stays out of the query and gets no chip.
+    filters.date_from = "31.02.2026".to_string();
+    assert!(filters.has_invalid_date());
+    let query = filters.to_library_query(None, "created_at", SortDirection::Desc, 1);
+    assert_eq!(query.date_from, None);
+    assert_eq!(query.date_to, NaiveDate::from_ymd_opt(2026, 12, 31));
+    assert_eq!(values(&filters, Locale::En), ["date_to=Dec 31, 2026"]);
+
+    filters.date_from = "  ".to_string();
+    assert!(!filters.has_invalid_date());
+}
+
+#[test]
 fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_failures() {
     let db_id = Uuid::from_u128(1);
     let mut sel = LibrarySelectionState::default();
