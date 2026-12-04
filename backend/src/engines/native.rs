@@ -198,7 +198,8 @@ struct CheckerInput {
 pub(super) struct Runtime {
     profile: SageSnapshot,
     fingerprint: String,
-    /// The analyzer's networks with the bearoff database.
+    /// The analyzer's networks with the bearoff database, searching on the
+    /// profile's threads (the CPU seats each exchange reserves).
     engine: Engine,
     /// The networks alone, for rollouts without the database.
     plain: Engine,
@@ -226,7 +227,9 @@ impl Runtime {
         let runtime = Self {
             profile: profile.clone(),
             fingerprint,
-            engine: assets.engine(true),
+            engine: assets
+                .engine(true)
+                .with_search_threads(profile.threads as usize)?,
             plain: assets.engine(false),
             batch_active: false,
         };
@@ -481,8 +484,8 @@ impl Runtime {
                 "Invalid cube evaluation batch"
             );
         }
-        // Rows are evaluated one by one: the wheel's batched paths give the
-        // same values.
+        // Rows run on the search threads, as the wheel's batched paths
+        // thread theirs; each row's values do not depend on it.
         let inputs = rows
             .iter()
             .map(|row| {
@@ -493,15 +496,16 @@ impl Runtime {
                 }
             })
             .collect::<Result<Vec<_>>>()?;
-        rows.iter()
-            .zip(inputs)
-            .map(|(row, input)| match input {
+        let rows: Vec<(&Value, Option<CheckerInput>)> = rows.iter().zip(inputs).collect();
+        self.engine
+            .map_on_search_threads(&rows, |(row, input)| match input {
                 Some(input) => {
-                    let moves = self.checker_moves(&input)?;
-                    self.checker_output(&input, moves)
+                    let moves = self.checker_moves(input)?;
+                    self.checker_output(input, moves)
                 }
                 None => self.cube(row),
             })
+            .into_iter()
             .collect::<Result<Vec<_>>>()
             .map(Value::Array)
     }

@@ -16,13 +16,18 @@
 //! doubled branches with the take/pass/no-double rule (`get_ecf3`). A dead
 //! cube turns the tree into a cubeless N-ply evaluation.
 //!
-//! The wheel dispatches the rolls of the upper levels to threads but adds
-//! the per-roll results in roll order, so the serial evaluation here gives
-//! the same values. Its caches return values identical to a fresh
-//! evaluation; this port keeps one per search.
+//! Like the wheel, a threaded search evaluates a node's rolls in parallel
+//! and adds the per-roll results in roll order, so its values do not depend
+//! on the thread count or the scheduling. The node cache returns values
+//! identical to a fresh evaluation; this port keeps one per search, shared
+//! by its threads.
 
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use rayon::ThreadPool;
+use rayon::prelude::*;
 
 use crate::bearoff::BearoffDb;
 use crate::board::{Board, GameResult, check_game_over, flip, is_race, pip_counts};
@@ -83,6 +88,9 @@ const DEEP_PREFILTER_KEEP: usize = 14;
 /// Node values kept per search before the cache starts over; a cache hit
 /// returns exactly what a fresh evaluation would.
 const CACHE_LIMIT: usize = 1 << 17;
+
+/// [`Tree::pinned`] without a pin.
+const NO_PIN: usize = usize::MAX;
 
 /// Selection values within this of the best count as tied.
 const MOVE_TIE_EPSILON: f32 = 1e-6;
@@ -253,11 +261,14 @@ pub(crate) struct Tree<'a> {
     /// Rollout-internal searches prune contact rolls harder below the entry
     /// node (`deep_prefilter`).
     deep_prefilter: bool,
-    /// Root routing: the network every contact node uses.
-    pinned: Cell<Option<usize>>,
+    /// Evaluates each node's rolls on these threads; serial without.
+    pool: Option<&'a ThreadPool>,
+    /// Root routing: the network every contact node uses ([`NO_PIN`] for
+    /// none). Changed only between searches.
+    pinned: AtomicUsize,
     /// Depth of the entry node of the current search.
-    top_plies: Cell<u8>,
-    cache: RefCell<HashMap<NodeKey, (Vec<f32>, Probs)>>,
+    top_plies: AtomicU8,
+    cache: Mutex<HashMap<NodeKey, (Vec<f32>, Probs)>>,
 }
 
 impl<'a> Tree<'a> {
@@ -272,10 +283,25 @@ impl<'a> Tree<'a> {
             bearoff,
             move_filter,
             deep_prefilter: false,
-            pinned: Cell::new(root.and_then(|r| model.routing().root_pin_for(r))),
-            top_plies: Cell::new(0),
-            cache: RefCell::new(HashMap::new()),
+            pool: None,
+            pinned: AtomicUsize::new(Self::pin_for(model, root)),
+            top_plies: AtomicU8::new(0),
+            cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The tree evaluating each node's rolls on `pool`'s threads.
+    pub(crate) fn threaded(self, pool: Option<&'a ThreadPool>) -> Self {
+        Self { pool, ..self }
+    }
+
+    fn pin_for(model: &Stage11, root: Option<&Board>) -> usize {
+        root.and_then(|r| model.routing().root_pin_for(r))
+            .unwrap_or(NO_PIN)
+    }
+
+    fn pinned(&self) -> Option<usize> {
+        Some(self.pinned.load(Ordering::Relaxed)).filter(|&p| p != NO_PIN)
     }
 
     /// The searches inside rollout trials: no entry move filter, the deep
@@ -290,8 +316,8 @@ impl<'a> Tree<'a> {
     /// Start a search of depth `plies` routed by `root` (no pin without one).
     pub(crate) fn enter(&self, root: Option<&Board>, plies: u8) {
         self.pinned
-            .set(root.and_then(|r| self.model.routing().root_pin_for(r)));
-        self.top_plies.set(plies);
+            .store(Self::pin_for(self.model, root), Ordering::Relaxed);
+        self.top_plies.store(plies, Ordering::Relaxed);
     }
 
     fn lookup(db: &BearoffDb, board: &Board) -> Probs {
@@ -305,7 +331,7 @@ impl<'a> Tree<'a> {
         if let Some(db) = self.bearoff.filter(|db| db.is_bearoff(board)) {
             return Self::lookup(db, board);
         }
-        match self.pinned.get() {
+        match self.pinned() {
             Some(slot) if !race => self.model.probs_with_slot(board, slot),
             _ => self.model.evaluate_probs(board, board),
         }
@@ -327,7 +353,7 @@ impl<'a> Tree<'a> {
         }
         let slots: Vec<usize> = rest
             .iter()
-            .map(|&i| match self.pinned.get() {
+            .map(|&i| match self.pinned() {
                 Some(pin) if !is_race(&candidates[i]) => pin,
                 _ => self.model.select(&candidates[i]),
             })
@@ -395,7 +421,7 @@ impl<'a> Tree<'a> {
 
     /// Whether the rollout's deep pre-filter applies at a node of `plies`.
     fn deep_node(&self, plies: u8) -> bool {
-        self.deep_prefilter && plies < self.top_plies.get()
+        self.deep_prefilter && plies < self.top_plies.load(Ordering::Relaxed)
     }
 
     /// The candidates PubEval keeps: the best 15 by its score (14 at a deep
@@ -515,19 +541,18 @@ impl<'a> Tree<'a> {
             board: *board,
             plies,
             top,
-            pinned: self.pinned.get(),
+            pinned: self.pinned(),
             deep: self.deep_node(plies),
             states: states.iter().map(state_key).collect(),
         });
-        if let Some(hit) = key
-            .as_ref()
-            .and_then(|k| self.cache.borrow().get(k).cloned())
-        {
+        let cache = || self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(hit) = key.as_ref().and_then(|k| cache().get(k).cloned()) {
             return hit;
         }
+        // Threads may evaluate the same node at once; both get its one value.
         let result = self.evaluate_uncached(board, states, plies, top);
         if let Some(k) = key {
-            let mut cache = self.cache.borrow_mut();
+            let mut cache = cache();
             if cache.len() >= CACHE_LIMIT {
                 cache.clear();
             }
@@ -556,9 +581,12 @@ impl<'a> Tree<'a> {
         let all_dead = !top && states.len() <= 16 && states.iter().flatten().all(cube_is_dead);
 
         let expanded = expand(states, top, true);
-        let rolls: Vec<(Vec<f32>, Probs)> = (0..ROLLS.len())
-            .map(|r| self.roll(board, states, &expanded, plies, r))
-            .collect();
+        let roll = |r| self.roll(board, states, &expanded, plies, r);
+        let rolls: Vec<(Vec<f32>, Probs)> = match self.pool {
+            // Collected in roll order; inside the pool `install` runs inline.
+            Some(pool) => pool.install(|| (0..ROLLS.len()).into_par_iter().map(roll).collect()),
+            None => (0..ROLLS.len()).map(roll).collect(),
+        };
 
         let mut sums = vec![0.0f32; expanded.len()];
         let mut probs = [0.0f32; 5];
@@ -666,6 +694,7 @@ pub(crate) fn cube_decision(
 pub(crate) fn cubeless_post_probs(
     model: &Stage11,
     bearoff: Option<&BearoffDb>,
+    pool: Option<&ThreadPool>,
     board: &Board,
     pre_move: &Board,
     plies: u8,
@@ -690,7 +719,7 @@ pub(crate) fn cubeless_post_probs(
         max_cube_value: 1,
         ..CubeInfo::default()
     };
-    let tree = Tree::new(model, bearoff, true, Some(pre_move));
+    let tree = Tree::new(model, bearoff, true, Some(pre_move)).threaded(pool);
     let (_, tree_probs) = cubeful_equity(&tree, &flip(board), &dead, plies);
     let mut probs = invert_probs(&tree_probs);
     clamp_probs_to_board(&mut probs, board);

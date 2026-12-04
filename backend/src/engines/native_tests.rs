@@ -320,3 +320,121 @@ async fn native_worker_fails_closed() {
         "{error:#}"
     );
 }
+
+/// Differences between two analyses: numbers must agree within `ulps` units
+/// in the last place (serde_json's float parsing, see [`compare`]), all else
+/// exactly. Skips the engine label. Returns the largest numeric difference.
+fn diff_values(path: &str, a: &Value, b: &Value, ulps: f64, out: &mut Vec<String>) -> f64 {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => {
+            let (x, y) = (x.as_f64().unwrap(), y.as_f64().unwrap());
+            let delta = (x - y).abs();
+            if delta > ulps * f64::EPSILON * x.abs().max(y.abs()) {
+                out.push(format!("{path}: wheel {x} native {y}"));
+            }
+            delta
+        }
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
+            .iter()
+            .zip(y)
+            .enumerate()
+            .map(|(i, (x, y))| diff_values(&format!("{path}[{i}]"), x, y, ulps, out))
+            .fold(0.0, f64::max),
+        (Value::Object(x), Value::Object(y)) if x.len() == y.len() => x
+            .iter()
+            .filter(|(key, _)| key.as_str() != "engine")
+            .map(|(key, x)| match y.get(key) {
+                Some(y) => diff_values(&format!("{path}.{key}"), x, y, ulps, out),
+                None => {
+                    out.push(format!("{path}.{key}: missing in native"));
+                    0.0
+                }
+            })
+            .fold(0.0, f64::max),
+        _ if a == b => 0.0,
+        _ => {
+            out.push(format!("{path}: wheel {a} native {b}"));
+            0.0
+        }
+    }
+}
+
+/// The parity corpus: every decision of the WC2014 reference match (10 games,
+/// 460 checker and 278 cube decisions over changing scores and cubes)
+/// analysed by the wheel and the native runtime at each depth of
+/// `NEONGAMMON_CORPUS_PLIES` (default `1,2,3,4`), on
+/// `NEONGAMMON_CORPUS_THREADS` threads each (default 8), with the time each
+/// took. Moves, rankings and cube actions must be identical and numbers
+/// agree to two units in the last place.
+///
+/// `NEONDOJO_SAGE_PYTHON=<4.1.0 venv>/bin/python cargo test --release -p neondojo --lib native_matches_the_wheel_on_the_reference_match -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the locked NeonGammon 4.1.0 interpreter in NEONDOJO_SAGE_PYTHON; runs for a long time"]
+async fn native_matches_the_wheel_on_the_reference_match() {
+    use crate::engines::replay::PreparedMatch;
+    use std::time::Instant;
+    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
+    let depths: Vec<i32> = std::env::var("NEONGAMMON_CORPUS_PLIES")
+        .unwrap_or_else(|_| "1,2,3,4".into())
+        .split(',')
+        .map(|d| d.trim().parse().unwrap())
+        .collect();
+    let threads: u32 = std::env::var("NEONGAMMON_CORPUS_THREADS")
+        .ok()
+        .map_or(8, |t| t.parse().unwrap());
+    let replay = PreparedMatch::parse(crate::benchmarks::REFERENCE_SGF).unwrap();
+    let mut mismatches = Vec::new();
+    for plies in depths {
+        let mut wheel_profile = SageEngine::probe_profile(python.clone(), plies, threads)
+            .await
+            .unwrap();
+        assert_eq!(wheel_profile.package_version, "4.1.0");
+        wheel_profile.one_ply_verified = true;
+        let wheel = SageEngine::new(wheel_profile).unwrap();
+        let native = SageEngine::new(SageSnapshot::native(plies, threads)).unwrap();
+        let (mut wheel_time, mut native_time) = (0.0, 0.0);
+        let (mut decisions, mut largest) = (0, 0.0f64);
+        let before = mismatches.len();
+        for game_no in 1..=10 {
+            let start = Instant::now();
+            let w = wheel
+                .analyze_prepared_game(&replay, game_no, plies, None)
+                .await
+                .unwrap();
+            wheel_time += start.elapsed().as_secs_f64();
+            let start = Instant::now();
+            let n = native
+                .analyze_prepared_game(&replay, game_no, plies, None)
+                .await
+                .unwrap();
+            native_time += start.elapsed().as_secs_f64();
+            decisions += w.decisions.len();
+            let (w, n) = (
+                serde_json::to_value(&w).unwrap(),
+                serde_json::to_value(&n).unwrap(),
+            );
+            let mut found = Vec::new();
+            largest = largest.max(diff_values(
+                &format!("{plies}-ply game {game_no}"),
+                &w,
+                &n,
+                2.0,
+                &mut found,
+            ));
+            mismatches.extend(found);
+        }
+        eprintln!(
+            "{plies}-ply: {decisions} decisions, {} differ, largest difference {largest:e}; \
+             wheel {wheel_time:.1} s, native {native_time:.1} s ({:.2}x)",
+            mismatches.len() - before,
+            wheel_time / native_time,
+        );
+    }
+    crate::engines::shutdown_workers().await;
+    assert!(
+        mismatches.is_empty(),
+        "{} values differ:\n{}",
+        mismatches.len(),
+        mismatches[..mismatches.len().min(20)].join("\n")
+    );
+}
