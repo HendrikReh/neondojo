@@ -200,10 +200,19 @@ pub(crate) async fn submit(
             .await
             .map_err(anyhow::Error::from)?
             .map_err(invalid)?;
-    let (_, mut snapshot) =
-        crate::settings::snapshot_for_analysis(state, Some(result.checker_plies), Some("bgsage"))
-            .await
-            .map_err(invalid)?;
+    // Rollouts run on the NeonGammon runtime the analysis engine names,
+    // the wheel unless the native engine is selected.
+    let rollout_engine = match crate::settings::load(state).await?.analysis_engine.as_str() {
+        native @ "neongammon" => native.to_owned(),
+        _ => "bgsage".to_owned(),
+    };
+    let (_, mut snapshot) = crate::settings::snapshot_for_analysis(
+        state,
+        Some(result.checker_plies),
+        Some(&rollout_engine),
+    )
+    .await
+    .map_err(invalid)?;
     let sage = snapshot
         .open_sage
         .as_mut()
@@ -213,8 +222,13 @@ pub(crate) async fn submit(
     sage.threads = crate::engine::cpu::HostCpuBudget::host()
         .await
         .clamp_background_threads(sage.threads, min_threads);
-    let installed = crate::settings::open_sage::load(state).await?.snapshot;
-    let verified = cached_rollout_capabilities(installed.as_ref(), sage);
+    let verified = if sage.native {
+        // The native profile carries its capabilities.
+        sage.rollouts
+    } else {
+        let installed = crate::settings::open_sage::load(state).await?.snapshot;
+        cached_rollout_capabilities(installed.as_ref(), sage)
+    };
     let capabilities = match verified {
         Some(known) => known,
         None => SageEngine::rollout_capabilities(sage)
@@ -396,6 +410,7 @@ mod tests {
             one_ply_verified: true,
             rollouts,
             cubeless: false,
+            native: false,
         }
     }
 

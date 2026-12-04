@@ -789,6 +789,7 @@ async fn host_settings_scenario(facade: &BackendFacade, t: &mut Transcript) {
             cube: false,
         }),
         cubeless: false,
+        native: false,
     };
     let before = t.step("NeonGammon", facade.get_open_sage().await).unwrap();
     assert!(before.snapshot.is_none());

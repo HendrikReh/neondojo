@@ -73,8 +73,12 @@ fn reference_for(
     let mut reference = reference();
     let value = &mut reference.protocol;
     match EngineId::parse(engine) {
-        Some(EngineId::NeonGammon) => {
-            value.id = format!("bgsage-match-v5-{plies}ply-4threads");
+        Some(engine @ (EngineId::NeonGammon | EngineId::NeonGammonNative)) => {
+            value.id = if engine == EngineId::NeonGammon {
+                format!("bgsage-match-v5-{plies}ply-4threads")
+            } else {
+                format!("neongammon-match-v1-{plies}ply-4threads")
+            };
             value.process_strategy =
                 "persistent-worker-batched-game-verified-at-both-boundaries".into();
             value.timing_scope = "cold-worker-startup-and-replay-once-plus-verified-games".into();

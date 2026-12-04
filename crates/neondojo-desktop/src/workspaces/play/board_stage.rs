@@ -177,10 +177,9 @@ pub fn bot_engine_label(locale: Locale, session: &PlaySession) -> String {
     } else {
         format_ply(locale, session.engine.plies.max(1) as u32)
     };
-    let bot_name = if session.engine.id == "bgsage" {
-        "NeonGammon"
-    } else {
-        "GNUbg"
+    let bot_name = match session.engine.id.as_str() {
+        id @ ("bgsage" | "neongammon") => crate::review::engine_display_name(id),
+        _ => "GNUbg",
     };
     format!("{bot_name} · {strength}")
 }
