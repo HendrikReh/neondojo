@@ -27,10 +27,13 @@ roll without a legal play is evaluated as a forced pass.
 The grid shows the best play's equity for each of the 36 rolls as a diverging
 heatmap centered on the weighted mean **Ø** (warm amber-red below **Ø**, neutral
 at **Ø**, emerald-green above it), scaled symmetrically to the position's largest
-deviation from **Ø**. The grid starts on the roll shown on the board, which stays
-outlined, or on 1-1 when the position has no roll. Below the grid, the scale bar
-shows the equity spread around **Ø** and the selected roll shows its best play,
-equity and probability. Selecting a cell also shows that play on the board with
+deviation from **Ø**. Beside **Ø**, **σ** reports the weighted standard
+deviation (volatility) across all 36 rolls. The grid starts on the roll shown on
+the board, which stays outlined, or on 1-1 when the position has no roll. Below
+the grid, the scale bar shows the equity spread around **Ø**, clickable
+**Worst** and **Best** chips jump directly to the extreme rolls when equities
+differ, and the selected roll shows its best play, equity, delta **Δ** from
+**Ø**, and probability. Selecting a cell also shows that play on the board with
 its dice, like a candidate preview; **Reset preview** returns to the recorded
 move. Selecting another position starts again on its roll.
 
