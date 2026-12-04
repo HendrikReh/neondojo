@@ -94,16 +94,6 @@ impl EngineId {
         }
     }
 
-    /// Whether the engine has benchmark protocols, for analysis and play-turn
-    /// timings and the analysis time estimates they calibrate. TachiAI has
-    /// none yet; starting one fails.
-    pub(crate) const fn has_benchmarks(self) -> bool {
-        match self {
-            Self::Gnubg | Self::NeonGammon => true,
-            Self::TachiAi => false,
-        }
-    }
-
     /// Whether the GNUbg `set threads` settings apply to this engine.
     /// NeonGammon threads come from its own verified profile.
     pub(crate) const fn uses_gnubg_threads(self) -> bool {
@@ -229,8 +219,6 @@ mod tests {
         assert!(EngineId::NeonGammon.requires_verified_profile());
         assert!(!EngineId::Gnubg.has_difficulty_presets());
         assert!(EngineId::TachiAi.plays());
-        assert!(!EngineId::TachiAi.has_benchmarks());
-        assert!(EngineId::Gnubg.has_benchmarks() && EngineId::NeonGammon.has_benchmarks());
         assert!(!EngineId::TachiAi.is_rules_engine());
         assert!(!EngineId::TachiAi.requires_verified_profile());
         assert!(!EngineId::TachiAi.supports_top_two(2));

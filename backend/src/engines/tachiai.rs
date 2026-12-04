@@ -82,6 +82,33 @@ impl TachiSnapshot {
         .await?
     }
 
+    /// The install path and engine name a probe would record now, without
+    /// loading or hashing the weights: `None` when a file the evaluator
+    /// reads is missing. For reads that must stay quick.
+    pub(crate) async fn installed() -> Option<(String, String)> {
+        let home = bgblitz_home();
+        tokio::task::spawn_blocking(move || {
+            neondojo_tachiai::data_files(&home, DEFAULT_WEIGHT_SET)
+                .iter()
+                .all(|path| path.is_file())
+                .then(|| {
+                    let snapshot = Self {
+                        bgblitz_version: bgblitz_version(&home),
+                        weights_fingerprint: String::new(),
+                        bgblitz_home: home.to_string_lossy().into_owned(),
+                        weight_set: DEFAULT_WEIGHT_SET.into(),
+                        port_version: neondojo_tachiai::VERSION.into(),
+                        threads: 1,
+                        cubeless: false,
+                    };
+                    (snapshot.bgblitz_home.clone(), snapshot.name())
+                })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     /// The name analyses record as their engine.
     pub fn name(&self) -> String {
         match &self.bgblitz_version {

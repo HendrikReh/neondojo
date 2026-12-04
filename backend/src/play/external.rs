@@ -223,3 +223,90 @@ pub(super) async fn advance(
         format!("{name} play action timed out, including the wait for engine access")
     })?
 }
+
+/// One timed benchmark turn: restore the checkpoint in GNUbg, let `bot`
+/// choose the checker play for the recorded dice and have GNUbg play it.
+pub(super) async fn benchmark_checker_turn(
+    bot: &ExternalBot<'_>,
+    rules: &Engine,
+    previous: (&str, &str),
+    bot_player: i32,
+    dice: [i32; 2],
+) -> Result<()> {
+    crate::engine::with_shared_access(async {
+        let mut request = NativeRequest {
+            new: false,
+            external_bot: true,
+            human_vs_human: false,
+            manual_dice_mode: false,
+            manual_dice: None,
+            accept_resignation: None,
+            human_player: 1 - bot_player,
+            match_length: 11,
+            plies: 1,
+            native_id: previous.1,
+            action: "inspect",
+            notation: None,
+            resign_level: None,
+            match_bots: None,
+            cubeless: false,
+        };
+        let process = RulesProcess::start(rules, Some(previous.0)).await?;
+        let (process, before, _) = process.execute(&request).await?;
+        ensure!(
+            before.player == bot_player && before.dice == dice,
+            "Benchmark checkpoint differs from reference"
+        );
+        let notation = match bot {
+            ExternalBot::Sage(sage) => open_sage::chosen_move(sage, &before, false, None).await?.0,
+            ExternalBot::TachiAi(tachiai, plies) => {
+                choose_tachiai(tachiai, *plies, &before).await?.notation
+            }
+        };
+        request.action = if notation.is_some() { "move" } else { "pass" };
+        request.notation = notation.as_deref();
+        request.native_id = &before.native_id;
+        let (process, after, _) = process.execute(&request).await?;
+        ensure!(
+            after.history.len() == before.history.len() + 1
+                && after
+                    .history
+                    .last()
+                    .is_some_and(|turn| turn.player == bot_player && turn.dice == dice),
+            "The engine did not complete exactly one checker turn"
+        );
+        process.finish().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires a BGBlitz install and GNUbg with embedded Python; no database"]
+    async fn tachiai_executes_reference_checker_turns_using_gnubg_rules() {
+        let bot = TachiEngine::new(crate::engines::TachiSnapshot::probe(2).await.unwrap());
+        let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
+        let turns: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
+        for plies in [1, 4] {
+            for turn in &turns {
+                benchmark_checker_turn(
+                    &ExternalBot::TachiAi(&bot, plies),
+                    &rules,
+                    (
+                        turn["sgf"].as_str().unwrap(),
+                        turn["native_id"].as_str().unwrap(),
+                    ),
+                    turn["bot_player"].as_i64().unwrap() as i32,
+                    serde_json::from_value(turn["dice"].clone()).unwrap(),
+                )
+                .await
+                .unwrap();
+            }
+        }
+    }
+}

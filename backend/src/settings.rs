@@ -451,11 +451,17 @@ pub(crate) async fn snapshot_for(
     })
 }
 
-/// TachiAI's search threads for `purpose` (`analysis` or `play`): its
-/// configured default within the host's background budget.
-async fn tachiai_threads(purpose: &str) -> u32 {
+/// TachiAI's configured thread count for `purpose` (`analysis` or `play`),
+/// which its benchmark protocols name.
+pub(crate) fn tachiai_default_threads(purpose: &str) -> u32 {
+    u32::try_from(EngineId::TachiAi.default_threads(purpose)).unwrap_or(1)
+}
+
+/// TachiAI's search threads for `purpose`: its configured default within the
+/// host's background budget.
+pub(crate) async fn tachiai_threads(purpose: &str) -> u32 {
     let engine = EngineId::TachiAi;
-    let requested = u32::try_from(engine.default_threads(purpose)).unwrap_or(1);
+    let requested = tachiai_default_threads(purpose);
     let min_threads = u32::try_from(engine.min_threads()).unwrap_or(1);
     crate::engine::cpu::HostCpuBudget::host()
         .await
