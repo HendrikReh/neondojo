@@ -596,7 +596,7 @@
     "analysis.diceDeleted": "Dice equity deleted. Select Dice equity again or use Recalculate dice equity … to calculate it.",
     "analysis.rolled": "Rolled",
     "analysis.rolledLegend": "Outlined: the roll on the board. Select a cell to show its best play on the board.",
-    "analysis.distributionMethod": "Green: above mean equity. Doubles count 1/36, other combinations 2/36. {plies}-ply.",
+    "analysis.distributionMethod": "Color scale centered on mean equity Ø (red below, green above). Doubles count 1/36, other combinations 2/36. {plies}-ply.",
     "analysis.diceEmptyHeading": "What will the next roll bring?",
     "analysis.diceEmptyDescription": "No dice equity is saved for this position.",
     "analysis.observedMethod": "{count, plural, one {# recorded roll} other {# recorded rolls}} in this match. Frequencies are not an equity analysis; opening rolls contain no doubles.",
