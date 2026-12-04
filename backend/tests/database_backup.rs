@@ -282,6 +282,98 @@ async fn restores_pre_cube_rule_archive_using_each_games_sgf(pool: PgPool) {
     );
 }
 
+/// The cube-rule backfill runs after the restore has committed. Its failure
+/// must not report the committed restore as failed; the next start resolves
+/// the remaining rules.
+#[sqlx::test(migrations = false)]
+async fn restore_succeeds_when_the_post_commit_cube_rule_backfill_fails(pool: PgPool) {
+    migrate_through(&pool, 94).await;
+    let (id, _) = insert_match(&pool, "mixed-rules.sgf").await;
+    let sgf = r"(;GM[6]MI[length:0]RU[No\Cube];W[31hefe])(;GM[6]MI[length:0];W[31hefe])";
+    sqlx::query("UPDATE matches SET sgf=$2 WHERE id=$1")
+        .bind(id)
+        .bind(sgf)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO match_games(id,match_uuid,game_no,position_count,white_score,black_score,crawford)
+        SELECT gen_random_uuid(),$1,n,1,0,0,false FROM generate_series(1,2) n")
+        .bind(id).execute(&pool).await.unwrap();
+    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
+    let archive = export_archive(&app).await;
+    neondojo::schema_migrations::MIGRATOR
+        .run(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM matches WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Resolving a pending rule fails, as a lost connection or a lock
+    // conflict would. Marking rules as pending inside the restore still works.
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_fail_cube_rule_backfill() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF OLD.cube_enabled IS NULL AND NEW.cube_enabled IS NOT NULL THEN
+                 RAISE EXCEPTION 'injected cube-rule backfill failure';
+             END IF;
+             RETURN NEW;
+         END $$;
+         CREATE TRIGGER test_fail_cube_rule_backfill BEFORE UPDATE OF cube_enabled ON match_games
+         FOR EACH ROW EXECUTE FUNCTION test_fail_cube_rule_backfill();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let response = app.clone().oneshot(restore(archive, true)).await.unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let restored: Vec<Option<bool>> = sqlx::query_scalar(
+        "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(restored, vec![None, None], "The restore was not committed");
+    // Requests are admitted again after a restore whose backfill failed.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/matches/{id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    sqlx::raw_sql(
+        "DROP TRIGGER test_fail_cube_rule_backfill ON match_games;
+         DROP FUNCTION test_fail_cube_rule_backfill();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    neondojo::schema_migrations::run(&pool).await.unwrap();
+    let rules: Vec<Option<bool>> = sqlx::query_scalar(
+        "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rules, vec![Some(false), Some(true)]);
+}
+
 #[sqlx::test(migrations = false)]
 async fn restores_selected_import_from_before_selection_indexes(pool: PgPool) {
     migrate_through(&pool, 95).await;
