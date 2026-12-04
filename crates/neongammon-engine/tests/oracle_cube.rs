@@ -6,16 +6,14 @@
 //! and post-move analysis also need the model files: set
 //! `NEONGAMMON_MODELS_DIR` to the wheel's `neongammon/_assets/models`.
 
-use std::fmt::Debug;
-use std::path::{Path, PathBuf};
+mod common;
 
-use neongammon_engine::bearoff::BearoffDb;
+use common::{Context, Mismatches, board, engine, f32s, f64s, probs, read_fixture};
 use neongammon_engine::board::Board;
 use neongammon_engine::cube::{
-    CubeInfo, CubeOwner, cl2cf, cl2cf_money, contact_cube_x, cube_efficiency, get_match_points,
+    CubeInfo, cl2cf, cl2cf_money, contact_cube_x, cube_efficiency, get_match_points,
 };
-use neongammon_engine::match_equity::{MatchInfo, cubeless_mwc, eq2mwc, get_met, mwc2eq};
-use neongammon_engine::{CubeContext, Engine, Stage11};
+use neongammon_engine::match_equity::{cubeless_mwc, eq2mwc, get_met, mwc2eq};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -27,44 +25,6 @@ struct Fixture {
     checker_play: Vec<CheckerPlay>,
     cube_action: Vec<CubeActionCase>,
     post_move: Vec<PostMoveCase>,
-}
-
-#[derive(Deserialize)]
-struct Context {
-    cube_value: i32,
-    owner: String,
-    away1: i32,
-    away2: i32,
-    is_crawford: bool,
-    jacoby: bool,
-    beaver: bool,
-    max_cube_value: i32,
-}
-
-impl Context {
-    fn owner(&self) -> CubeOwner {
-        match self.owner.as_str() {
-            "centered" => CubeOwner::Centered,
-            "player" => CubeOwner::Player,
-            "opponent" => CubeOwner::Opponent,
-            other => panic!("unknown owner {other}"),
-        }
-    }
-
-    fn match_info(&self) -> MatchInfo {
-        MatchInfo::new(self.away1, self.away2, self.is_crawford).unwrap()
-    }
-
-    fn cube_context(&self) -> CubeContext {
-        CubeContext {
-            cube_value: self.cube_value,
-            owner: self.owner(),
-            match_info: self.match_info(),
-            jacoby: self.jacoby,
-            beaver: self.beaver,
-            max_cube_value: self.max_cube_value,
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -111,89 +71,8 @@ struct PostMoveCase {
     equity: String,
 }
 
-fn board(v: &[i32]) -> Board {
-    v.try_into().expect("26 entries")
-}
-
-fn bytes(hex: &str) -> Vec<u8> {
-    (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-        .collect()
-}
-
-fn f32s(hex: &str) -> Vec<f32> {
-    bytes(hex)
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| f32::from_le_bytes(*c))
-        .collect()
-}
-
-fn f64s(hex: &str) -> Vec<f64> {
-    bytes(hex)
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|c| f64::from_le_bytes(*c))
-        .collect()
-}
-
-fn probs(hex: &str) -> [f32; 5] {
-    f32s(hex).try_into().unwrap()
-}
-
 fn fixture() -> Fixture {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cube-1ply-4.1.0.json");
-    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
-}
-
-/// Collects mismatches so one run reports how many cases differ.
-#[derive(Default)]
-struct Mismatches(Vec<String>, usize);
-
-impl Mismatches {
-    fn check<T: PartialEq + Debug>(&mut self, what: impl FnOnce() -> String, got: T, want: T) {
-        self.1 += 1;
-        if got != want {
-            self.0
-                .push(format!("{}: got {got:?}, want {want:?}", what()));
-        }
-    }
-
-    fn bits32(&mut self, what: impl FnOnce() -> String, got: &[f32], want: &[f32]) {
-        let g: Vec<u32> = got.iter().map(|x| x.to_bits()).collect();
-        let w: Vec<u32> = want.iter().map(|x| x.to_bits()).collect();
-        self.1 += 1;
-        if g != w {
-            self.0
-                .push(format!("{}: got {got:?}, want {want:?}", what()));
-        }
-    }
-
-    fn bits64(&mut self, what: impl FnOnce() -> String, got: &[f64], want: &[f64]) {
-        let g: Vec<u64> = got.iter().map(|x| x.to_bits()).collect();
-        let w: Vec<u64> = want.iter().map(|x| x.to_bits()).collect();
-        self.1 += 1;
-        if g != w {
-            self.0
-                .push(format!("{}: got {got:?}, want {want:?}", what()));
-        }
-    }
-
-    fn assert_none(self, name: &str) {
-        let Self(found, total) = self;
-        for m in found.iter().take(12) {
-            eprintln!("{name}: {m}");
-        }
-        assert!(
-            found.is_empty(),
-            "{name}: {} of {total} checks differ",
-            found.len()
-        );
-    }
+    read_fixture("cube-1ply-4.1.0.json")
 }
 
 #[test]
@@ -282,17 +161,6 @@ fn janowski_conversions_match_wheel() {
         }
     }
     m.assert_none("janowski");
-}
-
-fn engine() -> Option<Engine> {
-    let Some(dir) = std::env::var_os("NEONGAMMON_MODELS_DIR") else {
-        eprintln!("NEONGAMMON_MODELS_DIR not set: 1-ply analysis comparison skipped");
-        return None;
-    };
-    let dir = PathBuf::from(dir);
-    let model = Stage11::load(&dir).unwrap();
-    let db = BearoffDb::load(&dir.join(Path::new("../data/bearoff_1sided.db"))).unwrap();
-    Some(Engine::new(model, Some(db)))
 }
 
 #[test]

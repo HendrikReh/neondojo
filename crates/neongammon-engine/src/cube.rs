@@ -147,14 +147,14 @@ pub fn can_double(ci: &CubeInfo) -> bool {
     matches!(ci.owner, CubeOwner::Centered | CubeOwner::Player)
 }
 
-fn can_beaver_after_double(ci: &CubeInfo) -> bool {
+pub(crate) fn can_beaver_after_double(ci: &CubeInfo) -> bool {
     ci.is_money()
         && ci.beaver
         && (1..=1 << 26).contains(&ci.cube_value)
         && (ci.max_cube_value == 0 || ci.cube_value <= ci.max_cube_value / 4)
 }
 
-fn beaver_cube_is_dead(ci: &CubeInfo) -> bool {
+pub(crate) fn beaver_cube_is_dead(ci: &CubeInfo) -> bool {
     can_beaver_after_double(ci)
         && ci.max_cube_value > 0
         && 4 * ci.cube_value > ci.max_cube_value / 2
@@ -210,8 +210,9 @@ pub fn is_post_crawford_auto_double(ci: &CubeInfo) -> bool {
     !(ci.max_cube_value > 0 && ci.cube_value > ci.max_cube_value / 2)
 }
 
-/// `cubeless_equity` as inlined in `cl2cf_raw` and `cube_decision_1ply`.
-fn cubeless_equity_raw(p: &Probs) -> f32 {
+/// `cubeless_equity` as inlined in `cl2cf_raw`, `cube_decision_1ply` and the
+/// search tree.
+pub(crate) fn cubeless_equity_raw(p: &Probs) -> f32 {
     (((p[0] + p[0]) + (-1.0 + p[1])) + p[2]) - (p[3] + p[4])
 }
 

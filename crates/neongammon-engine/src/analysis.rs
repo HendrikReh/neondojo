@@ -72,7 +72,7 @@ impl Default for CubeContext {
 }
 
 impl CubeContext {
-    fn validate(&self) -> Result<(), EngineError> {
+    pub(crate) fn validate(&self) -> Result<(), EngineError> {
         validate_cube_value(self.cube_value)?;
         let m = self.match_info;
         crate::match_equity::validate_met_away_scores(m.away1, m.away2)
@@ -87,7 +87,7 @@ impl CubeContext {
     }
 
     /// The `CubeInfo` the native analyzer builds for a depth-`plies` tree.
-    fn cube_info(&self, plies: u8) -> CubeInfo {
+    pub(crate) fn cube_info(&self, plies: u8) -> CubeInfo {
         let (contact_x, contact_x_pip_slope) = contact_cube_life(plies, &self.match_info);
         CubeInfo {
             cube_value: self.cube_value,
@@ -114,6 +114,9 @@ pub struct ScoredMove {
     pub cubeful_equity: f64,
     /// `cubeful_equity` minus the best move's.
     pub equity_diff: f64,
+    /// Depth of the values: the search depth, or 1 for a play the move
+    /// filter left on its 1-ply values.
+    pub plies: u8,
 }
 
 /// A 1-ply cube action for the player on roll.
@@ -139,8 +142,8 @@ pub struct PostMove {
 /// NeonGammon's 1-ply strategy (`BearoffStrategy` around the routed
 /// networks).
 pub struct Engine {
-    model: Stage11,
-    bearoff: Option<BearoffDb>,
+    pub(crate) model: Stage11,
+    pub(crate) bearoff: Option<BearoffDb>,
 }
 
 impl Engine {
@@ -210,13 +213,28 @@ impl Engine {
         cube: &CubeContext,
     ) -> Result<Vec<ScoredMove>, EngineError> {
         cube.validate()?;
+        let mut moves = self.score_checker_1ply(board, die1, die2, cube)?;
+        moves.sort_by(compare_by_cubeful);
+        set_equity_diffs(&mut moves);
+        Ok(moves)
+    }
+
+    /// 1-ply cubeful values of every legal play in generation (board) order
+    /// (`score_checker_1ply`).
+    pub(crate) fn score_checker_1ply(
+        &self,
+        board: &Board,
+        die1: i32,
+        die2: i32,
+        cube: &CubeContext,
+    ) -> Result<Vec<ScoredMove>, EngineError> {
         let candidates = possible_boards(board, die1, die2)?;
         let probs_per = self.candidate_probs(&candidates, board);
         let ci = cube.cube_info(1);
         let m = cube.match_info;
         let money = m.is_money();
         let dead_cube = cube.max_cube_value > 0 && cube.cube_value >= cube.max_cube_value;
-        let mut moves: Vec<ScoredMove> = candidates
+        Ok(candidates
             .iter()
             .zip(probs_per)
             .map(|(candidate, mut probs)| {
@@ -247,15 +265,10 @@ impl Engine {
                     cubeless_equity: cl,
                     cubeful_equity: cf,
                     equity_diff: 0.0,
+                    plies: 1,
                 }
             })
-            .collect();
-        moves.sort_by(compare_by_cubeful);
-        let best = moves.first().map_or(0.0, |m| m.cubeful_equity);
-        for m in &mut moves {
-            m.equity_diff = m.cubeful_equity - best;
-        }
-        Ok(moves)
+            .collect())
     }
 
     /// 1-ply cube action for the player on roll (`evaluate_cube_decision_unified`).
@@ -302,14 +315,22 @@ impl Engine {
     }
 }
 
+/// Set each play's `equity_diff` against the first (best) play.
+pub(crate) fn set_equity_diffs(moves: &mut [ScoredMove]) {
+    let best = moves.first().map_or(0.0, |m| m.cubeful_equity);
+    for m in moves {
+        m.equity_diff = m.cubeful_equity - best;
+    }
+}
+
 /// `cubeless_equity` as the `evaluate_cube_decision_unified` binding computes it.
-fn cubeless_equity_binding(p: &Probs) -> f32 {
+pub(crate) fn cubeless_equity_binding(p: &Probs) -> f32 {
     2.0 * p[0] - 1.0 + p[1] - p[3] + p[2] - p[4]
 }
 
 /// The analyzer's `_move_order_key`: cubeful equity, then cubeless equity,
 /// both descending, then the board ascending.
-fn compare_by_cubeful(a: &ScoredMove, b: &ScoredMove) -> Ordering {
+pub(crate) fn compare_by_cubeful(a: &ScoredMove, b: &ScoredMove) -> Ordering {
     b.cubeful_equity
         .partial_cmp(&a.cubeful_equity)
         .unwrap_or(Ordering::Equal)

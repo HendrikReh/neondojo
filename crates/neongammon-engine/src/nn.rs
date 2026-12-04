@@ -372,6 +372,28 @@ pub fn clamp_probs_to_board(probs: &mut Probs, board: &crate::Board) {
     }
 }
 
+/// The nested-probability invariants the Python analyzer enforces on every
+/// result it reports (`Probabilities.clamp_list`): gammons at most the
+/// wins, backgammons at most the gammons, and the same for losses, in
+/// double precision.
+pub fn nested_probs(p: [f64; 5]) -> [f64; 5] {
+    let [win, mut gw, mut bw, mut gl, mut bl] = p;
+    if gw > win {
+        gw = win;
+    }
+    if bw > gw {
+        bw = gw;
+    }
+    let loss = 1.0 - win;
+    if gl > loss {
+        gl = loss;
+    }
+    if bl > gl {
+        bl = gl;
+    }
+    [win, gw, bw, gl, bl]
+}
+
 /// Equity of five cubeless probabilities in points.
 pub fn compute_equity(p: &Probs) -> f64 {
     2.0 * f64::from(p[0]) - 1.0 + f64::from(p[1]) - f64::from(p[3]) + f64::from(p[2])

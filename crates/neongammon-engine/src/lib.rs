@@ -23,7 +23,10 @@ pub mod match_equity;
 pub mod model;
 pub mod moves;
 pub mod nn;
+pub mod nply;
+pub mod pubeval;
 pub mod routing;
+mod tree;
 
 pub use analysis::{CubeAction, CubeContext, Engine, PostMove, ScoredMove};
 pub use board::{Board, GameResult, STARTING_BOARD};
@@ -41,6 +44,8 @@ pub enum EngineError {
     InvalidBoard(String),
     #[error("invalid cube: {0}")]
     InvalidCube(String),
+    #[error("search depth must be between 1 and 4 plies, got {0}")]
+    InvalidDepth(u8),
     #[error("invalid match score: {0}")]
     InvalidMatch(String),
     #[error("invalid weight file: {0}")]
