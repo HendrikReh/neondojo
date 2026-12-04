@@ -381,10 +381,6 @@ async fn recover_expired_in_tx(
     Ok(expired)
 }
 
-/// Releases running leases owned by this worker back to `'queued'` during clean
-/// shutdown. Each release is fenced by `(id, lease_token)` so other processes'
-/// leases and finished/cancelled jobs are untouched, and decrements `attempts`
-/// so clean restarts do not count against the crash retry budget.
 /// [`release_leases`] on the store `state` runs on.
 pub(crate) async fn release_leases_in(
     state: &AppState,
@@ -396,6 +392,10 @@ pub(crate) async fn release_leases_in(
     }
 }
 
+/// Releases running leases owned by this worker back to `'queued'` during clean
+/// shutdown. Each release is fenced by `(id, lease_token)` so other processes'
+/// leases and finished/cancelled jobs are untouched, and decrements `attempts`
+/// so clean restarts do not count against the crash retry budget.
 pub(crate) async fn release_leases(pool: &PgPool, claims: &[(Uuid, Uuid)]) -> Result<Vec<Uuid>> {
     if claims.is_empty() {
         return Ok(Vec::new());
