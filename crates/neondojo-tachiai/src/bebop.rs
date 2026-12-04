@@ -191,6 +191,31 @@ impl Bebop {
     }
 }
 
+impl Bebop {
+    /// `c.b(Board, side)`: the expected number of rolls `color` needs to
+    /// bear off, 999 unless all its checkers are home or off. `c.c` = `j.a`
+    /// sums in `f32`: `(3 + n) / 4` (integer division) plus
+    /// P(off in exactly i rolls) * i over the distribution; 0 when all are
+    /// off. The cube code shortens the cube life with it.
+    pub(crate) fn expected_rolls(&self, board: &Board, color: i32) -> f64 {
+        if board.at(color, 25) != 0 || (7..=24).any(|p| board.count(color, p) > 0) {
+            return 999.0;
+        }
+        let mut side = OneSided::default();
+        for p in 1..=6 {
+            side.0[p - 1] = board.count(color, p);
+        }
+        if side.count() == 0 {
+            return 0.0;
+        }
+        let mut sum = side.rolls_estimate() as f32;
+        for (i, &v) in self.dist(&side).iter().enumerate() {
+            sum += v * (i + 1) as f32;
+        }
+        sum as f64
+    }
+}
+
 /// Whether TachiAI answers with Bebop (`i.a`, offsets 352..460), given that
 /// the race net was selected: every checker of both sides is home or off,
 /// and either both sides have borne off or they are fewer than 11 apart.

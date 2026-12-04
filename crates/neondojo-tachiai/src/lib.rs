@@ -9,12 +9,16 @@
 //! Bebop bearoff database) and the multi-ply search
 //! ([`Evaluator::evaluate_ply`], [`Evaluator::choose_move`]) match BGBlitz
 //! 3.4.x bit for bit on the reference positions in money play (see
-//! `tests/oracle.rs` and `tests/search.rs`). Cube decisions and match
-//! equities are still to be ported.
+//! `tests/oracle.rs` and `tests/search.rs`), and so do the cube decisions
+//! ([`Evaluator::money_cube_decision`], and
+//! [`Evaluator::match_cube_decision`] given a match equity table and the
+//! match-play evaluation; `tests/cube.rs`). The match equity table and the
+//! match-play search are still to be ported.
 
 mod activation;
 mod bebop;
 mod board;
+mod cube;
 mod encode;
 mod fdlibm;
 mod java_sin;
@@ -31,6 +35,10 @@ use std::path::Path;
 pub use activation::SigmoidTable;
 pub use bebop::{Bebop, BebopError};
 pub use board::{Board, BoardError, Side};
+pub use cube::{
+    CubeAction, CubeDecision, CubeParams, CubeResponse, CubeState, GameState, MatchScore, Met,
+    MetError,
+};
 /// Java's `StrictMath.exp`, which BGBlitz's sigmoid table is built with.
 pub use fdlibm::exp as strict_exp;
 pub use net::{Net, NetKind, Weights, WeightsError};
@@ -129,6 +137,7 @@ pub struct Evaluator {
     bebop: Option<Bebop>,
     bebop_tiebreak: bool,
     search_filter: SearchFilter,
+    cube_params: CubeParams,
     threads: usize,
 }
 
@@ -142,6 +151,7 @@ impl Evaluator {
             bebop: None,
             bebop_tiebreak: true,
             search_filter: SearchFilter::default(),
+            cube_params: CubeParams::default(),
             threads: std::thread::available_parallelism().map_or(1, usize::from),
         }
     }

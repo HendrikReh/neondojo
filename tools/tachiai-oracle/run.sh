@@ -5,6 +5,9 @@
 # TACHIAI_ORACLE_MAIN=SearchOracle runs the multi-ply search oracle instead:
 #   echo 'eval 2 same XGID=-b----E-C---eE---c-e----B-:0:0:1:00:0:0:0:0:10' \
 #     | TACHIAI_ORACLE_MAIN=SearchOracle tools/tachiai-oracle/run.sh
+# TACHIAI_ORACLE_MAIN=CubeOracle runs the cube-decision oracle:
+#   echo 'cube 1 XGID=-b----E-C---eE---c-e----B-:0:0:1:00:0:0:0:0:10 money 0 1 0' \
+#     | TACHIAI_ORACLE_MAIN=CubeOracle tools/tachiai-oracle/run.sh
 set -eu
 MAIN=${TACHIAI_ORACLE_MAIN:-TachiOracle}
 
