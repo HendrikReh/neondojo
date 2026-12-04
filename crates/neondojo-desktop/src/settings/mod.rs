@@ -19,7 +19,7 @@ mod tests;
 
 use crate::app_context::DesktopAppContext;
 use crate::i18n::{current_locale, format_domain_error, set_locale};
-use crate::local_state::LocalUiState;
+use crate::local_state::{LocalUiState, SavedBoardTheme};
 use crate::settings::analysis::{
     ThresholdInputEntities, open_opening_book_dialog, render_analysis_section,
 };
@@ -295,6 +295,7 @@ pub struct SettingsDialogView {
     profile_differences: Vec<ConfigurationDifference>,
     bgblitz_themes: Vec<BgBlitzThemeEntry>,
     bgblitz_scan_warnings: Vec<BgBlitzThemeScanWarning>,
+    saved_board_themes: Vec<SavedBoardTheme>,
 
     gallery_scroll: gpui_kit::ScrollHandle,
     theme_file_status: Option<String>,
@@ -653,6 +654,13 @@ impl SettingsDialogView {
             },
         ));
 
+        let mut saved_board_themes = local_state.saved_board_themes.clone();
+        saved_board_themes.sort_by(|a, b| {
+            SavedBoardTheme::name_key(&a.name)
+                .cmp(&SavedBoardTheme::name_key(&b.name))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
         let mut view = Self {
             facade,
             persist_path,
@@ -668,6 +676,7 @@ impl SettingsDialogView {
             profile_differences: Vec::new(),
             bgblitz_themes,
             bgblitz_scan_warnings,
+            saved_board_themes,
             gallery_scroll: gpui_kit::ScrollHandle::new(),
             theme_file_status: None,
             changing_theme_files: false,
@@ -1928,6 +1937,7 @@ impl Render for SettingsDialogView {
                 &self.draft.draft_config.appearance,
                 &self.preview_board,
                 &self.arrow_opacity_slider,
+                &self.saved_board_themes,
                 &self.bgblitz_themes,
                 &self.bgblitz_scan_warnings,
                 disabled,
@@ -1972,6 +1982,42 @@ impl Render for SettingsDialogView {
                                     .update(cx, |b, cx| b.set_theme_config(cfg, cx));
                                 v.save_error = None;
                                 cx.notify();
+                            });
+                        }
+                    }),
+                    on_save_custom_theme: Rc::new({
+                        let ent = entity.clone();
+                        move |window, cx| {
+                            ent.update(cx, |view, cx| view.open_save_board_theme(window, cx));
+                        }
+                    }),
+                    on_select_saved_theme: Rc::new({
+                        let ent = entity.clone();
+                        move |id, _, cx| {
+                            ent.update(cx, |view, cx| view.select_saved_board_theme(id, cx));
+                        }
+                    }),
+                    on_update_saved_theme: Rc::new({
+                        let ent = entity.clone();
+                        move |id, window, cx| {
+                            ent.update(cx, |view, cx| {
+                                view.update_saved_board_theme(id, window, cx);
+                            });
+                        }
+                    }),
+                    on_rename_saved_theme: Rc::new({
+                        let ent = entity.clone();
+                        move |id, window, cx| {
+                            ent.update(cx, |view, cx| {
+                                view.rename_saved_board_theme(id, window, cx);
+                            });
+                        }
+                    }),
+                    on_delete_saved_theme: Rc::new({
+                        let ent = entity.clone();
+                        move |id, window, cx| {
+                            ent.update(cx, |view, cx| {
+                                view.delete_saved_board_theme(id, window, cx);
                             });
                         }
                     }),
