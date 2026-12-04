@@ -45,6 +45,7 @@ pub struct ImportedPracticeQuestion {
     attempt_id: Uuid,
     decision: EvaluationDecision,
     record: ImportedAnalysisData,
+    thresholds: crate::configuration::ErrorThresholds,
 }
 
 impl ImportedPracticeQuestion {
@@ -65,6 +66,7 @@ impl ImportedPracticeQuestion {
             },
             &self.record,
             answer,
+            self.thresholds,
         )
         .map_err(DomainError::from)
     }
@@ -162,6 +164,12 @@ impl DecisionLibrary {
             method: Some(method),
             source: Some(MistakeSource::Xg),
         };
+        // The standalone library has no analysis settings and grades with the
+        // default thresholds, as its error search does.
+        let thresholds = match self {
+            Self::Sqlite(_) => crate::configuration::ErrorThresholds::default(),
+            Self::Postgres(core) => evaluation::practice_thresholds(core.state()).await?,
+        };
         Ok(Some(ImportedPracticeQuestion {
             position: projected.position,
             kind,
@@ -172,6 +180,7 @@ impl DecisionLibrary {
             attempt_id: Uuid::new_v4(),
             decision: d,
             record,
+            thresholds,
         }))
     }
 
