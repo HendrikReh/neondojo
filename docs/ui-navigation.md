@@ -126,6 +126,13 @@ respond. Shortcuts are ignored in text fields, and **Enter** is left to a
 focused button, link, tab or row. An open dialog confines them to its own
 buttons.
 
+Table rows that open or select something are tab stops: the reports and
+learning-review decisions in **Study → Reports**, the entries in **Study →
+History**, the hits in **Similar positions**, the opponents of a player in
+**Player database** and the alternatives in Playing's move feedback. Tab
+reaches each row, **Enter** or **Space** opens or selects it, and the focused
+row shows an accent border.
+
 Left and Right have separate handlers. In Analysis, outside controls and tab
 lists, they step to the previous or next position of the game. While a
 candidate or dice-grid preview is selected in Analysis, or a move from the

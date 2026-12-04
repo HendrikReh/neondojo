@@ -1084,9 +1084,12 @@ impl Render for SimilarPositionsView {
                         loss,
                         format_int(locale, i64::from(hit.distance)),
                     ];
-                    table::row(
-                        SharedString::from(format!("similar-row-{hit_id}")),
-                        row_index + 2,
+                    table::activatable(
+                        table::row(
+                            SharedString::from(format!("similar-row-{hit_id}")),
+                            row_index + 2,
+                            p,
+                        ),
                         p,
                     )
                     .gap_0()
