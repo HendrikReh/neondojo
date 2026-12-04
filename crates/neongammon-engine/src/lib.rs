@@ -18,6 +18,7 @@ pub mod analysis;
 pub mod bearoff;
 pub mod board;
 pub mod cube;
+pub mod dice;
 pub mod encoding;
 pub mod match_equity;
 pub mod model;
@@ -25,6 +26,7 @@ pub mod moves;
 pub mod nn;
 pub mod nply;
 pub mod pubeval;
+pub mod rollout;
 pub mod routing;
 mod tree;
 
@@ -34,6 +36,7 @@ pub use cube::{CubeDecision, CubeInfo, CubeOwner};
 pub use match_equity::MatchInfo;
 pub use model::Stage11;
 pub use nn::Probs;
+pub use rollout::{CubeActionRollout, PostMoveRollout, RolloutConfig, RolloutControl};
 
 /// Errors the engine reports instead of substituting a result.
 #[derive(Debug, thiserror::Error)]
@@ -52,6 +55,10 @@ pub enum EngineError {
     InvalidWeights(String),
     #[error("asset {0} does not match its pinned SHA-256 digest")]
     IntegrityMismatch(String),
+    #[error("invalid rollout settings: {0}")]
+    InvalidRollout(String),
+    #[error("the rollout was cancelled")]
+    Cancelled,
     #[error("cannot read {0}: {1}")]
     Io(String, #[source] std::io::Error),
 }

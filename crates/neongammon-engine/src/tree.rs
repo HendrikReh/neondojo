@@ -21,7 +21,7 @@
 //! the same values. Its caches return values identical to a fresh
 //! evaluation; this port keeps one per search.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use crate::bearoff::BearoffDb;
@@ -42,7 +42,7 @@ use crate::pubeval::pubeval;
 pub(crate) type CubeState = Option<CubeInfo>;
 
 /// The 21 distinct rolls with their weight out of 36.
-const ROLLS: [(i32, i32, i32); 21] = [
+pub(crate) const ROLLS: [(i32, i32, i32); 21] = [
     (1, 1, 1),
     (2, 2, 1),
     (3, 3, 1),
@@ -75,6 +75,15 @@ const NEG_INV_36: f32 = f32::from_bits(0xbce3_8e39);
 const MOVE_FILTER_THRESHOLD: usize = 16;
 const MOVE_FILTER_KEEP: usize = 15;
 
+/// The rollout's deep pre-filter (`EvalOptions` defaults): below the entry
+/// node, contact rolls with more plays than this keep PubEval's best 14.
+const DEEP_PREFILTER_THRESHOLD: usize = 16;
+const DEEP_PREFILTER_KEEP: usize = 14;
+
+/// Node values kept per search before the cache starts over; a cache hit
+/// returns exactly what a fresh evaluation would.
+const CACHE_LIMIT: usize = 1 << 17;
+
 /// Selection values within this of the best count as tied.
 const MOVE_TIE_EPSILON: f32 = 1e-6;
 
@@ -100,7 +109,7 @@ fn cube_uses_efficiency(ci: &CubeInfo) -> bool {
 
 /// Best index by selection value, ties (within [`MOVE_TIE_EPSILON`]) broken
 /// on money cubeless equity, first index winning exact ties.
-fn pick_best_with_tiebreak(values: &[f32], probs: &[Probs]) -> usize {
+pub(crate) fn pick_best_with_tiebreak(values: &[f32], probs: &[Probs]) -> usize {
     let mut best_v = values[0];
     for &v in &values[1..] {
         if v > best_v {
@@ -202,12 +211,15 @@ fn terminal_values(tp: &Probs, states: &[CubeState], weight: i32) -> Vec<f32> {
         .collect()
 }
 
-/// Hashable identity of a node: board, depth, top flag and cube states.
+/// Hashable identity of a node: board, depth, top flag, cube states and the
+/// search context that changes values below it (pin, deep pruning).
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct NodeKey {
     board: Board,
     plies: u8,
     top: bool,
+    pinned: Option<usize>,
+    deep: bool,
     states: Vec<[u32; 11]>,
 }
 
@@ -229,8 +241,8 @@ fn state_key(state: &CubeState) -> [u32; 11] {
     ]
 }
 
-/// One search: the evaluator, its bearoff layer, the move filter and the
-/// root's network pin.
+/// One search context: the evaluator, its bearoff layer, the move filter,
+/// the rollout's deep pre-filter and the current root's network pin.
 pub(crate) struct Tree<'a> {
     model: &'a Stage11,
     /// The database of the evaluating strategy (`BearoffStrategy`).
@@ -238,8 +250,13 @@ pub(crate) struct Tree<'a> {
     /// PubEval narrows rolls with many plays (cube decisions and cubeless
     /// searches; checker play's cube trees search every play).
     move_filter: bool,
+    /// Rollout-internal searches prune contact rolls harder below the entry
+    /// node (`deep_prefilter`).
+    deep_prefilter: bool,
     /// Root routing: the network every contact node uses.
-    pinned: Option<usize>,
+    pinned: Cell<Option<usize>>,
+    /// Depth of the entry node of the current search.
+    top_plies: Cell<u8>,
     cache: RefCell<HashMap<NodeKey, (Vec<f32>, Probs)>>,
 }
 
@@ -254,9 +271,27 @@ impl<'a> Tree<'a> {
             model,
             bearoff,
             move_filter,
-            pinned: root.and_then(|r| model.routing().root_pin_for(r)),
+            deep_prefilter: false,
+            pinned: Cell::new(root.and_then(|r| model.routing().root_pin_for(r))),
+            top_plies: Cell::new(0),
             cache: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// The searches inside rollout trials: no entry move filter, the deep
+    /// PubEval pre-filter, and a pin set per search with [`Tree::enter`].
+    pub(crate) fn rollout(model: &'a Stage11, bearoff: Option<&'a BearoffDb>) -> Self {
+        Self {
+            deep_prefilter: true,
+            ..Self::new(model, bearoff, false, None)
+        }
+    }
+
+    /// Start a search of depth `plies` routed by `root` (no pin without one).
+    pub(crate) fn enter(&self, root: Option<&Board>, plies: u8) {
+        self.pinned
+            .set(root.and_then(|r| self.model.routing().root_pin_for(r)));
+        self.top_plies.set(plies);
     }
 
     fn lookup(db: &BearoffDb, board: &Board) -> Probs {
@@ -270,7 +305,7 @@ impl<'a> Tree<'a> {
         if let Some(db) = self.bearoff.filter(|db| db.is_bearoff(board)) {
             return Self::lookup(db, board);
         }
-        match self.pinned {
+        match self.pinned.get() {
             Some(slot) if !race => self.model.probs_with_slot(board, slot),
             _ => self.model.evaluate_probs(board, board),
         }
@@ -292,7 +327,7 @@ impl<'a> Tree<'a> {
         }
         let slots: Vec<usize> = rest
             .iter()
-            .map(|&i| match self.pinned {
+            .map(|&i| match self.pinned.get() {
                 Some(pin) if !is_race(&candidates[i]) => pin,
                 _ => self.model.select(&candidates[i]),
             })
@@ -358,10 +393,21 @@ impl<'a> Tree<'a> {
         (collapse(&values, &expanded), pre)
     }
 
-    /// The candidates PubEval keeps: the best 15 by its score, finished
-    /// games first, ties in generation order (`prefilter_roll_candidates`).
-    fn prefilter(&self, board: &Board, candidates: Vec<Board>) -> Vec<Board> {
-        if !self.move_filter || candidates.len() <= MOVE_FILTER_THRESHOLD {
+    /// Whether the rollout's deep pre-filter applies at a node of `plies`.
+    fn deep_node(&self, plies: u8) -> bool {
+        self.deep_prefilter && plies < self.top_plies.get()
+    }
+
+    /// The candidates PubEval keeps: the best 15 by its score (14 at a deep
+    /// rollout node), finished games first, ties in generation order
+    /// (`prefilter_roll_candidates`).
+    fn prefilter(&self, board: &Board, candidates: Vec<Board>, plies: u8) -> Vec<Board> {
+        let (active, threshold, keep) = if self.deep_node(plies) && !is_race(board) {
+            (true, DEEP_PREFILTER_THRESHOLD, DEEP_PREFILTER_KEEP)
+        } else {
+            (self.move_filter, MOVE_FILTER_THRESHOLD, MOVE_FILTER_KEEP)
+        };
+        if !active || candidates.len() <= threshold {
             return candidates;
         }
         let race = is_race(board);
@@ -379,7 +425,7 @@ impl<'a> Tree<'a> {
         scores.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         scores
             .iter()
-            .take(MOVE_FILTER_KEEP.min(candidates.len()))
+            .take(keep.min(candidates.len()))
             .map(|&(_, i)| candidates[i])
             .collect()
     }
@@ -398,7 +444,7 @@ impl<'a> Tree<'a> {
         let w = weight as f32;
         let mut all = Vec::with_capacity(32);
         possible_boards_unsorted(board, d1, d2, &mut all).expect("valid dice");
-        let candidates = self.prefilter(board, all);
+        let candidates = self.prefilter(board, all, plies);
 
         let (chosen, chosen_post) = if candidates.len() == 1 {
             (candidates[0], None)
@@ -469,6 +515,8 @@ impl<'a> Tree<'a> {
             board: *board,
             plies,
             top,
+            pinned: self.pinned.get(),
+            deep: self.deep_node(plies),
             states: states.iter().map(state_key).collect(),
         });
         if let Some(hit) = key
@@ -479,7 +527,11 @@ impl<'a> Tree<'a> {
         }
         let result = self.evaluate_uncached(board, states, plies, top);
         if let Some(k) = key {
-            self.cache.borrow_mut().insert(k, result.clone());
+            let mut cache = self.cache.borrow_mut();
+            if cache.len() >= CACHE_LIMIT {
+                cache.clear();
+            }
+            cache.insert(k, result.clone());
         }
         result
     }
@@ -643,4 +695,71 @@ pub(crate) fn cubeless_post_probs(
     let mut probs = invert_probs(&tree_probs);
     clamp_probs_to_board(&mut probs, board);
     probs
+}
+
+/// Cubeful equities of `board` for the player on roll against each cube at
+/// `plies` (2 or more), normalised to each cube, with the tree's pre-roll
+/// probabilities (`cubeful_equity_nply_multi`, not at the top).
+pub(crate) fn cubeful_equities(
+    tree: &Tree<'_>,
+    board: &Board,
+    cubes: &[CubeInfo],
+    plies: u8,
+) -> (Vec<f32>, Probs) {
+    let states: Vec<CubeState> = cubes.iter().map(|c| Some(*c)).collect();
+    let (values, probs) = tree.evaluate(board, &states, plies, false);
+    let equities = cubes
+        .iter()
+        .zip(values)
+        .map(|(cube, v)| {
+            if cube.is_money() {
+                v
+            } else {
+                let m = cube.match_info;
+                mwc2eq(v, m.away1, m.away2, cube.cube_value, m.is_crawford)
+            }
+        })
+        .collect();
+    (equities, probs)
+}
+
+/// N-ply cube decisions of the player on roll for several cubes in one
+/// tree (`cube_decision_nply_multi`): each cube and its doubled state, then
+/// the beavered states of capped beaver cubes.
+pub(crate) fn cube_decisions(
+    tree: &Tree<'_>,
+    board: &Board,
+    cubes: &[CubeInfo],
+    plies: u8,
+) -> Vec<CubeDecision> {
+    let doubled = |ci: &CubeInfo, factor: i32| CubeInfo {
+        cube_value: factor * ci.cube_value,
+        owner: CubeOwner::Opponent,
+        ..*ci
+    };
+    let mut states: Vec<CubeState> = cubes
+        .iter()
+        .flat_map(|c| [Some(*c), Some(doubled(c, 2))])
+        .collect();
+    let mut beaver_slot = vec![None; cubes.len()];
+    for (slot, c) in beaver_slot.iter_mut().zip(cubes) {
+        if beaver_cube_is_dead(c) {
+            *slot = Some(states.len());
+            states.push(Some(doubled(c, 4)));
+        }
+    }
+    let (values, _) = tree.evaluate(board, &states, plies, true);
+    cubes
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            decision_from_raw_equities(
+                c,
+                values[2 * i],
+                values[2 * i + 1],
+                false,
+                beaver_slot[i].map(|s| values[s]),
+            )
+        })
+        .collect()
 }
