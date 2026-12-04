@@ -32,8 +32,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use crate::{
-    Board, CubeDecision, CubeResponse, CubeState, Equity, Evaluator, MatchContext, Met, MetError,
-    Play, SearchEquity, Side,
+    Board, CubeDecision, CubeResponse, CubeState, Equity, Evaluator, GameState, MatchContext, Met,
+    MetError, Play, Scoring, SearchEquity, Side,
 };
 
 /// The seed of a trial whose own seed is 0, where BGBlitz reads the clock:
@@ -276,6 +276,58 @@ pub struct RolloutPosition {
     pub game: RolloutGame,
 }
 
+impl RolloutPosition {
+    /// `board` with `on_roll` to roll, scored as an analysis scores it.
+    pub fn new(board: Board, on_roll: Side, scoring: &Scoring) -> Self {
+        match scoring {
+            Scoring::Money { cube, jacoby } => Self {
+                board,
+                on_roll,
+                cube: *cube,
+                game: RolloutGame::Money { jacoby: *jacoby },
+            },
+            Scoring::Match { game, owner } => {
+                let (away_white, _) = game.aways(Side::White);
+                let (away_black, _) = game.aways(Side::Black);
+                Self {
+                    board,
+                    on_roll,
+                    cube: CubeState {
+                        value: game.cube(),
+                        owner: *owner,
+                    },
+                    game: RolloutGame::Match {
+                        met: game.table(),
+                        away_white,
+                        away_black,
+                        crawford: game.game_state() == GameState::Crawford,
+                    },
+                }
+            }
+        }
+    }
+
+    /// A result of rolling out this position (or a play in it) as an
+    /// analysis shows equities: the equity and its standard error for the
+    /// side on roll, per cube value in money play and as EMG at this
+    /// position's cube in match play.
+    pub fn shown(&self, stat: &RolloutStat) -> (f64, f64) {
+        match (
+            self.game.context(self.cube.value),
+            stat.match_equity,
+            stat.match_std_error(),
+        ) {
+            (Some(game), Some(match_equity), Some(error)) => {
+                let emg = game.emg(self.on_roll);
+                // `to_money` is linear in the match winning chance.
+                let slope = emg.to_money(1.0) - emg.to_money(0.0);
+                (emg.to_money(match_equity), error * slope.abs())
+            }
+            _ => (stat.equity.equity, stat.std_error()),
+        }
+    }
+}
+
 /// `bgblitz.play.f.m`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RolloutSettings {
@@ -439,10 +491,8 @@ pub struct CubeRollout {
 /// play.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rollout {
-    /// The checker play, `None` for a position rollout and for a roll
-    /// without a legal play.
-    pub play: Option<Play>,
-    /// The position rolled out and its side on roll.
+    /// The position rolled out (after the play, for a checker play) and
+    /// its side on roll.
     pub position: Board,
     pub on_roll: Side,
     /// Trials played; below the requested number after a cancel.
@@ -689,7 +739,6 @@ struct Variant {
 /// What a candidate rolls out (`bgblitz.play.f.g`).
 #[derive(Clone)]
 struct Candidate {
-    play: Option<Play>,
     board: Board,
     /// The side on roll, whose view the trials are scored in (`r.j`).
     on_roll: Side,
@@ -1092,7 +1141,6 @@ impl Stats {
             None => self.cubeful.as_ref().map(Stat::mean),
         };
         Rollout {
-            play: candidate.play.clone(),
             position: candidate.board,
             on_roll: candidate.on_roll,
             trials,
@@ -1227,7 +1275,6 @@ impl Evaluator {
             game: &position.game,
         };
         let candidate = Candidate {
-            play: None,
             board: position.board,
             on_roll: position.on_roll,
             cube: position.cube,
@@ -1238,7 +1285,7 @@ impl Evaluator {
         Ok(job.run(&candidate, control)?)
     }
 
-    /// Rolls out the positions after `plays` of the side on roll in
+    /// Rolls out the positions `after` plays of the side on roll in
     /// `position`, all on the same dice, and returns them best first
     /// (BGBlitz's comparator `h`: by cubeful result when there is one, else
     /// by cubeless result). Without a play (no checker can move) it rolls
@@ -1250,7 +1297,7 @@ impl Evaluator {
     pub fn rollout_plays(
         &self,
         position: &RolloutPosition,
-        plays: &[Play],
+        after: &[Board],
         settings: &RolloutSettings,
         control: &RolloutControl,
     ) -> Result<Vec<Rollout>, RolloutError> {
@@ -1260,18 +1307,17 @@ impl Evaluator {
             settings,
             game: &position.game,
         };
-        let candidate = |play: Option<&Play>| Candidate {
-            play: play.cloned(),
-            board: play.map_or(position.board, |play| play.position),
+        let candidate = |board: Board| Candidate {
+            board,
             on_roll: position.on_roll.opponent(),
             cube: position.cube,
             invert: true,
             cube_decision: false,
         };
-        let candidates: Vec<Candidate> = if plays.is_empty() {
-            vec![candidate(None)]
+        let candidates: Vec<Candidate> = if after.is_empty() {
+            vec![candidate(position.board)]
         } else {
-            plays.iter().map(|play| candidate(Some(play))).collect()
+            after.iter().copied().map(candidate).collect()
         };
         let mut rollouts = Vec::with_capacity(candidates.len());
         for candidate in &candidates {

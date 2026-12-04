@@ -245,9 +245,13 @@ fn check(name: &str) {
         let control = RolloutControl::default();
         let theirs = row["candidates"].as_array().expect("candidates");
         let ours = if dice.0 > 0 {
-            let plays = evaluator.rollout_candidates(&start, dice);
+            let after: Vec<Board> = evaluator
+                .rollout_candidates(&start, dice)
+                .iter()
+                .map(|play| play.position)
+                .collect();
             evaluator
-                .rollout_plays(&start, &plays, &settings, &control)
+                .rollout_plays(&start, &after, &settings, &control)
                 .expect("rollout")
         } else {
             vec![
