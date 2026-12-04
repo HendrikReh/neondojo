@@ -90,6 +90,15 @@ impl Board {
         board
     }
 
+    /// BGBlitz's 28 cells (see the module documentation).
+    pub(crate) fn cells(&self) -> &[i32; 28] {
+        &self.cells
+    }
+
+    pub(crate) const fn from_cells(cells: [i32; 28]) -> Self {
+        Self { cells }
+    }
+
     /// `Board.at(color, p)`.
     #[inline]
     pub(crate) fn at(&self, color: i32, p: usize) -> i32 {

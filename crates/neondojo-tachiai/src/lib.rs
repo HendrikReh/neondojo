@@ -6,9 +6,11 @@
 //!
 //! Status: the 1-ply evaluation ([`Evaluator::evaluate`]: network
 //! selection, input encoding, forward pass, output post-processing and the
-//! Bebop bearoff database) matches BGBlitz 3.4.x bit for bit on the
-//! reference positions (see `tests/oracle.rs`). The search, the cube and
-//! match equities are still to be ported.
+//! Bebop bearoff database) and the multi-ply search
+//! ([`Evaluator::evaluate_ply`], [`Evaluator::choose_move`]) match BGBlitz
+//! 3.4.x bit for bit on the reference positions in money play (see
+//! `tests/oracle.rs` and `tests/search.rs`). Cube decisions and match
+//! equities are still to be ported.
 
 mod activation;
 mod bebop;
@@ -16,9 +18,12 @@ mod board;
 mod encode;
 mod fdlibm;
 mod java_sin;
+mod movegen;
 mod net;
 mod outputs;
+mod search;
 mod select;
+mod zobrist;
 
 use std::fmt;
 use std::path::Path;
@@ -30,6 +35,7 @@ pub use board::{Board, BoardError, Side};
 pub use fdlibm::exp as strict_exp;
 pub use net::{Net, NetKind, Weights, WeightsError};
 pub use outputs::Equity;
+pub use search::{FilterLevel, Play, SearchEquity, SearchFilter};
 
 /// Where BGBlitz installs itself on macOS.
 pub const DEFAULT_BGBLITZ_HOME: &str = "/Applications/BGBlitz";
@@ -122,6 +128,8 @@ pub struct Evaluator {
     table: SigmoidTable,
     bebop: Option<Bebop>,
     bebop_tiebreak: bool,
+    search_filter: SearchFilter,
+    threads: usize,
 }
 
 impl Evaluator {
@@ -133,7 +141,21 @@ impl Evaluator {
             table: SigmoidTable::tachiai(),
             bebop: None,
             bebop_tiebreak: true,
+            search_filter: SearchFilter::default(),
+            threads: std::thread::available_parallelism().map_or(1, usize::from),
         }
+    }
+
+    /// The candidate filter of [`Evaluator::choose_move`] (BGBlitz's
+    /// `setMultiSearchFilter`; its default unless set).
+    pub fn set_search_filter(&mut self, filter: SearchFilter) {
+        self.search_filter = filter;
+    }
+
+    /// Threads for the top level of a search (default: all cores). Results
+    /// do not depend on it.
+    pub fn set_threads(&mut self, threads: usize) {
+        self.threads = threads.max(1);
     }
 
     /// Adds the Bebop bearoff database.
@@ -213,4 +235,16 @@ impl Evaluator {
 #[doc(hidden)]
 pub fn cdf_table() -> [&'static [f64]; 4] {
     encode::CdfTable::get().arrays()
+}
+
+/// BGBlitz's plays for `on_roll` with the dice in this order, in its
+/// generation order, with each resulting position's hash (`Board.hashCode`
+/// for a centred cube), for checking both against BGBlitz.
+#[doc(hidden)]
+pub fn bgblitz_plays(board: &Board, on_roll: Side, (d1, d2): (i32, i32)) -> Vec<(Board, i32)> {
+    movegen::plays(board, on_roll.sign(), d1, d2)
+        .into_iter()
+        // A centred cube (value 1, no owner) adds `^ 1 ^ 0`.
+        .map(|(_, position)| (position, zobrist::hash(&position) ^ 1))
+        .collect()
 }

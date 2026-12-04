@@ -2,7 +2,11 @@
 # Compile and run the TachiAI reference oracle against the local BGBlitz
 # install. Commands are read from stdin, JSON lines are written to stdout.
 #   echo 'raw XGID=-b----E-C---eE---c-e----B-:0:0:1:00:0:0:0:0:10' | tools/tachiai-oracle/run.sh
+# TACHIAI_ORACLE_MAIN=SearchOracle runs the multi-ply search oracle instead:
+#   echo 'eval 2 same XGID=-b----E-C---eE---c-e----B-:0:0:1:00:0:0:0:0:10' \
+#     | TACHIAI_ORACLE_MAIN=SearchOracle tools/tachiai-oracle/run.sh
 set -eu
+MAIN=${TACHIAI_ORACLE_MAIN:-TachiOracle}
 
 BGBLITZ_HOME=${BGBLITZ_HOME:-/Applications/BGBlitz}
 APP="$BGBLITZ_HOME/Bgblitz.app/Contents/app"
@@ -22,8 +26,8 @@ if [ -z "$JAVAC" ]; then
 fi
 
 mkdir -p "$OUT"
-if [ ! -f "$OUT/TachiOracle.class" ] || [ "$HERE/TachiOracle.java" -nt "$OUT/TachiOracle.class" ]; then
-    "$JAVAC" --release 21 -nowarn -cp "$CP" -d "$OUT" "$HERE/TachiOracle.java"
+if [ ! -f "$OUT/$MAIN.class" ] || [ "$HERE/$MAIN.java" -nt "$OUT/$MAIN.class" ]; then
+    "$JAVAC" --release 21 -nowarn -cp "$CP" -d "$OUT" "$HERE/$MAIN.java"
 fi
 
 # BGBlitz writes log.txt into its working directory; keep it out of the app.
@@ -32,4 +36,4 @@ exec "$JAVA" -Dapple.awt.UIElement=true -Xmx900m \
     -DBGB_SYSTEM_DIR="$BGBLITZ_HOME/system" \
     -Dlogback.configurationFile="$BGBLITZ_HOME/system/logback.xml" \
     --enable-preview --add-modules jdk.incubator.vector \
-    -cp "$CP:$OUT" TachiOracle 2>/dev/null
+    -cp "$CP:$OUT" "$MAIN" 2>/dev/null
