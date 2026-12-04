@@ -80,9 +80,22 @@ use std::sync::Arc;
 
 /// Copyright line displayed in NeonDojo's About dialog and macOS app metadata.
 pub const APP_COPYRIGHT: &str = "Hendrik Reh (c)2026";
+/// License identifier displayed in NeonDojo's About dialog (see `LICENSE`).
+pub const APP_LICENSE: &str = "NeonDojo Noncommercial License 1.0";
 
-/// Opens NeonDojo's About dialog showing the app name, release, summary, and copyright.
-pub(crate) fn open_about_modal_dialog(release: &'static str, window: &mut Window, cx: &mut App) {
+fn format_about_version(version: &VersionInfo) -> String {
+    let commit = version.commit.trim();
+    if commit.is_empty() {
+        format!("NeonDojo {}", version.release)
+    } else {
+        let short: String = commit.chars().take(7).collect();
+        format!("NeonDojo {} ({short})", version.release)
+    }
+}
+
+/// Opens NeonDojo's About dialog showing the app name, version, tagline, copyright, and license.
+pub(crate) fn open_about_modal_dialog(version: &VersionInfo, window: &mut Window, cx: &mut App) {
+    let version_heading = format_about_version(version);
     let config =
         ModalConfig::new(AppNoticeText::localized("app", "menu.about")).size(ModalSize::Compact);
     open_modal_dialog(
@@ -91,6 +104,7 @@ pub(crate) fn open_about_modal_dialog(release: &'static str, window: &mut Window
         config,
         move |_, cx| {
             let p = NeonTheme::current_palette(cx);
+            let tagline = I18n::t(current_locale(cx), "app", "about.tagline");
             div()
                 .id("about-modal-body")
                 .test_support()
@@ -104,24 +118,48 @@ pub(crate) fn open_about_modal_dialog(release: &'static str, window: &mut Window
                         .child(brand_logo(28.0))
                         .child(
                             div()
+                                .id("about-modal-version")
+                                .aria_label(version_heading.clone())
+                                .test_support()
                                 .text_subject()
                                 .text_color(p.text)
-                                .child(format!("NeonDojo {release}")),
+                                .child(version_heading.clone()),
                         ),
                 )
-                .child(div().text_body().text_color(p.muted).child(I18n::t(
-                    current_locale(cx),
-                    "workspace",
-                    "welcomeDescription",
-                )))
                 .child(
                     div()
-                        .id("about-modal-copyright")
-                        .aria_label(APP_COPYRIGHT)
+                        .id("about-modal-tagline")
+                        .aria_label(tagline)
                         .test_support()
-                        .text_meta()
+                        .text_body()
                         .text_color(p.muted)
-                        .child(APP_COPYRIGHT),
+                        .child(tagline),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .gap(px(2.0))
+                        .pt(px(6.0))
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            div()
+                                .id("about-modal-copyright")
+                                .aria_label(APP_COPYRIGHT)
+                                .test_support()
+                                .text_meta()
+                                .text_color(p.muted)
+                                .child(APP_COPYRIGHT),
+                        )
+                        .child(
+                            div()
+                                .id("about-modal-license")
+                                .aria_label(APP_LICENSE)
+                                .test_support()
+                                .text_meta()
+                                .text_color(p.muted)
+                                .child(APP_LICENSE),
+                        ),
                 )
                 .into_any_element()
         },
@@ -1994,7 +2032,7 @@ impl AppShell {
     }
 
     fn open_about_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        open_about_modal_dialog(self.version.release, window, cx);
+        open_about_modal_dialog(&self.version, window, cx);
     }
 
     /// Builds a privacy-safe diagnostics snapshot summarizing storage mode/health,
@@ -4112,12 +4150,26 @@ mod tests {
 
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
+            let expected_version = format_about_version(&shell.read(cx).version);
             assert!(window.has_active_dialog(cx));
             assert!(window.find("about-modal-body").visible());
+            assert_eq!(
+                window.find("about-modal-version").label(),
+                Some(expected_version.as_str())
+            );
+            assert_eq!(
+                window.find("about-modal-tagline").label(),
+                Some(I18n::t(Locale::En, "app", "about.tagline"))
+            );
             assert!(window.find("about-modal-copyright").visible());
             assert_eq!(
                 window.find("about-modal-copyright").label(),
                 Some(APP_COPYRIGHT)
+            );
+            assert!(window.find("about-modal-license").visible());
+            assert_eq!(
+                window.find("about-modal-license").label(),
+                Some(APP_LICENSE)
             );
             assert!(window.try_find("diagnostics-modal-body").is_none());
 
@@ -4160,5 +4212,25 @@ mod tests {
             }
         })
         .expect("about vs diagnostics modal routing test");
+    }
+
+    #[test]
+    fn format_about_version_handles_present_and_empty_commits() {
+        assert_eq!(
+            format_about_version(&VersionInfo {
+                release: "2.0.0",
+                commit: "3acae3821984e382",
+                version: "3acae3821984e382",
+            }),
+            "NeonDojo 2.0.0 (3acae38)"
+        );
+        assert_eq!(
+            format_about_version(&VersionInfo {
+                release: "2.0.0",
+                commit: "",
+                version: "",
+            }),
+            "NeonDojo 2.0.0"
+        );
     }
 }

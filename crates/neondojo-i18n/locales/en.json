@@ -443,6 +443,7 @@
     "analysis.confirmClearDice": "Delete the stored 21-roll dice equity result for this position? It will stay cleared until you manually calculate again.",
     "database.connection": "PostgreSQL connection",
     "database.connectionHelp": "NeonDojo could not connect to PostgreSQL. Update the connection URI and try again.",
+    "about.tagline": "Backgammon study and play for macOS.",
     "menu.about": "About NeonDojo",
     "menu.services": "Services",
     "menu.hide": "Hide NeonDojo",
