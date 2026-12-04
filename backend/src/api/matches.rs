@@ -338,7 +338,7 @@ pub(super) async fn validate_game(
     game_no: Option<i32>,
 ) -> ApiResult<Vec<MatchGame>> {
     // Existence and scope come from the catalog; results are not needed here.
-    let games = store::game_catalog(&state.pool, match_id)
+    let games = store::game_catalog_on(state, match_id)
         .await?
         .ok_or_else(ApiError::missing)?;
     if game_no.is_some_and(|n| !games.iter().any(|g| g.game_no == n)) {

@@ -524,6 +524,50 @@ pub(crate) async fn evaluation_cube_rule(
     super::cube_rule(position, row)
 }
 
+/// [`game_catalog`](super::game_catalog) on a library: the games of a
+/// match, cataloged from its source first if it has no catalog. `None` for
+/// a missing match.
+pub(crate) async fn game_catalog(
+    library: &Store,
+    match_id: Uuid,
+) -> Result<Option<Vec<MatchGame>>> {
+    let read = move |db: &Connection| -> Result<Option<Vec<MatchGame>>> {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM matches WHERE id = ?1)",
+            [Id(match_id)],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Ok(None);
+        }
+        Ok(Some(
+            db.prepare(
+                "SELECT game_no, position_count, white_score, black_score, crawford, cube_enabled
+                 FROM match_games WHERE match_uuid = ?1 ORDER BY game_no",
+            )?
+            .query_map([Id(match_id)], |row| {
+                Ok(MatchGame {
+                    game_no: row.get(0)?,
+                    position_count: row.get(1)?,
+                    white_score: row.get(2)?,
+                    black_score: row.get(3)?,
+                    crawford: row.get(4)?,
+                    cube_enabled: row.get(5)?,
+                    result: None,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?,
+        ))
+    };
+    match library.read(read).await? {
+        Some(games) if games.is_empty() => {
+            catalog_games(library, match_id).await?;
+            library.read(read).await
+        }
+        games => Ok(games),
+    }
+}
+
 /// Catalog the games of a match whose catalog is empty, from its stored
 /// source, as [`game_catalog`](super::game_catalog) does on PostgreSQL.
 async fn catalog_games(library: &Store, match_id: Uuid) -> Result<()> {
