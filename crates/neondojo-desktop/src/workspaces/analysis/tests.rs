@@ -2173,6 +2173,9 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         window.render_frame(cx);
         assert!(window.find("dice-equity-6x6-grid").visible());
         assert!(window.find("dice-equity-heatmap-scale").visible());
+        assert!(window.find("dice-equity-volatility").visible());
+        assert!(window.find("dice-equity-extremes").visible());
+        assert!(window.find("dice-selected-roll-delta").visible());
         for first in 1..=6 {
             for second in 1..=6 {
                 assert!(window.find(format!("dice-cell-{first}-{second}")).visible());
@@ -2208,6 +2211,12 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                 .best_notation,
             "13/7 8/7"
         );
+        window.click("dice-best-roll-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(entity.read(cx).selected_dice_cell, Some([6, 1]));
+        window.click("dice-worst-roll-btn", cx);
+        window.render_frame(cx);
+        assert!(entity.read(cx).selected_dice_cell.is_some());
         window.click("dice-cell-2-6", cx);
         assert!(entity.read(cx).preview.hypothetical_dice.is_none());
         assert!(window.try_find("dice-selected-roll-caption").is_none());
@@ -4157,4 +4166,47 @@ async fn library_changes_close_a_deleted_match_and_refresh_an_edited_one(cx: &mu
         assert!(ws.match_summary.is_none());
         assert!(ws.welcome_mode);
     });
+}
+
+#[test]
+fn dice_volatility_and_extremes_weight_doubles_once_and_skip_flat_positions() {
+    use super::candidates::{dice_equity_extremes, dice_equity_std_dev};
+
+    let make_entry = |dice: [i32; 2], weight: i32, equity: f64| super::state::DiceRollEntry {
+        dice,
+        weight,
+        probability: f64::from(weight) / 36.0,
+        best: Candidate {
+            rank: 1,
+            notation: "13/7 8/7".into(),
+            path: None,
+            equity,
+            probabilities: vec![0.5, 0.1, 0.0, 0.5, 0.1, 0.0],
+            plies: Some(2),
+        },
+    };
+
+    // Flat distribution: zero volatility and no distinct extremes.
+    let flat = DiceDistributionSnapshot {
+        engine: "gnubg".into(),
+        plies: 2,
+        mean_equity: -0.5,
+        rolls: vec![make_entry([6, 6], 1, -0.5), make_entry([6, 1], 2, -0.5)],
+    };
+    assert_eq!(dice_equity_std_dev(&flat), Some(0.0));
+    assert!(dice_equity_extremes(&flat).is_none());
+
+    // Weighted volatility: weight 1 at +0.6 and weight 2 at -0.3 -> mean = 0.0,
+    // variance = (1*0.36 + 2*0.09) / 3 = 0.18 -> std_dev = sqrt(0.18).
+    let weighted = DiceDistributionSnapshot {
+        engine: "gnubg".into(),
+        plies: 2,
+        mean_equity: 0.0,
+        rolls: vec![make_entry([6, 6], 1, 0.6), make_entry([2, 1], 2, -0.3)],
+    };
+    let sigma = dice_equity_std_dev(&weighted).unwrap();
+    assert!((sigma - 0.18_f64.sqrt()).abs() < 1e-9);
+    let (worst, best) = dice_equity_extremes(&weighted).unwrap();
+    assert_eq!(worst.dice, [2, 1]);
+    assert_eq!(best.dice, [6, 6]);
 }

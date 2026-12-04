@@ -16,7 +16,7 @@ use super::candidate_data::{
 };
 use super::state::{
     Action2Cb, ActionCb, CheckerSubTab, ClickCb, CompareEngineSlot, DiceDistributionSnapshot,
-    DiceTabState, same_roll,
+    DiceRollEntry, DiceTabState, same_roll,
 };
 use super::{AnalysisWorkspace, comparison_picker::comparison_picker};
 use crate::i18n::current_locale;
@@ -1504,6 +1504,65 @@ pub(super) fn dice_heatmap_intensity(equity: f64, mean_equity: f64, half_span: f
     if delta > 0.0 { curved } else { -curved }
 }
 
+pub(super) fn dice_equity_std_dev(dist: &DiceDistributionSnapshot) -> Option<f64> {
+    if !dist.mean_equity.is_finite() {
+        return None;
+    }
+    let mut weighted_sq = 0.0_f64;
+    let mut total_weight = 0.0_f64;
+    for r in &dist.rolls {
+        if r.weight > 0 && r.best.equity.is_finite() {
+            let w = f64::from(r.weight);
+            let d = r.best.equity - dist.mean_equity;
+            weighted_sq += w * d * d;
+            total_weight += w;
+        }
+    }
+    if total_weight <= 0.0 {
+        return None;
+    }
+    Some((weighted_sq / total_weight).sqrt())
+}
+
+pub(super) fn dice_equity_extremes(
+    dist: &DiceDistributionSnapshot,
+) -> Option<(&DiceRollEntry, &DiceRollEntry)> {
+    let canonical = |dice: [i32; 2]| (dice[0].max(dice[1]), dice[0].min(dice[1]));
+    let mut worst: Option<&DiceRollEntry> = None;
+    let mut best: Option<&DiceRollEntry> = None;
+    for r in dist.rolls.iter().filter(|r| r.best.equity.is_finite()) {
+        worst = Some(match worst {
+            None => r,
+            Some(cur) => {
+                let cmp = r
+                    .best
+                    .equity
+                    .total_cmp(&cur.best.equity)
+                    .then_with(|| cur.weight.cmp(&r.weight))
+                    .then_with(|| canonical(r.dice).cmp(&canonical(cur.dice)));
+                if cmp.is_lt() { r } else { cur }
+            }
+        });
+        best = Some(match best {
+            None => r,
+            Some(cur) => {
+                let cmp = r
+                    .best
+                    .equity
+                    .total_cmp(&cur.best.equity)
+                    .then_with(|| r.weight.cmp(&cur.weight))
+                    .then_with(|| canonical(cur.dice).cmp(&canonical(r.dice)));
+                if cmp.is_gt() { r } else { cur }
+            }
+        });
+    }
+    let (w, b) = (worst?, best?);
+    if (b.best.equity - w.best.equity).abs() <= 1e-6 {
+        return None;
+    }
+    Some((w, b))
+}
+
 fn render_dice_heatmap_scale(half_span: f64, locale: Locale, p: NeonPalette) -> impl IntoElement {
     const HALF_SEGMENTS: usize = 10;
 
@@ -1578,6 +1637,8 @@ fn render_dice_matrix(
         .or(actual_dice)
         .unwrap_or([1, 1]);
     let half_span = dice_heatmap_half_span(dist);
+    let volatility = dice_equity_std_dev(dist);
+    let extremes = dice_equity_extremes(dist);
     let on_recalc = callbacks.on_dice_recalculate_dialog.clone();
 
     let summary_bar = div()
@@ -1596,10 +1657,31 @@ fn render_dice_matrix(
         .child(I18n::t(locale, "app", "analysis.combinations"))
         .child(
             div()
-                .text_table()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
-                .child(format!("Ø {}", format_equity(locale, dist.mean_equity))),
+                .h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .tabular_nums()
+                .child(
+                    div()
+                        .text_table()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(format!("Ø {}", format_equity(locale, dist.mean_equity))),
+                )
+                .when_some(volatility, |el, sigma| {
+                    let vol_tip = I18n::t(locale, "app", "analysis.volatilityTooltip").to_owned();
+                    el.child(
+                        div()
+                            .id("dice-equity-volatility")
+                            .test_support()
+                            .text_meta()
+                            .text_color(p.muted)
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(vol_tip.clone()).build(window, cx)
+                            })
+                            .child(format!("σ {}", format_decimal(locale, sigma, 3, 3))),
+                    )
+                }),
         )
         .child(
             div()
@@ -1674,6 +1756,10 @@ fn render_dice_matrix(
                     ("move", notation.into()),
                 ],
             );
+            if let Some(r) = roll {
+                let delta = r.best.equity - dist.mean_equity;
+                title.push_str(&format!(" · Δ {}", format_equity(locale, delta)));
+            }
             if actual {
                 title.push_str(&format!(" · {rolled_label}"));
             }
@@ -1722,9 +1808,69 @@ fn render_dice_matrix(
         grid = grid.child(row);
     }
 
+    let extremes_row = extremes.map(|(worst, best)| {
+        let extreme_chip = |id: &'static str, label_key: &'static str, entry: &DiceRollEntry| {
+            let [a, b] = entry.dice;
+            let eq = format_equity(locale, entry.best.equity);
+            let intensity = dice_heatmap_intensity(entry.best.equity, dist.mean_equity, half_span);
+            let (bg, fg) = p.equity_heatmap_colors(intensity);
+            let preview = Some(
+                entry
+                    .best
+                    .path
+                    .as_ref()
+                    .unwrap_or(&entry.best.notation)
+                    .clone(),
+            );
+            let on_select = callbacks.on_dice_cell_click.clone();
+            let label = format!("{}: {a}–{b} ({eq})", I18n::t(locale, "app", label_key));
+            gpui_kit::base::Button::new(id)
+                .h_flex()
+                .items_center()
+                .gap(px(5.0))
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .bg(bg)
+                .text_color(fg)
+                .text_micro()
+                .font_weight(FontWeight::SEMIBOLD)
+                .tabular_nums()
+                .cursor_pointer()
+                .role(gpui_kit::accesskit::Role::Button)
+                .aria_label(label.clone())
+                .on_click(move |_, w, cx| on_select([a as u8, b as u8], preview.clone(), w, cx))
+                .child(label)
+        };
+        div()
+            .id("dice-equity-extremes")
+            .test_support()
+            .h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(extreme_chip(
+                "dice-worst-roll-btn",
+                "analysis.worstRoll",
+                worst,
+            ))
+            .child(extreme_chip(
+                "dice-best-roll-btn",
+                "analysis.bestRoll",
+                best,
+            ))
+    });
+
     let detail = dist.find_roll(selected[0], selected[1]).map(|entry| {
         let [a, b] = entry.dice;
         let probability = format_percent(locale, entry.probability, 2);
+        let delta = entry.best.equity - dist.mean_equity;
+        let (delta_bg, delta_fg) = p.equity_heatmap_colors(dice_heatmap_intensity(
+            entry.best.equity,
+            dist.mean_equity,
+            half_span,
+        ));
         div()
             .id("dice-selected-roll-caption")
             .test_support()
@@ -1733,6 +1879,7 @@ fn render_dice_matrix(
             .items_center()
             .gap(px(10.0))
             .text_table()
+            .tabular_nums()
             .child(
                 div()
                     .font_weight(FontWeight::BOLD)
@@ -1743,6 +1890,19 @@ fn render_dice_matrix(
                 div()
                     .font_weight(FontWeight::BOLD)
                     .child(format_equity(locale, entry.best.equity)),
+            )
+            .child(
+                div()
+                    .id("dice-selected-roll-delta")
+                    .test_support()
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(3.0))
+                    .bg(delta_bg)
+                    .text_color(delta_fg)
+                    .text_micro()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("Δ {}", format_equity(locale, delta))),
             )
             .when(
                 actual_dice.is_some_and(|dice| same_roll(dice, selected)),
@@ -1774,6 +1934,7 @@ fn render_dice_matrix(
         .child(summary_bar)
         .child(grid)
         .child(render_dice_heatmap_scale(half_span, locale, p))
+        .children(extremes_row)
         .children(detail)
         .child(div().text_meta().text_color(p.muted).child(legend))
 }

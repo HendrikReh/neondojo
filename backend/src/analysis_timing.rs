@@ -3,6 +3,7 @@ use crate::domain_error::DomainError;
 use crate::json_errors::{Json, Path};
 use crate::{
     api::{ApiResult, AppState, ErrorBody},
+    jobs::JobStore,
     model::{Job, JobStatus},
     store,
 };
@@ -10,7 +11,7 @@ use anyhow::{Result, ensure};
 use axum::{Router, extract::State, routing::get};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{Postgres, Transaction};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
@@ -48,22 +49,23 @@ pub struct AnalysisRemainingTime {
     pub sampled_at: DateTime<Utc>,
     pub attempt: i32,
 }
+/// What a remaining-time estimate reads of a job.
 #[derive(sqlx::FromRow)]
-struct Sample {
-    job_id: Uuid,
-    status: String,
-    attempt: i32,
-    total_games: i32,
-    completed_games: i32,
-    ready: bool,
-    total_moves: i64,
-    completed_moves: i64,
-    timed_moves: i64,
-    measured_elapsed_ms: f64,
-    benchmark_average_move_ms: Option<f64>,
-    current_game_elapsed_ms: f64,
-    active: bool,
-    sampled_at: DateTime<Utc>,
+pub(crate) struct Sample {
+    pub(crate) job_id: Uuid,
+    pub(crate) status: String,
+    pub(crate) attempt: i32,
+    pub(crate) total_games: i32,
+    pub(crate) completed_games: i32,
+    pub(crate) ready: bool,
+    pub(crate) total_moves: i64,
+    pub(crate) completed_moves: i64,
+    pub(crate) timed_moves: i64,
+    pub(crate) measured_elapsed_ms: f64,
+    pub(crate) benchmark_average_move_ms: Option<f64>,
+    pub(crate) current_game_elapsed_ms: f64,
+    pub(crate) active: bool,
+    pub(crate) sampled_at: DateTime<Utc>,
 }
 impl Sample {
     fn estimate(self) -> AnalysisRemainingTime {
@@ -126,23 +128,29 @@ pub(crate) async fn load_remaining_time(
     state: &AppState,
     id: Uuid,
 ) -> Result<AnalysisRemainingTime, DomainError> {
-    let job = store::get_job(&state.pool, id)
+    let job = crate::api::job_in(state, id)
         .await?
         .ok_or_else(DomainError::missing)?;
-    crate::play::require_job_review_available(&state.pool, &job).await?;
+    crate::play::require_job_review_available_in(state, &job).await?;
     if job.kind != "match" {
         return Err(DomainError::invalid("This job is not a match analysis"));
     }
-    let source = store::get_match(
-        &state.pool,
-        job.match_uuid.ok_or_else(DomainError::missing)?,
-    )
-    .await?
-    .ok_or_else(DomainError::missing)?;
+    let source = store::get_match_on(state, job.match_uuid.ok_or_else(DomainError::missing)?)
+        .await?
+        .ok_or_else(DomainError::missing)?;
     if !source.source_available {
         return Err(DomainError::invalid(
             "The source match was removed; analyze the saved position instead",
         ));
+    }
+    if let Some(library) = state.library() {
+        // PostgreSQL's statement_timestamp().
+        let now = Utc::now();
+        let sample = library
+            .read(move |db| crate::match_jobs::sqlite::remaining_time_sample(db, id, now))
+            .await?
+            .ok_or_else(DomainError::missing)?;
+        return Ok(sample.estimate());
     }
     let sample: Sample = sqlx::query_as(r#"
         WITH sample AS (
@@ -186,8 +194,8 @@ async fn remaining_time(
 )]
 pub struct TimingDoc;
 
-pub(crate) async fn initialize(
-    pool: &PgPool,
+pub(crate) async fn initialize<'a>(
+    store: impl Into<JobStore<'a>>,
     job: &Job,
     token: Uuid,
     engine: &crate::engines::AnalysisEngine,
@@ -195,13 +203,14 @@ pub(crate) async fn initialize(
     total_moves: i32,
     completed_moves: i32,
 ) -> Result<()> {
+    let store = store.into();
     // The engine is the job's own snapshot engine (GNUbg for legacy jobs).
     let engine_id = engine.id().id();
     // Benchmarks measure GNUbg single-threaded.
     let benchmark = match engine.resolved_binary().await {
         Ok(path) if engine.gnubg_threads().is_none_or(|threads| threads == 1) => {
             crate::benchmarks::estimate::matching_benchmark(
-                pool,
+                store,
                 engine_id,
                 &path,
                 version,
@@ -212,6 +221,20 @@ pub(crate) async fn initialize(
         }
         _ => None,
     };
+    let pool = match store {
+        JobStore::Library(library) => {
+            return crate::match_jobs::sqlite::initialize_timing(
+                library,
+                job,
+                token,
+                total_moves,
+                completed_moves,
+                benchmark.map(|benchmark| (benchmark.id, benchmark.average_move_ms)),
+            )
+            .await;
+        }
+        JobStore::Postgres(pool) => pool,
+    };
     let mut tx = pool.begin().await?;
     crate::match_jobs::assert_lease(&mut tx, job.id, token).await?;
     sqlx::query("INSERT INTO match_analysis_timing(job_id,total_moves,completed_moves,benchmark_id,benchmark_average_move_ms,lease_token,attempt) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(job_id) DO UPDATE SET lease_token=EXCLUDED.lease_token,attempt=EXCLUDED.attempt,active_started_at=NULL,active_elapsed_ms=0")
@@ -220,7 +243,17 @@ pub(crate) async fn initialize(
     tx.commit().await?;
     Ok(())
 }
-pub(crate) async fn start_game(pool: &PgPool, job: &Job, token: Uuid) -> Result<()> {
+pub(crate) async fn start_game<'a>(
+    store: impl Into<JobStore<'a>>,
+    job: &Job,
+    token: Uuid,
+) -> Result<()> {
+    let pool = match store.into() {
+        JobStore::Library(library) => {
+            return crate::match_jobs::sqlite::start_game(library, job, token).await;
+        }
+        JobStore::Postgres(pool) => pool,
+    };
     let mut tx = pool.begin().await?;
     crate::match_jobs::assert_lease(&mut tx, job.id, token).await?;
     let changed = sqlx::query("UPDATE match_analysis_timing SET active_started_at=clock_timestamp(),active_elapsed_ms=0 WHERE job_id=$1 AND lease_token=$2 AND attempt=$3")
@@ -240,16 +273,17 @@ pub(crate) async fn start_game(pool: &PgPool, job: &Job, token: Uuid) -> Result<
 /// lease is lost. A sample that fails, for example because no database
 /// connection is free, is only logged: the estimate misses one sample, and the
 /// lease heartbeat decides whether the job still owns its lease.
-pub(crate) async fn sample_until_lease_lost(
-    pool: &PgPool,
+pub(crate) async fn sample_until_lease_lost<'a>(
+    store: impl Into<JobStore<'a>>,
     job: &Job,
     token: Uuid,
     started: std::time::Instant,
     interval: std::time::Duration,
 ) -> Result<()> {
+    let store = store.into();
     loop {
         tokio::time::sleep(interval).await;
-        match sample_game(pool, job, token, started.elapsed().as_secs_f64() * 1000.0).await {
+        match sample_game(store, job, token, started.elapsed().as_secs_f64() * 1000.0).await {
             Ok(true) => {}
             Ok(false) => anyhow::bail!("Job lease was lost"),
             Err(error) => {
@@ -261,12 +295,18 @@ pub(crate) async fn sample_until_lease_lost(
 
 /// Save the running game's elapsed time. Returns `false` when the job no
 /// longer owns its lease.
-pub(crate) async fn sample_game(
-    pool: &PgPool,
+pub(crate) async fn sample_game<'a>(
+    store: impl Into<JobStore<'a>>,
     job: &Job,
     token: Uuid,
     elapsed_ms: f64,
 ) -> Result<bool> {
+    let pool = match store.into() {
+        JobStore::Library(library) => {
+            return crate::match_jobs::sqlite::sample_game(library, job, token, elapsed_ms).await;
+        }
+        JobStore::Postgres(pool) => pool,
+    };
     let changed = sqlx::query(
         r#"
         UPDATE match_analysis_timing t SET active_elapsed_ms=GREATEST(active_elapsed_ms,$4)
@@ -320,6 +360,7 @@ pub(crate) async fn confirm_game(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::PgPool;
     #[sqlx::test(migrations = "./migrations")]
     async fn timing_writes_are_fenced_and_retry_preserves_confirmed_work(pool: PgPool) {
         let sgf = "(;GM[6]FF[4]MI[length:7][ws:0][bs:0];W[31hefe])";

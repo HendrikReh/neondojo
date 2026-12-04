@@ -70,6 +70,22 @@ pub(super) async fn snapshot(pool: &PgPool) -> anyhow::Result<Machine> {
 }
 
 /// Read an existing installation identity without creating metadata on a GET.
+/// [`current`] on the store a job or estimate runs on.
+pub(super) async fn current_in(
+    store: crate::jobs::JobStore<'_>,
+) -> anyhow::Result<Option<Machine>> {
+    let id = match store {
+        crate::jobs::JobStore::Postgres(pool) => return current(pool).await,
+        crate::jobs::JobStore::Library(library) => library.read(super::sqlite::machine_id).await?,
+    };
+    match id {
+        Some(id) => Ok(Some(
+            tokio::task::spawn_blocking(move || collect(id)).await?,
+        )),
+        None => Ok(None),
+    }
+}
+
 pub(super) async fn current(pool: &PgPool) -> anyhow::Result<Option<Machine>> {
     let id: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM benchmark_machine WHERE singleton=true")

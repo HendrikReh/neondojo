@@ -15,7 +15,7 @@
 //! | `jobs_revision_update` | [`status_changed`] for match jobs |
 //!
 //! A worker on a library claims only the kinds it can run there, see
-//! [`CLAIMABLE`]; match analyses and rollouts stay queued until their ports.
+//! [`CLAIMABLE`]; rollouts stay queued until their port.
 
 use super::{CANCELLED_ERROR, LEASE};
 use crate::{
@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 /// The job kinds a worker runs on a library.
-const CLAIMABLE: &str = "kind IN ('analysis', 'dice')";
+const CLAIMABLE: &str = "kind IN ('analysis', 'dice', 'match')";
 
 /// The columns [`job`] reads from a `jobs` row.
 pub(crate) const JOB: &str = "engine_snapshot, id, position_uuid, match_uuid, game_no,
@@ -136,7 +136,12 @@ pub(crate) fn last_event(db: &Connection, job_id: Uuid) -> Result<Option<i64>> {
     )?)
 }
 
-fn insert_event(tx: &WriteTx<'_>, job_id: Uuid, event: &str, data: &Value) -> Result<()> {
+pub(crate) fn insert_event(
+    tx: &WriteTx<'_>,
+    job_id: Uuid,
+    event: &str,
+    data: &Value,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO job_events (job_id, event, data, created_at) VALUES (?1, ?2, ?3, ?4)",
         params![Id(job_id), event, Json(data), Micros(tx.now())],

@@ -63,6 +63,63 @@ impl AnalysisTimeEstimate {
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/api/matches/{id}/analysis/estimate", get(estimate))
 }
+/// The saved analysis engine, depth, GNU Backgammon path and thread counts.
+type SettingsRow = (String, i32, String, Option<i32>, Option<i32>);
+
+/// The reads of an estimate on a library.
+mod sqlite {
+    use super::SettingsRow;
+    use crate::sqlite_store::codec::Id;
+    use anyhow::Result;
+    use rusqlite::{Connection, OptionalExtension, params};
+    use uuid::Uuid;
+
+    pub(super) fn settings(db: &Connection) -> Result<Option<SettingsRow>> {
+        Ok(db
+            .query_row(
+                "SELECT analysis_engine, analysis_plies, gnubg_path, gnubg_threads,
+                     open_sage_threads
+                 FROM app_settings WHERE singleton = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()?)
+    }
+
+    pub(super) fn games(db: &Connection, match_id: Uuid) -> Result<Vec<i32>> {
+        Ok(db
+            .prepare("SELECT game_no FROM match_games WHERE match_uuid = ?1")?
+            .query_map([Id(match_id)], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(super) fn source(db: &Connection, match_id: Uuid) -> Result<Option<String>> {
+        Ok(db
+            .query_row(
+                "SELECT sgf FROM matches WHERE id = ?1",
+                [Id(match_id)],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub(super) fn positions(db: &Connection, match_id: Uuid, game_no: Option<i32>) -> Result<i64> {
+        Ok(db.query_row(
+            "SELECT count(*) FROM positions WHERE match_uuid = ?1 AND (?2 IS NULL OR game_no = ?2)",
+            params![Id(match_id), game_no],
+            |row| row.get(0),
+        )?)
+    }
+}
+
 fn same_hardware(a: &Machine, b: &Machine) -> bool {
     a.id == b.id
         && a.os == b.os
@@ -123,8 +180,8 @@ pub(crate) async fn estimate_match_analysis(
     id: Uuid,
     query: EstimateQuery,
 ) -> Result<AnalysisTimeEstimate, DomainError> {
-    crate::play::require_review_available(&state.pool, id).await?;
-    let source = store::get_match(&state.pool, id)
+    crate::play::require_review_available_in(state, id).await?;
+    let source = store::get_match_on(state, id)
         .await?
         .ok_or_else(DomainError::missing)?;
     if !source.source_available {
@@ -134,16 +191,25 @@ pub(crate) async fn estimate_match_analysis(
     }
     // The existing settings loader initializes missing rows. An estimate must
     // stay read-only, including on a fresh installation.
-    let (default_engine, default_plies, binary, gnubg_threads, open_sage_threads):
-        (String, i32, String, Option<i32>, Option<i32>) = sqlx::query_as(
-        "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,open_sage_threads FROM app_settings WHERE singleton=true",
-    )
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .unwrap_or_else(|| {
-        (EngineId::Gnubg.id().into(), 2, state.engine.binary().to_owned(), None, None)
-    });
+    let saved: Option<SettingsRow> = match state.library() {
+        Some(library) => library.read(sqlite::settings).await?,
+        None => sqlx::query_as(
+            "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,open_sage_threads FROM app_settings WHERE singleton=true",
+        )
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(anyhow::Error::from)?,
+    };
+    let (default_engine, default_plies, binary, gnubg_threads, open_sage_threads) = saved
+        .unwrap_or_else(|| {
+            (
+                EngineId::Gnubg.id().into(),
+                2,
+                state.engine.binary().to_owned(),
+                None,
+                None,
+            )
+        });
     let engine_id = query.engine_id.unwrap_or(default_engine);
     let plies = query.plies.unwrap_or(default_plies);
     let Some(provider) =
@@ -154,20 +220,25 @@ pub(crate) async fn estimate_match_analysis(
         ));
     };
     if let Some(game_no) = query.game_no {
-        let games: Vec<i32> =
-            sqlx::query_scalar("SELECT game_no FROM match_games WHERE match_uuid=$1")
+        let games: Vec<i32> = match state.library() {
+            Some(library) => library.read(move |db| sqlite::games(db, id)).await?,
+            None => sqlx::query_scalar("SELECT game_no FROM match_games WHERE match_uuid=$1")
                 .bind(id)
                 .fetch_all(&state.pool)
                 .await
-                .map_err(anyhow::Error::from)?;
+                .map_err(anyhow::Error::from)?,
+        };
         let in_scope = if games.is_empty() {
             // Legacy matches may not have a catalog yet. Read their SGF tree
             // count without invoking the metadata-backfilling store helper.
-            let sgf: Option<String> = sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
-                .bind(id)
-                .fetch_optional(&state.pool)
-                .await
-                .map_err(anyhow::Error::from)?;
+            let sgf: Option<String> = match state.library() {
+                Some(library) => library.read(move |db| sqlite::source(db, id)).await?,
+                None => sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&state.pool)
+                    .await
+                    .map_err(anyhow::Error::from)?,
+            };
             let sgf = sgf.ok_or_else(DomainError::missing)?;
             legacy_game_in_scope(sgf, game_no).await?
         } else {
@@ -177,8 +248,12 @@ pub(crate) async fn estimate_match_analysis(
             return Err(DomainError::invalid("game_no is outside this match"));
         }
     }
-    let count:i64=sqlx::query_scalar("SELECT count(*) FROM positions WHERE match_uuid=$1 AND ($2::integer IS NULL OR game_no=$2)")
-        .bind(id).bind(query.game_no).fetch_one(&state.pool).await.map_err(anyhow::Error::from)?;
+    let game_no = query.game_no;
+    let count: i64 = match state.library() {
+        Some(library) => library.read(move |db| sqlite::positions(db, id, game_no)).await?,
+        None => sqlx::query_scalar("SELECT count(*) FROM positions WHERE match_uuid=$1 AND ($2::integer IS NULL OR game_no=$2)")
+            .bind(id).bind(query.game_no).fetch_one(&state.pool).await.map_err(anyhow::Error::from)?,
+    };
     let mut result = AnalysisTimeEstimate {
         match_id: id,
         game_no: query.game_no,
@@ -224,7 +299,12 @@ pub(crate) async fn estimate_match_analysis(
         }
         EngineId::Gnubg => {
             if let Ok(path) = resolve_binary_async(&binary).await {
-                let version = match running_engine_version(&state.pool, &path).await? {
+                // Benchmarks do not run on a library, so none holds the engine there.
+                let running = match state.library() {
+                    Some(_) => None,
+                    None => running_engine_version(&state.pool, &path).await?,
+                };
+                let version = match running {
                     Some(version) => Some(version),
                     None => tokio::time::timeout(
                         Duration::from_secs(2),
@@ -252,7 +332,7 @@ pub(crate) async fn estimate_match_analysis(
     }
     let move_filter = GnubgMoveFilter::for_analysis(&result.engine_id, plies);
     if let Some(benchmark) = matching_benchmark(
-        &state.pool,
+        crate::jobs::JobStore::of(state),
         &result.engine_id,
         &path,
         &version,
@@ -281,18 +361,41 @@ async fn estimate(
 }
 
 /// Shared read-only compatibility lookup. Callers supply their saved engine basis.
-pub(crate) async fn matching_benchmark(
-    pool: &sqlx::PgPool,
+pub(crate) async fn matching_benchmark<'a>(
+    store: impl Into<crate::jobs::JobStore<'a>>,
     engine_id: &str,
     path: &str,
     version: &str,
     plies: i32,
     move_filter: Option<GnubgMoveFilter>,
 ) -> anyhow::Result<Option<EstimateBenchmark>> {
-    let Some(machine) = machine::current(pool).await? else {
+    let store = store.into();
+    let Some(machine) = machine::current_in(store).await? else {
         return Ok(None);
     };
     let expected = reference();
+    let pool = match store {
+        crate::jobs::JobStore::Library(library) => {
+            let (engine_id, path, version, machine_id, sha256) = (
+                engine_id.to_owned(),
+                path.to_owned(),
+                version.to_owned(),
+                machine.id,
+                expected.sha256.clone(),
+            );
+            let runs = library
+                .read(move |db| {
+                    super::sqlite::completed_runs(
+                        db, &engine_id, &path, &version, plies, machine_id, &sha256,
+                    )
+                })
+                .await?;
+            return Ok(runs
+                .into_iter()
+                .find_map(|run| compatible_estimate(run, &machine, move_filter)));
+        }
+        crate::jobs::JobStore::Postgres(pool) => pool,
+    };
     let mut rows=sqlx::query_as::<_,BenchmarkRun>("SELECT * FROM benchmark_runs WHERE status='completed' AND play_reference IS NULL AND engine_id=$1 AND engine_path=$2 AND engine_version=$3 AND plies=$4 AND machine->>'id'=$5 AND reference->>'sha256'=$6 ORDER BY finished_at DESC,created_at DESC,queue_no DESC")
         .bind(engine_id).bind(path).bind(version).bind(plies).bind(machine.id.to_string()).bind(expected.sha256).fetch(pool);
     while let Some(run) = rows.try_next().await? {
