@@ -14,6 +14,8 @@ use serde_json::Value;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
+mod sqlite;
+
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct MoveAssessmentQuery {
     pub game_no: i32,
@@ -68,6 +70,9 @@ pub(crate) async fn load_move_assessments(
             "analysis_id and job_id must identify the same result",
         ));
     }
+    if let Some(library) = state.library() {
+        return sqlite::move_assessments(library, id, query, legacy).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     require_cataloged_on(state, &mut tx, id).await?;
     let selected = crate::analysis_catalog::resolve_selection_on(
@@ -93,25 +98,7 @@ pub(crate) async fn load_move_assessments(
             Some("checker".into()),
         )
         .await?;
-        items.extend(rows.into_iter().filter_map(|r| {
-            if !matches!(
-                r.decision.evaluation_status.as_str(),
-                "evaluated" | "forced"
-            ) {
-                return None;
-            }
-            Some(MoveAssessment {
-                position_id: r.position_uuid?,
-                severity: serde_json::from_value(Value::String(r.decision.severity)).ok()?,
-                equity_loss: r.decision.equity_loss,
-                best_move: Some(r.decision.best),
-                source: r.source,
-                engine: r.engine,
-                depth: r.depth,
-                depth_plies: r.depth_plies,
-                job_id: r.job_id,
-            })
-        }));
+        items = checker_marks(rows);
     } else {
         // Still validate nonexistent games for an empty catalog.
         let exists: bool = sqlx::query_scalar(
@@ -134,6 +121,31 @@ pub(crate) async fn load_move_assessments(
         analysis_id,
         items,
     })
+}
+
+/// The marks of the evaluated and forced checker plays among `rows`.
+fn checker_marks(rows: Vec<crate::review_decisions::ReviewDecision>) -> Vec<MoveAssessment> {
+    rows.into_iter()
+        .filter_map(|r| {
+            if !matches!(
+                r.decision.evaluation_status.as_str(),
+                "evaluated" | "forced"
+            ) {
+                return None;
+            }
+            Some(MoveAssessment {
+                position_id: r.position_uuid?,
+                severity: serde_json::from_value(Value::String(r.decision.severity)).ok()?,
+                equity_loss: r.decision.equity_loss,
+                best_move: Some(r.decision.best),
+                source: r.source,
+                engine: r.engine,
+                depth: r.depth,
+                depth_plies: r.depth_plies,
+                job_id: r.job_id,
+            })
+        })
+        .collect()
 }
 
 #[utoipa::path(get,path="/api/matches/{id}/move-assessments",params(("id"=Uuid,Path),MoveAssessmentQuery),responses((status=200,body=GameMoveAssessments),(status=404,body=ErrorBody),(status=422,body=ErrorBody),(status=503,body=ErrorBody)),tag="Match analysis")]

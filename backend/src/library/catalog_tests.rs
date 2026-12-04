@@ -82,7 +82,7 @@ fn sage_snapshot() -> (Value, String) {
 /// jobs of one position in every state and of an older source revision, a
 /// listed running whole-match job, a stored choice of an older source
 /// revision, and a match whose imported analyses are not catalogued yet.
-async fn seed_catalog(pool: &PgPool) {
+pub(super) async fn seed_catalog(pool: &PgPool) {
     let (snapshot, sage_engine) = sage_snapshot();
     let p1 = position_at(GNUBG, 1);
     let p2 = position_at(GNUBG, 2);
