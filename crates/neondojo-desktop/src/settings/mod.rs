@@ -997,20 +997,8 @@ impl SettingsDialogView {
                 .await
             });
 
-            cx.spawn_in(window, async move |this, cx| {
-                let res = task.await;
-                let _ = this.update_in(cx, |view, window, cx| match res {
-                    Ok(outcome) => {
-                        view.apply_draft_outcome(outcome, continue_after, window, cx);
-                    }
-                    Err(_) => {
-                        view.saving = false;
-                        view.busy.set_busy_cx(false, cx);
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+            self.observe_apply_draft(task, continue_after, window, cx)
+                .detach();
         } else {
             // Offline / headless test commit: rebase locally and apply live UI changes.
             self.draft.saved_config = self.draft.draft_config.clone();
@@ -1024,6 +1012,32 @@ impl SettingsDialogView {
             }
             cx.notify();
         }
+    }
+
+    /// Waits for the Apply task. Every outcome, including a failed Tokio task,
+    /// clears the busy flag so the modal and ⌘Q are released.
+    fn observe_apply_draft(
+        &mut self,
+        task: Task<Result<ApplyDraftOutcome, tokio::task::JoinError>>,
+        continue_after: Option<GuardedDestination>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |view, window, cx| match res {
+                Ok(outcome) => {
+                    view.apply_draft_outcome(outcome, continue_after, window, cx);
+                }
+                Err(join_err) => {
+                    view.saving = false;
+                    view.busy.set_busy_cx(false, cx);
+                    view.conflict = false;
+                    view.save_error = Some(SharedString::from(join_err.to_string()));
+                    cx.notify();
+                }
+            });
+        })
     }
 
     pub(crate) fn apply_draft_outcome(
@@ -1272,9 +1286,13 @@ impl SettingsDialogView {
                 }
                 view.verifying_sage = false;
                 view.busy.set_busy_cx(false, cx);
-                let Ok(res) = result else {
-                    cx.notify();
-                    return;
+                let res = match result {
+                    Ok(res) => res,
+                    Err(join_err) => {
+                        view.sage_error = Some(SharedString::from(join_err.to_string()));
+                        cx.notify();
+                        return;
+                    }
                 };
                 match res {
                     Ok(inst) => {
@@ -1568,9 +1586,13 @@ impl SettingsDialogView {
             let _ = this.update_in(cx, |view, window, cx| {
                 view.saving = false;
                 view.busy.set_busy_cx(false, cx);
-                let Ok(res) = result else {
-                    cx.notify();
-                    return;
+                let res = match result {
+                    Ok(res) => res,
+                    Err(join_err) => {
+                        view.profile_error = Some(SharedString::from(join_err.to_string()));
+                        cx.notify();
+                        return;
+                    }
                 };
                 match res {
                     Ok((cfg_state, maybe_list)) => {

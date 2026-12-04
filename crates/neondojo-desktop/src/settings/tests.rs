@@ -1216,6 +1216,13 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(10));
     }
+    settings.read_with(cx, |view, _| {
+        assert!(
+            view.profile_error
+                .as_ref()
+                .is_some_and(|e| e.contains("panic"))
+        );
+    });
 
     // 2. verify_sage clears `verifying_sage` and `busy` on JoinError.
     let verify_task = cx
@@ -1237,6 +1244,11 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
     settings.read_with(cx, |view, cx| {
         assert!(!view.verifying_sage);
         assert!(!view.busy.is_busy_cx(cx));
+        assert!(
+            view.sage_error
+                .as_ref()
+                .is_some_and(|e| e.contains("panic"))
+        );
     });
 
     // 3. check_gnubg clears `checking_gnubg` on JoinError.
@@ -1284,6 +1296,34 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
     load_task.await;
     settings.read_with(cx, |view, _| {
         assert!(!view.loading);
+    });
+
+    // 5. apply_draft clears `saving` and `busy` and reports the failure on JoinError.
+    let apply_task = cx
+        .update_window(window, |_, window, cx| {
+            settings.update(cx, |view, cx| {
+                view.saving = true;
+                view.busy.set_busy_cx(true, cx);
+                view.conflict = true;
+                let panicking = TokioBridge::spawn_write(cx, async move {
+                    panic!("simulated settings apply panic");
+                });
+                view.observe_apply_draft(panicking, Some(GuardedDestination::Close), window, cx)
+            })
+        })
+        .unwrap();
+    apply_task.await;
+    settings.read_with(cx, |view, cx| {
+        assert!(!view.saving);
+        assert!(!view.busy.is_busy_cx(cx));
+        assert!(!view.conflict);
+        assert!(
+            view.save_error
+                .as_ref()
+                .is_some_and(|e| e.contains("panic")),
+            "Apply should report the failed task, got {:?}",
+            view.save_error
+        );
     });
 }
 
