@@ -210,6 +210,8 @@
     "navigation": "Arbeitsbereiche",
     "positionDetails": "Positionsdetails",
     "retry": "Erneut versuchen",
+    "matchLoadFailed": "Match konnte nicht geöffnet werden",
+    "matchMissing": "Dieses Match existiert nicht mehr. Die Analyse hat es geschlossen.",
     "lastMatch": "Letzte Position wird wiederhergestellt …",
     "analysisProfile": "Standard-Analyseprofil",
     "configurationError": "Einstellungen konnten nicht geladen werden.",
