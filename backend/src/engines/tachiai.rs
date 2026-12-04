@@ -700,8 +700,12 @@ impl TachiEngine {
         ))
     }
 
-    /// Every legal play for the dice in the Match ID, each valued alone at
-    /// `plies` (play feedback, which grades every legal move). A forced pass
+    /// Every legal play for the dice in the Match ID, for play feedback,
+    /// which grades every legal move. The plays the search keeps at `plies`
+    /// carry the search's values, as in an analysis. A play the search
+    /// drops is valued alone at [`FEEDBACK_DROPPED_PLIES`] at most and never
+    /// above the weakest kept play: valuing each of them at the full depth
+    /// takes tens of seconds for a doubles roll at 4-ply. A forced pass
     /// gives the position as it stands.
     pub(crate) async fn legal_plays(
         &self,
@@ -723,24 +727,51 @@ impl TachiEngine {
                     .collect();
             boards.sort_unstable();
             boards.dedup();
-            if boards.is_empty() {
-                boards.push(turn.absolute);
-            }
-            boards
+            let kept = checker_plays(evaluator, &turn, (d1, d2), depth, cubeful)?;
+            let weakest = kept
+                .iter()
+                .map(|play| play.candidate.equity)
+                .fold(f64::INFINITY, f64::min);
+            let mut plays: Vec<LegalPlay> = kept
                 .into_iter()
-                .map(|after| {
-                    let play = value_position(evaluator, &turn, depth, cubeful, after)?;
-                    Ok(LegalPlay {
-                        after,
-                        equity: play.candidate.equity,
-                        probabilities: play.candidate.probabilities,
-                    })
+                .map(|play| LegalPlay {
+                    after: play.after,
+                    equity: play.candidate.equity,
+                    probabilities: play.candidate.probabilities,
                 })
-                .collect()
+                .collect();
+            let dropped_depth = depth.min(FEEDBACK_DROPPED_PLIES);
+            for after in boards {
+                if plays.iter().any(|play| play.after == after) {
+                    continue;
+                }
+                let board = Board::from_absolute(&after)
+                    .map_err(|error| anyhow!("Invalid legal board: {error}"))?;
+                let play = evaluator.rank_position(
+                    &board,
+                    turn.side,
+                    dropped_depth,
+                    &turn.scoring,
+                    cubeful,
+                )?;
+                let probabilities = probabilities(&play.probabilities);
+                super::validate_evaluation(play.equity, &probabilities)
+                    .context("Invalid TachiAI evaluation")?;
+                plays.push(LegalPlay {
+                    after,
+                    equity: play.equity.min(weakest),
+                    probabilities,
+                });
+            }
+            Ok(plays)
         })
         .await
     }
 }
+
+/// The deepest valuation of a legal play the search dropped, in play
+/// feedback.
+const FEEDBACK_DROPPED_PLIES: u32 = 2;
 
 /// A legal play's position and value, for play feedback.
 pub(crate) struct LegalPlay {
@@ -918,6 +949,63 @@ mod tests {
                 // Money equity per cube, match equity as EMG: both small at the start.
                 assert!(best.equity.abs() < 0.5, "{}", best.equity);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn feedback_values_dropped_plays_at_a_capped_depth() {
+        let Some(engine) = installed().await else {
+            return;
+        };
+        let (pid, mid) = opening(0, [2, 2], 0);
+        let kept = engine
+            .analyze(&pid, &mid, 3, None)
+            .await
+            .unwrap()
+            .candidates;
+        let plays = engine.legal_plays(&pid, &mid, 3).await.unwrap();
+        let board = crate::backgammon::initial_board();
+        let mut legal: Vec<[i32; 26]> = crate::backgammon::checker_paths(&board, 0, [2, 2])
+            .unwrap()
+            .into_iter()
+            .map(|path| path.board)
+            .collect();
+        legal.sort_unstable();
+        legal.dedup();
+        let mut valued: Vec<[i32; 26]> = plays.iter().map(|play| play.after).collect();
+        valued.sort_unstable();
+        assert_eq!(valued, legal, "each legal play once");
+        // The kept plays come first with the analysis values.
+        assert!(kept.len() < plays.len(), "the search drops plays");
+        for (candidate, play) in kept.iter().zip(&plays) {
+            assert_eq!(candidate.equity, play.equity);
+            assert_eq!(candidate.probabilities, play.probabilities);
+        }
+        // A dropped play: its own 2-ply value, never above the weakest kept.
+        let weakest = kept.last().unwrap().equity;
+        let turn = Turn::decode(&pid, &mid).unwrap();
+        let cubeful = !engine.snapshot.cubeless;
+        let dropped: Vec<(f64, f64)> = engine
+            .run({
+                let afters: Vec<[i32; 26]> =
+                    plays[kept.len()..].iter().map(|play| play.after).collect();
+                move |evaluator| {
+                    afters
+                        .into_iter()
+                        .map(|after| {
+                            let alone = value_position(evaluator, &turn, 2, cubeful, after)?;
+                            Ok(alone.candidate.equity)
+                        })
+                        .collect::<Result<Vec<f64>>>()
+                }
+            })
+            .await
+            .unwrap()
+            .into_iter()
+            .zip(plays[kept.len()..].iter().map(|play| play.equity))
+            .collect();
+        for (alone, shown) in dropped {
+            assert_eq!(shown, alone.min(weakest));
         }
     }
 
