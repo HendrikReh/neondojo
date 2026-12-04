@@ -4007,7 +4007,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn visible_history_start_clears_prior_games_only_for_money_games() {
+    fn visible_history_start_clears_prior_games_for_money_and_point_matches() {
         use crate::workspaces::play::history::visible_history_start;
         use neondojo::model::{GameResult, GameResultReason};
         use neondojo::play::PlayGameResult;
@@ -4037,79 +4037,77 @@ pub(crate) mod tests {
             },
         };
 
-        let mut session = make_session(PlayPhase::GameOver, PlayMode::Competition);
-        session.match_length = 0;
-        session.game_no = 1;
-        session.history = vec![
-            PlayHistory {
+        for match_length in [0, 5] {
+            let mut session = make_session(PlayPhase::GameOver, PlayMode::Competition);
+            session.match_length = match_length;
+            session.game_no = 1;
+            session.history = vec![
+                PlayHistory {
+                    player: 0,
+                    dice: vec![3, 1],
+                    notation: "8/5 6/5".into(),
+                },
+                PlayHistory {
+                    player: 1,
+                    dice: vec![],
+                    notation: "resign".into(),
+                },
+            ];
+            session.game_results = Some(vec![game1_result.clone()]);
+            assert_eq!(visible_history_start(&session), 0);
+
+            // Next game starts -> move history clears to empty (starts at len == 2).
+            session.game_no = 2;
+            session.phase = PlayPhase::OpeningRoll;
+            assert_eq!(visible_history_start(&session), 2);
+
+            // Moves in Game 2 start right after Game 1's final move.
+            session.phase = PlayPhase::Move;
+            session.history.push(PlayHistory {
                 player: 0,
-                dice: vec![3, 1],
-                notation: "8/5 6/5".into(),
-            },
-            PlayHistory {
+                dice: vec![6, 1],
+                notation: "13/7 8/7".into(),
+            });
+            assert_eq!(visible_history_start(&session), 2);
+
+            // Review state rejects prior-game indices and accepts current-game indices.
+            let mut review = PlayHistoryReviewState::default();
+            assert!(!review.select(&session, 0));
+            assert!(!review.select(&session, 1));
+            assert!(review.select(&session, 2));
+            assert_eq!(review.selected_index(Some(&session)), Some(2));
+
+            // Finishing Game 2 keeps Game 2 visible (not Game 1).
+            session.history.push(PlayHistory {
                 player: 1,
                 dice: vec![],
-                notation: "resign".into(),
-            },
-        ];
-        session.game_results = Some(vec![game1_result.clone()]);
-        assert_eq!(visible_history_start(&session), 0);
+                notation: "drop".into(),
+            });
+            session.phase = PlayPhase::GameOver;
+            session.game_results = Some(vec![game1_result.clone(), game2_result.clone()]);
+            assert_eq!(visible_history_start(&session), 2);
 
-        // Next game starts -> move history clears to empty (starts at len == 2).
-        session.game_no = 2;
-        session.phase = PlayPhase::OpeningRoll;
-        assert_eq!(visible_history_start(&session), 2);
+            // Ending the match / money session keeps the just-finished game's moves visible.
+            session.phase = PlayPhase::MatchOver;
+            session.money_session_ended = match_length == 0;
+            assert_eq!(visible_history_start(&session), 2);
 
-        // Moves in Game 2 start right after Game 1's final move.
-        session.phase = PlayPhase::Move;
-        session.history.push(PlayHistory {
-            player: 0,
-            dice: vec![6, 1],
-            notation: "13/7 8/7".into(),
-        });
-        assert_eq!(visible_history_start(&session), 2);
+            // Starting Game 3 clears Game 1 & Game 2.
+            session.money_session_ended = false;
+            session.game_no = 3;
+            session.phase = PlayPhase::OpeningRoll;
+            assert_eq!(visible_history_start(&session), 4);
+            assert!(!review.select(&session, 0));
+            assert!(!review.select(&session, 2));
 
-        // Review state rejects prior-game indices and accepts current-game indices.
-        let mut review = PlayHistoryReviewState::default();
-        assert!(!review.select(&session, 0));
-        assert!(!review.select(&session, 1));
-        assert!(review.select(&session, 2));
-        assert_eq!(review.selected_index(Some(&session)), Some(2));
-
-        // Finishing Game 2 keeps Game 2 visible (not Game 1).
-        session.history.push(PlayHistory {
-            player: 1,
-            dice: vec![],
-            notation: "drop".into(),
-        });
-        session.phase = PlayPhase::GameOver;
-        session.game_results = Some(vec![game1_result.clone(), game2_result.clone()]);
-        assert_eq!(visible_history_start(&session), 2);
-
-        // Ending the money session keeps the just-finished game's moves visible.
-        session.phase = PlayPhase::MatchOver;
-        session.money_session_ended = true;
-        assert_eq!(visible_history_start(&session), 2);
-
-        // Starting Game 3 clears Game 1 & Game 2.
-        session.money_session_ended = false;
-        session.game_no = 3;
-        session.phase = PlayPhase::OpeningRoll;
-        assert_eq!(visible_history_start(&session), 4);
-
-        // Fallback when game_results is missing on a fresh game opening clears history.
-        session.game_results = None;
-        assert_eq!(visible_history_start(&session), 4);
-
-        // Point matches keep the entire match history across games.
-        session.match_length = 5;
-        session.game_results = Some(vec![game1_result, game2_result]);
-        assert_eq!(visible_history_start(&session), 0);
-        assert!(review.select(&session, 0));
+            // Fallback when game_results is missing on a fresh game opening clears history.
+            session.game_results = None;
+            assert_eq!(visible_history_start(&session), 4);
+        }
     }
 
     #[gpui_kit::test]
-    async fn money_game_move_history_panel_clears_on_new_game_while_point_match_retains_history(
+    async fn move_history_panel_clears_on_new_game_for_money_and_point_matches(
         cx: &mut TestAppContext,
     ) {
         use neondojo::model::{GameResult, GameResultReason};
@@ -4321,9 +4319,37 @@ pub(crate) mod tests {
         })
         .expect("verify Game 2 move row numbering and review");
 
-        // 4. Point match Game 2 still retains Game 1's rows and result divider.
+        // 4. Point match Game 2 opening also clears Game 1's rows and result summary.
+        let mut point_opening = game2_opening;
+        point_opening.version = game2_move.version + 1;
+        point_opening.match_length = 5;
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(point_opening, false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("play-history-count").label(), Some("0"));
+            assert!(
+                window
+                    .try_find(format!("play-history-row-{session_id}-0"))
+                    .is_none()
+            );
+            assert!(
+                window
+                    .try_find(format!("play-history-result-{session_id}-1"))
+                    .is_none()
+            );
+        })
+        .expect("verify point match Game 2 opening clears move history");
+
+        // 5. Point match Game 2 first move starts at move 1 and rejects prior-game selection.
         let mut point_match = game2_move;
-        point_match.version += 1;
+        point_match.version += 2;
         point_match.match_length = 5;
 
         cx.update(|cx| {
@@ -4335,23 +4361,185 @@ pub(crate) mod tests {
 
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("play-history-count").label(), Some("3"));
+            assert_eq!(window.find("play-history-count").label(), Some("1"));
             assert!(
                 window
-                    .find(format!("play-history-row-{session_id}-0"))
-                    .visible()
+                    .try_find(format!("play-history-row-{session_id}-0"))
+                    .is_none()
             );
             assert!(
                 window
-                    .find(format!("play-history-result-{session_id}-1"))
-                    .visible()
+                    .try_find(format!("play-history-result-{session_id}-1"))
+                    .is_none()
             );
+            let row = window.find(format!("play-history-row-{session_id}-2"));
+            assert!(row.visible());
+            assert_eq!(
+                row.label().map(|t| t.starts_with('1')),
+                Some(true),
+                "first row in point match Game 2 should be numbered 1, got {:?}",
+                row.label()
+            );
+
+            play.update(cx, |ws, cx| {
+                let session = ws.session(cx).unwrap().clone();
+                ws.review
+                    .set_snapshots(neondojo::play::PlayHistorySnapshots {
+                        session_id: session.id,
+                        version: session.version,
+                        items: vec![
+                            neondojo::play::PlayHistorySnapshot {
+                                index: 0,
+                                game_no: 1,
+                                move_no: 1,
+                                kind: "checker".into(),
+                                before: session.position.clone(),
+                                after: session.position.clone(),
+                            },
+                            neondojo::play::PlayHistorySnapshot {
+                                index: 1,
+                                game_no: 1,
+                                move_no: 1,
+                                kind: "resign".into(),
+                                before: session.position.clone(),
+                                after: session.position.clone(),
+                            },
+                            neondojo::play::PlayHistorySnapshot {
+                                index: 2,
+                                game_no: 2,
+                                move_no: 1,
+                                kind: "checker".into(),
+                                before: session.position.clone(),
+                                after: session.position.clone(),
+                            },
+                        ],
+                    });
+                ws.select_history_index(0, window, cx);
+                assert!(!ws.review.is_active(Some(&session)));
+                ws.select_history_index(2, window, cx);
+                assert_eq!(ws.review.selected_index(Some(&session)), Some(2));
+            });
+            window.render_frame(cx);
+            let heading = window
+                .find("play-history-review-heading")
+                .label()
+                .unwrap_or_default()
+                .to_string();
             assert!(
-                window
-                    .find(format!("play-history-row-{session_id}-2"))
-                    .visible()
+                heading.contains("1") && heading.contains("2") && !heading.contains("3"),
+                "expected point match Game 2 move 1 heading, got {heading:?}"
             );
         })
-        .expect("verify point match retains full match history across games");
+        .expect("verify point match clears prior game and restarts numbering at 1");
+    }
+
+    #[gpui_kit::test]
+    async fn move_history_panel_variable_height_rows_do_not_overlap(cx: &mut TestAppContext) {
+        use neondojo::model::{GameResult, GameResultReason};
+        use neondojo::play::{PlayDecision, PlayGameResult};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            NeonTheme::init(NeonPaletteId::Paper, ThemeMode::Light, false, cx);
+            register_keybindings(cx);
+            cx.set_global(LocalUiState::default());
+        });
+
+        let (window, play) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| PlayWorkspace::new_for_test(window, cx))
+                })
+            })
+            .expect("open play window");
+
+        let mut session = make_session(PlayPhase::GameOver, PlayMode::Coach);
+        let session_id = session.id;
+        session.match_length = 7;
+        session.game_no = 1;
+        session.scores = [1, 0];
+        session.history = vec![
+            PlayHistory {
+                player: 0,
+                dice: vec![3, 1],
+                notation: "8/5 6/5".into(),
+            },
+            PlayHistory {
+                player: 1,
+                dice: vec![],
+                notation: "drop".into(),
+            },
+        ];
+        session.decisions = vec![PlayDecision {
+            first_rating_decisions: Some(1),
+            rating_decisions: Some(1),
+            game_no: 1,
+            history_index: 0,
+            id: Uuid::new_v4(),
+            action: Some("move".into()),
+            move_index: Some(0),
+            original_action: Some("move".into()),
+            original_move_index: Some(1),
+            original_notation: Some("24/20 13/11".into()),
+            notation: Some("8/5 6/5".into()),
+            warning: true,
+            revealed: false,
+            assisted: false,
+            retry_count: 1,
+            first_loss: Some(0.120),
+            loss: Some(0.0),
+            first_severity: Some("blunder".into()),
+            severity: Some("none".into()),
+            alternatives: vec![],
+            attempts: vec![],
+            committed: true,
+        }];
+        session.game_results = Some(vec![PlayGameResult {
+            game_no: 1,
+            history_index: 1,
+            result: GameResult {
+                winner: 0,
+                points: 1,
+                cube: 1,
+                multiplier: Some(1),
+                reason: GameResultReason::Drop,
+                scores_after: [1, 0],
+            },
+        }]);
+
+        cx.update(|cx| {
+            let session_ent = play.read(cx).session_entity().clone();
+            session_ent.update(cx, |se, cx| {
+                se.set_session_for_test(session, false, cx);
+            });
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let row0 = window.find(format!("play-history-row-{session_id}-0"));
+            let note0 = window.find(format!("play-history-note-{session_id}-0"));
+            let row1 = window.find(format!("play-history-row-{session_id}-1"));
+            let result1 = window.find(format!("play-history-result-{session_id}-1"));
+            let tol = px(0.5);
+            assert!(
+                row0.bounds().bottom() <= note0.bounds().top() + tol,
+                "row 0 ({:?}) overlapped its retry note ({:?})",
+                row0.bounds(),
+                note0.bounds()
+            );
+            assert!(
+                note0.bounds().bottom() <= row1.bounds().top() + tol,
+                "row 0 retry note ({:?}) overlapped row 1 ({:?})",
+                note0.bounds(),
+                row1.bounds()
+            );
+            assert!(
+                row1.bounds().bottom() <= result1.bounds().top() + tol,
+                "row 1 ({:?}) overlapped game result summary ({:?})",
+                row1.bounds(),
+                result1.bounds()
+            );
+        })
+        .expect("verify variable-height move history rows do not overlap");
     }
 }
