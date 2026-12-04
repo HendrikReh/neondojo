@@ -357,7 +357,7 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 
 **Fences.** Each checkpoint is one write: the lease check, the game's decisions and summary, the confirmed timing, the job's progress with a renewed lease and the progress event. Timing writes are fenced by the lease token and attempt as on PostgreSQL. `start_game` stamps the wall clock, PostgreSQL's `clock_timestamp()`; every other write uses the transaction's `now()`.
 
-**Triggers.** A checkpoint gives the job's saved analysis a new revision through `library::derived::mark_native_analysis_rows` (`move_analyses_revision_insert`, `match_analysis_games_revision_insert`). `move_analyses_drop_review_hits` needs nothing: it acts on updates, and nothing updates a saved decision. Deleting saved analyses comes with the catalog slice.
+**Triggers.** A checkpoint gives the job's saved analysis a new revision through `library::derived::mark_native_analysis_rows` (`move_analyses_revision_insert`, `match_analysis_games_revision_insert`). `move_analyses_drop_review_hits` needs nothing: it acts on updates, and nothing updates a saved decision. Deleting saved analyses is part of the [catalog](#analysis-catalog-as-built).
 
 **Comparison runs.** PostgreSQL's `DISTINCT ON` becomes the first row of each engine, depth, status and scope under `row_number()` in the same order.
 
