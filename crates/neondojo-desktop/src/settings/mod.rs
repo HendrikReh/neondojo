@@ -168,17 +168,21 @@ pub(crate) struct ApplyDraftOutcome {
     pub saved_host: Option<neondojo::settings::AppSettings>,
     pub saved_sage: Option<OpenSageInstallation>,
     pub saved_my: Option<neondojo::player_directory::MyPlayerProfile>,
+    /// Host settings read again after the profile configuration was saved.
+    pub latest_host: Option<neondojo::settings::AppSettings>,
     pub failed_step: Option<ApplyDraftStep>,
     pub error: Option<neondojo::domain_error::DomainError>,
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn execute_apply_draft_steps<F1, Fut1, F2, Fut2, F3, Fut3, F4, Fut4>(
+pub(crate) async fn execute_apply_draft_steps<F1, Fut1, F5, Fut5, F2, Fut2, F3, Fut3, F4, Fut4>(
     update_cfg: Option<UpdateConfiguration>,
     host_payload: Option<neondojo::settings::AppSettings>,
+    saved_host: neondojo::settings::AppSettings,
     sage_update: Option<(i64, String)>,
     my_profile_update: Option<Option<Uuid>>,
     save_cfg: F1,
+    load_host: F5,
     save_host: F2,
     verify_sage: F3,
     set_my_profile: F4,
@@ -190,6 +194,10 @@ where
                 neondojo::configuration::ConfigurationState,
                 neondojo::domain_error::DomainError,
             >,
+        >,
+    F5: FnOnce() -> Fut5,
+    Fut5: std::future::Future<
+            Output = Result<neondojo::settings::AppSettings, neondojo::domain_error::DomainError>,
         >,
     F2: FnOnce(neondojo::settings::AppSettings) -> Fut2,
     Fut2: std::future::Future<
@@ -208,6 +216,7 @@ where
         >,
 {
     let mut outcome = ApplyDraftOutcome::default();
+    let mut host_payload = host_payload;
     if let Some(input) = update_cfg {
         match save_cfg(input).await {
             Ok(cfg) => outcome.saved_cfg = Some(cfg),
@@ -216,6 +225,25 @@ where
                 outcome.error = Some(err);
                 return outcome;
             }
+        }
+        // The profile save copies play and analysis defaults into the host
+        // settings and raises their version. Send the new version unless
+        // another writer changed a host field since Settings loaded them.
+        match load_host().await {
+            Ok(latest) => {
+                if let Some(payload) = host_payload.as_mut()
+                    && draft_guard::same_host_fields(&latest, &saved_host)
+                {
+                    payload.version = latest.version;
+                }
+                outcome.latest_host = Some(latest);
+            }
+            Err(err) if host_payload.is_some() => {
+                outcome.failed_step = Some(ApplyDraftStep::HostSettings);
+                outcome.error = Some(err);
+                return outcome;
+            }
+            Err(_) => {}
         }
     }
     if let Some(settings) = host_payload {
@@ -982,14 +1010,17 @@ impl SettingsDialogView {
             let my_profile_update = destinations
                 .my_player_profile
                 .then_some(self.draft.draft_my_player_profile);
+            let saved_host = self.draft.saved_host.clone();
 
             let task = TokioBridge::spawn_write(cx, async move {
                 execute_apply_draft_steps(
                     update_cfg,
                     host_payload,
+                    saved_host,
                     sage_update,
                     my_profile_update,
                     |input| facade.save_configuration(input),
+                    || facade.get_settings(),
                     |settings| facade.save_settings(settings),
                     |version, path| facade.verify_open_sage(version, path),
                     |id| facade.set_my_player_profile(id),
@@ -997,20 +1028,8 @@ impl SettingsDialogView {
                 .await
             });
 
-            cx.spawn_in(window, async move |this, cx| {
-                let res = task.await;
-                let _ = this.update_in(cx, |view, window, cx| match res {
-                    Ok(outcome) => {
-                        view.apply_draft_outcome(outcome, continue_after, window, cx);
-                    }
-                    Err(_) => {
-                        view.saving = false;
-                        view.busy.set_busy_cx(false, cx);
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+            self.observe_apply_draft(task, continue_after, window, cx)
+                .detach();
         } else {
             // Offline / headless test commit: rebase locally and apply live UI changes.
             self.draft.saved_config = self.draft.draft_config.clone();
@@ -1024,6 +1043,32 @@ impl SettingsDialogView {
             }
             cx.notify();
         }
+    }
+
+    /// Waits for the Apply task. Every outcome, including a failed Tokio task,
+    /// clears the busy flag so the modal and ⌘Q are released.
+    fn observe_apply_draft(
+        &mut self,
+        task: Task<Result<ApplyDraftOutcome, tokio::task::JoinError>>,
+        continue_after: Option<GuardedDestination>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |view, window, cx| match res {
+                Ok(outcome) => {
+                    view.apply_draft_outcome(outcome, continue_after, window, cx);
+                }
+                Err(join_err) => {
+                    view.saving = false;
+                    view.busy.set_busy_cx(false, cx);
+                    view.conflict = false;
+                    view.save_error = Some(SharedString::from(join_err.to_string()));
+                    cx.notify();
+                }
+            });
+        })
     }
 
     pub(crate) fn apply_draft_outcome(
@@ -1050,6 +1095,8 @@ impl SettingsDialogView {
             self.draft.draft_host = host;
             self.draft.gnubg_edited = false;
             cx.emit(GnubgInstallationVerified);
+        } else if let Some(latest) = outcome.latest_host {
+            self.draft.rebase_host(latest);
         }
         if let Some(inst) = outcome.saved_sage {
             self.draft.saved_sage_path = inst.python_path.clone();
@@ -1272,9 +1319,13 @@ impl SettingsDialogView {
                 }
                 view.verifying_sage = false;
                 view.busy.set_busy_cx(false, cx);
-                let Ok(res) = result else {
-                    cx.notify();
-                    return;
+                let res = match result {
+                    Ok(res) => res,
+                    Err(join_err) => {
+                        view.sage_error = Some(SharedString::from(join_err.to_string()));
+                        cx.notify();
+                        return;
+                    }
                 };
                 match res {
                     Ok(inst) => {
@@ -1555,12 +1606,15 @@ impl SettingsDialogView {
         let facade = self.facade.clone();
         let task = TokioBridge::spawn_write(cx, async move {
             let state = fut.await?;
-            let list = if let Some(f) = facade {
-                f.list_profiles().await.ok()
+            // Profile changes copy play and analysis defaults into the host
+            // settings and raise their version; read them again as well.
+            let (list, host) = if let Some(f) = facade {
+                let (list, host) = tokio::join!(f.list_profiles(), f.get_settings());
+                (list.ok(), host.ok())
             } else {
-                None
+                (None, None)
             };
-            Ok::<_, neondojo::domain_error::DomainError>((state, list))
+            Ok::<_, neondojo::domain_error::DomainError>((state, list, host))
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1568,12 +1622,16 @@ impl SettingsDialogView {
             let _ = this.update_in(cx, |view, window, cx| {
                 view.saving = false;
                 view.busy.set_busy_cx(false, cx);
-                let Ok(res) = result else {
-                    cx.notify();
-                    return;
+                let res = match result {
+                    Ok(res) => res,
+                    Err(join_err) => {
+                        view.profile_error = Some(SharedString::from(join_err.to_string()));
+                        cx.notify();
+                        return;
+                    }
                 };
                 match res {
-                    Ok((cfg_state, maybe_list)) => {
+                    Ok((cfg_state, maybe_list, maybe_host)) => {
                         view.active_profile_id = Some(cfg_state.active_profile.id);
                         view.active_profile_name =
                             SharedString::from(cfg_state.active_profile.name);
@@ -1584,6 +1642,9 @@ impl SettingsDialogView {
                         }
                         view.draft
                             .rebase_profile(cfg_state.current_configuration, cfg_state.revision);
+                        if let Some(host) = maybe_host {
+                            view.draft.rebase_host(host);
+                        }
                         view.sync_inputs_from_draft(window, cx);
                         view.commit_live_ui_effects(window, cx);
                     }
