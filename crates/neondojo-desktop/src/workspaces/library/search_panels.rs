@@ -423,6 +423,16 @@ impl LibraryWorkspace {
                     .child(points)
                     .child(actions),
             )
+            // An unreadable date is left out of the query, so say why it has no effect.
+            .when(self.filters.has_invalid_date(), |el| {
+                el.child(
+                    div()
+                        .id("library-filter-invalid-date")
+                        .text_meta()
+                        .text_color(p.warning_text)
+                        .child(I18n::t(locale, "library", "invalidDate")),
+                )
+            })
     }
 
     fn render_notes_panel(

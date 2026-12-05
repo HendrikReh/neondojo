@@ -233,6 +233,17 @@ pub(crate) async fn report_checkpoint(
     pool: &sqlx::PgPool,
     id: Uuid,
 ) -> ApiResult<(PlaySession, String)> {
+    load_report_checkpoint(pool, id)
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or_else(ApiError::missing)
+}
+/// The saved report and its SGF, or `None` when the report no longer exists.
+/// Keeps the database error intact for callers that retry transient ones.
+pub(crate) async fn load_report_checkpoint(
+    pool: &sqlx::PgPool,
+    id: Uuid,
+) -> sqlx::Result<Option<(PlaySession, String)>> {
     let sql=format!("{REPORT_SOURCES} SELECT
       CASE WHEN archived THEN
         jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{{library_match_id}}',coalesce(to_jsonb(library_match_id),'null'::jsonb)),
@@ -240,13 +251,9 @@ pub(crate) async fn report_checkpoint(
         '{{review_game_no}}',coalesce(to_jsonb(nullif(game_no,0)),'null'::jsonb))
       ELSE jsonb_set(state,'{{library_match_id}}',coalesce(to_jsonb(library_match_id),'null'::jsonb)) END,
       sgf FROM report_sources WHERE id=$1");
-    let row: Option<(sqlx::types::Json<PlaySession>, String)> = sqlx::query_as(&sql)
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    row.map(|(state, sgf)| (state.0, sgf))
-        .ok_or_else(ApiError::missing)
+    let row: Option<(sqlx::types::Json<PlaySession>, String)> =
+        sqlx::query_as(&sql).bind(id).fetch_optional(pool).await?;
+    Ok(row.map(|(state, sgf)| (state.0, sgf)))
 }
 #[derive(Deserialize)]
 struct ReportHistoryQuery {

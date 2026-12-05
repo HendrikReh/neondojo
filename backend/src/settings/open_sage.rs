@@ -1,6 +1,7 @@
 //! Host-local installation, kept separate from portable preference profiles.
 use super::*;
 use crate::engines::{SageEngine, SageSnapshot};
+use anyhow::Context as _;
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
 pub struct Installation {
@@ -58,12 +59,29 @@ pub(crate) async fn verified_profile(
     current.one_ply_verified = saved.one_ply_verified;
     Ok(current)
 }
+/// The verified profile of either NeonGammon runtime: the saved wheel
+/// installation probed again, or the native engine's bundled assets.
+pub(crate) async fn verified_engine_profile(
+    state: &AppState,
+    engine: crate::engines::EngineId,
+    plies: i32,
+    threads: u32,
+) -> anyhow::Result<SageSnapshot> {
+    match engine {
+        crate::engines::EngineId::NeonGammonNative => {
+            SageEngine::probe_native(plies, threads).await
+        }
+        _ => verified_profile(state, plies, threads).await,
+    }
+}
+
 pub(super) async fn verify_settings(
     state: &AppState,
     current: &AppSettings,
     proposed: &AppSettings,
 ) -> anyhow::Result<()> {
     let mut profiles = Vec::new();
+    let mut native = Vec::new();
     for (engine, plies, threads) in [
         (
             &proposed.analysis_engine,
@@ -76,10 +94,10 @@ pub(super) async fn verify_settings(
             proposed.sage_play_threads(),
         ),
     ] {
-        if crate::engines::EngineId::parse(engine)
-            .is_some_and(crate::engines::EngineId::requires_verified_profile)
-        {
-            profiles.push((plies, threads));
+        match crate::engines::EngineId::parse(engine) {
+            Some(crate::engines::EngineId::NeonGammonNative) => native.push((plies, threads)),
+            Some(engine) if engine.requires_verified_profile() => profiles.push((plies, threads)),
+            _ => {}
         }
     }
     // A host override also applies when Sage is selected later, including in duels.
@@ -109,6 +127,13 @@ pub(super) async fn verify_settings(
     profiles.dedup();
     for (plies, threads) in profiles {
         verified_profile(state, plies, threads).await?;
+    }
+    native.sort_unstable();
+    native.dedup();
+    for (plies, threads) in native {
+        SageEngine::probe_native(plies, threads)
+            .await
+            .context("NeonGammon (native) check failed")?;
     }
     Ok(())
 }

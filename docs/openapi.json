@@ -15863,7 +15863,9 @@
         "type": "string",
         "enum": [
           "gnubg",
-          "bgsage"
+          "bgsage",
+          "neongammon",
+          "tachiai"
         ]
       },
       "ConfigurationGeneral": {
@@ -16403,7 +16405,7 @@
               "string",
               "null"
             ],
-            "description": "Bot engine for this match only (`gnubg` or `bgsage`); defaults to the saved play engine."
+            "description": "Bot engine for this match only (`gnubg`, `bgsage` or `neongammon`); defaults to the saved play engine."
           },
           "play_mode": {
             "oneOf": [
@@ -16481,6 +16483,13 @@
               }
             }
           },
+          "cubeful": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "TachiAI checker rollouts only. True plays the trials with the cube,\nwhich BGBlitz does without variance reduction. Otherwise the trials\nare cubeless (at the match score) with variance reduction."
+          },
           "decision_plies": {
             "type": [
               "integer",
@@ -16490,6 +16499,13 @@
             "description": "Simulation decision depth. Checker rollouts accept 1 or 2 (default 2), cube rollouts only 1.",
             "maximum": 2,
             "minimum": 1
+          },
+          "engine": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The engine that rolls out: `bgsage` (NeonGammon, the default) or `tachiai`."
           },
           "move_id": {
             "type": [
@@ -17941,6 +17957,16 @@
                 "$ref": "#/components/schemas/SageSnapshot"
               }
             ]
+          },
+          "tachiai": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TachiSnapshot"
+              }
+            ]
           }
         }
       },
@@ -19315,7 +19341,8 @@
         "description": "Application-level reasons a Library batch action could not update a match.",
         "enum": [
           "too_many_tags",
-          "paused_match"
+          "paused_match",
+          "action_failed"
         ]
       },
       "LibraryOccurrence": {
@@ -19538,7 +19565,8 @@
             }
           },
           "cube_enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "The trials are played with the cube."
           },
           "cube_plies": {
             "type": "integer",
@@ -19570,7 +19598,7 @@
               "type": "number",
               "format": "double"
             },
-            "description": "Approximate 95% normal interval for independent checker streams."
+            "description": "Approximate 95% normal interval of the checker gap: from the lines'\nown errors for independently seeded plays, from the plays' difference\ntrial by trial for plays rolled out on the same dice."
           },
           "gnubg_match_id": {
             "type": "string"
@@ -19630,7 +19658,8 @@
               "type": "integer",
               "format": "int32",
               "minimum": 0
-            }
+            },
+            "description": "The dice seed of each line. NeonGammon rolls out the two checker\nplays on independent dice; TachiAI, as BGBlitz, on the same."
           },
           "subject": {
             "$ref": "#/components/schemas/RolloutSubject"
@@ -19645,6 +19674,10 @@
               "null"
             ],
             "format": "int32"
+          },
+          "variance_reduction": {
+            "type": "boolean",
+            "description": "Each roll's luck is taken out of the result (TachiAI's cubeless rollouts)."
           }
         }
       },
@@ -19703,7 +19736,9 @@
         "type": "string",
         "enum": [
           "gnubg",
-          "bgsage"
+          "bgsage",
+          "neongammon",
+          "tachiai"
         ]
       },
       "MatchAnalysisRequest": {
@@ -24166,6 +24201,10 @@
             "type": "boolean",
             "description": "Cubeless evaluation for cubeless money duels; absent means cubeful."
           },
+          "native": {
+            "type": "boolean",
+            "description": "The Rust port in process (`neongammon`) instead of the Python wheel;\nabsent means the wheel. A native profile has no Python path."
+          },
           "one_ply_verified": {
             "type": "boolean",
             "description": "Capability proven during installation verification; absent in legacy snapshots."
@@ -25270,6 +25309,51 @@
             "minimum": 0
           }
         }
+      },
+      "TachiSnapshot": {
+        "type": "object",
+        "description": "A verified TachiAI installation, saved with every job that uses it.",
+        "required": [
+          "bgblitz_home",
+          "weight_set",
+          "weights_fingerprint",
+          "port_version",
+          "threads"
+        ],
+        "properties": {
+          "bgblitz_home": {
+            "type": "string",
+            "description": "The BGBlitz install the weights are read from."
+          },
+          "bgblitz_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "BGBlitz's version (its app bundle), when it reports one."
+          },
+          "cubeless": {
+            "type": "boolean",
+            "description": "Checker plays valued without the cube (games without a cube)."
+          },
+          "port_version": {
+            "type": "string",
+            "description": "Version of NeonDojo's port."
+          },
+          "threads": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "weight_set": {
+            "type": "string"
+          },
+          "weights_fingerprint": {
+            "type": "string",
+            "description": "SHA-256 over the weight and bearoff database files, in the order\n`neondojo_tachiai::data_files` lists them."
+          }
+        },
+        "additionalProperties": false
       },
       "TagCard": {
         "type": "object",

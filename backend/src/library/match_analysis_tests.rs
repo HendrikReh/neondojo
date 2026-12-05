@@ -53,6 +53,7 @@ fn sage(dir: &std::path::Path) -> (SageSnapshot, String) {
         one_ply_verified: true,
         rollouts: None,
         cubeless: false,
+        native: false,
     };
     let version = SageEngine::new(SageSnapshot {
         plies: 4,

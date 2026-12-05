@@ -12,11 +12,11 @@
 
 use super::common::{
     ALL_CARDS_DECK, ALL_GAME_PLANS, CARD_SELECTION_LIMIT, CARDS_PER_PAGE, CardSelectionSet,
-    DECK_FILTER_THRESHOLD, DEFAULT_CARD_PREVIEW_WIDTH, MAX_CARD_PREVIEW_WIDTH,
-    MIN_CARD_PREVIEW_WIDTH, SelectedCardMeta, UiAction, UiCallback, UiCallback2, UiCallback3,
-    UiCallback4, UiCallback5, WITHOUT_DECK_ID, card_kind_label, card_kind_str_label,
-    clamp_preview_width, format_cards_count, format_due_count, game_plan_label,
-    position_to_board_position, preview_for_notation,
+    DECK_FILTER_THRESHOLD, DEFAULT_CARD_PREVIEW_WIDTH, SelectedCardMeta, UiAction, UiCallback,
+    UiCallback2, UiCallback3, UiCallback4, UiCallback5, WITHOUT_DECK_ID, card_kind_label,
+    card_kind_str_label, clamp_preview_width, clamp_preview_width_for_viewport, format_cards_count,
+    format_due_count, game_plan_label, position_to_board_position, preview_for_notation,
+    study_board_height_px,
 };
 use crate::anki_webview::{AnkiCardFaceRequest, AnkiCardFaceView, AnkiCardSide};
 use crate::i18n::{current_locale, localized_input};
@@ -523,11 +523,14 @@ pub enum BatchCardAction {
 }
 
 /// Renders Study → Flashcards & Anki (`LearningCardBrowser` + Deck sidebar + Resizable Preview).
+#[allow(clippy::too_many_arguments)]
 pub fn render_flashcards_browser(
     state: &FlashcardsState,
     recommended_deck: Option<Uuid>,
     resumable_round_id: Option<Uuid>,
     transfer_section: Option<gpui_kit::AnyElement>,
+    viewport_width: f32,
+    dragging_preview_splitter: bool,
     palette: NeonPalette,
     cb: FlashcardsCallbacks,
     cx: &App,
@@ -1490,7 +1493,7 @@ pub fn render_flashcards_browser(
     let center_col = div()
         .v_flex()
         .flex_1()
-        .min_w(px(340.0))
+        .min_w(px(240.0))
         .gap(px(10.0))
         .child(filter_bar)
         .when(state.show_tools_drawer, |this| this.child(tools_section))
@@ -1565,27 +1568,17 @@ pub fn render_flashcards_browser(
                 .on_click(move |_, window, cx| on_grow(40, window, cx)),
         )
         .child(
-            div().h(px(64.0)).child(
-                gpui_kit::component::resizable::resize_handle::<(), gpui_kit::EmptyView>(
-                    "card-preview-splitter-handle",
-                    gpui_kit::Axis::Horizontal,
-                )
-                .with_appearance(std::rc::Rc::new(move |handle_ctx, _, _| {
-                    Some(
-                        div()
-                            .flex_none()
-                            .w(px(2.0))
-                            .h(px(64.0))
-                            .rounded(px(1.0))
-                            .bg(if handle_ctx.is_active() {
-                                palette.accent
-                            } else {
-                                palette.control_border
-                            })
-                            .into_any_element(),
-                    )
-                })),
-            ),
+            div()
+                .id("card-preview-splitter-handle")
+                .flex_1()
+                .min_h(px(64.0))
+                .w(px(if dragging_preview_splitter { 3.0 } else { 2.0 }))
+                .rounded(px(1.5))
+                .bg(if dragging_preview_splitter {
+                    palette.accent
+                } else {
+                    palette.control_border
+                }),
         )
         .child(
             ActionButton::new("card-preview-shrink")
@@ -1598,9 +1591,8 @@ pub fn render_flashcards_browser(
         );
 
     // ── Right Resizable Preview Pane
-    let preview_width = state
-        .preview_width
-        .clamp(MIN_CARD_PREVIEW_WIDTH, MAX_CARD_PREVIEW_WIDTH);
+    let preview_width = clamp_preview_width_for_viewport(state.preview_width, viewport_width);
+    let preview_board_h = study_board_height_px((preview_width as f32 - 24.0).max(200.0));
     let mut preview_pane = div()
         .id("study-card-preview-pane")
         .test_support()
@@ -1645,8 +1637,15 @@ pub fn render_flashcards_browser(
                 state.preview_anki_view.clone().into_any_element()
             } else {
                 div()
-                    .h(px(300.0))
+                    .id("study-preview-board-frame")
+                    .test_support()
+                    .h(px(preview_board_h))
                     .w_full()
+                    .rounded(px(8.0))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(palette.border)
+                    .bg(palette.surface_alt)
                     .child(state.preview_board_view.clone())
                     .into_any_element()
             })
@@ -1774,7 +1773,7 @@ pub fn render_flashcards_browser(
     root.child(
         div()
             .h_flex()
-            .items_start()
+            .items_stretch()
             .gap(px(12.0))
             .w_full()
             .child(deck_sidebar)
