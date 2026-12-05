@@ -133,6 +133,12 @@ History**, the hits in **Similar positions**, the opponents of a player in
 reaches each row, **Enter** or **Space** opens or selects it, and the focused
 row shows an accent border.
 
+**Edit → Find…** (⌘F) focuses the search field in **Study**, **Positions**,
+**Match database** and **Player database**. In Home, **Playing**, **Analysis**
+and **Extras** the menu item is disabled and the command palette does not offer
+it. **View → Reset Pane Widths** restores the default pane widths in
+**Analysis** and **Study** and is disabled elsewhere.
+
 Left and Right have separate handlers. In Analysis, outside controls and tab
 lists, they step to the previous or next position of the game. While a
 candidate or dice-grid preview is selected in Analysis, or a move from the

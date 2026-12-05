@@ -504,12 +504,16 @@ pub(crate) async fn tachiai_threads(purpose: &str) -> u32 {
         .clamp_background_threads(requested, min_threads)
 }
 
-/// `snapshot` with TachiAI's playing thread count, for a bot or a duel
-/// competitor. Threads change only the speed, not the decisions.
+/// `snapshot` with TachiAI's or PureTD's playing thread count, for a bot or a
+/// duel competitor. Threads change only the speed, not the decisions.
 pub(crate) async fn for_play(mut snapshot: EngineSnapshot) -> EngineSnapshot {
     if let Some(tachiai) = snapshot.tachiai.as_mut() {
         tachiai.threads = tachiai_threads("play").await;
         snapshot.engine_version = Some(tachiai.name());
+    }
+    if let Some(puretd) = snapshot.puretd.as_mut() {
+        puretd.threads = puretd_threads("play").await;
+        snapshot.engine_version = Some(puretd.name());
     }
     snapshot
 }
@@ -735,7 +739,9 @@ async fn save_settings_update(
     let selects_puretd = |engine: &str, before: &str| {
         engine != before && EngineId::parse(engine) == Some(EngineId::PureTd)
     };
-    if selects_puretd(&settings.analysis_engine, &current.analysis_engine) {
+    if selects_puretd(&settings.analysis_engine, &current.analysis_engine)
+        || selects_puretd(&settings.play_engine, &current.play_engine)
+    {
         crate::engines::PureTdSnapshot::probe(puretd_threads("analysis").await)
             .await
             .map_err(|e| {

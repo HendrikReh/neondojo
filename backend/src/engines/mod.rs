@@ -26,6 +26,7 @@ pub(crate) fn native_assets_available() -> bool {
     native::assets_dir().is_some()
 }
 pub use puretd::{PureTdEngine, PureTdSnapshot};
+pub(crate) use puretd::{PureTdRollout, PureTdRolloutLine, PureTdRolloutLines};
 use sage::{CheckerScope, CubeScope, cube_request};
 pub use sage::{
     EngineFork, RolloutCapabilities, SageCheckerCandidate, SageCubeDecision, SageCubeEvaluation,
