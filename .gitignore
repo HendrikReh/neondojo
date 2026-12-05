@@ -6,7 +6,7 @@
 .worktrees/
 
 # Local third-party theme packages.
-/themes/*.zip
+/assets/themes/*.zip
 # Local third-party Anki decks used as the import reference corpus.
 /assets/anki decks/
 # Untracked leftovers of the removed React client in older checkouts.
@@ -15,6 +15,7 @@
 /backend/src/engines/__pycache__/
 
 # Private test/demo matches and local data must never be committed.
+/assets/matches/
 /games/
 /local-data/
 /backups/

@@ -6,7 +6,7 @@
 #   tools/verify_local.sh --standalone    also run the standalone SQLite checks
 #   tools/verify_local.sh --commit <rev>  verify another commit in the clean worktree
 #   tools/verify_local.sh --docs          build and check the handbook
-#   tools/verify_local.sh --neongammon    run NeonGammon (native) on the pinned 4.1.0 assets
+#   tools/verify_local.sh --neongammon    run NeonGammon (native) on the pinned 4.1.1 assets
 #   tools/verify_local.sh --tachiai       check TachiAI against BGBlitz's results; none may be skipped
 #   tools/verify_local.sh --release       verify, build and archive both editions and the handbook
 #
@@ -193,7 +193,7 @@ install_neongammon() {
 }
 
 # Runs NeonGammon (native) on the pinned assets: the live analysis test and
-# the comparison with the 4.1.0 wheel's recorded answers. The assets'
+# the comparison with the recorded wheel answers. The assets'
 # digests are checked when the engine loads them.
 check_neongammon() {
   local requirements=tools/open-sage/requirements-macos-arm64.lock

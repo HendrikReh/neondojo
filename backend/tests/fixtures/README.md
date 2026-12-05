@@ -325,4 +325,9 @@ runtime (`neongammon`) is compared with them.
 `record_wheel_answers` in `backend/src/engines/native_tests.rs` wrote them at
 the commit that added them, with the locked 4.1.0 interpreter. The sidecar is
 gone, so they cannot be regenerated from a later commit; the engine crate's
-own fixtures still can (`tools/neongammon-rs/`).
+own fixtures still can (`tools/neongammon-rs/`). Since NeonGammon 4.1.1 fixed
+optimal/dead-beaver handling and unbeavered Double/Take standard errors
+(#171, #172), `native_matches_the_recorded_wheel` checks the four
+`beaver=true, max_cube_value=8` rollout entries (#337, #338, #514, #515)
+against the 4.1.1 wheel's exact responses while holding strict 4.1.0 parity on
+the remaining 663 requests and `wc2014-analysis.json.gz`.
