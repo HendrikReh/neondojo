@@ -484,6 +484,8 @@ stateDiagram-v2
 
 A legal answer that loses less than 0.040 equity counts as **playable**.
 
+Drag the vertical divider between the board and the controls panel to make the board larger or smaller (double-click it or choose **View → Reset Pane Widths** to restore the default). NeonDojo saves the board size and reuses it across flashcard reviews, practice rounds, and recurring-mistake practice.
+
 > **Novice:** Be honest when you rate a card. *Again* only means you will see the card again soon. It is not a penalty.
 >
 > **Advanced:** Rate **after** you have read the explanation. The rating is for your memory, while the check grades your play. NeonDojo keeps the two separate.
@@ -517,7 +519,7 @@ Choose a **Player**, and optionally a **Database**, a **Game plan** and a **Mini
 | Earlier → recent | Error rate in the older half of the player's matches compared with the newer half. |
 | Equity loss per 100 decisions | The cost of the mistake group, a good guide for what to practice first. |
 
-**Practice** opens a shuffled round of up to 20 saved examples from this group, starting with the largest losses. Play the checker move, or choose the cube action, and compare your answer with the original decision. Rounds about missed doubles, wrong takes or wrong passes also include correct examples, so the answer cannot be guessed from the topic.
+**Practice** opens a shuffled round of up to 20 saved examples from this group, starting with the largest losses. Play the checker move, or choose the cube action, and compare your answer with the original decision. Drag the vertical divider between the board and the controls panel to resize the board (and dialog) to fit your screen; double-click the divider to reset, or press **Escape** mid-drag to cancel without closing the dialog. Rounds about missed doubles, wrong takes or wrong passes also include correct examples, so the answer cannot be guessed from the topic.
 
 **Only matches played without learning aids** limits the statistics to imported matches and Competition games played without hints.
 
@@ -871,7 +873,7 @@ Single-letter play and review shortcuts act on the focused workspace. Tab to a d
 | --- | --- |
 | NeonDojo cannot connect to the library | Start PostgreSQL. If you use the bundled database, run `docker compose up -d --wait db` from the checkout. In the connection banner choose **Try again**, check the database name and port in the URI, then choose **Try again** to reconnect. [Database setup](https://github.com/HendrikReh/neondojo/blob/main/README.md#database-and-engine) |
 | Analyses fail | **Settings → Engines → Check installation**. GNUbg needs its neural-network weights. Playing also needs GNUbg's embedded Python. |
-| NeonGammon is unavailable or a preset is disabled | NeonGammon (native) runs on networks bundled in `NeonDojo.app`. If the footer shows it as unavailable, the bundle is missing or has changed files: reinstall NeonDojo, or for a build from source install the NeonGammon 4.1.0 assets and rebuild. Presets need NeonGammon (native) to be available. [NeonGammon (native)](../open-sage-local.md#bundled-assets) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
+| NeonGammon is unavailable or a preset is disabled | NeonGammon (native) runs on networks bundled in `NeonDojo.app`. If the footer shows it as unavailable, the bundle is missing or has changed files: reinstall NeonDojo, or for a build from source install the NeonGammon 4.1.1 assets and rebuild. Presets need NeonGammon (native) to be available. [NeonGammon (native)](../open-sage-local.md#bundled-assets) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
 | TachiAI is unavailable | TachiAI reads its weights from BGBlitz. Install BGBlitz in `/Applications/BGBlitz`, or set `NEONDOJO_BGBLITZ_HOME` to its folder before starting NeonDojo. [TachiAI](../reference/settings.md#tachiai) |
 | A move shows a dash instead of a loss | The displayed analysis does not cover this position. Analyze the numbered game under **Analysis options**, or choose a saved result that covers the decision under **Displayed analysis**. |
 | No PR is shown | PR needs a **complete** native GNUbg analysis of the match. Imported, NeonGammon and partial analyses don't supply PR. Bot matches played with learning aids show no PR. |

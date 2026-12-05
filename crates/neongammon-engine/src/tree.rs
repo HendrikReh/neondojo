@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0's cube-aware search tree
+// Rust port of NeonGammon 4.1.1's cube-aware search tree
 // (`cpp/src/cube_eval.cpp`): `cubeful_eval_recursive`, `eval_roll_node`,
 // `leaf_from_post_probs`, the batched candidate kernel and the entry points
 // `cubeful_equity_nply_multi`, `cube_decision_nply_multi` and
@@ -33,7 +33,7 @@ use crate::bearoff::BearoffDb;
 use crate::board::{Board, GameResult, check_game_over, flip, is_race, pip_counts};
 use crate::cube::{
     CubeDecision, CubeInfo, CubeOwner, beaver_cube_is_dead, can_beaver_after_double, can_double,
-    cl2cf, cl2cf_raw, contact_cube_x, cube_is_dead, cubeless_equity_raw,
+    cl2cf, cl2cf_raw, cube_efficiency, cube_is_dead, cubeless_equity_raw,
     decision_from_raw_equities, is_dead_cube_for_eval, is_post_crawford_auto_double,
     resolve_cube_x,
 };
@@ -161,7 +161,7 @@ fn expand(states: &[CubeState], top: bool, invert: bool) -> Vec<CubeState> {
 
 /// Collapse each state and its doubled state into the value of the
 /// optimal cube action (`get_ecf3_local`).
-fn collapse(values: &[f32], expanded: &[CubeState]) -> Vec<f32> {
+fn collapse(values: &[f32], expanded: &[CubeState], pre_roll_probs: &Probs) -> Vec<f32> {
     (0..expanded.len() / 2)
         .map(|s| {
             let i = 2 * s;
@@ -175,9 +175,20 @@ fn collapse(values: &[f32], expanded: &[CubeState]) -> Vec<f32> {
             } else {
                 values[i + 1]
             };
-            if can_beaver_after_double(&nd) && r_dt < 0.0 {
-                let beavered = 2.0 * r_dt;
-                r_dt = if -2.0 < beavered { beavered } else { -2.0 };
+            if can_beaver_after_double(&nd) {
+                let beaver_take_eq = if beaver_cube_is_dead(&nd) {
+                    4.0 * cubeless_equity(pre_roll_probs)
+                } else {
+                    2.0 * r_dt
+                };
+                let beaver_eq = if -2.0 < beaver_take_eq {
+                    beaver_take_eq
+                } else {
+                    -2.0
+                };
+                if beaver_eq < r_dt {
+                    r_dt = beaver_eq;
+                }
             }
             let r_dp = if money {
                 1.0
@@ -396,8 +407,7 @@ impl<'a> Tree<'a> {
         let mut pre = invert_probs(post);
         clamp_probs_to_board(&mut pre, board);
         let (pp, op) = pip_counts(board);
-        let default_cube = states[0].unwrap_or_default();
-        let default_x = resolve_cube_x(&default_cube, race, pp, op);
+        let default_x = cube_efficiency(race, pp, op);
         let expanded = expand(states, top, false);
         let values: Vec<f32> = expanded
             .iter()
@@ -406,17 +416,17 @@ impl<'a> Tree<'a> {
                 if cube_is_dead(ci) {
                     return cubeless_value(&pre, ci);
                 }
-                let x = if ci.cube_x_override >= 0.0 {
-                    ci.cube_x_override
-                } else if ci.is_money() && !race && ci.contact_x >= 0.0 {
-                    contact_cube_x(ci.contact_x, ci.contact_x_pip_slope, pp, op)
+                let has_override =
+                    ci.cube_x_override >= 0.0 || (ci.is_money() && !race && ci.contact_x >= 0.0);
+                let x = if has_override {
+                    resolve_cube_x(ci, race, pp, op)
                 } else {
                     default_x
                 };
                 cl2cf_raw(&pre, ci, x)
             })
             .collect();
-        (collapse(&values, &expanded), pre)
+        (collapse(&values, &expanded, &pre), pre)
     }
 
     /// Whether the rollout's deep pre-filter applies at a node of `plies`.
@@ -614,7 +624,7 @@ impl<'a> Tree<'a> {
             probs[2] * INV_36,
         ];
         let own = expand(states, top, false);
-        let mut values = collapse(&sums, &own);
+        let mut values = collapse(&sums, &own, &probs);
         if all_dead {
             for (v, state) in values.iter_mut().zip(states) {
                 *v = state.map_or(0.0, |ci| cubeless_value(&probs, &ci));
@@ -791,4 +801,111 @@ pub(crate) fn cube_decisions(
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::STARTING_BOARD;
+    use crate::cube::cube_efficiency;
+
+    #[test]
+    fn collapse_uses_optimal_beaver_and_dead_beaver_4cv() {
+        let uncapped = CubeInfo {
+            cube_value: 1,
+            owner: CubeOwner::Centered,
+            beaver: true,
+            ..CubeInfo::default()
+        };
+        let expanded = expand(&[Some(uncapped)], false, false);
+        let probs = [0.0, 0.0, 0.0, 1.0, 1.0]; // cubeless = -3.0
+
+        // Too good to beaver: r_nd = -2.6, r_dt = 2 * (-1.2) = -2.4 (< -2.0).
+        // Opponent must NOT beaver (which would raise r_dt to -2.0 and hand mover +0.4).
+        // Mover doubles into -2.4 > -2.6, so collapsed value must be -2.4, not -2.0.
+        let out = collapse(&[-2.6, -1.2], &expanded, &probs);
+        assert_eq!(out, vec![-2.4]);
+
+        // Capped dead-beaver (cv=1, max_cube_value=4): beaver_take_eq = 4 * cubeless(probs).
+        let capped = CubeInfo {
+            max_cube_value: 4,
+            ..uncapped
+        };
+        let expanded_cap = expand(&[Some(capped)], false, false);
+        // probs with cubeless = -0.10 -> dead 4-cube beaver = -0.40.
+        // Plain r_dt = 2 * (-0.30) = -0.60, which is already better for opponent than -0.40.
+        // With r_nd = -0.70, mover doubles and opponent takes without beavering -> -0.60.
+        let mild_loss = [0.45, 0.0, 0.0, 0.0, 0.0]; // cubeless = -0.10
+        let out_no_beaver = collapse(&[-0.70, -0.30], &expanded_cap, &mild_loss);
+        assert!(
+            (out_no_beaver[0] - (-0.60)).abs() < 1e-6,
+            "{out_no_beaver:?}"
+        );
+
+        // probs with cubeless = -0.25 -> dead 4-cube beaver = -1.00 < r_dt (-0.60).
+        // Opponent beavers to -1.00; mover prefers No Double (-0.70 > -1.00).
+        let deeper_loss = [0.375, 0.0, 0.0, 0.0, 0.0]; // cubeless = -0.25
+        let out_beaver = collapse(&[-0.70, -0.30], &expanded_cap, &deeper_loss);
+        assert!((out_beaver[0] - (-0.70)).abs() < 1e-6, "{out_beaver:?}");
+    }
+
+    #[test]
+    fn leaf_isolates_default_x_across_multi_cube_slots() {
+        // Test the exact logic of Tree::leaf's cube_x selection without needing weights:
+        // slot 0 sets contact_x = 0.9, slot 1 uses default cube efficiency (-1.0).
+        let post = [0.38f32, 0.09, 0.01, 0.22, 0.02];
+        let board = STARTING_BOARD;
+        let race = is_race(&board);
+        let mut pre = invert_probs(&post);
+        clamp_probs_to_board(&mut pre, &board);
+        let (pp, op) = pip_counts(&board);
+
+        let with_cx09 = CubeInfo {
+            cube_value: 1,
+            owner: CubeOwner::Centered,
+            jacoby: true,
+            beaver: true,
+            contact_x: 0.9,
+            ..CubeInfo::default()
+        };
+        let default_money = CubeInfo {
+            cube_value: 1,
+            owner: CubeOwner::Centered,
+            jacoby: true,
+            beaver: true,
+            contact_x: -1.0,
+            ..CubeInfo::default()
+        };
+
+        let eval_leaf = |states: &[CubeState]| -> Vec<f32> {
+            let default_x = cube_efficiency(race, pp, op);
+            let expanded = expand(states, false, false);
+            let values: Vec<f32> = expanded
+                .iter()
+                .map(|state| {
+                    let Some(ci) = state else { return 0.0 };
+                    if cube_is_dead(ci) {
+                        return cubeless_value(&pre, ci);
+                    }
+                    let has_override = ci.cube_x_override >= 0.0
+                        || (ci.is_money() && !race && ci.contact_x >= 0.0);
+                    let x = if has_override {
+                        resolve_cube_x(ci, race, pp, op)
+                    } else {
+                        default_x
+                    };
+                    cl2cf_raw(&pre, ci, x)
+                })
+                .collect();
+            collapse(&values, &expanded, &pre)
+        };
+
+        let single_cx09 = eval_leaf(&[Some(with_cx09)]);
+        let single_default = eval_leaf(&[Some(default_money)]);
+        let multi = eval_leaf(&[Some(with_cx09), Some(default_money)]);
+
+        assert_ne!(single_cx09[0].to_bits(), single_default[0].to_bits());
+        assert_eq!(multi[0].to_bits(), single_cx09[0].to_bits());
+        assert_eq!(multi[1].to_bits(), single_default[0].to_bits());
+    }
 }

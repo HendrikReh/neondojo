@@ -97,18 +97,24 @@ if [ -z "$logo_svg" ]; then
 fi
 
 # NeonGammon (native) runs on the networks and bearoff database of the
-# NeonGammon 4.1.0 wheel. Without --neongammon-assets or
-# NEONDOJO_NEONGAMMON_ASSETS, use the locked local install in this checkout or
-# a parent checkout (worktrees live under target/worktrees). The app verifies
-# every file against the pinned digests when it loads them.
-neongammon_wheel_assets="local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets"
+# NeonGammon 4.1.1 wheel (identical SHA-256-verified assets to 4.1.0). Without
+# --neongammon-assets or NEONDOJO_NEONGAMMON_ASSETS, use the locked local
+# install in this checkout or a parent checkout (worktrees live under
+# target/worktrees). The app verifies every file against the pinned digests
+# when it loads them.
+neongammon_wheel_assets_candidates=(
+    "local-data/neongammon-4.1.1/venv/lib/python3.12/site-packages/neongammon/_assets"
+    "local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets"
+)
 if [ -z "$neongammon_assets" ]; then
     search_dir="$root"
     while :; do
-        if [ -d "$search_dir/$neongammon_wheel_assets" ]; then
-            neongammon_assets="$search_dir/$neongammon_wheel_assets"
-            break
-        fi
+        for rel in "${neongammon_wheel_assets_candidates[@]}"; do
+            if [ -d "$search_dir/$rel" ]; then
+                neongammon_assets="$search_dir/$rel"
+                break 2
+            fi
+        done
         [ "$search_dir" != "/" ] || break
         search_dir=$(dirname -- "$search_dir")
     done
@@ -122,8 +128,8 @@ if [ -n "$neongammon_assets" ]; then
         exit 1
     fi
 else
-    printf 'Note: NeonGammon 4.1.0 assets not found; NeonGammon (native) will be unavailable in this bundle.\n' >&2
-    printf 'Install NeonGammon 4.1.0 as docs/open-sage-local.md describes, or pass --neongammon-assets DIR.\n' >&2
+    printf 'Note: NeonGammon 4.1.1 assets not found; NeonGammon (native) will be unavailable in this bundle.\n' >&2
+    printf 'Install NeonGammon 4.1.1 as docs/open-sage-local.md describes, or pass --neongammon-assets DIR.\n' >&2
 fi
 
 out_parent=$(dirname -- "$app_out")

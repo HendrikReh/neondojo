@@ -2530,7 +2530,7 @@ mod tests {
 
     #[test]
     fn loads_all_present_local_bgblitz_zips_with_luminance_and_lru_eviction() {
-        let repo_themes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let repo_themes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes");
         let zips: Vec<PathBuf> = std::fs::read_dir(&repo_themes)
             .into_iter()
             .flatten()
