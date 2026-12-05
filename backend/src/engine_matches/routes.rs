@@ -155,6 +155,7 @@ pub(crate) async fn create_series(
                     gnubg_move_filter: None,
                     open_sage: None,
                     tachiai: None,
+                    puretd: None,
                 })
             } else {
                 let name = EngineId::parse(&id).map_or("Engine", EngineId::display_name);

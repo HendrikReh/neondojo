@@ -256,6 +256,7 @@ impl MatchAnalysisJobEntity {
                     state.options.engine = match s.analysis_engine.as_str() {
                         "neongammon" => MatchAnalysisEngine::NeonGammonNative,
                         "tachiai" => MatchAnalysisEngine::Tachiai,
+                        "puretd" => MatchAnalysisEngine::Puretd,
                         _ => MatchAnalysisEngine::Gnubg,
                     };
                     state.options.plies = s.analysis_plies;

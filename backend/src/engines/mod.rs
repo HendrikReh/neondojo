@@ -5,6 +5,7 @@ mod game;
 mod native;
 mod process;
 mod provider;
+mod puretd;
 pub(crate) mod replay;
 mod sage;
 mod tachiai;
@@ -24,6 +25,7 @@ pub(crate) use provider::{EngineId, display_name};
 pub(crate) fn native_assets_available() -> bool {
     native::assets_dir().is_some()
 }
+pub use puretd::{PureTdEngine, PureTdSnapshot};
 use sage::{CheckerScope, CubeScope, cube_request};
 pub use sage::{
     EngineFork, RolloutCapabilities, SageCheckerCandidate, SageCubeDecision, SageCubeEvaluation,

@@ -619,5 +619,9 @@ async fn engine_catalog_lists_the_engines_during_a_benchmark(pool: PgPool) {
         .iter()
         .map(|engine| engine["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["gnubg", "neongammon", "tachiai"], "{engines}");
+    assert_eq!(
+        ids,
+        ["gnubg", "neongammon", "tachiai", "puretd"],
+        "{engines}"
+    );
 }

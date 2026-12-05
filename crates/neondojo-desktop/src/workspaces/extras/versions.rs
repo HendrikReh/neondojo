@@ -314,6 +314,18 @@ impl VersionInfoView {
         }
     }
 
+    /// Whether PureTD weights are available, and its reported version string.
+    fn puretd_info(&self) -> (bool, Option<String>) {
+        let engine = self
+            .engines
+            .as_ref()
+            .and_then(|list| list.iter().find(|e| e.id == "puretd"));
+        match engine {
+            Some(e) if e.available => (true, e.version.clone()),
+            _ => (false, None),
+        }
+    }
+
     fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
         let locale = current_locale(cx);
         let (gnubg_avail, gnubg_details) = self.gnubg_info();
@@ -419,6 +431,7 @@ impl Render for VersionInfoView {
 
         let (native_avail, native_details, fork) = self.native_info();
         let (tachiai_avail, tachiai_source) = self.tachiai_info();
+        let (puretd_avail, puretd_version) = self.puretd_info();
         let native_short = short_engine_version("neongammon", native_details.as_deref());
         // Both rows come from the engine list.
         let engines_checking = self.engines.is_none();
@@ -648,6 +661,38 @@ impl Render for VersionInfoView {
                                                     tachiai_avail,
                                                     engines_checking,
                                                 )),
+                                        ),
+                                )
+                                // PureTD
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(8.0))
+                                        .pt(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_label()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .child("PureTD"),
+                                        )
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .when_some(puretd_version, |this, version| {
+                                                    this.child(
+                                                        div()
+                                                            .mono_font()
+                                                            .text_body()
+                                                            .text_color(p.text)
+                                                            .child(version),
+                                                    )
+                                                })
+                                                .child(status_badge(puretd_avail, false)),
                                         ),
                                 ),
                         )

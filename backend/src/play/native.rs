@@ -349,6 +349,9 @@ pub(crate) async fn benchmark_external_checker_turn(
         crate::engines::AnalysisEngine::Gnubg(_) => {
             anyhow::bail!("GNUbg plays its benchmark turns itself")
         }
+        crate::engines::AnalysisEngine::PureTd(_) => {
+            anyhow::bail!("PureTD cannot play bot games yet")
+        }
     };
     external::benchmark_checker_turn(&bot, rules, previous, bot_player, dice).await
 }

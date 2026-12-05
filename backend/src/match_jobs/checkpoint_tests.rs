@@ -74,6 +74,7 @@ async fn incomplete_checkpoint_names_its_saved_provider(pool: PgPool) -> Result<
             gnubg_move_filter: None,
             open_sage: None,
             tachiai: None,
+            puretd: None,
         });
         let error = checkpoint(&pool, &job, token, &game, &mut summary(&game), None)
             .await
@@ -357,6 +358,7 @@ async fn native_neongammon_resumes_only_the_unfinished_game(pool: PgPool) -> Res
         gnubg_move_filter: None,
         open_sage: Some(sage.snapshot().clone()),
         tachiai: None,
+        puretd: None,
     };
     let job =
         store::create_match_job_scoped_with_snapshot(&pool, id, 1, 2, None, Some(&saved)).await?;
