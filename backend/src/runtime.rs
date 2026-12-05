@@ -281,9 +281,8 @@ fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()>
     let mut workers = JoinSet::new();
     // The analysis job worker runs on both stores. Every other worker reads
     // its queue from PostgreSQL and starts on a library once its area has
-    // moved there. A library needs no browse-index worker for review hit sets
-    // and catalogs, which its reads build; its recurring-mistake index moves
-    // with that area.
+    // moved there. A library needs no browse-index worker: its reads build
+    // review hit sets, catalogs and the recurring-mistake index.
     workers.spawn(crate::jobs::worker(state.clone(), stop.clone()));
     if state.library().is_some() {
         return workers;

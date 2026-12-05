@@ -23,6 +23,8 @@ mod jobs_tests;
 #[cfg(test)]
 mod match_analysis_tests;
 #[cfg(test)]
+mod mistakes_tests;
+#[cfg(test)]
 mod notes_tests;
 #[cfg(test)]
 pub(crate) mod parity;

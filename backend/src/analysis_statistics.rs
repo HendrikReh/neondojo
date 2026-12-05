@@ -253,7 +253,7 @@ async fn load_decision_totals(
 /// adds them in an order of its own, and PostgreSQL adds `float8` without
 /// the compensation SQLite's `sum` applies, so the binary noise of the sum
 /// differs between stores and between plans.
-fn summed_loss(loss: f64) -> f64 {
+pub(crate) fn summed_loss(loss: f64) -> f64 {
     (loss * 1_000_000.0).round() / 1_000_000.0
 }
 

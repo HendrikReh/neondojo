@@ -302,7 +302,7 @@ About 22 ms of each browse with 2,000 saved positions is the check for missing p
 
 **Virtual profiles.** [`player_directory/virtual_profiles/sqlite.rs`](../../../backend/src/player_directory/virtual_profiles/sqlite.rs) creates, renames, fills, empties and deletes virtual profiles and chooses "me", with the same version checks and refusals. A name another virtual profile has without regard to case is the same conflict, through the unique index on `nd_lower(name)`.
 
-**Player scope.** [`player_scope/sqlite.rs`](../../../backend/src/player_scope/sqlite.rs) holds the side SQL the ratings use and the name resolution: names, display names, choices and "me". Their callers, the mistake statistics, the decision search and transfer practice, move with steps 4 and 5. Until then only the parity test calls the name functions, and `expect(dead_code)` marks them, so the first caller has to remove the mark.
+**Player scope.** [`player_scope/sqlite.rs`](../../../backend/src/player_scope/sqlite.rs) holds the side SQL the ratings use and the name resolution: names, display names, choices and "me". The [recurring mistakes and the decision search](#recurring-mistakes-as-built) call them on a library; transfer practice moves with step 5.
 
 **Known differences.** Names sort by `nd_lower` and then by code point, aliases and platforms by code point; PostgreSQL uses its database collation.
 
@@ -335,7 +335,7 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 - [x] **Analysis catalog and imported analyses.** The catalog with its selection and deletion, the position jobs it lists, imported analysis reads and position analysis results.
 - [x] **Statistics and assessments.** Match and job statistics, move assessments, and the batch review of one analysis they read. The match assessment worker moves to [step 5](#5-study): it reports through `study::report_checkpoint`.
 - [x] **Review decisions and similar positions.** Review pages by cursor and by number, their hit sets, similar positions and the similar-practice history. The browse index worker does not start on a library: hit sets are built by the page that finds them missing, and catalogs are filled in by their first read. Its recurring-mistake index moves with the next slice.
-- [ ] **Recurring mistakes.** The index and its search, with the player scope's names and choices. The index is kept current by the browse index worker on PostgreSQL; on a library it has to be refreshed by the writes that change a match's analysis, or by its first read.
+- [x] **Recurring mistakes.** The decision index, the mistake groups, unanalyzed matches, practice questions with their reveal, attempts and history, and the decision search, with the player scope's names and choices. The index is kept current by the browse index worker on PostgreSQL; on a library each read rebuilds the stale entries of its scope, so the browse index worker has nothing left to do there.
 - [ ] **Position rollouts.** Rollout targets, submission and execution. The worker then claims rollouts.
 - [ ] **Benchmarks.** Benchmark runs and their worker, which takes priority over analysis jobs.
 
@@ -431,6 +431,43 @@ The tenth, the slice's `kind = 'checker'` order, changes an answer only when a s
 It then compares hit sets, hits and practice summaries row by row and checks that the scenario reached its cases, including which seeded positions each filter keeps. It also checks that the pip band reads `positions_similar_pips_idx`, and that on a library a numbered page rebuilds a deleted hit set.
 
 **Mutations.** 50 mutations of the SQLite code (the page limit, the rebuild after a stale page, the hit page's fingerprint, filters, order, slice and projection check, the build's selection, fingerprint checks, delete and inserts, the batches of the full review, the ids filter, every part of the fingerprint, the target's guards, the pip band, every similar-position filter, the native analysis and loss shown, the rank order, the match name, and the history's save, conflict, cursor and order) ran against the parity test; 39 were caught. The survivors showed that the stale-set step changed nothing a hit records and that the seeds had no positions on which seven similar-position filters or the match name decide anything; the seeded variants and the stale set's missing hit then caught all nine. A tenth, keeping NULL fingerprint parts, became impossible once the parts are read as non-null text. The last survivor is equivalent: building a hit set rechecks that the match is catalogued, but every caller on a library catalogues it first.
+
+#### Recurring mistakes as built
+
+**Index.** [`recurring_mistakes::sqlite`](../../../backend/src/recurring_mistakes/sqlite.rs) keeps PostgreSQL's `decision_index` and `decision_index_matches` with the same fingerprint and rows. Both stores read a match's selected analysis (native checkpoints and saved decisions, or imported records with the match's moves), project it with the same code (`source::SavedDecisions::project`) and build its rows with `index::index_rows`; the groups' rates and trends come from `index::assemble`. The fingerprint's parts are selected and joined in Rust, because the bundled SQLite's `concat_ws` drops empty strings. A rebuild catalogues a match's legacy imports, reads its candidate and decisions in one read, projects them outside the store, and stores the rows in a write that first checks the match still has the fingerprint they were read under, retrying as PostgreSQL does.
+
+**Rebuilding on read.** PostgreSQL answers 503 `index_preparing` while a match in a request's scope is stale, until its browse index worker has rebuilt it. A library runs no worker: the groups, unanalyzed matches and the decision search first rebuild the stale matches of their scope, then answer. The first read of a large scope therefore takes as long as projecting its stale matches; later reads find the index current. This is the one known difference. The browse index worker has nothing left to do on a library: hit sets, catalogs and this index are all built by their reads.
+
+**Practice.** Practice questions, their reveal and attempts read the player's projected decisions as on PostgreSQL, and share the question selection; an attempt records one row, and the history groups the rows by day. Practice cube rules are read from the library.
+
+**Search.** The decision search binds the same filters. With one match name it compares `player_name` with `=`, so a page in loss order is read from `decision_index_player_loss` without sorting; with several names the index is read for each, the page's keys are chosen from the covering index, and only the page's hits are read. Other orders read the hits they sort by. The parity test checks these plans.
+
+**Dates and sums.** Practice history days and the played date of a match without one are taken in UTC; PostgreSQL uses its session time zone. The groups' total losses are rounded to the six decimals the losses are saved with, on both stores, as the [statistics](#statistics-and-assessments-as-built) do.
+
+**Known differences.** Besides the rebuild on read, the search's text orders compare `nd_lower` by code point, the history's player order compares by code point, and of player names that differ only in case the choices list the first by code point; PostgreSQL uses its database collation.
+
+**Parity.** [`library/mistakes_tests.rs`](../../../backend/src/library/mistakes_tests.rs) reuses the browse, catalog and statistics seeds and chooses the analyses the index reads: a whole-match job of the results match, the imported XG analysis of the rollout match, and the imported analysis of the match in an unfinished competition, which the catalog leaves out until it ends. The seed also marks the GNU Backgammon match as assisted, gives it, the competition match and the 54-point rollout one date, makes Douglas Mayfield white in the rollout against an opponent whose name sorts against the match order, and adds a collection-only copy with a player of its own. It transfers them before either store has built its index, so the library builds every entry on read while PostgreSQL's backfill builds its own. One scenario runs on both stores:
+- the player choices, each resolved from its name in capitals, and the groups of every player by default, of every loss and of independent matches;
+- for the first three players with mistakes, groups with large errors, one collection and each game plan;
+- unanalyzed matches of every player by limit, collection and independence;
+- practice of each group, of independent matches for the first group, and the reveal and both answers of its first two questions, graded from the saved analysis or refused without an engine;
+- the history;
+- searches with every filter, page and direction for the first three players, and every sort in both directions for every player with mistakes;
+- every refusal;
+- then a failed job chosen, a deleted saved decision, the competition ended, a player renamed with spaces around the name, a cubeless game, an empty imported revision and a move catalog to rebuild, after which the unanalyzed matches are read first, then groups, practice, searches and the history;
+- last, the results match's first job chosen again, after which searches are read first.
+
+It compares the index entries (with each store's revision tokens named kept or new), the indexed decisions and the practice attempts row by row, and checks the search plans. It also checks that the scenario reached its cases, among them imported cube decisions, the competition match counted once it ended, the failed job's decisions left out, the assisted match left out of independent groups, and a trend.
+
+**Mutations.** 57 mutations of the library code: the first run caught 34. The two-match player, the shared date, the assisted match, the collection-only player, names in capitals, more away scores, sorts for every player with mistakes and reads that come first after a change then caught 12 more. Of the 11 left:
+- **Nine are equivalent.**
+  - Four selection filters repeat what the catalog views already require: no live competition, the match's source revision, the job's game and a catalog engine.
+  - The blocked flag in the fingerprint always changes with the selection, which the catalog drops during a competition.
+  - A pending catalog is cleared before every rebuild stores.
+  - The imported games' selection filter and the event order only matter past the size limit, which refuses.
+  - A reference to a position job finds no decision either way.
+- **One is a known difference:** case-variant player choices, above.
+- **One is not reached:** the Crawford key of the score order. No two of a player's decisions share an away score with and without Crawford.
 
 ### 5. Study
 

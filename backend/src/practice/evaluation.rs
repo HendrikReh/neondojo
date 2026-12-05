@@ -620,9 +620,13 @@ pub(crate) async fn evaluate_with_snapshot(
 }
 
 async fn practice_cube_enabled(state: &AppState, position: &Position) -> ApiResult<bool> {
-    crate::store::evaluation_cube_rule(&state.pool, position)
-        .await?
-        .native_cube_enabled()
+    let rule = match state.library() {
+        Some(library) => {
+            crate::store::matches_sqlite::evaluation_cube_rule(library, position).await?
+        }
+        None => crate::store::evaluation_cube_rule(&state.pool, position).await?,
+    };
+    rule.native_cube_enabled()
         .map_err(|error| ApiError::invalid(error.to_string()))
 }
 

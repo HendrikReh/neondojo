@@ -21,10 +21,11 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-const MATCH_SUMMARY: &str = "SELECT id, NOT collection_only, filename, format, white, black,
+pub(crate) const MATCH_SUMMARY: &str =
+    "SELECT id, NOT collection_only, filename, format, white, black,
     match_length, position_count, created_at FROM matches";
 
-fn summary(row: &Row<'_>) -> rusqlite::Result<MatchSummary> {
+pub(crate) fn summary(row: &Row<'_>) -> rusqlite::Result<MatchSummary> {
     Ok(MatchSummary {
         id: row.get::<_, Id>(0)?.0,
         source_available: row.get::<_, Flag>(1)?.0,

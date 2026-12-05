@@ -341,7 +341,7 @@ async fn build_hits(facade: &BackendFacade, id: Uuid, analysis_id: &str) {
 }
 
 /// Run `sql` on the store `facade` runs on.
-async fn execute(facade: &BackendFacade, postgres: &str, sqlite: &str) {
+pub(super) async fn execute(facade: &BackendFacade, postgres: &str, sqlite: &str) {
     let state = facade.state();
     match state.library() {
         Some(library) => library
@@ -361,7 +361,7 @@ async fn execute(facade: &BackendFacade, postgres: &str, sqlite: &str) {
 }
 
 /// Run `sql`, the same on both stores, on the store `facade` runs on.
-async fn execute_both(facade: &BackendFacade, sql: &str) {
+pub(super) async fn execute_both(facade: &BackendFacade, sql: &str) {
     execute(facade, sql, sql).await;
 }
 
