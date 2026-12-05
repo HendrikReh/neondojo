@@ -19316,7 +19316,8 @@
         "description": "Application-level reasons a Library batch action could not update a match.",
         "enum": [
           "too_many_tags",
-          "paused_match"
+          "paused_match",
+          "action_failed"
         ]
       },
       "LibraryOccurrence": {
