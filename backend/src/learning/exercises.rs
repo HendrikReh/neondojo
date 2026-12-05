@@ -1,5 +1,7 @@
 use super::*;
-use crate::{backgammon::ids, practice};
+use crate::{backgammon::ids, play::require_review_available_in, practice};
+
+mod sqlite;
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +81,12 @@ pub(super) fn routes() -> Router<AppState> {
 }
 
 async fn card(state: &AppState, id: Uuid) -> ApiResult<CardRow> {
+    if let Some(library) = state.library() {
+        return library
+            .read(move |db| search::sqlite::read_card(db, id))
+            .await?
+            .ok_or_else(ApiError::missing);
+    }
     sqlx::query_as("SELECT * FROM learning_cards WHERE id=$1")
         .bind(id)
         .fetch_optional(&state.pool)
@@ -99,7 +107,7 @@ pub(super) async fn pips(
     let Some(content) = row.decision() else {
         return Err(ApiError::invalid("This Anki card has no practice board"));
     };
-    crate::play::require_review_available(&state.pool, content.source.match_id).await?;
+    require_review_available_in(&state, content.source.match_id).await?;
     let board: [i32; 26] = content
         .position
         .board
@@ -170,7 +178,7 @@ pub(super) async fn score_questions(
     let row = card(&state, id).await?;
     let content = cube_content(&row)?;
     evaluation::require_cube_game(&state, &content.position).await?;
-    crate::play::require_review_available(&state.pool, content.source.match_id).await?;
+    require_review_available_in(&state, content.source.match_id).await?;
     let question = row.question();
     let questions = score_positions(content)?
         .into_iter()
@@ -188,6 +196,13 @@ pub(super) async fn score_questions(
         .collect();
     let (plies, engine) = crate::settings::snapshot_for_practice(&state).await?;
     let practice_id = Uuid::new_v4();
+    if let Some(library) = state.library() {
+        sqlite::save_profile(library, practice_id, id, row.version, plies, engine).await?;
+        return Ok(Json(ScorePractice {
+            id: practice_id,
+            questions,
+        }));
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     sqlx::query("DELETE FROM score_practice_profiles WHERE expires_at<=now()")
         .execute(&mut *tx)
@@ -211,15 +226,21 @@ pub(super) async fn score_answer(
     Json(body): Json<ScoreAnswer>,
 ) -> ApiResult<Json<PracticeEvaluation>> {
     let row = card(&state, id).await?;
-    let (version, plies, sqlx::types::Json(engine)): (i64, i32, sqlx::types::Json<crate::settings::EngineSnapshot>) =
-        sqlx::query_as("SELECT card_version,plies,engine FROM score_practice_profiles WHERE id=$1 AND card_id=$2 AND expires_at>now()")
-            .bind(body.practice_id).bind(id).fetch_optional(&state.pool).await.map_err(anyhow::Error::from)?.ok_or_else(ApiError::missing)?;
+    let (version, plies, engine) = match state.library() {
+        Some(library) => sqlite::profile(library, body.practice_id, id).await?,
+        None => {
+            let (version, plies, sqlx::types::Json(engine)): (i64, i32, sqlx::types::Json<crate::settings::EngineSnapshot>) =
+                sqlx::query_as("SELECT card_version,plies,engine FROM score_practice_profiles WHERE id=$1 AND card_id=$2 AND expires_at>now()")
+                    .bind(body.practice_id).bind(id).fetch_optional(&state.pool).await.map_err(anyhow::Error::from)?.ok_or_else(ApiError::missing)?;
+            (version, plies, engine)
+        }
+    };
     if row.version != version {
         return Err(conflict("Card changed; reload its score variants"));
     }
     let content = cube_content(&row)?;
     evaluation::require_cube_game(&state, &content.position).await?;
-    crate::play::require_review_available(&state.pool, content.source.match_id).await?;
+    require_review_available_in(&state, content.source.match_id).await?;
     let position = score_positions(content)?
         .into_iter()
         .nth(body.index)
@@ -232,7 +253,7 @@ pub(super) async fn score_answer(
         (plies, engine),
     )
     .await?;
-    crate::play::require_review_available(&state.pool, content.source.match_id).await?;
+    require_review_available_in(&state, content.source.match_id).await?;
     Ok(Json(result))
 }
 

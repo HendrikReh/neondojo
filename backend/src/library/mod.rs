@@ -35,7 +35,11 @@ mod players_tests;
 #[cfg(test)]
 mod positions_tests;
 #[cfg(test)]
+mod reports_tests;
+#[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod rounds_tests;
 #[cfg(test)]
 mod statistics_tests;
 #[cfg(test)]

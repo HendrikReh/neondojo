@@ -165,7 +165,10 @@ const GAME_PLAN_BATCHES: [i64; 9] = [512, 512, 512, 512, 512, 512, 512, 512, 1];
 
 /// [`prepare_game_plans`](super::prepare_game_plans) on a library. The
 /// batches land in one write, which PostgreSQL commits one by one.
-pub(super) async fn prepare_game_plans(library: &Store, query: &CardQuery) -> ApiResult<()> {
+pub(in crate::learning) async fn prepare_game_plans(
+    library: &Store,
+    query: &CardQuery,
+) -> ApiResult<()> {
     if query.game_plan.is_none() {
         return Ok(());
     }
@@ -326,7 +329,7 @@ pub(super) async fn page(
         .await
 }
 
-fn require_deck(db: &Connection, id: Uuid) -> ApiResult<()> {
+pub(in crate::learning) fn require_deck(db: &Connection, id: Uuid) -> ApiResult<()> {
     let exists: bool = db.query_row(
         "SELECT EXISTS (SELECT 1 FROM decks WHERE id = ?1)",
         [Id(id)],

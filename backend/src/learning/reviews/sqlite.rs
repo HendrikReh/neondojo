@@ -383,7 +383,11 @@ pub(in crate::learning) async fn rate(
 }
 
 /// The card `id` at `expected_version`.
-fn attempt_card(db: &Connection, id: Uuid, expected_version: i64) -> ApiResult<CardRow> {
+pub(in crate::learning) fn attempt_card(
+    db: &Connection,
+    id: Uuid,
+    expected_version: i64,
+) -> ApiResult<CardRow> {
     let row = read_card(db, id)?.ok_or_else(ApiError::missing)?;
     if row.version != expected_version {
         return Err(conflict("Card changed; reload it before answering"));
