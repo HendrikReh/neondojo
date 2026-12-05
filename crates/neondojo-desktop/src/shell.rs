@@ -51,6 +51,7 @@ use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog}
 use crate::ui::text_nav::{TextNavBar, TextNavDensity, TextNavItem};
 use crate::workspaces::analysis::AnalysisWorkspace;
 use crate::workspaces::extras::ExtrasWorkspace;
+use crate::workspaces::extras::versions::listed_engine_diagnostics;
 use crate::workspaces::library::LibraryWorkspace;
 use crate::workspaces::play::PlayWorkspace;
 use crate::workspaces::players::PlayersWorkspace;
@@ -482,6 +483,9 @@ enum HeaderPopover {
     Profile,
 }
 
+/// The engines [`AppShell::listed_engines`] holds, in its order.
+const LISTED_ENGINE_IDS: [&str; 2] = ["tachiai", "puretd"];
+
 /// Top-level NeonDojo desktop application shell.
 pub struct AppShell {
     #[cfg(test)]
@@ -502,6 +506,9 @@ pub struct AppShell {
     play_defaults: Option<SavedPlayDefaults>,
     engine_status: FooterEngineStatus,
     engine_versions: (Option<String>, Option<String>),
+    /// TachiAI and PureTD in the last health check's engine list, for the
+    /// diagnostics report, in [`LISTED_ENGINE_IDS`] order.
+    listed_engines: [EngineDiagnostics; 2],
     active_jobs: usize,
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
@@ -593,6 +600,7 @@ impl AppShell {
             play_defaults: None,
             engine_status: FooterEngineStatus::default(),
             engine_versions: (None, None),
+            listed_engines: LISTED_ENGINE_IDS.map(|id| listed_engine_diagnostics(None, id)),
             active_jobs: 0,
             open_popover: None,
             settings_modal_busy: ModalBusyLock::new_entity(false, cx),
@@ -1042,6 +1050,13 @@ impl AppShell {
                 } else if let Ok(Err(err)) = &result {
                     record_domain_error(err);
                 }
+                // A failed check lists no engine.
+                let listed = match &result {
+                    Ok(Ok(list)) => list.as_slice(),
+                    _ => &[],
+                };
+                shell.listed_engines =
+                    LISTED_ENGINE_IDS.map(|id| listed_engine_diagnostics(Some(listed), id));
                 shell.set_engine_status(
                     FooterEngineStatus {
                         // Settings can verify GNUbg while the startup probe is running.
@@ -2141,6 +2156,8 @@ impl AppShell {
                 version: self.engine_versions.1.clone(),
                 fork_url: None,
             },
+            tachiai: self.listed_engines[0].clone(),
+            puretd: self.listed_engines[1].clone(),
             active_analysis_jobs: self.active_jobs,
             tracked_bulk_job_ids,
             active_play_session_id,
