@@ -162,7 +162,7 @@ async fn reports_name_the_engine_the_session_was_played_against(pool: PgPool) {
     insert(&pool, &snapshot(gnubg), 0).await;
     let sage = Uuid::new_v4();
     let mut state = snapshot(sage);
-    state["engine"] = json!({"id":"bgsage","version":"NeonGammon 3.1.0","plies":2});
+    state["engine"] = json!({"id":"neongammon","version":"NeonGammon (native) 4.1.0","plies":2});
     insert(&pool, &state, 1).await;
     let (status, page) = get(&app(pool), "/api/study/reports").await;
     assert_eq!(status, 200, "{page}");
@@ -176,9 +176,9 @@ async fn reports_name_the_engine_the_session_was_played_against(pool: PgPool) {
             .clone()
     };
     let sage = item(sage);
-    assert_eq!(sage["engine_id"], "bgsage");
-    assert_eq!(sage["bot_name"], "NeonGammon");
-    assert_eq!(sage["name"], "Archive learner · NeonGammon");
+    assert_eq!(sage["engine_id"], "neongammon");
+    assert_eq!(sage["bot_name"], "NeonGammon (native)");
+    assert_eq!(sage["name"], "Archive learner · NeonGammon (native)");
     let gnubg = item(gnubg);
     assert_eq!(gnubg["engine_id"], "gnubg");
     assert_eq!(gnubg["bot_name"], "GNUbg");

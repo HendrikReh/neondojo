@@ -148,7 +148,7 @@ pub(super) async fn seed(pool: &PgPool) -> Seeded {
             "INSERT INTO jobs (id, match_uuid, kind, plies, status, total_games, completed_games,
                  result, engine_config, engine_snapshot, created_at)
              SELECT '{}', m.id, 'match', 3, 'completed', g.n, g.n, {}, 'a2',
-                 '{{\"engine_id\": \"bgsage\"}}', timestamptz '2026-02-01 09:00:00+00' {}",
+                 '{{\"engine_id\": \"neongammon\"}}', timestamptz '2026-02-01 09:00:00+00' {}",
             job(2),
             rated_result(
                 "NeonGammon",

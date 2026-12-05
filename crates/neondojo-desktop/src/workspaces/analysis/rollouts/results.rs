@@ -424,7 +424,7 @@ mod tests {
             .1
         };
         let limit = label(Locale::En, "cubeLimit");
-        let neongammon = rules(Locale::En, engine("bgsage"), &result);
+        let neongammon = rules(Locale::En, engine("neongammon"), &result);
         assert!(
             neongammon.contains(&format!("{limit} · 32768")),
             "{neongammon}"
@@ -438,6 +438,9 @@ mod tests {
         assert_eq!(tachiai.matches(" · ").count(), 5, "{tachiai}");
         // Each key is also the rollout's heading in the catalog.
         assert_eq!(label(Locale::En, engine("tachiai")), "TachiAI rollout");
-        assert_eq!(label(Locale::En, engine("bgsage")), "NeonGammon rollout");
+        assert_eq!(
+            label(Locale::En, engine("neongammon")),
+            "NeonGammon rollout"
+        );
     }
 }

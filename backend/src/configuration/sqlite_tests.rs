@@ -4,7 +4,6 @@
 use super::*;
 use crate::{
     domain_error::{DomainError, ErrorKind},
-    engines::{RolloutCapabilities, SageSnapshot},
     facade::BackendFacade,
     library::parity::{self, MISSING_GNUBG, Transcript},
     opening_book::BookConfigWrite,
@@ -281,8 +280,6 @@ async fn configuration_scenario(facade: &BackendFacade, t: &mut Transcript) {
     assert_eq!(unchanged.revision, after.revision);
 
     t.step("engines", facade.list_engines().await).unwrap();
-    let installation = t.step("NeonGammon", facade.get_open_sage().await).unwrap();
-    assert!(installation.snapshot.is_none());
     let health = t.step("health", facade.health().await).unwrap();
     assert!(health.database);
     let profiles = t.step("profiles", facade.list_profiles().await).unwrap();
@@ -775,38 +772,6 @@ async fn host_settings_scenario(facade: &BackendFacade, t: &mut Transcript) {
         play_settings.default_play_mode,
         crate::play::PlayMode::Tutor
     );
-
-    let installed = SageSnapshot {
-        python: "/opt/neongammon/bin/python".into(),
-        package_version: "4.1.0".into(),
-        artifact_fingerprint: "f8d20005".into(),
-        threads: 4,
-        plies: 2,
-        adapter_version: 1,
-        one_ply_verified: true,
-        rollouts: Some(RolloutCapabilities {
-            checker: true,
-            cube: false,
-        }),
-        cubeless: false,
-        native: false,
-    };
-    let before = t.step("NeonGammon", facade.get_open_sage().await).unwrap();
-    assert!(before.snapshot.is_none());
-    let install = async || {
-        settings::open_sage::store_installation(state, before.version, installed.clone()).await
-    };
-    let stored = t.step("store an installation", install().await).unwrap();
-    assert_eq!(stored.version, before.version + 1);
-    assert_eq!(stored.python_path, installed.python);
-    let stale = t
-        .step("store over a stale installation", install().await)
-        .unwrap_err();
-    assert_eq!(stale.kind, ErrorKind::Conflict);
-    let loaded = t
-        .step("NeonGammon installed", facade.get_open_sage().await)
-        .unwrap();
-    assert_eq!(loaded.snapshot, Some(installed));
 }
 
 /// Two first initializations at once, from a configuration that names a

@@ -319,10 +319,8 @@ impl Default for ProfileHeaderSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FooterEngineStatus {
     pub gnubg_health: EngineHealth,
+    /// NeonGammon (native): the bundled Rust port.
     pub neongammon_health: EngineHealth,
-    /// NeonGammon (native): the bundled Rust port, independent of the
-    /// Python installation that `neongammon_health` reports.
-    pub neongammon_native_health: EngineHealth,
 }
 
 impl Default for FooterEngineStatus {
@@ -330,7 +328,6 @@ impl Default for FooterEngineStatus {
         Self {
             gnubg_health: EngineHealth::Ready,
             neongammon_health: EngineHealth::Ready,
-            neongammon_native_health: EngineHealth::Ready,
         }
     }
 }
@@ -472,9 +469,6 @@ enum HeaderPopover {
     Profile,
 }
 
-/// The engines [`AppShell::listed_engines`] holds, in its order.
-const LISTED_ENGINE_IDS: [&str; 2] = ["neongammon", "tachiai"];
-
 /// Top-level NeonDojo desktop application shell.
 pub struct AppShell {
     #[cfg(test)]
@@ -495,9 +489,9 @@ pub struct AppShell {
     play_defaults: Option<SavedPlayDefaults>,
     engine_status: FooterEngineStatus,
     engine_versions: (Option<String>, Option<String>),
-    /// NeonGammon (native) and TachiAI in the last health check's engine
-    /// list, for the diagnostics report.
-    listed_engines: [EngineDiagnostics; 2],
+    /// TachiAI in the last health check's engine list, for the diagnostics
+    /// report.
+    tachiai_diagnostics: EngineDiagnostics,
     active_jobs: usize,
     open_popover: Option<HeaderPopover>,
     settings_modal_busy: ModalBusyLock,
@@ -589,7 +583,7 @@ impl AppShell {
             play_defaults: None,
             engine_status: FooterEngineStatus::default(),
             engine_versions: (None, None),
-            listed_engines: LISTED_ENGINE_IDS.map(|id| listed_engine_diagnostics(None, id)),
+            tachiai_diagnostics: listed_engine_diagnostics(None, "tachiai"),
             active_jobs: 0,
             open_popover: None,
             settings_modal_busy: ModalBusyLock::new_entity(false, cx),
@@ -861,7 +855,6 @@ impl AppShell {
                 }
                 self.engine_status.gnubg_health = EngineHealth::Unavailable;
                 self.engine_status.neongammon_health = EngineHealth::Unavailable;
-                self.engine_status.neongammon_native_health = EngineHealth::Unavailable;
                 cx.notify();
                 return;
             }
@@ -876,7 +869,6 @@ impl AppShell {
             });
         self.engine_status.gnubg_health = EngineHealth::Busy;
         self.engine_status.neongammon_health = EngineHealth::Busy;
-        self.engine_status.neongammon_native_health = EngineHealth::Busy;
         cx.notify();
 
         if let Some(themes_dir) = themes_dir_for_scan
@@ -996,8 +988,6 @@ impl AppShell {
                             cx.set_global(app_ctx);
                             shell.engine_status.gnubg_health = EngineHealth::Unavailable;
                             shell.engine_status.neongammon_health = EngineHealth::Unavailable;
-                            shell.engine_status.neongammon_native_health =
-                                EngineHealth::Unavailable;
                         }
                     }
                 }
@@ -1037,7 +1027,7 @@ impl AppShell {
                             .find(|e| e.id == "gnubg")
                             .and_then(|e| e.version.clone()),
                         list.iter()
-                            .find(|e| e.id == "bgsage")
+                            .find(|e| e.id == "neongammon")
                             .and_then(|e| e.version.clone()),
                     );
                 } else if let Ok(Err(err)) = &result {
@@ -1048,8 +1038,7 @@ impl AppShell {
                     Ok(Ok(list)) => list.as_slice(),
                     _ => &[],
                 };
-                shell.listed_engines =
-                    LISTED_ENGINE_IDS.map(|id| listed_engine_diagnostics(Some(listed), id));
+                shell.tachiai_diagnostics = listed_engine_diagnostics(Some(listed), "tachiai");
                 shell.set_engine_status(
                     FooterEngineStatus {
                         // Settings can verify GNUbg while the startup probe is running.
@@ -1058,8 +1047,7 @@ impl AppShell {
                         } else {
                             shell.engine_status.gnubg_health
                         },
-                        neongammon_health: health("bgsage"),
-                        neongammon_native_health: health("neongammon"),
+                        neongammon_health: health("neongammon"),
                     },
                     cx,
                 );
@@ -2150,8 +2138,7 @@ impl AppShell {
                 version: self.engine_versions.1.clone(),
                 fork_url: None,
             },
-            neongammon_native: self.listed_engines[0].clone(),
-            tachiai: self.listed_engines[1].clone(),
+            tachiai: self.tachiai_diagnostics.clone(),
             active_analysis_jobs: self.active_jobs,
             tracked_bulk_job_ids,
             active_play_session_id,
@@ -3138,15 +3125,10 @@ impl Render for ShellFooterView {
             "GNUbg",
             self.state.engine_status.gnubg_health,
         );
-        let sage_label = FooterEngineStatus::engine_label(
-            locale,
-            "NeonGammon",
-            self.state.engine_status.neongammon_health,
-        );
-        let native_label = FooterEngineStatus::engine_label(
+        let neongammon_label = FooterEngineStatus::engine_label(
             locale,
             "NeonGammon (native)",
-            self.state.engine_status.neongammon_native_health,
+            self.state.engine_status.neongammon_health,
         );
         let palette_label = I18n::t(locale, "ui-appearance", p.id.as_str());
         let mode_label = I18n::t(
@@ -3162,7 +3144,6 @@ impl Render for ShellFooterView {
         );
         let shell_engines_a = self.shell.clone();
         let shell_engines_b = self.shell.clone();
-        let shell_engines_c = self.shell.clone();
         let shell_appearance = self.shell.clone();
         let shell_jobs = self.shell.clone();
 
@@ -3170,14 +3151,8 @@ impl Render for ShellFooterView {
             .use_keyed_state("footer-gnubg-trigger-focus", cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
-        let sage_focus = window
+        let neongammon_focus = window
             .use_keyed_state("footer-neongammon-trigger-focus", cx, |_, cx| {
-                cx.focus_handle()
-            })
-            .read(cx)
-            .clone();
-        let native_focus = window
-            .use_keyed_state("footer-neongammon-native-trigger-focus", cx, |_, cx| {
                 cx.focus_handle()
             })
             .read(cx)
@@ -3241,8 +3216,8 @@ impl Render for ShellFooterView {
                         .child(
                             gpui_kit::base::Button::new("footer-neongammon-trigger")
                                 .tab_stop(true)
-                                .track_focus(&sage_focus)
-                                .accessibility_label(sage_label.clone())
+                                .track_focus(&neongammon_focus)
+                                .accessibility_label(neongammon_label.clone())
                                 .px(px(6.0))
                                 .py(px(2.0))
                                 .rounded(px(4.0))
@@ -3264,38 +3239,7 @@ impl Render for ShellFooterView {
                                     EngineStatusDot::new(
                                         "footer-neongammon-status",
                                         self.state.engine_status.neongammon_health,
-                                        sage_label,
-                                    )
-                                    .palette(p),
-                                ),
-                        )
-                        .child(
-                            gpui_kit::base::Button::new("footer-neongammon-native-trigger")
-                                .tab_stop(true)
-                                .track_focus(&native_focus)
-                                .accessibility_label(native_label.clone())
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(transparent)
-                                .focus_visible(move |s| s.border_2().border_color(p.accent))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.surface_alt))
-                                .on_click(move |_, window, cx| {
-                                    let _ = shell_engines_c.update(cx, |s, cx| {
-                                        s.open_settings_modal_at(
-                                            SettingsCategory::Engines,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                })
-                                .child(
-                                    EngineStatusDot::new(
-                                        "footer-neongammon-native-status",
-                                        self.state.engine_status.neongammon_native_health,
-                                        native_label,
+                                        neongammon_label,
                                     )
                                     .palette(p),
                                 ),
@@ -4355,7 +4299,6 @@ mod tests {
             assert!(window.find("version-info-view").visible());
             assert!(window.find("version-open-github").visible());
             assert!(window.find("version-check-gnubg").visible());
-            assert!(window.find("version-check-sage").visible());
             assert!(window.find("version-details-toggle").visible());
             assert!(window.find("version-copy-btn").visible());
             assert!(window.try_find("version-details-content").is_none());

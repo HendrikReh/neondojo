@@ -208,7 +208,6 @@ pub struct DiagnosticsSnapshot {
     pub storage: StorageDiagnostics,
     pub gnubg: EngineDiagnostics,
     pub neongammon: EngineDiagnostics,
-    pub neongammon_native: EngineDiagnostics,
     pub tachiai: EngineDiagnostics,
     pub active_analysis_jobs: usize,
     pub tracked_bulk_job_ids: Vec<Uuid>,
@@ -289,10 +288,6 @@ impl DiagnosticsSnapshot {
         };
         lines.push(format!("GNU Backgammon: {}", engine_text(&self.gnubg)));
         lines.push(format!("NeonGammon: {}", engine_text(&self.neongammon)));
-        lines.push(format!(
-            "NeonGammon (native): {}",
-            engine_text(&self.neongammon_native)
-        ));
         lines.push(format!("TachiAI: {}", engine_text(&self.tachiai)));
 
         if let Some(url) = self.neongammon.fork_url.as_deref() {
@@ -700,14 +695,8 @@ mod tests {
             neongammon: EngineDiagnostics {
                 available: true,
                 status: "Ready".into(),
-                version: Some("NeonGammon 3.2.2".into()),
+                version: Some("NeonGammon (native) 4.1.0; model abcd".into()),
                 fork_url: Some("https://github.com/HendrikReh/neongammon/commit/81aec61".into()),
-            },
-            neongammon_native: EngineDiagnostics {
-                available: true,
-                status: "Ready".into(),
-                version: Some("4.1.0; model abcd".into()),
-                fork_url: None,
             },
             tachiai: EngineDiagnostics {
                 available: false,
@@ -726,8 +715,7 @@ mod tests {
         assert!(report.contains("2.0.0"));
         assert!(report.contains("abc1234"));
         assert!(report.contains("GNU Backgammon 1.08.003"));
-        assert!(report.contains("NeonGammon 3.2.2"));
-        assert!(report.contains("NeonGammon (native): 4.1.0; model abcd"));
+        assert!(report.contains("NeonGammon: NeonGammon (native) 4.1.0; model abcd"));
         assert!(report.contains("TachiAI: Unavailable"));
         assert!(report.contains(&job_id.to_string()));
         assert!(report.contains(&session_id.to_string()));

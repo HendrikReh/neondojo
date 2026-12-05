@@ -294,7 +294,7 @@
       "changes": [
         {
           "path": "play.engine",
-          "value": "bgsage"
+          "value": "neongammon"
         },
         {
           "path": "play.plies",

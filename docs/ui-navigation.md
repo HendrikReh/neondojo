@@ -424,8 +424,8 @@ Coach pauses for checker errors and missed doubles, and sets the initial Tutor
 warning threshold.
 
 **Engines** (**Engines on this computer**) is a dedicated category showing
-availability for GNUbg and NeonGammon, their local installation paths and
-verification controls, the per-engine thread limits with explicit default counts
+availability for GNUbg and NeonGammon (native), the GNUbg executable path and
+**Check installation**, the per-engine thread limits with explicit default counts
 (**Default (1)**, **Default (4)**, **Default (2)**), and **Simultaneous analysis
 jobs**.
 
@@ -447,8 +447,7 @@ in another window, **Apply** retries the changed settings against that version.
 **Apply** saves the draft and keeps the current category open. Board theme
 changes appear immediately on the open board. Choose **Close** to return to
 the workspace. If an earlier automatic save is in conflict, unrelated
-edits remain available for recovery in **Profiles**. **Verify and save** stores
-the NeonGammon Python path on the NeonDojo computer.
+edits remain available for recovery in **Profiles**.
 
 ## Profiles in navigation
 
@@ -510,9 +509,9 @@ minus sign, and zero uses the regular text color.
 After **Replace database**, the backend checks the archive again and validates
 the rows during the restore transaction. Reload NeonDojo after success.
 
-**NeonDojo → About NeonDojo** shows the build, copyright and license, and the four engines. **Technical details** gives access
-to the full commit, the engine version output, and the source commit for
-recognized NeonGammon forks. **Copy version information** copies the report.
+**NeonDojo → About NeonDojo** shows the build, copyright and license, and the three engines: GNU Backgammon, NeonGammon (native) and TachiAI. **Technical details** gives access
+to the full commit, the engine version output, and the source commit of the
+bundled NeonGammon release. **Copy version information** copies the report.
 
 ## Dice equity
 

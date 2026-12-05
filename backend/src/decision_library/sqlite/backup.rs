@@ -461,7 +461,6 @@ struct HostBookSettings {
 struct HostSettings {
     app: Option<HostAppSettings>,
     book: Option<HostBookSettings>,
-    open_sage_python: String,
 }
 
 fn load_host_settings(host_path: Option<&Path>) -> Result<HostSettings> {
@@ -506,23 +505,7 @@ fn load_host_settings(host_path: Option<&Path>) -> Result<HostSettings> {
     } else {
         None
     };
-    let open_sage_python = if is_regular_table(&host, "engine_installations")? {
-        host.query_row(
-            "SELECT python_path FROM engine_installations
-             WHERE engine_id='bgsage' AND snapshot IS NOT NULL LIMIT 1",
-            [],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()?
-        .unwrap_or_default()
-    } else {
-        String::new()
-    };
-    Ok(HostSettings {
-        app,
-        book,
-        open_sage_python,
-    })
+    Ok(HostSettings { app, book })
 }
 
 fn sanitize_staged_restore(db: &mut Connection, host_path: Option<&Path>) -> Result<()> {
@@ -543,14 +526,12 @@ fn preserve_host_settings(
 ) -> Result<()> {
     let has_app = is_regular_table(tx, "app_settings")?;
     let has_book = is_regular_table(tx, "opening_book_settings")?;
-    let has_installations = is_regular_table(tx, "engine_installations")?;
     let has_config_state = is_regular_table(tx, "configuration_state")?;
     let has_config_profiles = is_regular_table(tx, "configuration_profiles")?;
     let has_play_sessions = is_regular_table(tx, "play_sessions")?;
     let has_engine_runs = is_regular_table(tx, "engine_match_runs")?;
     if !(has_app
         || has_book
-        || has_installations
         || has_config_state
         || has_config_profiles
         || has_play_sessions
@@ -578,7 +559,6 @@ fn preserve_host_settings(
         .map(|book| book.xg_path.as_str())
         .filter(|path| !path.is_empty())
         .unwrap_or(&default_xg);
-    let open_sage_python = host.open_sage_python.as_str();
 
     if has_app {
         if let Some(app) = &host.app {
@@ -633,20 +613,6 @@ fn preserve_host_settings(
         )?;
     }
 
-    if has_installations {
-        if open_sage_python.is_empty() {
-            tx.execute(
-                "DELETE FROM engine_installations WHERE engine_id='bgsage'",
-                [],
-            )?;
-        } else {
-            tx.execute(
-                "UPDATE engine_installations SET python_path=?1 WHERE engine_id='bgsage'",
-                [open_sage_python],
-            )?;
-        }
-    }
-
     if has_config_state {
         tx.execute(
             "UPDATE configuration_state
@@ -684,14 +650,6 @@ fn preserve_host_settings(
                 ),
                 [],
             )?;
-            tx.execute(
-                &format!(
-                    "UPDATE play_sessions
-                     SET state = json_set(state, '$.engine_snapshots.{part}.open_sage.python', ?1)
-                     WHERE json_type(state, '$.engine_snapshots.{part}.open_sage') = 'object'"
-                ),
-                [open_sage_python],
-            )?;
         }
     }
 
@@ -704,14 +662,6 @@ fn preserve_host_settings(
                      WHERE json_type(engines, '$.{side}') = 'object'"
                 ),
                 [gnubg_path],
-            )?;
-            tx.execute(
-                &format!(
-                    "UPDATE engine_match_runs
-                     SET engines = json_set(engines, '$.{side}.open_sage.python', ?1)
-                     WHERE json_type(engines, '$.{side}.open_sage') = 'object'"
-                ),
-                [open_sage_python],
             )?;
         }
     }
@@ -1341,14 +1291,8 @@ mod tests {
                  path TEXT NOT NULL,
                  xg_path TEXT NOT NULL
              );
-             CREATE TABLE engine_installations (
-                 engine_id TEXT PRIMARY KEY,
-                 python_path TEXT NOT NULL,
-                 snapshot TEXT
-             );
              INSERT INTO app_settings VALUES (1, '/host/bin/gnubg', '1.08', 6, 4, 2, 2, 3);
-             INSERT INTO opening_book_settings VALUES (1, '/host/books/bg.db', '/host/books/xg.db');
-             INSERT INTO engine_installations VALUES ('bgsage', '/host/venv/bin/python', '{}');",
+             INSERT INTO opening_book_settings VALUES (1, '/host/books/bg.db', '/host/books/xg.db');",
         )?;
         drop(host);
 
@@ -1369,11 +1313,6 @@ mod tests {
                  singleton INTEGER PRIMARY KEY,
                  path TEXT NOT NULL,
                  xg_path TEXT NOT NULL
-             );
-             CREATE TABLE engine_installations (
-                 engine_id TEXT PRIMARY KEY,
-                 python_path TEXT NOT NULL,
-                 snapshot TEXT
              );
              CREATE TABLE configuration_state (
                  id INTEGER PRIMARY KEY,
@@ -1438,12 +1377,11 @@ mod tests {
 
              INSERT INTO app_settings VALUES (1, '/evil/gnubg', '0.1', 99, 99, 99, 99, 99);
              INSERT INTO opening_book_settings VALUES (1, '/evil/bg.db', '/evil/xg.db');
-             INSERT INTO engine_installations VALUES ('bgsage', '/evil/python', '{}');
              INSERT INTO configuration_state VALUES (1, '{\"opening_book\":{\"path\":\"/evil/bg.db\",\"xg_path\":\"/evil/xg.db\"}}');
              INSERT INTO configuration_profiles VALUES (1, '{\"opening_book\":{\"path\":\"/evil/bg.db\",\"xg_path\":\"/evil/xg.db\"}}');
-             INSERT INTO play_sessions VALUES (1, '/evil/gnubg', '{\"engine_snapshots\":{\"rules\":{\"gnubg_path\":\"/evil/gnubg\",\"open_sage\":{\"python\":\"/evil/python\"}},\"bot\":{\"gnubg_path\":\"/evil/gnubg\"},\"analysis\":{\"open_sage\":{\"python\":\"/evil/python\"}}}}');
+             INSERT INTO play_sessions VALUES (1, '/evil/gnubg', '{\"engine_snapshots\":{\"rules\":{\"gnubg_path\":\"/evil/gnubg\"},\"bot\":{\"gnubg_path\":\"/evil/gnubg\"},\"analysis\":{}}}');
              INSERT INTO engine_match_runs VALUES
-                 (1, 'running', NULL, 'tok', '2099-01-01', '{\"a\":{\"gnubg_path\":\"/evil/gnubg\",\"open_sage\":{\"python\":\"/evil/python\"}},\"b\":{\"gnubg_path\":\"/evil/gnubg\"}}'),
+                 (1, 'running', NULL, 'tok', '2099-01-01', '{\"a\":{\"gnubg_path\":\"/evil/gnubg\"},\"b\":{\"gnubg_path\":\"/evil/gnubg\"}}'),
                  (2, 'completed', NULL, NULL, NULL, '{\"a\":{\"gnubg_path\":\"/evil/gnubg\"}}');
              INSERT INTO anki_auto_sync VALUES (1, 'Backgammon');
              INSERT INTO score_practice_profiles VALUES (1, 'default');
@@ -1482,13 +1420,6 @@ mod tests {
             ("/host/books/bg.db", "/host/books/xg.db")
         );
 
-        let python: String = staged.query_row(
-            "SELECT python_path FROM engine_installations WHERE engine_id='bgsage'",
-            [],
-            |r| r.get(0),
-        )?;
-        assert_eq!(python, "/host/venv/bin/python");
-
         let config_state: String = staged.query_row(
             "SELECT current_configuration FROM configuration_state WHERE id=1",
             [],
@@ -1509,7 +1440,7 @@ mod tests {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         assert_eq!(ps_gnubg, "/host/bin/gnubg");
-        assert!(ps_state.contains("/host/bin/gnubg") && ps_state.contains("/host/venv/bin/python"));
+        assert!(ps_state.contains("/host/bin/gnubg"));
         assert!(!ps_state.contains("/evil/"));
 
         let (run1_status, run1_err, run1_lease, run1_engines): (
@@ -1528,7 +1459,7 @@ mod tests {
             Some(crate::jobs::RESTORE_INTERRUPTED_ERROR)
         );
         assert!(run1_lease.is_none());
-        assert!(!run1_engines.contains("/evil/") && run1_engines.contains("/host/venv/bin/python"));
+        assert!(!run1_engines.contains("/evil/") && run1_engines.contains("/host/bin/gnubg"));
 
         let run2_status: String =
             staged.query_row("SELECT status FROM engine_match_runs WHERE id=2", [], |r| {
@@ -1598,7 +1529,7 @@ mod tests {
 
         // 3. Without a host DB, foreign paths fall back to safe host defaults.
         staged.execute(
-            "UPDATE play_sessions SET gnubg_path='/evil/gnubg', state='{\"engine_snapshots\":{\"rules\":{\"gnubg_path\":\"/evil/gnubg\",\"open_sage\":{\"python\":\"/evil/python\"}}}}'",
+            "UPDATE play_sessions SET gnubg_path='/evil/gnubg', state='{\"engine_snapshots\":{\"rules\":{\"gnubg_path\":\"/evil/gnubg\"}}}'",
             [],
         )?;
         sanitize_staged_restore(&mut staged, None)?;
@@ -1609,11 +1540,6 @@ mod tests {
         )?;
         assert_eq!(fallback_gnubg, "gnubg");
         assert!(!fallback_state.contains("/evil/"));
-        let remaining_installs: i64 =
-            staged.query_row("SELECT count(*) FROM engine_installations", [], |r| {
-                r.get(0)
-            })?;
-        assert_eq!(remaining_installs, 0);
         Ok(())
     }
 }

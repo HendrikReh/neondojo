@@ -2,22 +2,20 @@
 //! capabilities of every supported engine.
 //!
 //! Stored data, settings and HTTP contracts keep the engine ID strings
-//! (`gnubg`, `bgsage`, `neongammon`, `tachiai`). Code parses them into
-//! [`EngineId`] and asks a
-//! capability instead of comparing strings, so each rule that differs between
-//! engines is decided once here and a new engine is a compile error at every
-//! decision it has to make. Unknown IDs parse to `None` and fail closed; no
+//! (`gnubg`, `neongammon`, `tachiai`). Code parses them into [`EngineId`] and
+//! asks a capability instead of comparing strings, so each rule that differs
+//! between engines is decided once here and a new engine is a compile error at
+//! every decision it has to make. Unknown IDs parse to `None` and fail closed; no
 //! caller falls back to another engine.
 
 use anyhow::{Result, anyhow};
 
-/// One supported engine. The internal NeonGammon ID stays `bgsage` in stored
-/// snapshots, settings and APIs; only its display names say NeonGammon.
-/// `neongammon` is the Rust port of the same release, run in process.
+/// One supported engine. `neongammon` is NeonDojo's Rust port of
+/// NeonGammon 4.1.0, run in process. The Python NeonGammon (`bgsage`) was
+/// retired with its data (migration 0113); its ID no longer parses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum EngineId {
     Gnubg,
-    NeonGammon,
     NeonGammonNative,
     /// The native port of BGBlitz's evaluator, reading the weights of a
     /// local BGBlitz install.
@@ -25,16 +23,15 @@ pub(crate) enum EngineId {
 }
 
 impl EngineId {
-    /// Either NeonGammon runtime: the Python wheel or the Rust port.
+    /// NeonGammon, as opposed to GNUbg.
     pub(crate) const fn is_neongammon(self) -> bool {
-        matches!(self, Self::NeonGammon | Self::NeonGammonNative)
+        matches!(self, Self::NeonGammonNative)
     }
 
     /// Stored engine ID.
     pub(crate) const fn id(self) -> &'static str {
         match self {
             Self::Gnubg => "gnubg",
-            Self::NeonGammon => "bgsage",
             Self::NeonGammonNative => "neongammon",
             Self::TachiAi => "tachiai",
         }
@@ -43,7 +40,6 @@ impl EngineId {
     pub(crate) fn parse(id: &str) -> Option<Self> {
         match id {
             "gnubg" => Some(Self::Gnubg),
-            "bgsage" => Some(Self::NeonGammon),
             "neongammon" => Some(Self::NeonGammonNative),
             "tachiai" => Some(Self::TachiAi),
             _ => None,
@@ -59,7 +55,6 @@ impl EngineId {
     pub(crate) const fn display_name(self) -> &'static str {
         match self {
             Self::Gnubg => "GNUbg",
-            Self::NeonGammon => "NeonGammon",
             Self::NeonGammonNative => "NeonGammon (native)",
             Self::TachiAi => "TachiAI",
         }
@@ -69,7 +64,6 @@ impl EngineId {
     pub(crate) const fn product_name(self) -> &'static str {
         match self {
             Self::Gnubg => "GNU Backgammon",
-            Self::NeonGammon => "NeonGammon",
             Self::NeonGammonNative => "NeonGammon (native)",
             Self::TachiAi => "TachiAI",
         }
@@ -95,40 +89,37 @@ impl EngineId {
     pub(crate) const fn is_rules_engine(self) -> bool {
         match self {
             Self::Gnubg => true,
-            Self::NeonGammon | Self::NeonGammonNative | Self::TachiAi => false,
+            Self::NeonGammonNative | Self::TachiAi => false,
         }
     }
 
     /// Whether the engine plays: bot play and engine duels.
     pub(crate) const fn plays(self) -> bool {
         match self {
-            Self::Gnubg | Self::NeonGammon | Self::NeonGammonNative | Self::TachiAi => true,
+            Self::Gnubg | Self::NeonGammonNative | Self::TachiAi => true,
         }
     }
 
     /// Whether the GNUbg `set threads` settings apply to this engine.
-    /// NeonGammon threads come from its own verified profile; both NeonGammon
-    /// runtimes share its thread settings.
+    /// NeonGammon threads come from its own verified profile.
     pub(crate) const fn uses_gnubg_threads(self) -> bool {
         self.is_rules_engine()
     }
 
     /// Whether selecting this engine requires a verified NeonGammon profile
-    /// for the requested depth and thread count: a sidecar installation, or
-    /// the bundled assets of the native engine.
+    /// for the requested depth and thread count: the bundled assets checked.
     pub(crate) const fn requires_verified_profile(self) -> bool {
         match self {
             Self::Gnubg | Self::TachiAi => false,
-            Self::NeonGammon | Self::NeonGammonNative => true,
+            Self::NeonGammonNative => true,
         }
     }
 
-    /// Whether the engine offers named opponent presets at all. The installed
-    /// package decides availability (`SageSnapshot::supports_difficulty_presets`).
+    /// Whether the engine offers named opponent presets.
     pub(crate) const fn has_difficulty_presets(self) -> bool {
         match self {
             Self::Gnubg | Self::TachiAi => false,
-            Self::NeonGammon | Self::NeonGammonNative => true,
+            Self::NeonGammonNative => true,
         }
     }
 
@@ -136,7 +127,7 @@ impl EngineId {
     pub(crate) const fn supports_top_two(self, plies: i32) -> bool {
         match self {
             Self::Gnubg | Self::TachiAi => false,
-            Self::NeonGammon | Self::NeonGammonNative => plies == 2,
+            Self::NeonGammonNative => plies == 2,
         }
     }
 
@@ -145,7 +136,7 @@ impl EngineId {
     pub(crate) const fn practice_max_plies(self) -> i32 {
         match self {
             Self::Gnubg => 3,
-            Self::NeonGammon | Self::NeonGammonNative | Self::TachiAi => 2,
+            Self::NeonGammonNative | Self::TachiAi => 2,
         }
     }
 
@@ -155,7 +146,7 @@ impl EngineId {
     pub(crate) const fn play_plies_for_override(self) -> Option<i32> {
         match self {
             Self::Gnubg | Self::TachiAi => None,
-            Self::NeonGammon | Self::NeonGammonNative => Some(2),
+            Self::NeonGammonNative => Some(2),
         }
     }
 }
@@ -169,9 +160,8 @@ pub(crate) fn display_name(engine_id: &str) -> Option<&'static str> {
 mod tests {
     use super::EngineId;
 
-    const ALL: [EngineId; 4] = [
+    const ALL: [EngineId; 3] = [
         EngineId::Gnubg,
-        EngineId::NeonGammon,
         EngineId::NeonGammonNative,
         EngineId::TachiAi,
     ];
@@ -181,8 +171,9 @@ mod tests {
         for engine in ALL {
             assert_eq!(EngineId::parse(engine.id()), Some(engine));
         }
-        assert_eq!(EngineId::NeonGammon.id(), "bgsage");
         assert_eq!(EngineId::NeonGammonNative.id(), "neongammon");
+        // The retired Python NeonGammon fails closed.
+        assert_eq!(EngineId::parse("bgsage"), None);
         assert_eq!(EngineId::TachiAi.id(), "tachiai");
         assert_eq!(EngineId::parse("TachiAI"), None);
         assert_eq!(EngineId::parse("NeonGammon"), None);
@@ -193,7 +184,7 @@ mod tests {
     #[test]
     fn names_stay_user_facing() {
         assert_eq!(super::display_name("gnubg"), Some("GNUbg"));
-        assert_eq!(super::display_name("bgsage"), Some("NeonGammon"));
+        assert_eq!(super::display_name("bgsage"), None);
         assert_eq!(
             super::display_name("neongammon"),
             Some("NeonGammon (native)")
@@ -229,8 +220,6 @@ mod tests {
         }
         assert_eq!(EngineId::Gnubg.default_threads("analysis"), 1);
         assert_eq!(EngineId::Gnubg.default_threads("play"), 1);
-        assert_eq!(EngineId::NeonGammon.default_threads("analysis"), 4);
-        assert_eq!(EngineId::NeonGammon.default_threads("play"), 2);
         assert_eq!(EngineId::NeonGammonNative.default_threads("analysis"), 4);
         assert_eq!(EngineId::NeonGammonNative.default_threads("play"), 2);
     }
@@ -238,11 +227,8 @@ mod tests {
     #[test]
     fn capabilities_match_the_engines() {
         assert!(EngineId::Gnubg.is_rules_engine());
-        assert!(!EngineId::NeonGammon.is_rules_engine());
-        assert!(EngineId::NeonGammon.supports_top_two(2));
-        assert!(!EngineId::NeonGammon.supports_top_two(3));
+        assert!(!EngineId::NeonGammonNative.supports_top_two(3));
         assert!(!EngineId::Gnubg.supports_top_two(2));
-        assert!(EngineId::NeonGammon.requires_verified_profile());
         assert!(EngineId::NeonGammonNative.requires_verified_profile());
         assert!(EngineId::NeonGammonNative.supports_top_two(2));
         assert!(!EngineId::NeonGammonNative.is_rules_engine());

@@ -1423,31 +1423,19 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
         Engine::new("/fallback/gnubg".into()),
     ));
     let duel_id = uuid::Uuid::new_v4();
+    let profile =
+        |plies| serde_json::to_value(neondojo::engines::SageSnapshot::native(plies, 2)).unwrap();
     let engines = serde_json::json!({
         "rules_version": "GNU Backgammon 1.08",
         "a": {
-            "engine_id": "bgsage",
+            "engine_id": "neongammon",
             "gnubg_path": "/attacker/gnubg-a",
-            "open_sage": {
-                "python": "/attacker/python-a",
-                "package_version": "4.0.0",
-                "artifact_fingerprint": "a".repeat(64),
-                "threads": 2,
-                "plies": 2,
-                "adapter_version": 1
-            }
+            "open_sage": profile(2)
         },
         "b": {
-            "engine_id": "bgsage",
+            "engine_id": "neongammon",
             "gnubg_path": "/attacker/gnubg-b",
-            "open_sage": {
-                "python": "/attacker/python-b",
-                "package_version": "4.0.0",
-                "artifact_fingerprint": "a".repeat(64),
-                "threads": 2,
-                "plies": 3,
-                "adapter_version": 1
-            }
+            "open_sage": profile(3)
         }
     });
     sqlx::query(
@@ -1461,7 +1449,7 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
     .unwrap();
     let archive = export_archive(&app).await;
 
-    // Configure destination host paths with a verified NeonGammon installation.
+    // Configure the destination host's GNUbg path.
     sqlx::query(
         "INSERT INTO app_settings(singleton,gnubg_path) VALUES(true,'/host/gnubg')
          ON CONFLICT(singleton) DO UPDATE SET gnubg_path=EXCLUDED.gnubg_path",
@@ -1469,29 +1457,9 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
     .execute(&pool)
     .await
     .unwrap();
-    let host_snapshot = serde_json::json!({
-        "python": "/host/neongammon/python",
-        "package_version": "4.0.0",
-        "artifact_fingerprint": "b".repeat(64),
-        "threads": 2,
-        "plies": 2,
-        "adapter_version": 1
-    });
-    sqlx::query(
-        "UPDATE engine_installations SET python_path='/host/neongammon/python',snapshot=$1
-         WHERE engine_id='bgsage'",
-    )
-    .bind(&host_snapshot)
-    .execute(&pool)
-    .await
-    .unwrap();
 
     assert_eq!(
-        app.clone()
-            .oneshot(restore(archive.clone(), true))
-            .await
-            .unwrap()
-            .status(),
+        app.oneshot(restore(archive, true)).await.unwrap().status(),
         StatusCode::NO_CONTENT
     );
     let (status, rebound): (String, serde_json::Value) =
@@ -1503,33 +1471,8 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
     assert_eq!(status, "cancelled");
     for side in ["a", "b"] {
         assert_eq!(rebound[side]["gnubg_path"], "/host/gnubg");
-        assert_eq!(
-            rebound[side]["open_sage"]["python"],
-            "/host/neongammon/python"
-        );
-    }
-
-    // Without a verified destination NeonGammon installation, open_sage.python clears to "".
-    sqlx::query(
-        "UPDATE engine_installations SET python_path='/unverified/python',snapshot=NULL
-         WHERE engine_id='bgsage'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        app.oneshot(restore(archive, true)).await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
-    let rebound_unverified: serde_json::Value =
-        sqlx::query_scalar("SELECT engines FROM engine_match_runs WHERE id=$1")
-            .bind(duel_id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    for side in ["a", "b"] {
-        assert_eq!(rebound_unverified[side]["gnubg_path"], "/host/gnubg");
-        assert_eq!(rebound_unverified[side]["open_sage"]["python"], "");
+        // The native profile names no host path and is restored unchanged.
+        assert_eq!(rebound[side]["open_sage"], engines[side]["open_sage"]);
     }
 }
 

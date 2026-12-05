@@ -127,7 +127,7 @@ fn dice_tab_state_auto_starts_never_loops_on_error_and_stays_silent_after_delete
     let pos_a = Uuid::new_v4();
     let pos_b = Uuid::new_v4();
     let gnubg = MatchAnalysisEngine::Gnubg;
-    let sage = MatchAnalysisEngine::Bgsage;
+    let sage = MatchAnalysisEngine::NeonGammonNative;
 
     let mut state = DiceTabState::Idle;
 
@@ -1539,7 +1539,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         jobs.update(cx, |jobs, cx| {
             jobs.engines = vec![
                 engine_info("gnubg", "GNUbg", vec![1, 2, 3, 4, 5]),
-                engine_info("bgsage", "NeonGammon", vec![2, 4]),
+                engine_info("neongammon", "NeonGammon (native)", vec![2, 4]),
             ];
             cx.notify();
         });
@@ -1597,7 +1597,10 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         assert!(jobs.read(cx).estimate.is_none());
         window.render_frame(cx);
         assert_eq!(
-            window.within(engines).find_by_label("NeonGammon").checked(),
+            window
+                .within(engines)
+                .find_by_label("NeonGammon (native)")
+                .checked(),
             Some(true)
         );
         assert_depth_radios(window, depths, &[("2-ply", false), ("4-ply", true)]);
@@ -1608,7 +1611,7 @@ fn single_match_analysis_radios_follow_engine_capabilities(cx: &mut TestAppConte
         assert!(jobs.read(cx).options.scope_current_game);
         assert_eq!(
             window.find("analysis-start-btn").label(),
-            Some("Analyze (NeonGammon 2-ply)")
+            Some("Analyze (NeonGammon (native) 2-ply)")
         );
         window.within(engines).click(0usize, cx);
         window.render_frame(cx);
@@ -1680,21 +1683,23 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
             jobs.update(cx, |jobs, cx| {
                 jobs.engines = vec![
                     engine_info("gnubg", "GNUbg", vec![1, 3, 4, 5]),
-                    engine_info("bgsage", "NeonGammon", vec![2, 4]),
-                    engine_info("neongammon", "NeonGammon (native)", vec![1, 2, 3, 4]),
+                    engine_info("neongammon", "NeonGammon (native)", vec![2, 4]),
                 ];
                 jobs.open_recalculate_dialog(
                     position_id,
                     kind,
-                    MatchAnalysisEngine::Bgsage,
+                    MatchAnalysisEngine::NeonGammonNative,
                     window,
                     cx,
                 );
             });
             window.render_frame(cx);
-            // The match default is GNUbg at 3-ply, but this position opens on NeonGammon.
+            // The match default is GNUbg at 3-ply, but this position opens on NeonGammon (native).
             assert_eq!(
-                window.within(engines).find_by_label("NeonGammon").checked(),
+                window
+                    .within(engines)
+                    .find_by_label("NeonGammon (native)")
+                    .checked(),
                 Some(true)
             );
             assert_depth_radios(window, depths, &[("2-ply", false), ("4-ply", true)]);
@@ -1726,14 +1731,14 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
             });
             window.render_frame(cx);
             assert_eq!(window.within(engines).find(0usize).disabled(), Some(true));
-            // GNUbg, NeonGammon, NeonGammon (native) and TachiAI; NeonGammon
+            // GNUbg, NeonGammon (native) and TachiAI; NeonGammon (native)
             // reports no depths.
             assert_eq!(
                 window
                     .within("recalc-dialog-body")
                     .find_all_by_role(Role::RadioButton)
                     .len(),
-                4
+                3
             );
             window.click("recalc-submit", cx);
             window.render_frame(cx);
@@ -2015,17 +2020,23 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
         entity.update(cx, |ws, cx| {
             ws.catalog_selected = ws.catalog_items.pop();
             ws.job_controller.update(cx, |jobs, _| {
-                jobs.options.engine = MatchAnalysisEngine::Bgsage
+                jobs.options.engine = MatchAnalysisEngine::NeonGammonNative
             });
-            assert_eq!(ws.calculation_engine(cx), MatchAnalysisEngine::Bgsage);
+            assert_eq!(
+                ws.calculation_engine(cx),
+                MatchAnalysisEngine::NeonGammonNative
+            );
             assert_eq!(ws.position_result.as_ref().unwrap().engine, "GNUbg");
             let pending = DiceTabState::Submitting {
                 position_id: pos1_id,
-                engine: MatchAnalysisEngine::Bgsage,
+                engine: MatchAnalysisEngine::NeonGammonNative,
             };
             let previous = std::mem::replace(&mut ws.dice_state, pending);
             let controller = ws.job_controller.clone();
-            for engine in [MatchAnalysisEngine::Gnubg, MatchAnalysisEngine::Bgsage] {
+            for engine in [
+                MatchAnalysisEngine::Gnubg,
+                MatchAnalysisEngine::NeonGammonNative,
+            ] {
                 ws.on_job_event(
                     &controller,
                     &super::jobs::AnalysisJobEvent::DiceSubmissionFailed {
@@ -2038,7 +2049,7 @@ async fn headless_renders_welcome_drop_then_full_three_pane_tabs_dice_projection
                 );
                 assert_eq!(
                     matches!(ws.dice_state, DiceTabState::Failed { .. }),
-                    engine == MatchAnalysisEngine::Bgsage
+                    engine == MatchAnalysisEngine::NeonGammonNative
                 );
             }
             ws.dice_state = previous;
@@ -3882,8 +3893,8 @@ fn job_errors_format_in_german_via_domain_error_catalog(cx: &mut TestAppContext)
     err.body.code = Some("unavailable_resources".into());
     err.body.issues = Some(vec![ConfigurationIssue {
         path: "analysis.engine".into(),
-        code: "bgsage_unavailable".into(),
-        message: "The NeonGammon installation is unavailable".into(),
+        code: "engine_unavailable".into(),
+        message: "NeonGammon (native) is unavailable at the requested depth".into(),
         engine: None,
     }]);
 
@@ -3898,7 +3909,7 @@ fn job_errors_format_in_german_via_domain_error_catalog(cx: &mut TestAppContext)
         "expected German base message, got: {de}"
     );
     assert!(
-        de.contains("NeonGammon-Installation"),
+        de.contains("Die Engine ist nicht verfügbar."),
         "expected German issue message, got: {de}"
     );
     assert_ne!(de, en);

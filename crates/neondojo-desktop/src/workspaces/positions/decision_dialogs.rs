@@ -7,6 +7,11 @@ use super::practice_board::{CheckerPracticeDraft, position_to_board_position};
 use super::{spawn_facade_read, spawn_facade_write};
 use crate::app_context::themed_board;
 use crate::i18n::{current_locale, format_domain_error};
+use crate::keybindings::{
+    SplitterGrow, SplitterGrowFast, SplitterMax, SplitterMin, SplitterReset, SplitterShrink,
+    SplitterShrinkFast,
+};
+use crate::local_state::LocalUiState;
 use crate::review::cube_details::{CubeDecisionDetailsView, CubeEquityUnit, CubeEvaluationData};
 use crate::theme::{NeonPalette, NeonTheme, NeonTypographyExt};
 use crate::tokio_bridge::TokioBridge;
@@ -15,9 +20,17 @@ use crate::ui::banners::{BannerKind, StatusBanner};
 use crate::ui::deck_picker::deck_picker;
 use crate::ui::icons::ActionIconName;
 use crate::ui::modal::{ModalBusyLock, ModalConfig, ModalSize, open_modal_dialog};
+use crate::workspaces::study::common::{
+    DEFAULT_STUDY_BOARD_WIDTH, MAX_STUDY_BOARD_WIDTH, MIN_STUDY_BOARD_WIDTH,
+    MISTAKE_PRACTICE_CONTROLS_WIDTH, clamp_mistake_practice_board_width_for_viewport,
+    clamp_study_board_width, mistake_practice_modal_width_px, study_board_height_px,
+    update_local_ui_state,
+};
+use crate::workspaces::study::fsrs_review::{StudyBoardResizeProps, render_study_board_splitter};
 use gpui_kit::{
-    App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
+    App, AppContext, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
     base::StyledExt,
     component::WindowExt,
     component::input::{Input, InputState},
@@ -38,6 +51,7 @@ use neondojo::recurring_mistakes::{
 };
 use neondojo_board::{BoardEvent, BoardView, BoardViewMode};
 use neondojo_i18n::{I18n, Locale, Param, format_decimal, format_equity, localize_decision};
+use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -341,9 +355,8 @@ pub(crate) fn open_imported_practice(
     questions: Vec<ImportedPracticeQuestion>,
     library: Arc<DecisionLibrary>,
 ) {
-    let title = I18n::t(current_locale(cx), "recurring-mistakes", "practiceTitle");
     let busy = ModalBusyLock::new_entity(false, cx);
-    let body = cx.new(|cx| {
+    let dialog = cx.new(|cx| {
         DecisionPracticeDialogView::with_questions(
             None,
             questions
@@ -365,16 +378,7 @@ pub(crate) fn open_imported_practice(
             cx,
         )
     });
-    open_modal_dialog(
-        window,
-        cx,
-        ModalConfig::new(title)
-            .size(ModalSize::ExtraWide)
-            .busy_lock(busy),
-        move |_, _| body.clone().into_any_element(),
-        None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
-        None,
-    );
+    DecisionPracticeDialogView::open_modal(dialog, busy, window, cx);
 }
 
 pub(super) struct DecisionPracticeDialogView {
@@ -382,6 +386,11 @@ pub(super) struct DecisionPracticeDialogView {
     questions: Vec<RoundQuestion>,
     index: usize,
     board: Entity<BoardView>,
+    board_width: u32,
+    splitter_focus: FocusHandle,
+    dragging_splitter: bool,
+    drag_start_x: f32,
+    drag_start_width: u32,
     checker_draft: Option<CheckerPracticeDraft>,
     outcome: Option<DecisionPracticeOutcome>,
     busy: ModalBusyLock,
@@ -391,6 +400,36 @@ pub(super) struct DecisionPracticeDialogView {
 }
 
 impl DecisionPracticeDialogView {
+    pub(super) fn open_modal(
+        dialog: Entity<Self>,
+        busy: ModalBusyLock,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let title = I18n::t(current_locale(cx), "recurring-mistakes", "practiceTitle");
+        let width_view = dialog.clone();
+        let cancel_view = dialog.clone();
+        let body = dialog;
+        let cfg = ModalConfig::new(title)
+            .size(ModalSize::ExtraWide)
+            .dynamic_width(move |window, cx| width_view.read(cx).modal_width_px(window))
+            .on_request_close(Rc::new(move |_, window, cx| {
+                let canceled = cancel_view.update(cx, |v, cx| v.cancel_drag(cx));
+                if !canceled {
+                    window.close_dialog(cx);
+                }
+            }))
+            .busy_lock(busy);
+        open_modal_dialog(
+            window,
+            cx,
+            cfg,
+            move |_, _| body.clone().into_any_element(),
+            None::<fn(&mut Window, &mut App) -> gpui_kit::AnyElement>,
+            None,
+        );
+    }
+
     pub(super) fn new(
         facade: Option<BackendFacade>,
         questions: Vec<DecisionHitRow>,
@@ -453,11 +492,21 @@ impl DecisionPracticeDialogView {
             }
         });
 
+        let initial_board_width = clamp_study_board_width(
+            cx.try_global::<LocalUiState>()
+                .and_then(|s| s.study_board_width)
+                .unwrap_or(DEFAULT_STUDY_BOARD_WIDTH),
+        );
         let mut view = Self {
             facade,
             questions,
             index: 0,
             board,
+            board_width: initial_board_width,
+            splitter_focus: cx.focus_handle(),
+            dragging_splitter: false,
+            drag_start_x: 0.0,
+            drag_start_width: initial_board_width,
             checker_draft: None,
             outcome: None,
             busy,
@@ -467,6 +516,62 @@ impl DecisionPracticeDialogView {
         };
         view.prepare_current_question(cx);
         view
+    }
+
+    fn effective_board_width(&self, window: &Window) -> u32 {
+        let vp = window.viewport_size();
+        clamp_mistake_practice_board_width_for_viewport(
+            self.board_width,
+            f32::from(vp.width),
+            f32::from(vp.height),
+        )
+    }
+
+    fn modal_width_px(&self, window: &Window) -> f32 {
+        mistake_practice_modal_width_px(self.effective_board_width(window))
+    }
+
+    fn set_board_width(&mut self, width: u32, window: &Window) -> u32 {
+        let vp = window.viewport_size();
+        let next = clamp_mistake_practice_board_width_for_viewport(
+            width,
+            f32::from(vp.width),
+            f32::from(vp.height),
+        );
+        self.board_width = next;
+        next
+    }
+
+    fn adjust_board_width(&mut self, delta: i32, window: &Window, cx: &mut Context<Self>) {
+        let base = self.effective_board_width(window);
+        let target = (base as i32 + delta).max(MIN_STUDY_BOARD_WIDTH as i32) as u32;
+        self.commit_board_width(target, window, cx);
+    }
+
+    fn commit_board_width(&mut self, width: u32, window: &Window, cx: &mut Context<Self>) {
+        let next = self.set_board_width(width, window);
+        update_local_ui_state(cx, |s| s.study_board_width = Some(next));
+        cx.notify();
+    }
+
+    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        if !self.dragging_splitter {
+            return;
+        }
+        self.dragging_splitter = false;
+        let width = clamp_study_board_width(self.board_width);
+        update_local_ui_state(cx, |s| s.study_board_width = Some(width));
+        cx.notify();
+    }
+
+    fn cancel_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.dragging_splitter {
+            return false;
+        }
+        self.dragging_splitter = false;
+        self.board_width = self.drag_start_width;
+        cx.notify();
+        true
     }
 
     fn current(&self) -> Option<&RoundQuestion> {
@@ -656,7 +761,7 @@ impl DecisionPracticeDialogView {
 }
 
 impl Render for DecisionPracticeDialogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         let p = NeonTheme::current_palette(cx);
         let rm = |k: &'static str| I18n::t(locale, "recurring-mistakes", k);
@@ -897,7 +1002,134 @@ impl Render for DecisionPracticeDialogView {
             }
         });
 
+        let vp = window.viewport_size();
+        let board_width = self.effective_board_width(window);
+        let board_h = study_board_height_px(board_width as f32);
+
+        let board_pane = div()
+            .id("decision-practice-board-pane")
+            .test_support()
+            .v_flex()
+            .w(px(board_width as f32))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .id("decision-practice-board-canvas-frame")
+                    .test_support()
+                    .h(px(board_h))
+                    .w_full()
+                    .rounded(px(8.0))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(p.border)
+                    .bg(p.surface)
+                    .child(self.board.clone()),
+            );
+
+        let resize = StudyBoardResizeProps {
+            board_width,
+            viewport_width: f32::from(vp.width),
+            dragging: self.dragging_splitter,
+            splitter_focus: self.splitter_focus.clone(),
+            on_start_drag: Rc::new({
+                let ent = ent.clone();
+                move |start_x, start_width, _, cx| {
+                    ent.update(cx, |v, cx| {
+                        v.dragging_splitter = true;
+                        v.drag_start_x = start_x;
+                        v.drag_start_width = start_width;
+                        cx.notify();
+                    });
+                }
+            }),
+            on_reset_width: Rc::new({
+                let ent = ent.clone();
+                move |window, cx| {
+                    ent.update(cx, |v, cx| {
+                        v.commit_board_width(DEFAULT_STUDY_BOARD_WIDTH, window, cx);
+                    });
+                }
+            }),
+        };
+        let splitter = render_study_board_splitter(
+            "decision-practice-board-splitter",
+            board_width,
+            &resize,
+            locale,
+            p,
+        );
+
+        let side_panel = div()
+            .v_flex()
+            .gap(px(10.0))
+            .w(px(MISTAKE_PRACTICE_CONTROLS_WIDTH))
+            .flex_shrink_0()
+            .child(controls)
+            .when_some(self.error.clone(), |this, err| {
+                this.child(StatusBanner::new("ds-prac-err", BannerKind::Error, err).palette(p))
+            })
+            .when_some(feedback, |this, fb| this.child(fb))
+            .when_some(
+                self.outcome.as_ref().and_then(|_| match &q.source {
+                    PracticeSource::Imported { question, .. } => Some(&question.original),
+                    PracticeSource::Native(_) => None,
+                }),
+                |this, original| {
+                    this.child(div().text_meta().text_color(p.muted).child(format!(
+                        "{} · {}",
+                        original.engine,
+                        original.depth.as_deref().unwrap_or(rm("unknownDepth")),
+                    )))
+                },
+            );
+
         div()
+            .id("decision-practice-modal")
+            .test_support()
+            .on_action(cx.listener(|this, _: &SplitterShrink, window, cx| {
+                this.adjust_board_width(-24, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitterGrow, window, cx| {
+                this.adjust_board_width(24, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitterShrinkFast, window, cx| {
+                this.adjust_board_width(-80, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitterGrowFast, window, cx| {
+                this.adjust_board_width(80, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitterMin, window, cx| {
+                this.commit_board_width(MIN_STUDY_BOARD_WIDTH, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitterMax, window, cx| {
+                this.commit_board_width(MAX_STUDY_BOARD_WIDTH, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SplitterReset, window, cx| {
+                this.commit_board_width(DEFAULT_STUDY_BOARD_WIDTH, window, cx);
+            }))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                if !this.dragging_splitter {
+                    return;
+                }
+                let dx = f32::from(ev.position.x) - this.drag_start_x;
+                // The centered dialog grows/shrinks symmetrically with board_width,
+                // so a 2× width delta keeps the splitter handle 1:1 under the cursor.
+                let target = (this.drag_start_width as f32 + dx * 2.0).round().max(0.0) as u32;
+                this.set_board_width(target, window);
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.finish_drag(cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.finish_drag(cx);
+                }),
+            )
             .v_flex()
             .gap(px(12.0))
             .child(
@@ -925,25 +1157,16 @@ impl Render for DecisionPracticeDialogView {
                             }),
                     ),
             )
-            .child(div().w_full().h(px(360.0)).child(self.board.clone()))
-            .when_some(self.error.clone(), |this, err| {
-                this.child(StatusBanner::new("ds-prac-err", BannerKind::Error, err).palette(p))
-            })
-            .when_some(feedback, |this, fb| this.child(fb))
-            .when_some(
-                self.outcome.as_ref().and_then(|_| match &q.source {
-                    PracticeSource::Imported { question, .. } => Some(&question.original),
-                    PracticeSource::Native(_) => None,
-                }),
-                |this, original| {
-                    this.child(div().text_meta().text_color(p.muted).child(format!(
-                        "{} · {}",
-                        original.engine,
-                        original.depth.as_deref().unwrap_or(rm("unknownDepth")),
-                    )))
-                },
+            .child(
+                div()
+                    .h_flex()
+                    .items_stretch()
+                    .gap(px(12.0))
+                    .w_full()
+                    .child(board_pane)
+                    .child(splitter)
+                    .child(side_panel),
             )
-            .child(controls)
             .into_any_element()
     }
 }
@@ -1040,4 +1263,252 @@ fn render_attempt_feedback(
     }
 
     box_el.test_support().into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{
+        Bounds, InputEvent, MouseDownEvent, WindowBounds, WindowOptions, base::Root, point, size,
+        test::TestWindowExt,
+    };
+
+    #[gpui_kit::test]
+    async fn decision_practice_modal_board_resizes_smoothly_and_persists(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        struct DialogHost;
+        impl Render for DialogHost {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                div().id("decision-practice-host").size_full()
+            }
+        }
+
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.0), px(0.0)),
+                    size(px(1920.0), px(1080.0)),
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                let host = cx.new(|_| DialogHost);
+                cx.new(|cx| Root::new(host, window, cx))
+            })
+            .expect("open decision practice host window")
+        });
+
+        let sample_question = RoundQuestion {
+            kind: "checker".into(),
+            position: Position {
+                cube_enabled: Some(true),
+                id: Uuid::new_v4(),
+                match_uuid: Uuid::new_v4(),
+                ordinal: 1,
+                game_no: 1,
+                ply: 1,
+                player: 0,
+                dice: vec![3, 1],
+                board: neondojo::backgammon::initial_board().to_vec(),
+                position_id: "4HPwATDgc/ABMA".into(),
+                gnubg_match_id: "cAgAAAAAAAAA".into(),
+                notation: String::new(),
+            },
+            players: ["Alice".into(), "Bob".into()],
+            game_no: 1,
+            event: 1,
+            source: PracticeSource::Native(MistakeReference {
+                job_id: Some(Uuid::new_v4()),
+                imported_analysis_id: None,
+                game_no: 1,
+                decision_no: 1,
+            }),
+        };
+
+        cx.update_window(window, |_, window, cx| {
+            let busy = ModalBusyLock::new_entity(false, cx);
+            let dialog = cx.new(|cx| {
+                DecisionPracticeDialogView::with_questions(
+                    None,
+                    vec![sample_question],
+                    busy.clone(),
+                    window,
+                    cx,
+                )
+            });
+            DecisionPracticeDialogView::open_modal(dialog, busy, window, cx);
+            window.render_frame(cx);
+
+            let initial_pane = window.find("decision-practice-board-pane").bounds();
+            let initial_board = window.find("decision-practice-board-canvas-frame").bounds();
+            assert_eq!(initial_pane.size.width, px(DEFAULT_STUDY_BOARD_WIDTH as f32));
+
+            let start = window
+                .find("decision-practice-board-splitter")
+                .bounds()
+                .center();
+            let finish = point(start.x + px(100.0), start.y);
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: start,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: finish,
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+
+            let grown_pane = window.find("decision-practice-board-pane").bounds();
+            let grown_board = window.find("decision-practice-board-canvas-frame").bounds();
+            let moved_splitter = window
+                .find("decision-practice-board-splitter")
+                .bounds()
+                .center();
+            assert_eq!(
+                grown_pane.size.width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 200) as f32)
+            );
+            assert!(
+                (f32::from(moved_splitter.x) - f32::from(finish.x)).abs() <= 2.0,
+                "splitter handle should track pointer 1:1 while centered modal expands: splitter={:?}, pointer={:?}",
+                moved_splitter.x,
+                finish.x
+            );
+            assert!(
+                grown_board.size.height >= initial_board.size.height + px(130.0),
+                "decision practice modal board height must scale proportionally with width: initial={:?}, grown={:?}",
+                initial_board.size.height,
+                grown_board.size.height
+            );
+
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: finish,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>().study_board_width,
+                Some(DEFAULT_STUDY_BOARD_WIDTH + 200)
+            );
+
+            // Pressing Escape mid-drag cancels the drag without dismissing the modal.
+            let mid_start = window
+                .find("decision-practice-board-splitter")
+                .bounds()
+                .center();
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: mid_start,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: point(mid_start.x + px(60.0), mid_start.y),
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .find("decision-practice-board-pane")
+                    .bounds()
+                    .size
+                    .width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 320) as f32)
+            );
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(
+                window.has_active_dialog(cx),
+                "Escape during splitter drag must cancel the drag without closing the modal"
+            );
+            assert_eq!(
+                window
+                    .find("decision-practice-board-pane")
+                    .bounds()
+                    .size
+                    .width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 200) as f32)
+            );
+
+            // Keyboard resize and double-click reset persist to LocalUiState::study_board_width.
+            window.press("right", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .find("decision-practice-board-pane")
+                    .bounds()
+                    .size
+                    .width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 224) as f32)
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>().study_board_width,
+                Some(DEFAULT_STUDY_BOARD_WIDTH + 224)
+            );
+
+            let reset_center = window
+                .find("decision-practice-board-splitter")
+                .bounds()
+                .center();
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: reset_center,
+                    modifiers: Default::default(),
+                    click_count: 2,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(
+                window
+                    .find("decision-practice-board-pane")
+                    .bounds()
+                    .size
+                    .width,
+                px(DEFAULT_STUDY_BOARD_WIDTH as f32)
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>().study_board_width,
+                Some(DEFAULT_STUDY_BOARD_WIDTH)
+            );
+        })
+        .expect("decision practice modal resize test");
+    }
 }

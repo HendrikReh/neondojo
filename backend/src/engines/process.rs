@@ -1,24 +1,9 @@
 use super::{EngineCost, SageSnapshot};
-use crate::engine_process::{reap_child, terminate_and_reap};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
-    sync::{Mutex, MutexGuard},
-};
+use std::time::Duration;
+use tokio::sync::{Mutex, MutexGuard};
 
-const MAX_REQUEST: usize = 262_144;
-const MAX_RESPONSE: u64 = 2_097_152;
-/// The profile's thread count is NeonGammon's only parallelism: OpenMP,
-/// OpenBLAS and Apple Accelerate (vecLib) must not start their own pools.
-/// `tools/probe_open_sage.py` starts its worker with the same values.
-const SINGLE_THREADED_MATH: [(&str, &str); 3] = [
-    ("OMP_NUM_THREADS", "1"),
-    ("OPENBLAS_NUM_THREADS", "1"),
-    ("VECLIB_MAXIMUM_THREADS", "1"),
-];
 // One worker for playing, one for evaluations a person waits for, and one for
 // everything else, each behind its own lock. A game retains its general worker,
 // but each exchange reserves threads separately so a waiting play or
@@ -85,29 +70,14 @@ struct Worker {
     next_id: u64,
 }
 
-/// The Python sidecar of the wheel, or the Rust port in process. Both
-/// answer the same requests; the worker discards either after an error.
+/// The engine in process; tests substitute a scripted fake. The worker is
+/// discarded after an error.
 enum Transport {
-    Sidecar(Box<Sidecar>),
     /// Empty before the handshake and while a request runs on a blocking
     /// thread: a cancelled request leaves the worker without a runtime.
     Native(Option<Box<super::native::Runtime>>),
-}
-
-struct Sidecar {
-    child: Option<Child>,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    stderr: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for Sidecar {
-    fn drop(&mut self) {
-        self.stderr.abort();
-        if let Some(child) = self.child.take() {
-            terminate_and_reap(child);
-        }
-    }
+    #[cfg(all(test, unix))]
+    Fake(Box<tests::FakeTransport>),
 }
 
 /// Stops a native rollout when its request is dropped: cancelled, timed out
@@ -139,11 +109,13 @@ impl Worker {
     }
 
     async fn start(profile: &SageSnapshot) -> Result<Self> {
-        let transport = if profile.native {
-            Transport::Native(None)
-        } else {
-            Transport::Sidecar(Box::new(Sidecar::start(profile)?))
+        #[cfg(all(test, unix))]
+        let transport = match tests::FakeTransport::start(profile) {
+            Some(fake) => Transport::Fake(Box::new(fake)),
+            None => Transport::Native(None),
         };
+        #[cfg(not(all(test, unix)))]
+        let transport = Transport::Native(None);
         Ok(Self {
             transport,
             profile: profile.clone(),
@@ -153,122 +125,8 @@ impl Worker {
     }
 }
 
-impl Sidecar {
-    fn start(profile: &SageSnapshot) -> Result<Self> {
-        let probe = include_str!("../../../tools/probe_open_sage.py");
-        let script = format!(
-            "import json\nintegrity = {{'__name__': 'neondojo_integrity', 'RELEASES': json.loads({}), 'ROLLOUT_SETTINGS': json.loads({})}}\nexec({}, integrity)\n{}\nmain(integrity)\n",
-            serde_json::to_string(super::RELEASES_JSON)?,
-            serde_json::to_string(&crate::configuration::OPTIONS["position_rollouts"].to_string())?,
-            serde_json::to_string(probe)?,
-            include_str!("worker.py")
-        );
-        let mut child = Command::new(&profile.python)
-            .args(["-I", "-B", "-u", "-c", &script])
-            .envs(SINGLE_THREADED_MATH)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .context("Cannot start NeonGammon Python; install the locked native environment")?;
-        let stdin = child.stdin.take().context("Missing NeonGammon stdin")?;
-        let stdout = BufReader::new(child.stdout.take().context("Missing NeonGammon stdout")?);
-        let mut stderr = child.stderr.take().context("Missing NeonGammon stderr")?;
-        // Drain diagnostics with fixed memory. They are never part of the protocol.
-        let stderr = tokio::spawn(async move {
-            let mut buffer = [0u8; 4096];
-            while let Ok(size) = stderr.read(&mut buffer).await {
-                if size == 0 {
-                    break;
-                }
-            }
-        });
-        Ok(Self {
-            child: Some(child),
-            stdin,
-            stdout,
-            stderr,
-        })
-    }
-}
-
-impl Sidecar {
-    /// One request over the line protocol: progress frames, then the result
-    /// or the error. Returns the last progress reported.
-    async fn exchange<F, Fut>(
-        &mut self,
-        id: u64,
-        request: &Value,
-        total: Option<u64>,
-        progress: &mut F,
-    ) -> Result<(Value, Option<EngineCost>, u64)>
-    where
-        F: FnMut(u32) -> Fut,
-        Fut: std::future::Future<Output = Result<()>>,
-    {
-        let mut last = 0;
-        let mut bytes = serde_json::to_vec(request)?;
-        bytes.push(b'\n');
-        ensure!(
-            bytes.len() <= MAX_REQUEST,
-            "NeonGammon request exceeds limit"
-        );
-        self.stdin.write_all(&bytes).await?;
-        self.stdin.flush().await?;
-        let response = loop {
-            let mut line = Vec::new();
-            (&mut self.stdout)
-                .take(MAX_RESPONSE + 1)
-                .read_until(b'\n', &mut line)
-                .await?;
-            ensure!(
-                !line.is_empty()
-                    && line.len() as u64 <= MAX_RESPONSE
-                    && line.last() == Some(&b'\n'),
-                "NeonGammon crashed or exceeded its output limit"
-            );
-            let response: Value =
-                serde_json::from_slice(&line).context("Invalid NeonGammon protocol response")?;
-            ensure!(
-                response.get("id").and_then(Value::as_u64) == Some(id),
-                "NeonGammon response ID mismatch"
-            );
-            if let Some(completed) = response.get("progress") {
-                let done = completed.as_u64().context("Malformed rollout progress")?;
-                ensure!(
-                    total.is_some()
-                        && response["total"].as_u64() == total
-                        && Some(done) <= total
-                        && done > last
-                        && response.get("result").is_none()
-                        && response.get("error").is_none(),
-                    "Invalid rollout progress frame"
-                );
-                last = done;
-                progress(u32::try_from(done)?).await?;
-                continue;
-            }
-            break response;
-        };
-        if let Some(error) = response.get("error").and_then(Value::as_str) {
-            anyhow::bail!("NeonGammon: {error}");
-        }
-        let cost = response
-            .get("cost")
-            .map(|cost| serde_json::from_value::<EngineCost>(cost.clone()))
-            .transpose()
-            .context("Invalid NeonGammon engine cost")?;
-        let result = response
-            .get("result")
-            .cloned()
-            .context("NeonGammon response omitted result")?;
-        Ok((result, cost, last))
-    }
-}
-
 /// One request to the native runtime on a blocking thread, with the
-/// sidecar's progress checks. Dropping the request cancels a rollout; other
+/// progress checks. Dropping the request cancels a rollout; other
 /// work runs to its end on its thread, without a worker to return to.
 async fn native_exchange<F, Fut>(
     slot: &mut Option<Box<super::native::Runtime>>,
@@ -288,7 +146,7 @@ where
         if initialize {
             "NeonGammon worker already initialized"
         } else {
-            "Sidecar handshake required"
+            "NeonGammon handshake required"
         }
     );
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -339,19 +197,10 @@ impl Worker {
         Ok(worker)
     }
 
-    async fn shutdown(mut self) -> Result<()> {
-        if let Transport::Sidecar(sidecar) = &mut self.transport {
-            sidecar.stderr.abort();
-            if let Some(child) = sidecar.child.as_mut() {
-                // Keep ownership inside the drop guard while waiting: cancelling
-                // shutdown must still kill/reap instead of abandoning the child.
-                child
-                    .start_kill()
-                    .context("Cannot terminate NeonGammon worker")?;
-                reap_child(child).await?;
-            }
-            sidecar.child.take();
-        }
+    /// Ends the worker. A request still running on a blocking thread
+    /// finishes there without a worker to return to.
+    async fn shutdown(self) -> Result<()> {
+        drop(self);
         Ok(())
     }
 
@@ -374,15 +223,16 @@ impl Worker {
         };
         let terminal_checker = terminal_checker(&request);
         let id = self.next_id;
-        self.next_id = id.checked_add(1).context("Sidecar request ID exhausted")?;
+        self.next_id = id
+            .checked_add(1)
+            .context("NeonGammon request ID exhausted")?;
         request["id"] = json!(id);
         let (result, cost, last) = match &mut self.transport {
-            Transport::Sidecar(sidecar) => {
-                sidecar.exchange(id, &request, total, &mut progress).await?
-            }
             Transport::Native(runtime) => {
                 native_exchange(runtime, &self.profile, request, total, &mut progress).await?
             }
+            #[cfg(all(test, unix))]
+            Transport::Fake(fake) => fake.exchange(request, total, &mut progress).await?,
         };
         ensure!(
             total.is_none_or(|total| last == total)
@@ -570,8 +420,8 @@ impl<'a> DuelBatches<'a> {
     }
 }
 
-/// Terminate and reap cached process-global NeonGammon workers started on the
-/// current Tokio runtime so embedded restarts leave no idle Python sidecars.
+/// Ends the cached process-global NeonGammon workers started on the current
+/// Tokio runtime, so an embedded restart keeps no idle engines.
 pub(crate) async fn shutdown_workers() {
     let current = tokio::runtime::Handle::current().id();
     for slot in [&GENERAL, &PLAY, &INTERACTIVE] {
@@ -679,7 +529,7 @@ where
     let trials = payload["trials"]
         .as_u64()
         .context("Invalid rollout trials")?;
-    let min_threads = u32::try_from(super::EngineId::NeonGammon.min_threads()).unwrap_or(2);
+    let min_threads = u32::try_from(super::EngineId::NeonGammonNative.min_threads()).unwrap_or(2);
     let mut rollout_profile = profile.clone();
     rollout_profile.threads = HostCpuBudget::host()
         .await
@@ -735,7 +585,7 @@ async fn probe_operation(profile: &SageSnapshot, rollouts: bool) -> Result<Value
         tokio::time::timeout(Duration::from_secs(120), async {
             let _single = PROBE.lock().await;
             let min_threads =
-                u32::try_from(super::EngineId::NeonGammon.min_threads()).unwrap_or(2);
+                u32::try_from(super::EngineId::NeonGammonNative.min_threads()).unwrap_or(2);
             let budget = HostCpuBudget::host().await;
             let mut probe_profile = profile.clone();
             probe_profile.threads = profile
@@ -764,7 +614,7 @@ async fn probe_operation(profile: &SageSnapshot, rollouts: bool) -> Result<Value
 }
 
 /// Start a genuinely cold worker while respecting the same application gate.
-/// The old child is reaped before the new interpreter is started.
+/// The old worker ends before the new one is initialized.
 pub(super) async fn restart(profile: &SageSnapshot) -> Result<()> {
     crate::engine::with_shared_access(async {
         let mut cache = GENERAL.lock().await;

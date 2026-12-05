@@ -612,7 +612,7 @@ mod tests {
         req.seed = 7;
         let other = source(0).prepare(req.clone(), false, 8).unwrap();
         assert_ne!(first.stream_seeds, other.stream_seeds);
-        req.engine = Some("bgsage".into());
+        req.engine = Some("neongammon".into());
         let sage = source(0).prepare(req.clone(), false, 8).unwrap();
         req.engine = None;
         let default = source(0).prepare(req.clone(), false, 8).unwrap();

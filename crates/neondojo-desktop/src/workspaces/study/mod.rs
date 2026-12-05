@@ -43,7 +43,7 @@ use self::history::{
     HistoryCallbacks, PracticeHistoryState, SelectedHistoryEntry, render_practice_history,
 };
 use self::mistakes::{
-    MistakePracticeModalState, MistakesCallbacks, RecurringMistakesState,
+    MistakePracticeCallbacks, MistakePracticeModalState, MistakesCallbacks, RecurringMistakesState,
     open_mistake_practice_modal, render_recurring_mistakes,
 };
 use self::overview::{
@@ -134,6 +134,8 @@ pub struct StudyWorkspace {
 
     // Active modal handle for live AnkiSyncOverview push updates
     anki_sync_modal: Option<Entity<AnkiSyncOverviewModalState>>,
+    // Active mistake-practice modal handle (for ResetPaneWidths sync; cleared on close)
+    mistake_practice_modal: Option<gpui_kit::WeakEntity<MistakePracticeModalState>>,
     // Live board subscription for the currently open mistake-practice modal (cleared on close)
     mistake_practice_board_sub: Option<Subscription>,
 
@@ -417,6 +419,7 @@ impl StudyWorkspace {
             mistakes: cx.new(|_| mistakes),
             history: cx.new(|_| history),
             anki_sync_modal: None,
+            mistake_practice_modal: None,
             mistake_practice_board_sub: None,
             dragging_preview_splitter: false,
             preview_drag_start_x: 0.0,
@@ -466,11 +469,19 @@ impl StudyWorkspace {
         self.visible = visible;
         self.sync_anki_webview_visibility(cx);
         if visible {
-            if became_visible && self.initialized_backend {
-                match self.active_tab {
-                    StudyTab::Flashcards => self.load_decks_and_cards(cx),
-                    StudyTab::Overview => self.load_overview(cx),
-                    _ => {}
+            if became_visible {
+                if let Some(saved_width) = cx
+                    .try_global::<LocalUiState>()
+                    .and_then(|s| s.study_board_width)
+                {
+                    self.study_board_width = clamp_study_board_width(saved_width);
+                }
+                if self.initialized_backend {
+                    match self.active_tab {
+                        StudyTab::Flashcards => self.load_decks_and_cards(cx),
+                        StudyTab::Overview => self.load_overview(cx),
+                        _ => {}
+                    }
                 }
             }
             if std::mem::take(&mut self.assessment_dirty_while_hidden)
@@ -3297,7 +3308,8 @@ impl StudyWorkspace {
             mistake_kind_label(locale, mistake_kind)
         );
         let board_view = cx.new(|cx| themed_board("study-mistake-practice-board", cx));
-        let modal_state = cx.new(|_| MistakePracticeModalState {
+        let initial_board_width = self.study_board_width;
+        let modal_state = cx.new(|cx| MistakePracticeModalState {
             title,
             items: Vec::new(),
             index: 0,
@@ -3310,7 +3322,13 @@ impl StudyWorkspace {
             attempt: None,
             revealed: None,
             board_view: board_view.clone(),
+            board_width: initial_board_width,
+            splitter_focus: cx.focus_handle(),
+            dragging_splitter: false,
+            drag_start_x: 0.0,
+            drag_start_width: initial_board_width,
         });
+        self.mistake_practice_modal = Some(modal_state.downgrade());
 
         // Subscribe board clicks directly to modal_state
         let ms_board = modal_state.clone();
@@ -3485,10 +3503,27 @@ impl StudyWorkspace {
             },
         );
 
+        let ws_width = cx.entity().downgrade();
+        let on_board_width_commit: crate::workspaces::study::common::UiCallback<u32> =
+            Rc::new(move |width: u32, _: &mut Window, cx: &mut App| {
+                let next = clamp_study_board_width(width);
+                if ws_width
+                    .update(cx, |ws, cx| {
+                        ws.study_board_width = next;
+                        update_local_ui_state(cx, |s| s.study_board_width = Some(next));
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    update_local_ui_state(cx, |s| s.study_board_width = Some(next));
+                }
+            });
+
         let ws_close = cx.entity().downgrade();
         let on_close = Some(Rc::new(
             move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
                 let _ = ws_close.update(cx, |ws, _| {
+                    ws.mistake_practice_modal = None;
                     ws.mistake_practice_board_sub = None;
                 });
             },
@@ -3497,10 +3532,13 @@ impl StudyWorkspace {
 
         open_mistake_practice_modal(
             modal_state.clone(),
-            on_check,
-            on_reveal,
-            on_next,
-            on_close,
+            MistakePracticeCallbacks {
+                on_check,
+                on_reveal,
+                on_next,
+                on_board_width_commit,
+                on_close,
+            },
             window,
             cx,
         );
@@ -3626,12 +3664,23 @@ impl StudyWorkspace {
         cx.notify();
     }
 
-    /// Resets both the Flashcards preview pane and review board pane widths to defaults.
+    /// Resets both the Flashcards preview pane and review/practice board pane widths to defaults.
     pub fn reset_pane_widths(&mut self, cx: &mut Context<Self>) {
         self.dragging_preview_splitter = false;
         self.dragging_board_splitter = false;
         self.flashcards.as_mut(cx).preview_width = DEFAULT_CARD_PREVIEW_WIDTH;
         self.study_board_width = DEFAULT_STUDY_BOARD_WIDTH;
+        if let Some(modal) = self
+            .mistake_practice_modal
+            .as_ref()
+            .and_then(|weak| weak.upgrade())
+        {
+            modal.update(cx, |s, cx| {
+                s.dragging_splitter = false;
+                s.board_width = DEFAULT_STUDY_BOARD_WIDTH;
+                cx.notify();
+            });
+        }
         update_local_ui_state(cx, |s| {
             s.card_preview_width = Some(DEFAULT_CARD_PREVIEW_WIDTH);
             s.study_board_width = Some(DEFAULT_STUDY_BOARD_WIDTH);
@@ -6336,5 +6385,279 @@ mod tests {
             );
         })
         .expect("FSRS and Practice Round board splitter drag test");
+    }
+
+    #[test]
+    fn mistake_practice_board_width_clamps_to_viewport_width_and_height() {
+        use super::common::{
+            MISTAKE_PRACTICE_MODAL_CHROME_W, clamp_mistake_practice_board_width_for_viewport,
+            mistake_practice_modal_width_px, study_board_height_px,
+        };
+
+        // Large 2560×1440 monitor supports the full study board width range.
+        assert_eq!(
+            clamp_mistake_practice_board_width_for_viewport(1680, 2560.0, 1440.0),
+            MAX_STUDY_BOARD_WIDTH
+        );
+        assert_eq!(
+            clamp_mistake_practice_board_width_for_viewport(200, 2560.0, 1440.0),
+            MIN_STUDY_BOARD_WIDTH
+        );
+
+        // Short wide window clamps by vertical height so the centered modal never clips.
+        let short_w = clamp_mistake_practice_board_width_for_viewport(1680, 2560.0, 800.0);
+        assert!(short_w < 900 && short_w > MIN_STUDY_BOARD_WIDTH);
+        assert!(study_board_height_px(short_w as f32) <= 800.0 - 240.0);
+
+        // Narrow tall window clamps by horizontal width while preserving controls + margins.
+        let narrow_w = clamp_mistake_practice_board_width_for_viewport(1680, 1024.0, 1200.0);
+        assert!(mistake_practice_modal_width_px(narrow_w) <= 1024.0 - 48.0);
+        assert_eq!(
+            mistake_practice_modal_width_px(680),
+            680.0 + MISTAKE_PRACTICE_MODAL_CHROME_W
+        );
+    }
+
+    #[gpui_kit::test]
+    async fn recurring_mistake_practice_modal_board_resizes_smoothly_and_persists(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{
+            Bounds, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+            WindowBounds, WindowOptions, component::WindowExt, point, size, test::TestWindowExt,
+        };
+        use neondojo::recurring_mistakes::{MistakePracticeQuestion, MistakeReference};
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.0), px(0.0)),
+                    size(px(1920.0), px(1080.0)),
+                ))),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .expect("open study window")
+        });
+
+        cx.update_window(window, |_, window, cx| {
+            let modal = study.update(cx, |ws, cx| {
+                ws.launch_mistake_practice(GamePlan::Opening, MistakeKind::Checker, window, cx)
+            });
+            modal.update(cx, |s, cx| {
+                s.loading = false;
+                s.items = vec![MistakePracticeQuestion {
+                    reference: MistakeReference {
+                        job_id: Some(Uuid::new_v4()),
+                        imported_analysis_id: None,
+                        game_no: 1,
+                        decision_no: 1,
+                    },
+                    kind: "checker".into(),
+                    position: Position {
+                        cube_enabled: Some(true),
+                        id: Uuid::new_v4(),
+                        match_uuid: Uuid::new_v4(),
+                        ordinal: 1,
+                        game_no: 1,
+                        ply: 1,
+                        player: 0,
+                        dice: vec![3, 1],
+                        board: initial_board().to_vec(),
+                        position_id: "4HPwATDgc/ABMA".into(),
+                        gnubg_match_id: "cAgAAAAAAAAA".into(),
+                        notation: String::new(),
+                    },
+                    players: ["Alice".into(), "Bob".into()],
+                    engine: "gnubg".into(),
+                    plies: Some(2),
+                    depth: None,
+                    method: None,
+                    source: None,
+                }];
+                s.load_current_question(None, cx);
+                cx.notify();
+            });
+            window.render_frame(cx);
+
+            let initial_pane = window.find("mistake-practice-board-pane").bounds();
+            let initial_board = window.find("mistake-practice-board-canvas-frame").bounds();
+            assert_eq!(initial_pane.size.width, px(DEFAULT_STUDY_BOARD_WIDTH as f32));
+
+            // Drag the vertical splitter right by +100px: centered dialog expands symmetrically
+            // by +200px so the splitter stays 1:1 under the pointer and the board grows taller.
+            let start = window
+                .find("mistake-practice-board-splitter")
+                .bounds()
+                .center();
+            let finish = point(start.x + px(100.0), start.y);
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: start,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: finish,
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+
+            let grown_pane = window.find("mistake-practice-board-pane").bounds();
+            let grown_board = window.find("mistake-practice-board-canvas-frame").bounds();
+            let moved_splitter = window
+                .find("mistake-practice-board-splitter")
+                .bounds()
+                .center();
+            assert_eq!(
+                grown_pane.size.width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 200) as f32)
+            );
+            assert!(
+                (f32::from(moved_splitter.x) - f32::from(finish.x)).abs() <= 2.0,
+                "splitter handle should track pointer 1:1 while centered modal expands: splitter={:?}, pointer={:?}",
+                moved_splitter.x,
+                finish.x
+            );
+            assert!(
+                grown_board.size.height >= initial_board.size.height + px(130.0),
+                "practice modal board height must scale proportionally with width: initial={:?}, grown={:?}",
+                initial_board.size.height,
+                grown_board.size.height
+            );
+
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: finish,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>().study_board_width,
+                Some(DEFAULT_STUDY_BOARD_WIDTH + 200)
+            );
+            assert_eq!(
+                study.read(cx).study_board_width,
+                DEFAULT_STUDY_BOARD_WIDTH + 200
+            );
+
+            // Pressing Escape mid-drag cancels the drag and restores width without closing the modal.
+            let mid_start = window
+                .find("mistake-practice-board-splitter")
+                .bounds()
+                .center();
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: mid_start,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: point(mid_start.x + px(60.0), mid_start.y),
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("mistake-practice-board-pane").bounds().size.width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 320) as f32)
+            );
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(
+                window.has_active_dialog(cx),
+                "Escape during splitter drag must cancel the drag without dismissing the modal"
+            );
+            assert_eq!(
+                window.find("mistake-practice-board-pane").bounds().size.width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 200) as f32)
+            );
+
+            // Keyboard arrows resize when the splitter is focused, and Enter resets to default.
+            window.press("right", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("mistake-practice-board-pane").bounds().size.width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 224) as f32)
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>().study_board_width,
+                Some(DEFAULT_STUDY_BOARD_WIDTH + 224)
+            );
+            window.press("shift-right", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("mistake-practice-board-pane").bounds().size.width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 304) as f32)
+            );
+
+            // Double-clicking the splitter resets back to the default width.
+            let reset_center = window
+                .find("mistake-practice-board-splitter")
+                .bounds()
+                .center();
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: reset_center,
+                    modifiers: Default::default(),
+                    click_count: 2,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("mistake-practice-board-pane").bounds().size.width,
+                px(DEFAULT_STUDY_BOARD_WIDTH as f32)
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>().study_board_width,
+                Some(DEFAULT_STUDY_BOARD_WIDTH)
+            );
+
+            // StudyWorkspace::reset_pane_widths also resets an open practice modal.
+            window.press("shift-right", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("mistake-practice-board-pane").bounds().size.width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 80) as f32)
+            );
+            study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("mistake-practice-board-pane").bounds().size.width,
+                px(DEFAULT_STUDY_BOARD_WIDTH as f32)
+            );
+        })
+        .expect("recurring mistake practice modal resize test");
     }
 }

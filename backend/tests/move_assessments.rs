@@ -115,7 +115,7 @@ async fn hint(pool: &PgPool, position: Uuid, with_played: bool) -> Uuid {
 #[sqlx::test(migrations = "./migrations")]
 async fn catalog_result_reuses_saved_analysis_independently_of_calculation_profile(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
-    sqlx::query("UPDATE app_settings SET analysis_engine='bgsage', analysis_plies=2")
+    sqlx::query("UPDATE app_settings SET analysis_engine='neongammon', analysis_plies=2")
         .execute(&pool)
         .await
         .unwrap();

@@ -1,18 +1,42 @@
-# Local NeonGammon installation and compatibility evidence
+# NeonGammon (native)
 
-For a new NeonDojo installation, use the locked **NeonGammon 4.1.0** wheel. This Open Sage fork includes the Stage 11 models and bearoff database. NeonDojo calls the engine `bgsage` in saved records and API requests. For standalone Python and command-line use, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
+**NeonGammon (native)** (engine ID `neongammon`) is NeonDojo's Rust port of [NeonGammon](https://github.com/HendrikReh/neongammon) 4.1.0, the Open Sage fork. The engine lives in `crates/neongammon-engine` and runs inside the NeonDojo process through [`backend/src/engines/native.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/native.rs). It needs no Python and no installation step. It is the default analysis and playing engine for new installations. For standalone Python and command-line use of NeonGammon itself, see the [NeonGammon manual](https://hendrikreh.github.io/neongammon/).
 
-| Verified installation | Analysis and ply-based play | Named opponent presets | [Local checker and cube rollouts](reference/analysis.md#position-rollouts) |
-| --- | --- | --- | --- |
-| 4.0.0, 4.0.1 and 4.1.0 | Yes | Yes | Yes |
-| 3.1.0–3.1.2 and 3.2.0–3.2.2 | Yes | Yes | — |
-| 3.0.0 | Yes | — | — |
+Until December 5, 2026, NeonDojo also ran NeonGammon as a Python engine (`bgsage`): a locked Python 3.12 environment with the NeonGammon wheel, called through a JSON sidecar. That engine is retired. Settings and configuration profiles that chose it now choose NeonGammon (native), and PostgreSQL migration `0113_retire_python_neongammon.sql` deletes the work saved on it. [Retirement of the Python engine](#retirement-of-the-python-engine) · [History of the Python engine](#history-of-the-python-engine)
 
-The [release manifest](https://github.com/HendrikReh/neondojo/blob/main/shared/neongammon-releases.json) identifies supported builds and their capabilities. For results from a particular build, see the [4.1.0 compatibility checks](#neongammon-410--december-2-2026) or the dated release sections below. Each report records results for the tested hardware and reference positions.
+## What it offers
 
-## Reproducible installation
+| Use | NeonGammon (native) |
+| --- | --- |
+| Analysis | 1–4 ply for positions, games, matches, Dice Distribution, hints and Study answers |
+| Playing | 1-ply, 2-ply, **2-ply + Top-2 (10 mEq)** and the difficulty presets **Beginner**, **Casual**, **Intermediate** and **Full Strength** |
+| Rollouts | Local checker and cube [position rollouts](reference/analysis.md#position-rollouts) |
+| Extras | Engine duels at 1–4 ply and the reference benchmarks |
 
-Use native ARM64 CPython 3.12 on macOS 14 or later. Run the commands from the NeonDojo repository root. Create a version-specific environment and keep previous ones at their original paths. Saved matches and queued jobs retain the interpreter path and fingerprint they started with.
+GNUbg remains required. It runs the rules, dice and scoring of every game, including games against NeonGammon, so playing needs GNUbg with its embedded Python module. GNUbg also converts MAT imports. [Playing against an engine](reference/playing.md#playing-against-an-engine)
+
+## Use in NeonDojo
+
+1. Launch the native NeonDojo desktop app. For a first launch from source, follow the [native macOS quick start](https://github.com/HendrikReh/neondojo/blob/main/README.md#native-macos-desktop-app-gpui) and the [developer setup](#developer-setup).
+2. Choose **NeonGammon (native)** under **Settings → Analysis** for new analyses or **Settings → Playing** for future games, then choose **Apply**. These defaults are independent and are already NeonGammon (native) on a new installation.
+3. Under **Settings → Engines**, **NeonGammon threads for analysis** and **NeonGammon threads for playing** can each be set from 2 up to the number of logical CPUs. **Default (4)** uses 4 threads for analyses and engine duels, and **Default (2)** uses 2 threads for playing. New sessions, jobs and duel series store the value in effect. A search spreads the rolls of a node, the plays of a checker decision and the rows of a batch over these threads; each sum keeps its order, so the results do not depend on the thread count. GNUbg and NeonGammon reserve their threads from one host CPU budget. [Settings and engines](reference/settings.md#settings-and-engines)
+4. Under **Extras → Benchmark**, set the engine and depth independently. The NeonGammon reference protocols always use 4 threads for analysis and 2 for playing decisions, regardless of these settings. [Engine benchmark](reference/extras.md#engine-benchmark)
+
+The footer shows one status dot for **NeonGammon (native)**, and the **About NeonDojo** dialog lists it with its version. NeonDojo never falls back to another engine on its own: missing or changed assets and failed evaluations produce errors, not substitute results.
+
+## Bundled assets
+
+NeonGammon (native) uses the networks and the bearoff database of the NeonGammon 4.1.0 wheel: the 24 `stage11r` weight files in `models/*.weights.best` and `data/bearoff_1sided.db`. The backend looks for them in this order (`assets_dir` in `native.rs`):
+
+1. The directory in `NEONDOJO_NEONGAMMON_ASSETS`, laid out like the wheel's `_assets` folder.
+2. `NeonDojo.app/Contents/Resources/neongammon`, next to the app's executable.
+3. `local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets` in the checkout the backend was built from or a parent directory, for development builds. A worktree under `target/worktrees/` therefore finds the main checkout's install.
+
+The files are loaded once per process and verified against the SHA-256 digests NeonGammon 4.1.0 pins. Their combined fingerprint identifies the assets in every job, session and duel snapshot. A missing directory reports "NeonGammon (native) assets are missing; rebuild the app or set NEONDOJO_NEONGAMMON_ASSETS". A snapshot saved with another fingerprint fails with "NeonGammon assets changed since submission; reinstall NeonDojo". A failed load is not cached, so adding the assets needs no restart.
+
+## Developer setup
+
+Builds take the assets from the locked NeonGammon 4.1.0 wheel. Install it once under `local-data/` of the main checkout; NeonDojo does not run its Python code. Use native ARM64 CPython 3.12 on macOS 14 or later and run the commands from the repository root.
 
 ### Download the two wheels
 
@@ -36,78 +60,46 @@ python3.12 -m pip download --only-binary=:all: --require-hashes \
 
 ### Install from the verified wheels
 
-The rest of the setup works offline. For another Mac, copy the two wheels and `requirements.lock` into the same checkout-relative paths. For a checkout-local environment, set `venv_dir="$PWD/$engine_dir/venv"` in the following block.
+The rest of the setup works offline. For another Mac, copy the two wheels and `requirements.lock` into the same checkout-relative paths. The environment must be at `local-data/neongammon-4.1.0/venv`, where builds and development runs look for the assets.
 
 ```sh
 engine_dir=local-data/neongammon-4.1.0
-venv_dir="$HOME/Library/Application Support/NeonDojo/neongammon-4.1.0/venv"
-python3.12 -m venv "$venv_dir"
-"$venv_dir/bin/python" -m pip install --no-index --only-binary=:all: --require-hashes \
+python3.12 -m venv "$engine_dir/venv"
+"$engine_dir/venv/bin/python" -m pip install --no-index --only-binary=:all: --require-hashes \
   --find-links "$engine_dir/wheels" -r "$engine_dir/requirements.lock"
 ```
 
-### Verify the installation
+### Check the assets
 
-In the same shell, run the NeonDojo probe with the interpreter you just installed. The last command prints the absolute path to enter in Settings.
+This test loads the assets, verifies their digests and plays the opening 31 through the in-process engine. Without assets it prints a notice and passes.
 
 ```sh
-"$venv_dir/bin/python" tools/probe_open_sage.py --levels 1ply 2ply \
-  --output /tmp/neongammon-1ply-2ply.json
-printf '%s\n' "$venv_dir/bin/python"
+cargo test -p neondojo --lib native_worker_fails_closed -- --nocapture
 ```
 
-The probe runs locally and exits with status 0 when all requested checks pass. If it exits with status 1, check the JSON report for the failing package, asset, or reference position. The default levels are 1-ply and 2-ply. Use `--levels 1ply 2ply 3ply 4ply` to check all four depths. The default timeout is 300 seconds (`--timeout`). Once the probe passes, [register the interpreter in NeonDojo](#use-in-neondojo).
+## Packaging
 
-## Verified scope and source identity
+`tools/package_macos_app.sh`, which `tools/build_local_desktop.sh` calls, copies `models/*.weights.best` and `data/bearoff_1sided.db` into `NeonDojo.app/Contents/Resources/neongammon`. It takes the assets from `--neongammon-assets DIR`, then `NEONDOJO_NEONGAMMON_ASSETS`, then the locked install in this checkout or a parent checkout. Without them it prints a note and builds a bundle in which NeonGammon (native) is unavailable. The app verifies the copied files when it first loads them.
 
-The report for the current build is [probe-neongammon-4.1.0-macos-arm64.json](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-4.1.0-macos-arm64.json). It contains the platform, package versions, production model `stage11r`, strategy `backgame_pair_phased`, 24 model slots, and the SHA256 of every Python module, the native library and all assets. Files are checked against the SHA256 entries of the installed wheel's RECORD. The installation lock protects the original wheels; a RECORD that was tampered with together with the files cannot be detected by this local integrity check alone. Earlier reports remain under `tools/open-sage/` (`probe-neongammon-4.0.1-macos-arm64.json`, `probe-neongammon-4.0.0-macos-arm64.json`, `probe-neongammon-3.2.2-macos-arm64.json`, `probe-neongammon-3.2.1-macos-arm64.json`, `probe-neongammon-3.2.0-macos-arm64.json`, `probe-neongammon-3.1.2-macos-arm64.json`, `probe-neongammon-3.1.1-macos-arm64.json`, `probe-neongammon-3.1.0-macos-arm64.json`, `probe-neongammon-3.0.0-macos-arm64.json`, [probe-macos-arm64-2ply.json](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-macos-arm64-2ply.json) and [probe-macos-arm64.json](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-macos-arm64.json)).
+## Engine behavior
 
-For each requested level, the functional check covers:
+NeonGammon uses 26 board entries: points 1–24 with positive values for the player's own checkers and negative values for the opponent's; the player moves downward. Index 25 is the player's bar and index 0 the opponent's bar, both non-negative. A blocked roll returns the unchanged board as the only candidate, which NeonDojo treats as an explicit pass and never as a zero loss.
 
-- Opening 31: legal candidates and best move `8/5 6/5`.
-- Both perspectives, asymmetric bars, legal bar entry with a hit, and notation.
-- Money game with and without Jacoby, cube owned by the player, by the opponent or centered, beavers explicitly off.
-- Asymmetric match score, Crawford from both perspectives, and post-Crawford.
-- Forced pass, bear-off and post-move evaluation.
-- Terminal single wins and losses in money, match and Crawford play return probability 1/0 and equity +1/-1. Negative match equity rules out a direct interpretation as MWC; further domain conversions require their own references.
-- Safely won one-checker position: money with cube 2 returns No Double ≈1, Double/Take ≈2 and Double/Pass ≈1 in units of the cube **before** the offer. The response perspective negates the original DT/DP values (Take −2, Pass −1); the board is not flipped and evaluated again for this. At 1-away/3-away, the match values for cube 1 and cube 2 each saturate at ≈1. The probe does not check an unstable double recommendation when the No Double and Pass values are equal.
-- `forced_played_move_2ply`: A played move that the move filter does not promote to full depth is actually evaluated at 2-ply through `force_boards`. Since 2.0.20261119, the check requires the played move at full depth, no longer every candidate.
-- Thread budget per level with 2 and 4 requested threads (see [NeonGammon 3.0.0](#neongammon-300--november-20-2026)).
-- Finite equities and probabilities, and nested gammon/backgammon bounds, for all checked results.
+- **Checker play.** 2-ply searches the candidates that survive the move filter at full depth. NeonDojo does not mix depths, so it drops candidates below the requested depth. The played move is always evaluated at full depth, and hints and the evaluation of the player's own move request every legal move. 3- and 4-ply evaluate all candidates at full depth.
+- **2-ply + Top-2 (10 mEq).** With `play_top_two` at 2-ply, in contact positions where the two leading checker plays are at most 0.010 equity apart, both are rescored at 3-ply and the better one is played. Races, wider gaps and all cube decisions stay at 2-ply. It cannot be combined with a difficulty preset.
+- **Difficulty presets.** Beginner, Casual and Intermediate sample 1-ply checker alternatives and close cube decisions with NeonGammon's seeded `DifficultyPolicy`. Full Strength plays 3-ply checker moves and 2-ply cube decisions; Full Strength matches started with the earlier 2-ply preset keep their depth. [Opponent presets](reference/playing.md#neongammon-difficulty-presets)
+- **Cube and resignations.** Responses negate the doubler's take and pass equities. Bot cube actions and the continuation of a resignation use the cube decision without its probability search; analysis, hints and feedback use the full cube action. For an offered resignation, NeonGammon compares the continuation with a finished game of the offered level in the same match and cube context.
+- **Probabilities.** Gammons are capped at wins and backgammons at gammons, as the wheel's analyzer does. Finite deviations of up to `1e-7` from 0 or 1 are clamped to the endpoint; larger deviations, non-finite values and inconsistent nested probabilities are errors. Equities are not changed.
+- **Rollouts.** Checker rollouts default to 1,296 trials per line (at most 20,736) at 2-ply with the bearoff database; cube rollouts default to 360 trials (at most 1,296), truncated after five half-moves at 1-ply. The limits come from `position_rollouts` in [configuration-options.json](https://github.com/HendrikReh/neondojo/blob/main/shared/configuration-options.json).
+- **Match scores.** Match evaluations support scores up to 25-away; games of a longer match outside that range are not analyzed.
 
-The regular Python tests need neither NumPy nor NeonGammon and check in particular error handling, hash mismatches, process timeouts, the network block and ignored thread limits.
+When playing, NeonGammon chooses among resulting boards, and the executed move notation comes from GNUbg's list of legal moves. On the last bear-off move NeonGammon can prefer a board that leaves playable dice unused; NeonDojo then uses the best-ranked board GNUbg accepts. NeonGammon does not provide GNUbg PR statistics.
 
-## Use in NeonDojo
+NeonDojo keeps one NeonGammon worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers) and one for all other work, each behind its own lock. A game analysis holds the general worker for the whole game but reserves CPU threads per request, so a bot move, hint or Study answer can run between its evaluations. NeonGammon analysis jobs start like GNUbg jobs, up to the number of simultaneous analysis jobs, but their games and single evaluations take turns on the general worker. Each engine duel keeps its own worker for each distinct NeonGammon profile. Benchmarks exclude all other engine work. A live NeonGammon play action has a 180-second deadline that includes waiting for engine access. Timeouts, cancellation and invalid results discard the worker. Cancelling native work other than a rollout stops waiting for it, but the computation finishes in the background. When an active NeonGammon game is created, opened or resumed, NeonDojo warms its bot worker in the background.
 
-1. Launch the native NeonDojo desktop app. For a first launch from source, follow the [native macOS quick start](https://github.com/HendrikReh/neondojo/blob/main/README.md#native-macos-desktop-app-gpui).
-2. Open **Settings → Engines → NeonGammon**. Enter the absolute path to the environment’s `bin/python` in **Python path** and choose **Verify and save**. NeonDojo checks the installation and runs a real evaluation before making the engine selectable. It also checks rollout support on releases that provide it.
-3. Choose NeonGammon under **Settings → Analysis** for new analyses or **Settings → Playing** for future games, then choose **Apply**. These defaults are independent. Playing also requires GNUbg with embedded Python for dice, legal moves and scoring. [Playing against an engine](reference/playing.md#playing-against-an-engine)
-4. Under **Settings → Engines**, **NeonGammon threads for analysis** and **NeonGammon threads for playing** can each be set from 2 up to the number of logical CPUs. **Default (4)** uses 4 threads for analyses and engine duels, and **Default (2)** uses 2 threads for playing. New sessions, jobs and duel series store the value in effect. GNUbg and NeonGammon reserve those threads from one host budget for each native evaluation or batch. When both requests exceed the budget together, a waiting move can run between analysis evaluations. A saved profile from a larger machine keeps its thread count and runs on its own. Installation probes use two threads. When a session starts a worker for play or analysis, that worker checks its saved thread count with a real position evaluation. The serial cubeful 1-ply checker path stays serial.
-5. Under **Extras → Benchmark**, set the engine and depth independently. The NeonGammon reference protocols always use 4 threads for analysis and 2 for playing decisions, regardless of these settings.
+## Opponent preset measurements
 
-The [release manifest](https://github.com/HendrikReh/neondojo/blob/main/shared/neongammon-releases.json) records the supported capabilities for each verified wheel.
-Dice Distribution and match analysis send checker and cube rows in bounded frames inside the existing integrity checks.
-Cubeful checker rows use the native batch API from 3.1.2. Version 3.2.0 also batches recursive cube
-evaluations and shares the verified analyzer's models across batches and difficulty presets.
-At 3- and 4-ply, 3.2.1 and later use the cooperative native checker scheduler for groups of two or more.
-Earlier wheels evaluate unsupported batch operations one row at a time. Cubeless checker evaluations
-always use the wheel's cubeless checker evaluator.
-
-The sidecar uses `neongammon.DifficultyPolicy` from version 3.1.0 onward.
-Preset selections and decisions apply to live NeonGammon opponents. New Full
-Strength matches use NeonDojo's verified 3-ply checker search and the wheel
-policy's 2-ply cube decisions. A saved named-preset match pinned to 3.0.0
-requires the earlier NeonDojo build with the bundled policy. [Opponent presets](reference/playing.md#neongammon-difficulty-presets)
-
-When **2-ply + Top-2 (10 mEq)** is enabled (`play_top_two` with NeonGammon at
-2-ply, without a named preset), the sidecar runs 2-ply first and, in contact
-positions where the two leading checker plays are at most 0.010 equity apart,
-re-evaluates both candidates at 3-ply and plays the better one. Version 3.2.0
-uses the public top-two search. Older wheels score the pair through the full
-3-ply checker search. Races, wider equity gaps, and all cube
-decisions stay at 2-ply. [Playing against an engine](reference/playing.md#playing-against-an-engine)
-
-The application process stays fully local. The sidecar has no download path; installation and updates are explicitly separate steps. Unknown or modified models, a missing Python environment and engine crashes produce errors, not substitute evaluations. NeonDojo never falls back to another engine on its own.
+The presets below were measured with the Python engine. NeonGammon (native) makes the same seeded choices as the 4.1.0 wheel's `DifficultyPolicy` (see [Parity with the 4.1.0 wheel](#parity-with-the-410-wheel)).
 
 ### Five-point preset PR benchmark
 
@@ -151,42 +143,83 @@ at `6e285eb`, with the then-bundled Full Strength policy as the opponent. PR
 pools equity loss across counted checker and cube decisions. The 95% intervals
 come from 4,000 bootstrap resamples of whole matches.
 
-## Tests with a real installation
+## Parity with the 4.1.0 wheel
 
-`NEONDOJO_SAGE_PYTHON` and `OPEN_SAGE_TEST_PYTHON` expect the interpreter of the NeonGammon environment (locally `local-data/neongammon-4.1.0/venv/bin/python`). The regular Python and Rust unit tests need no installation. Tests with a database run only against an isolated PostgreSQL test server, see [PostgreSQL and GNUbg integration tests](development/testing.md#postgresql-and-gnubg-integration-tests); SQLx creates its own test databases there.
+The port reproduces the wheel's arithmetic. The engine crate's tests compare it with golden fixtures written from the wheel's native module and require bit-identical results for evaluation, 1–4 ply search, cube decisions, rollouts and difficulty presets. The method and results are in the [Rust port plan](https://github.com/HendrikReh/neondojo/blob/main/docs/superpowers/plans/2026-12-04-neongammon-rust-port.md#parity-method).
 
-```sh
-python3 -m unittest discover -s tools -p 'test_*open_sage*.py'
-cargo test -p neondojo engines:: --lib
-NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python cargo test -p neondojo --test integration open_sage:: -- --ignored --test-threads=1
-NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python cargo test -p neondojo sage_executes_reference_checker_turns_using_gnubg_rules --lib -- --ignored --test-threads=1
-OPEN_SAGE_TEST_PYTHON=/path/to/venv/bin/python cargo test -p neondojo --test integration open_sage_settings:: -- --ignored --test-threads=1
-OPEN_SAGE_TEST_PYTHON=/path/to/venv/bin/python cargo test -p neondojo --test integration open_sage_play:: -- --ignored --test-threads=1 --skip upgrading_neongammon_preserves_queued_jobs_and_paused_sessions
-```
+Before the Python engine was retired, NeonDojo recorded the 4.1.0 wheel's answers through its sidecar in [`backend/tests/fixtures/neongammon-4.1.0`](https://github.com/HendrikReh/neondojo/tree/main/backend/tests/fixtures/neongammon-4.1.0) ([fixture notes](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/README.md#neongammon-410-answers)):
 
-Run these groups one at a time and with `--test-threads=1`. A combined run of `cargo test --workspace -- --include-ignored` with the Sage variables set makes the process tests in `engines::process` fail, because they share the global worker with the real engine tests.
+- `worker-requests.json.gz`: every request of the differential comparison with the wheel's response. It covers checker play (plain, all legal, forced board, top two), cube actions and decisions, resignations, opponent presets, checker and cube rollouts and verified batches, at 1–4 ply cubeful and 1–3 ply cubeless.
+- `wc2014-analysis.json.gz`: the WC2014 reference match (10 games, 460 checker and 278 cube decisions over changing scores and cubes) analysed at 1–4 ply as a match job analyses it.
 
-To test a switch from 3.2.2, provide both locked interpreters. The test completes
-a queued 3.2.2 job and resumes a paused 3.2.2 session after the verified
-installation switches to 4.0.0. It also checks that new work uses 4.0.0.
+Two ignored tests in `backend/src/engines/native_tests.rs` send the same work to NeonGammon (native). Moves, rankings, notation and cube actions must be identical, and numbers must agree within two units in the last place, the rounding of serde_json's float parser. Run them in release:
 
 ```sh
-OPEN_SAGE_322_TEST_PYTHON=/path/to/neongammon-3.2.2/venv/bin/python \
-OPEN_SAGE_TEST_PYTHON=/path/to/neongammon-4.0.0/venv/bin/python \
-  cargo test -p neondojo --test integration upgrading_neongammon_preserves_queued_jobs_and_paused_sessions -- --ignored --test-threads=1
+cargo test --release -p neondojo --lib -- engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
+cargo test --release -p neondojo --lib native_matches_the_recorded_reference_match -- --ignored --nocapture
 ```
 
-The probe and the worker reject earlier `bgsage` builds already at the version check; no test needs the original wheel or an earlier fork.
+`NEONGAMMON_CORPUS_PLIES` (default `1,2,3,4`) selects the depths of the reference match and `NEONGAMMON_CORPUS_THREADS` (default 8) its threads. The sidecar is gone, so the fixtures cannot be regenerated from a later commit.
 
-## NeonGammon 4.1.0 – December 2, 2026
+## Tests with the assets
+
+The ignored NeonGammon tests need only the assets, which a checkout finds automatically (see [Bundled assets](#bundled-assets)); set `NEONDOJO_NEONGAMMON_ASSETS` to use another directory. The regular Rust unit tests need no assets. Tests with a database run only against an isolated PostgreSQL test server, see [PostgreSQL and GNUbg integration tests](development/testing.md#postgresql-and-gnubg-integration-tests); SQLx creates its own test databases there. Play tests also need GNUbg with embedded Python.
+
+```sh
+tools/verify_local.sh --neongammon
+cargo test -p neondojo --test integration open_sage:: -- --ignored --test-threads=1
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
+  cargo test -p neondojo --test integration open_sage_settings:: -- --ignored --test-threads=1
+DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
+  cargo test -p neondojo --test integration open_sage_play:: -- --ignored --test-threads=1
+```
+
+In addition to the default checks, `tools/verify_local.sh --neongammon` installs the pinned wheel into a reusable environment under `target/` for its assets only, unless `NEONDOJO_NEONGAMMON_ASSETS` is set. It then runs `open_sage::native_checker_cube_and_match_analysis` and `native_matches_the_recorded_wheel`. [Local verification](development/testing.md#local-verification)
+
+## Retirement of the Python engine
+
+On December 5, 2026, NeonDojo retired the Python engine `bgsage`. NeonGammon (native) gives the same results as the 4.1.0 wheel and is as fast or faster at every depth, so it replaces the wheel for all work. The **Settings → Engines** card for its Python path, the `/api/engines/bgsage` endpoint, the installation probe, the release manifest and the rule that ran one NeonGammon analysis at a time were removed. API requests and configuration profiles that name `bgsage` are rejected.
+
+PostgreSQL migration `0113_retire_python_neongammon.sql` runs `retire_bgsage()`:
+
+- It deletes the work saved on the Python engine: analysis jobs with their results, benchmark runs, engine duels with their archived matches, play sessions and cached score-practice profiles. The library match of an unfinished bot session and the archived matches of a duel are deleted too, unless they hold saved positions.
+- It keeps finished bot matches in the library, learning cards and their review history.
+- It changes settings and configuration profiles that chose `bgsage` to `neongammon` and drops the `engine_installations` table, which held the Python path.
+
+Restoring a database backup made before the migration runs `retire_bgsage()` after loading, so older archives arrive in the same state.
+
+## History of the Python engine
+
+The following sections record the Python engine `bgsage` from November 12 to December 5, 2026: the NeonGammon releases NeonDojo verified and the adapter that ran them through a JSON sidecar. Paths, commands, numbers and names reflect the state at that time. The sidecar (`backend/src/engines/worker.py`), the probe (`tools/probe_open_sage.py`), the probe reports, the batch fixture check and the release manifest were removed with the engine; links to them point to commit [`d9e8a4d`](https://github.com/HendrikReh/neondojo/tree/d9e8a4dfbd937826556878baa535e373b63fb9d3), the last `main` commit that has them. The [NeonGammon 4.1.0](#neongammon-410--december-2-2026) section describes the release whose assets NeonDojo bundles.
+
+### Probe and source identity
+
+The report for the last verified build, 4.1.0, is [probe-neongammon-4.1.0-macos-arm64.json](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-4.1.0-macos-arm64.json). It contains the platform, package versions, production model `stage11r`, strategy `backgame_pair_phased`, 24 model slots, and the SHA256 of every Python module, the native library and all assets. Files are checked against the SHA256 entries of the installed wheel's RECORD. The installation lock protects the original wheels; a RECORD that was tampered with together with the files cannot be detected by this local integrity check alone. Earlier reports were kept under `tools/open-sage/` (`probe-neongammon-4.0.1-macos-arm64.json`, `probe-neongammon-4.0.0-macos-arm64.json`, `probe-neongammon-3.2.2-macos-arm64.json`, `probe-neongammon-3.2.1-macos-arm64.json`, `probe-neongammon-3.2.0-macos-arm64.json`, `probe-neongammon-3.1.2-macos-arm64.json`, `probe-neongammon-3.1.1-macos-arm64.json`, `probe-neongammon-3.1.0-macos-arm64.json`, `probe-neongammon-3.0.0-macos-arm64.json`, [probe-macos-arm64-2ply.json](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-macos-arm64-2ply.json) and [probe-macos-arm64.json](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-macos-arm64.json)).
+
+For each requested level, the functional check of `tools/probe_open_sage.py` covered:
+
+- Opening 31: legal candidates and best move `8/5 6/5`.
+- Both perspectives, asymmetric bars, legal bar entry with a hit, and notation.
+- Money game with and without Jacoby, cube owned by the player, by the opponent or centered, beavers explicitly off.
+- Asymmetric match score, Crawford from both perspectives, and post-Crawford.
+- Forced pass, bear-off and post-move evaluation.
+- Terminal single wins and losses in money, match and Crawford play return probability 1/0 and equity +1/-1. Negative match equity rules out a direct interpretation as MWC; further domain conversions require their own references.
+- Safely won one-checker position: money with cube 2 returns No Double ≈1, Double/Take ≈2 and Double/Pass ≈1 in units of the cube **before** the offer. The response perspective negates the original DT/DP values (Take −2, Pass −1); the board is not flipped and evaluated again for this. At 1-away/3-away, the match values for cube 1 and cube 2 each saturate at ≈1. The probe does not check an unstable double recommendation when the No Double and Pass values are equal.
+- `forced_played_move_2ply`: A played move that the move filter does not promote to full depth is actually evaluated at 2-ply through `force_boards`. Since 2.0.20261119, the check requires the played move at full depth, no longer every candidate.
+- Thread budget per level with 2 and 4 requested threads (see [NeonGammon 3.0.0](#neongammon-300--november-20-2026)).
+- Finite equities and probabilities, and nested gammon/backgammon bounds, for all checked results.
+
+The regular Python tests of the probe and sidecar needed neither NumPy nor NeonGammon and checked in particular error handling, hash mismatches, process timeouts, the network block and ignored thread limits.
+
+### NeonGammon 4.1.0 – December 2, 2026
 
 The default model is now `stage11r` (S11R2). It keeps Stage 11's standard
 networks, so ordinary play is unchanged, and retrains the seven backgame,
 containment, snake and massive specialists. Analyses of such positions can
 therefore differ from 4.0.x. At 2–4 ply, cube-action probabilities now come
-from the cube search itself and depend on the cube and the match score. Keep
-the 4.0.x interpreters for existing snapshots; saved jobs and sessions
-continue with the interpreter and fingerprint they started with.
+from the cube search itself and depend on the cube and the match score. Saved
+jobs and sessions continued with the 4.0.x interpreter and fingerprint they
+started with.
 
 The official CPython 3.12 ARM64 wheel was built from tag commit
 `913890d1f8f7acc5cc45aafba1acae7997780be9`. Its SHA-256 is
@@ -201,13 +234,13 @@ evaluation, and the cubeless bearoff duel case kept its small win probability.
 The ignored native integrations for analysis, settings, play and the reference
 checker turns passed with this interpreter.
 
-[GitHub release](https://github.com/HendrikReh/neongammon/releases/tag/v4.1.0) · [Position probe](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-4.1.0-macos-arm64.json) · [NeonGammon changelog](https://github.com/HendrikReh/neongammon/blob/v4.1.0/CHANGELOG.md)
+[GitHub release](https://github.com/HendrikReh/neongammon/releases/tag/v4.1.0) · [Position probe](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-4.1.0-macos-arm64.json) · [NeonGammon changelog](https://github.com/HendrikReh/neongammon/blob/v4.1.0/CHANGELOG.md)
 
-## NeonGammon 4.0.1 – December 1, 2026
+### NeonGammon 4.0.1 – December 1, 2026
 
-The patch corrects the win probability for rare bearoff outcomes in cubeless duels. Keep the 4.0.0 interpreter for existing snapshots. For a failed series, install and verify 4.0.1, then use **Repeat series** with the original seed to start a new comparison.
+The patch corrected the win probability for rare bearoff outcomes in cubeless duels. Existing snapshots kept the 4.0.0 interpreter. A failed series could be compared again with 4.0.1 through **Repeat series** with the original seed.
 
-## NeonGammon 4.0.0 – November 27, 2026
+### NeonGammon 4.0.0 – November 27, 2026
 
 The official CPython 3.12 ARM64 wheel was built from tag commit
 `b59fd863675613881183b9923635392060ddd880`. Its SHA-256 is
@@ -226,9 +259,9 @@ analysis, dice distribution, duels, and play. Browser checks covered
 full-match 4-ply analysis, Top-2 and named presets. Existing 3.2.2 jobs and
 sessions continue through the earlier interpreter at its saved path.
 
-[GitHub release](https://github.com/HendrikReh/neongammon/releases/tag/v4.0.0) · [Position probe](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-4.0.0-macos-arm64.json) · [Batch parity fixture](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/verify_game_batches.py)
+[GitHub release](https://github.com/HendrikReh/neongammon/releases/tag/v4.0.0) · [Position probe](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-4.0.0-macos-arm64.json) · [Batch parity fixture](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/verify_game_batches.py)
 
-## NeonGammon 3.2.2 – November 27, 2026
+### NeonGammon 3.2.2 – November 27, 2026
 
 The official Apple Silicon wheel includes corrected post-Crawford cube
 decisions and take points, capped money-cube evaluation, and one-turn
@@ -247,29 +280,25 @@ fingerprint also includes the installed wheel RECORD. Sessions and jobs pin the
 exact fingerprint of the installation they used.
 [GitHub release](https://github.com/HendrikReh/neongammon/releases/tag/v3.2.2)
 
-## NeonGammon 3.2.1 – November 26, 2026
+### NeonGammon 3.2.1 – November 26, 2026
 
 The CPython 3.12 ARM64 wheel was built from `4553ed8727feb5f45a992a6c416da03d26e9ffe9`.
 Its SHA-256 is `42686dd524b052640e56074a99d063d332ff0c6da2372e4675bab3d72cb14b7e`.
 With NumPy 2.5.4 the sidecar reported runtime fingerprint
 `32376db9d2ea5c39264ed153e835080ccbcb3c7201b46b764c3c5511c79f4a74`.
-[GitHub release](https://github.com/HendrikReh/neongammon/releases/tag/v3.2.1) · [Position probe](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-3.2.1-macos-arm64.json)
+[GitHub release](https://github.com/HendrikReh/neongammon/releases/tag/v3.2.1) · [Position probe](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.2.1-macos-arm64.json)
 
 The sidecar uses the cooperative scheduler for deep cubeful checker batches.
 On the seed-42 five-point game, separate scalar and batched worker processes returned identical
 results for all 44 checker and 43 cube decisions at both 3- and 4-ply, including the double twos
-with 133 legal endpoints. Both workers used four engine threads. Run the
-[fixture check](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/verify_game_batches.py) with the installed interpreter:
-
-```sh
-local-data/neongammon-3.2.1/venv/bin/python tools/open-sage/verify_game_batches.py
-```
+with 133 legal endpoints. Both workers used four engine threads. The
+[fixture check](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/verify_game_batches.py) ran under the installed interpreter.
 
 On an M4 Pro, the median cost of an unchanged 3.2.1 installation's begin/end integrity checks was
 0.179 ms across 200 warm pairs. This measures the worker's boundary calls and excludes engine
 evaluation and JSON transport. Existing sessions continue using their saved interpreter and fingerprint.
 
-## NeonGammon 3.2.0 – November 25, 2026
+### NeonGammon 3.2.0 – November 25, 2026
 
 The official CPython 3.12 ARM64 wheel was built from `9d9486074fdabc6957e3694d20be354c008515d9`.
 Its SHA256 is `9362a0084be2fc5e609dcb9455962b0807d19f6de7dd8f3c89f483aec3a8e7d8`. With NumPy 2.5.4, the installed
@@ -279,20 +308,20 @@ The 1-ply and 2-ply position and integrity checks passed. A whole-match
 2-ply analysis of the 2014 World Championship reference match completed all
 10 games through the NeonDojo API and persisted 460 checker decisions
 and 278 cube decisions with the verified engine snapshot.
-[Position probe](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-3.2.0-macos-arm64.json)
+[Position probe](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.2.0-macos-arm64.json)
 
 A paused 3.1.2 competition match was restored from a PostgreSQL dump with 3.2.0
 selected for new games. Its session JSON and exported SGF matched the originals.
 After resuming and playing another turn, the bot and analysis snapshots still
 identified the original 3.1.2 installation.
 
-## NeonGammon 3.1.2 – November 25, 2026
+### NeonGammon 3.1.2 – November 25, 2026
 
 The [official CPython 3.12 arm64 wheel](https://github.com/HendrikReh/neongammon/releases/tag/v3.1.2)
 comes from tag commit `758d701`. Its SHA256 (`c824bbe4…`) is pinned in the
 installation lock. The verified wheel with NumPy 2.5.4 has runtime fingerprint
 `02d3ad593cf480a0813858fdcb8373645b0b0048e2ce31080180730a90192199`.
-All 1-ply and 2-ply checks passed ([report](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-3.1.2-macos-arm64.json);
+All 1-ply and 2-ply checks passed ([report](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.1.2-macos-arm64.json);
 warm opening 31 at 2-ply: 2.2–2.3 ms with 2 threads and 1.2–1.4 ms with 4
 threads; worker total 0.78 s). Two reference values moved against 3.1.1: the
 opening 31 equity at 1-ply by 3e-7, and the forced-pass post-move equity at 2-ply
@@ -300,19 +329,19 @@ by 4e-5. The model weights are unchanged. The probe and Rust runtime keep
 `3.1.1`, `3.1.0` and `3.0.0` in their supported list for existing installations
 and snapshots.
 
-## NeonGammon 3.1.1 – November 23, 2026
+### NeonGammon 3.1.1 – November 23, 2026
 
 The [official CPython 3.12 arm64 wheel](https://github.com/HendrikReh/neongammon/releases/tag/v3.1.1)
 comes from tag commit `abaedf9`. Its SHA256 (`43ff3ad7…`) is pinned in the
 installation lock. The verified wheel with NumPy 2.5.4 has runtime fingerprint
 `eaa6f2a81b42320a80dc8ed2114dd84fc18239ce1f9cfcc1ca31b503e66bfebe`.
-All 1-ply and 2-ply checks passed ([report](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-3.1.1-macos-arm64.json);
+All 1-ply and 2-ply checks passed ([report](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.1.1-macos-arm64.json);
 warm opening 31 at 2-ply: 2.2–2.4 ms with 2 threads and 1.2–1.5 ms with 4
 threads; worker total 0.68 s), and **Extras → Versions** identifies the source
 revision. The probe and Rust runtime keep `3.1.0` and `3.0.0` in their supported
 list for existing installations and snapshots.
 
-## NeonGammon 3.1.0 – November 21, 2026
+### NeonGammon 3.1.0 – November 21, 2026
 
 The [official CPython 3.12 arm64 wheel](https://github.com/HendrikReh/neongammon/releases/tag/v3.1.0)
 comes from tag commit `04e0bb7`. Its SHA256 is pinned in the installation
@@ -322,35 +351,35 @@ The 1-ply and 2-ply checks passed and Extras → Versions identifies the source
 revision. The probe and Rust runtime keep 3.0.0 in their supported list for
 older snapshots.
 
-## NeonGammon 3.0.0 – November 20, 2026
+### NeonGammon 3.0.0 – November 20, 2026
 
 On November 20, 2026, NeonDojo switched to release [v3.0.0](https://github.com/HendrikReh/neongammon/releases/tag/v3.0.0) (tag commit `cbfcb01`). The installed wheel is the official cp312 wheel from the release assets, SHA256 `4ed211b7…`, checked against the digest from the release API, with NumPy 2.5.4 under uv CPython 3.12.13 in `local-data/neongammon-3.0.0/venv`. Wheels, lock and provenance are in the same folder (`wheels/`, `requirements.lock`, `provenance.json`, `probe-1ply-2ply.json`). The previous installation `local-data/open-sage-fork-2.0.20261119/` remains in place unchanged, but NeonDojo no longer accepts it.
 
-The supported package versions are listed in `SUPPORTED_VERSIONS` in `tools/probe_open_sage.py` (sidecar and probe). `SUPPORTED_SAGE_PACKAGE_VERSIONS` in `backend/src/engines/mod.rs` must contain the same list; a unit test compares the two. At that release, both listed only `3.0.0`.
+The supported package versions were listed in `SUPPORTED_VERSIONS` in `tools/probe_open_sage.py` (sidecar and probe). `SUPPORTED_SAGE_PACKAGE_VERSIONS` in `backend/src/engines/mod.rs` had to contain the same list; a unit test compared the two. At that release, both listed only `3.0.0`.
 
 - **Package.** The worker and the probe now import only `neongammon` and check the wheel RECORD under `neongammon/`. Models and the bear-off database are unchanged (production model `stage11`, strategy `backgame_pair_phased`, 24 model slots). Because the package files and the manifest change, the runtime fingerprint is new: `621c3554…`. **Extras → Versions** recognizes the release by this fingerprint and shows **NeonGammon source** `HendrikReh/neongammon` with the tag commit.
 - **Thread budget.** 3.0.0 evaluates cubeful checker moves from 2-ply upward in the native routine `bgbot_cpp.checker_play_nply` and passes the budget there as `n_threads`; no Python pool is created anymore. The previous check, which observed only `ThreadPoolExecutor`, therefore rejected 2-ply. The probe and the worker now share `observe_thread_budgets`, which additionally observes this argument. Both observers delegate unchanged to the real implementation. Observed: 2-ply with 2 or 4 threads yields `[2]` or `[4]`, respectively; 1-ply stays serial without a pool. What is measured is the budget passed, not a count of concurrently running native threads.
-- **Probe.** All checks passed at 1- and 2-ply ([report](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-neongammon-3.0.0-macos-arm64.json)). Opening 31 at 2-ply: 4.0–4.8 ms warm with 2 or 4 threads; this applies only to this single position, not to game throughput.
+- **Probe.** All checks passed at 1- and 2-ply ([report](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-neongammon-3.0.0-macos-arm64.json)). Opening 31 at 2-ply: 4.0–4.8 ms warm with 2 or 4 threads; this applies only to this single position, not to game throughput.
 - **Candidate scope.** As in 2.0.20261119, 2-ply searches only the survivors of the move filter at full depth; for opening 63 that is 3 of 14 moves, while 4-ply evaluates all 14. Both versions produce the same split here. The native test `native_opening_analysis_retains_all_ranked_checker_candidates` still expected 14 candidates at 2-ply and therefore already failed with 2.0.20261119; it now expects 5 at 2-ply (filter plus played move) and 14 at 4-ply.
 - **Values.** Equality of the evaluations with 2.0.20261119 was not checked in general. According to the release notes, single and batch checker play return identical lists; the bear-off cache fix can change individual values when evaluations with and without the bear-off database share the same strategy.
 
-Verified on November 20, 2026 with `NEONDOJO_SAGE_PYTHON` and `OPEN_SAGE_TEST_PYTHON` pointing to this installation:
+Verified on November 20, 2026 against this installation:
 
 - Ignored library tests in `engines::`, `play::open_sage`, `engine_matches::` and `practice::evaluation`: 15 passed.
 - `--test open_sage`: 2 passed; `--test open_sage_settings`: 7 passed; `--test open_sage_play`: 4 passed.
 - `e2e/analysis/open-sage-native.spec.ts`: 2 passed, including 4-ply for one game and for the whole match.
 
-## Engine contract and adapter
+### Engine contract and adapter
 
-The following sections describe the current behavior. Where a finding was made on an earlier build, this is stated.
+The following sections describe the Python adapter as it stood when the engine was retired. Where a finding was made on an earlier build, this is stated. For NeonGammon (native), see [Engine behavior](#engine-behavior).
 
-### Board and pass contract
+#### Board and pass contract
 
 NeonGammon uses 26 entries: points 1–24 with positive values for own checkers and negative values for opposing checkers; the own direction of movement is downward. Index 25 is the own bar, index 0 the opponent's bar. **Both bar values are non-negative.** `flip_board` swaps the bars without changing their signs and mirrors and negates the points.
 
 Contrary to the Python docstring of the checked build 2.0.20260907, `possible_moves` returns a list containing the **unchanged board** for a blocked roll, not an empty list. `checker_play` evaluates this pass candidate. The public notation function returns `""` for it. The probe check `forced_pass_post_move` requires this behavior and also passes with 3.0.0. The adapter must recognize the explicit pass and must not present a missing analysis value as a zero loss.
 
-### Offline check and measurement limits
+#### Offline check and measurement limits
 
 Before every engine import, a Python audit hook blocks socket connections and DNS; a separate subprocess test confirms the block. The Python hook cannot intercept direct native network system calls. An attempt on November 12, 2026 to forbid `network*` system-wide with macOS `sandbox-exec` already failed when applying the sandbox profile, with `Operation not permitted`. Therefore **no native OS network block is claimed**.
 
@@ -358,9 +387,9 @@ The JSON reports contain the fresh process start including all checks, the impor
 
 The probe does not modify application tables, user games or engine sources.
 
-### Application adapter and numerical limits
+#### Application adapter and numerical limits
 
-The Rust adapter bundles a local JSON sidecar ([`worker.py`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engines/worker.py)). One worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers), and one for all other requests are reused per active, immutable profile, each behind its own lock. A worker starts when it is first needed. An installation probe runs in its own process and waits for none of them, only for another probe and the CPU budget, so a game analysis does not delay creating a match, listing the engines or submitting another analysis. Workers and installation probes start with `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `VECLIB_MAXIMUM_THREADS` (Apple Accelerate) set to `1`, so the profile's thread count is NeonGammon's only parallelism; the diagnostic probe script starts its worker the same way. All workers share CPU admission with GNUbg. The host budget follows the performance-core count on Apple Silicon and available parallelism elsewhere. Background evaluations normally reserve two cores for foreground work. A background profile too large for this allowance runs alone. For match analysis, a game analysis retains the general worker for the whole game, but reserves threads per exchange rather than across the entire block, so when their threads together exceed host capacity, a waiting play move, hint or Study answer can run between analysis evaluations. A profile saved on a larger host clamps its reservation to local capacity and runs alone. Analysis blocks, other requests and restarts stay serial on the general slot. All slots are additionally under the shared engine access guard, through which benchmarks exclude all other engine work. For a play move, hint or Study answer, the deadline of a single request includes waiting for its worker, its thread reservation, and shared engine access (such as an exclusive benchmark). Background work (analysis requests and game blocks, rollouts and restarts) waits for these as long as other work holds them, and its time limit starts only afterwards, as for GNUbg analyses. A live NeonGammon play action also enforces a 180-second deadline across the turn, including waiting for engine access. Package, RECORD and model identity are guarded before and after each single request (see [Performance and integrity boundaries](#performance-and-integrity-boundaries)); complete game analyses use the atomic blocks described below. Profile changes and explicit benchmark restarts terminate and reap the previous process. Timeouts, cancellation, malformed protocol frames and invalid typed results discard the worker.
+The Rust adapter bundles a local JSON sidecar ([`worker.py`](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/backend/src/engines/worker.py)). One worker for playing, one for evaluations a person waits for (hints, Coach and Tutor evaluations, Study answers), and one for all other requests are reused per active, immutable profile, each behind its own lock. A worker starts when it is first needed. An installation probe runs in its own process and waits for none of them, only for another probe and the CPU budget, so a game analysis does not delay creating a match, listing the engines or submitting another analysis. Workers and installation probes start with `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `VECLIB_MAXIMUM_THREADS` (Apple Accelerate) set to `1`, so the profile's thread count is NeonGammon's only parallelism; the diagnostic probe script starts its worker the same way. All workers share CPU admission with GNUbg. The host budget follows the performance-core count on Apple Silicon and available parallelism elsewhere. Background evaluations normally reserve two cores for foreground work. A background profile too large for this allowance runs alone. For match analysis, a game analysis retains the general worker for the whole game, but reserves threads per exchange rather than across the entire block, so when their threads together exceed host capacity, a waiting play move, hint or Study answer can run between analysis evaluations. A profile saved on a larger host clamps its reservation to local capacity and runs alone. Analysis blocks, other requests and restarts stay serial on the general slot. All slots are additionally under the shared engine access guard, through which benchmarks exclude all other engine work. For a play move, hint or Study answer, the deadline of a single request includes waiting for its worker, its thread reservation, and shared engine access (such as an exclusive benchmark). Background work (analysis requests and game blocks, rollouts and restarts) waits for these as long as other work holds them, and its time limit starts only afterwards, as for GNUbg analyses. A live NeonGammon play action also enforces a 180-second deadline across the turn, including waiting for engine access. Package, RECORD and model identity are guarded before and after each single request (see [Performance and integrity boundaries](#performance-and-integrity-boundaries)); complete game analyses use the atomic blocks described below. Profile changes and explicit benchmark restarts terminate and reap the previous process. Timeouts, cancellation, malformed protocol frames and invalid typed results discard the worker.
 
 In the full WC2014 reference game 5, the float32 computation of a bear-off variation returned `1.0000000074505806` as the win probability and `-7.450580596923828e-09` as the probability of losing a gammon/backgammon. The adapter clamps only such finite deviations of up to `1e-7` (smaller than a float32 epsilon) from the endpoints 0/1 to the respective endpoint. Larger deviations, non-finite values and inconsistent nested probabilities remain errors. Equities are not changed by this. The independent diagnostic probe keeps its strict check by default.
 
@@ -368,7 +397,7 @@ When playing, NeonGammon decides based on evaluated resulting boards; the notati
 
 On the last bear-off move, NeonGammon can offer a premature final board even though GNUbg requires using further playable dice. In this special case, NeonDojo uses the best-ranked common final board and stores the executed GNUbg move notation.
 
-### Performance and integrity boundaries
+#### Performance and integrity boundaries
 
 For NeonGammon, the benchmarks use the protocols `bgsage-match-v5-{N}ply-4threads` (analysis) and `bgsage-checker-turn-v4-{N}ply-2threads-gnubg-rules` (play turn); `{N}` is the selected depth. The protocol explicitly restarts the NeonGammon worker, measures its initialization separately and adds it once to the total time. The worker is then reused within that run. The analysis time covers all ten reference games and 460 checker moves with their cube decisions; the play latency covers eleven fixed checker turns with GNUbg rules processes. Several fully compatible runs yield the median and range; a single measurement is not general evidence of speed. Historical results remain unchanged and are not aggregated with new protocols.
 
@@ -380,36 +409,29 @@ For a NeonGammon play action, the isolated GNUbg rules process is kept between i
 
 For direct GNUbg binaries, the rules adapter and every GNUbg run that expects a saved version (analysis jobs, play sessions, engine duels and benchmarks) read the version message from the running process. They check the resolved path and SHA-256 of the binary before startup and after the process exits cleanly, which also detects a replacement that reports the same version. For executable wrappers, the separate version check before and after the action is still required, in addition to the SHA-256 of the wrapper. One implementation ([`engine/installation.rs`](https://github.com/HendrikReh/neondojo/blob/main/backend/src/engine/installation.rs)) serves both. On the Mac mini M4 Pro with a release build, the two `gnubg --version` launches that previously fenced every run took 113 ms together, the two digests of the 1.9 MB binary 8 ms (means of five).
 
-### Warm-up for games
+#### Warm-up for games
 
 When an active NeonGammon game is created, opened or resumed, NeonDojo can load its stored bot profile in the background. The HTTP response does not wait for the sidecar. At most one warm-up runs at a time. A move still uses its stored snapshot and starts a verified worker itself when needed.
 
 An analysis or installation check does not displace the playing process or the one for hints and Study answers. Changes to the stored playing profile require a new process for that profile. Benchmark runs still start their own worker cold. The checks of artifacts, thread limits, requests, responses and game states apply as before.
 
-### 3- and 4-ply analysis and duels
+#### 3- and 4-ply analysis and duels
 
 In the options of **Analyze game** (Analysis header) or **Analyze entire match**, choose NeonGammon as the **Analysis engine** and 3- or 4-ply as the **Analysis depth**. Each job checks and stores the engine, depth and model fingerprint. 3- and 4-ply are also allowed as a saved analysis default and for engine duels (formerly migration 0047, now part of the schema baseline). The sidecar controls the thread limit, the installation identity and the evaluation depth reported by NeonGammon. The results apply to the requested profile and the stored model fingerprint. The manual live playing depths are 1- and 2-ply, plus **2-ply + Top-2 (10 mEq)** for selective 3-ply checker rescoring in close contact positions. The Full Strength preset pins 3-ply for checker moves and 2-ply for cube decisions in new matches.
 
 On November 13, 2026, the fork installed at the time, `5b146c7d86fa965f2185e3871f3c56df030fd76f`, was checked for both higher levels with a real checker and cube evaluation in a 5-point context. For 3.0.0, the browser test with 4-ply for one game and for the whole match passed on November 20, 2026.
 
-## Earlier Open Sage builds
+### Earlier Open Sage builds
 
-The following sections are historical records of the `bgsage` 2.0.x builds from November 12 to 19, 2026. Paths, commands, numbers and names (Open Sage, BG Tutor, `local-data/bin/bgtutor`, migration numbers before the schema consolidation) reflect the state at that time. The current probe no longer accepts these builds; the commands in these sections can therefore no longer be reproduced unchanged.
+The following sections are historical records of the `bgsage` 2.0.x builds from November 12 to 19, 2026. Paths, commands, numbers and names (Open Sage, BG Tutor, `local-data/bin/bgtutor`, migration numbers before the schema consolidation) reflect the state at that time. The probe stopped accepting these builds with NeonGammon 3.0.0 and was removed with the Python engine, so the steps described here cannot be repeated.
 
-### Limitation of the original wheel: 1-ply thread budget
+#### Limitation of the original wheel: 1-ply thread budget
 
-As of November 12, 2026, original PyPI wheel `bgsage` 2.0.20260907. The [complete 1-/2-ply report](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-macos-arm64.json) intentionally **failed**; the [2-ply report](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/probe-macos-arm64-2ply.json) passed. With `BgBotAnalyzer(eval_level='1ply', parallel_threads=2)` or `4`, the cubeful checker path created a pool with limit **10** on the test machine. The public parameter was not passed on when `_OnePlyAnalyzer` was created; `_CubefulAnalyzer.checker_play_analytics` fell back to `max(2, os.cpu_count())`. `BGBOT_MULTIPLY_THREADS` did not limit this particular path either. No alternative public 1-ply limit was found in this build.
+As of November 12, 2026, original PyPI wheel `bgsage` 2.0.20260907. The [complete 1-/2-ply report](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-macos-arm64.json) intentionally **failed**; the [2-ply report](https://github.com/HendrikReh/neondojo/blob/d9e8a4dfbd937826556878baa535e373b63fb9d3/tools/open-sage/probe-macos-arm64-2ply.json) passed. With `BgBotAnalyzer(eval_level='1ply', parallel_threads=2)` or `4`, the cubeful checker path created a pool with limit **10** on the test machine. The public parameter was not passed on when `_OnePlyAnalyzer` was created; `_CubefulAnalyzer.checker_play_analytics` fell back to `max(2, os.cpu_count())`. `BGBOT_MULTIPLY_THREADS` did not limit this particular path either. No alternative public 1-ply limit was found in this build.
 
 For this, the probe observed the real `ThreadPoolExecutor` constructor and delegated to it unchanged. It changed neither the pool size nor the computation. This measures the configured candidate pool limit, not all concurrently running native threads. At 2-ply, the requested limits 2 and 4 were respected. Because of this defect, the 1-ply measurements in the complete report actually have pool limit 10 and are not a 2-/4-thread comparison. 1-ply remained disabled until the [patched fork](#patched-local-fork-and-1-ply--november-12-2026); private engine fields were not modified. 3-/4-ply and rollouts were not enabled or measured at that time.
 
-Reproduction command at the time (exit code 1 expected):
-
-```sh
-"$HOME/Library/Application Support/NeonDojo/open-sage-venv/bin/python" \
-  tools/probe_open_sage.py --levels 1ply 2ply --output /tmp/open-sage-all.json
-```
-
-### Verification of this implementation
+#### Verification of this implementation
 
 Run on November 12, 2026 on the local Apple Silicon Mac:
 
@@ -423,7 +445,7 @@ Run on November 12, 2026 on the local Apple Silicon Mac:
 
 This original verification took place in the isolated integration worktree; the user data was not migrated in the process. The subsequent transfer to the main worktree retains the pause/resume features added there. The native Sage test plays both colors to completion and additionally checks pause/resume after a change to the global engine defaults: engine snapshots, board position, history, library identity and SGF checkpoint are preserved.
 
-### Adoption and local activation on November 12, 2026
+#### Adoption and local activation on November 12, 2026
 
 The integration was transferred to the main worktree `/Users/hendrik/Developer/bgtutor` at `ca6631f`. The changes for pause/resume and decision dialogs that existed by then are retained. Original files of both worktrees, the previous local plan and check logs are under `backups/open-sage-integration-20261112-064429/`. The integration worktree remains as an additional reference.
 
@@ -441,7 +463,7 @@ Verified successfully again after merging:
 - 39 Python/theme tests: 34 succeeded, five optional tests skipped.
 - Optimized backend build with the strip step disabled, an actual installation check through the running API, both engines available in the catalog, and the stored Sage defaults read back.
 
-### Remeasurement of the three optimizations – November 12, 2026
+#### Remeasurement of the three optimizations – November 12, 2026
 
 At the time of the remeasurement, the implementation was uncommitted in the main worktree. Existing changes to Engine Matches and other files were preserved by a three-way merge; separate backups are under `backups/sage-optimization-20261112-073609` and `backups/sage-performance-merge-20261112-075315`. The running user instance was not replaced or restarted during the remeasurement. In particular, its database was not used for tests or benchmarks, and this work did not activate the independent migration 0042 there. The optimized release build of the merged main worktree was measured on port 8891 with `neondojo_e2e_sage_perf_20261112`.
 
@@ -466,23 +488,15 @@ The extended GNUbg play test suite had 34 passing and four failing tests. All fo
 
 Measurement data, complete individual values, source and binary hashes and check logs: `local-data/benchmarks/20261112-075923-2ply-optimized/` (`results.json`, `summary.json`, `comparison.json`, `source-manifest.json`). Baseline measurement: `local-data/benchmarks/20261112-065856-2ply-comparison/`. The separate benchmark backend was stopped after the run; the test database and measurement artifacts are kept for review. No changes were committed or pushed during the remeasurement.
 
-#### Activation of the optimizations
+##### Activation of the optimizations
 
 The optimizations needed no new database migration. For the local activation, only the verified Open Sage commit was built; independent local changes and their migrations remained in the main worktree. Before `local-data/bin/bgtutor` was replaced, the previous binary and a complete PostgreSQL dump were backed up. Active jobs had to finish before the restart. Afterwards, API health, available engines, unchanged settings and the content digests of all user tables were checked. The existing Open Sage defaults for play and analysis remained in place. Activation records are outside Git under `backups/sage-performance-activation-*/`.
 
-### Patched local fork and 1-ply – November 12, 2026
+#### Patched local fork and 1-ply – November 12, 2026
 
 The local installation used a separately built, non-editable ARM64 wheel from `HendrikReh/bgsage`, commit `2e71beed9c24b5bbc7564c03374d6d588ff24119` (issue #6). Base: `139427d826dd67798226e7d23c003c90315306ba`. The package name and the upstream version `2.0.20260907` were kept; the commit, wheel hash and complete runtime fingerprint distinguished this build from the original PyPI wheel.
 
-Installation: `local-data/open-sage-fork-2e71bee/venv/bin/python`. The `requirements.lock`, `wheels/`, `provenance.json` and `probe-1ply-2ply.json` stored alongside it document and exactly reproduce this local build. The Sage wheel has SHA256 `d836dad115c39d8fc88e49c76500618a1fe421d3dadfb6420736324cfada2597`; the build is intended for the verified macOS 27 ARM64 with Python 3.12. Installation and check command at the time:
-
-```sh
-python3.12 -m venv /path/to/new-venv
-/path/to/new-venv/bin/python -m pip install --no-index --only-binary=:all: --require-hashes \
-  --find-links local-data/open-sage-fork-2e71bee/wheels \
-  -r local-data/open-sage-fork-2e71bee/requirements.lock
-/path/to/new-venv/bin/python tools/probe_open_sage.py --levels 1ply 2ply --output /tmp/sage-fork-probe.json
-```
+Installation: `local-data/open-sage-fork-2e71bee/venv/bin/python`. The `requirements.lock`, `wheels/`, `provenance.json` and `probe-1ply-2ply.json` stored alongside it document and exactly reproduce this local build. The Sage wheel has SHA256 `d836dad115c39d8fc88e49c76500618a1fe421d3dadfb6420736324cfada2597`; the build was intended for the verified macOS 27 ARM64 with Python 3.12. It was installed offline from those wheels with `--require-hashes` and checked with the probe at 1- and 2-ply.
 
 Enabling 1-ply added an optional `one_ply_verified` record to the immutable installation/job snapshot. Old snapshots without this field stay 2-ply and keep their previous form when serialized. The installation check sets the record only after a real 1-ply evaluation with the thread budget respected and identical artifact identity. Each started worker still checks the requested profile and the actual budget; RECORD, model and native hashes and the checks at request and game-block boundaries are retained. A missing or failed 1-ply check leaves only 2-ply available.
 
@@ -490,7 +504,7 @@ Play, analysis, benchmarks and engine matches store the selected depth separatel
 
 The previous environment `local-data/open-sage/venv` was kept unchanged for old games and jobs. At the time, switching back was done through "Local Open Sage installation → Verify and save" with the old Python path; new 1-ply defaults first had to be set back to 2-ply. Check and backup artifacts are under `backups/sage-fork-activation-20261112/`.
 
-### Reused cube strategy and shorter rules startup
+#### Reused cube strategy and shorter rules startup
 
 As of November 12, 2026. The local fork `HendrikReh/bgsage` (commit `5b146c7d86fa965f2185e3871f3c56df030fd76f`) keeps the native cube strategy per analyzer. It is loaded from the verified weights on the first cube call and stays separate from the checker strategy. Bear-off processing and temporary search state stay bound to the respective call. Cubeful 1-ply converts the candidates serially. In the real checker path, NeonDojo checks that the build declared as serial starts no candidate pool. For earlier builds and for 2-ply, the observed pool limits continued to apply.
 
@@ -498,7 +512,7 @@ At the same time, the shorter rules startup for direct GNUbg binaries was introd
 
 The measured wheel (SHA-256 `20695d1835a7af26fcfb8fe25b3ddb094d391157cb70b0b72b68aae6d7dff2dc`) is installed with the corresponding `requirements.lock` under `local-data/open-sage-fork-optimized-20695d1/venv/bin/python`. The runtime fingerprint distinguishes it from the previous fork even though the package version stays the same. The test environment and the raw comparison data are stored locally under `local-data/benchmarks/*-sage-cube-reuse/`.
 
-### Post-Crawford cube – November 18, 2026
+#### Post-Crawford cube – November 18, 2026
 
 Up to commit `5b146c7`, Open Sage undervalued "no double" for the trailing player after Crawford. In 15 positions from engine duels (3-away or 4-away against 1-away, cube centered), "no double" at 2-ply was 0.058 to 0.184 below "double/take". GNUbg (`hint` and a rollout with 1,296 games) and Open Sage's own rollout evaluate both actions equally there. The recommendation was still "double", but the analysis recorded an error for "no double". The fork fixes this in PR #9: `cl2cf_match` evaluates a cube that the trailing player can still turn as doubled once.
 
@@ -513,7 +527,7 @@ On November 18, 2026, 101 local matches were reanalyzed with Open Sage 2-ply. Al
 
 Only in post-Crawford games did "no double" shift by more than 0.03, and there it did so in all 77 decisions. In the other games the deviations stayed small: for "no double" the median was 0.0003, and for "double/take" the maximum was 0.03. The best action did not change anywhere there. The cause of these residual deviations has not been investigated. Build `340fc53` differs from `5b146c7` not only by the fix. Overall, the cube error dropped from 4.302 to 2.769. The number of cube errors above 0.02 dropped from 68 to 50. For checker decisions, the total error stayed practically the same (14.419 versus 14.422). The previous analyses are still stored.
 
-### Fork release 2.0.20261119 – November 19, 2026
+#### Fork release 2.0.20261119 – November 19, 2026
 
 From November 19, 2026, NeonDojo used the fork release [`v2.0.20261119`](https://github.com/HendrikReh/bgsage/releases/tag/v2.0.20261119) (commit `0dee4f321c0437dc142da2ae68d26f7da3038db1`, model still `stage11`). It was the first fork package with its own version number. Earlier fork builds still reported `2.0.20260907`. The installation is under `local-data/open-sage-fork-2.0.20261119/`. It contains `wheels/`, `requirements.lock`, `provenance.json`, `probe-1ply-2ply.json` (passed) and `venv/`. The official cp312 wheel from the GitHub release with SHA256 `c476a0b6edbc32021a0c7c4a7397ffcd2d869502c04bbf060a2a12b37baec4d9` was used. The digest was checked against the release API. The runtime fingerprint in NeonDojo was `9b3ffc5c…`.
 

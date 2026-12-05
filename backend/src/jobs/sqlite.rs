@@ -372,9 +372,6 @@ pub(crate) async fn claim(library: &Store, token: Uuid) -> Result<Claim> {
                         "UPDATE jobs SET status = 'running', lease_token = ?1, lease_until = ?2,
                              attempts = attempts + 1, updated_at = ?3
                          WHERE id = (SELECT id FROM jobs WHERE status = 'queued' AND {CLAIMABLE}
-                             AND (coalesce(engine_snapshot ->> 'engine_id', 'gnubg') <> 'bgsage'
-                                 OR NOT EXISTS (SELECT 1 FROM jobs WHERE status = 'running'
-                                     AND engine_snapshot ->> 'engine_id' = 'bgsage'))
                              ORDER BY created_at, id LIMIT 1)
                          RETURNING {JOB}"
                     ),

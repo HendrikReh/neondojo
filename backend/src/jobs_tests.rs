@@ -440,54 +440,6 @@ async fn terminated(pid: i32) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn claims_run_one_open_sage_job_at_a_time(pool: PgPool) {
-    let sgf = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
-    let imported = store::import_match(
-        &pool,
-        "claims.sgf",
-        "sgf",
-        sgf.as_bytes(),
-        sgf,
-        &crate::import::parse_sgf(sgf).unwrap(),
-    )
-    .await
-    .unwrap();
-    let position: Uuid = sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 LIMIT 1")
-        .bind(imported.r#match.id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    // Two NeonGammon jobs are queued before one GNUbg job.
-    for (offset, plies, engine) in [(3, 1, "bgsage"), (2, 2, "bgsage"), (1, 3, "gnubg")] {
-        sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,engine_snapshot,created_at) VALUES($1,$2,'analysis',$3,'queued',jsonb_build_object('engine_id',$4::text,'gnubg_path','gnubg'),now()-make_interval(secs=>$5))")
-            .bind(Uuid::new_v4())
-            .bind(position)
-            .bind(plies)
-            .bind(engine)
-            .bind(f64::from(offset))
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
-    let state = AppState::new(pool.clone(), crate::engine::Engine::new("gnubg".into()));
-    let first = claim(&state).await.unwrap().expect("first NeonGammon job");
-    assert_eq!(first.job.plies, 1);
-    let second = claim(&state)
-        .await
-        .unwrap()
-        .expect("GNUbg job passes the waiting Sage job");
-    assert_eq!(second.job.plies, 3);
-    assert!(claim(&state).await.unwrap().is_none());
-    sqlx::query("UPDATE jobs SET status='completed',lease_token=NULL,lease_until=NULL WHERE id=$1")
-        .bind(first.job.id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let third = claim(&state).await.unwrap().expect("second NeonGammon job");
-    assert_eq!(third.job.plies, 2);
-}
-
-#[sqlx::test(migrations = "./migrations")]
 async fn heartbeat_does_not_deadlock_a_checkpoint_holding_the_job_lock(pool: PgPool) {
     let sgf = "(;GM[6]FF[4]PW[Alice]PB[Bob]MI[length:7][game:0][ws:0][bs:0];W[31hefe])";
     let imported = store::import_match(

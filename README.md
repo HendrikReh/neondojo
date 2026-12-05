@@ -9,7 +9,7 @@
 [![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](docs/user-guide/README.md)
 [![NeonGammon manual](https://img.shields.io/badge/manual-NeonGammon-0969DA)](https://hendrikreh.github.io/neongammon/)
 
-NeonDojo is a native macOS backgammon study and play application for Apple Silicon Macs, designed for dense desktop use with mouse and keyboard in English and German. Import matches, compare your checker plays and cube decisions against engine analysis, turn mistakes into FSRS flashcards, and play point matches or money games against the built-in **NeonGammon (native)** Rust engine, **GNU Backgammon (GNUbg)**, the optional Python **[NeonGammon](https://github.com/HendrikReh/neongammon)** wheel, or optional **TachiAI** (NeonDojo’s native port of BGBlitz’s evaluator).
+NeonDojo is a native macOS backgammon study and play application for Apple Silicon Macs, designed for dense desktop use with mouse and keyboard in English and German. Import matches, compare your checker plays and cube decisions against engine analysis, turn mistakes into FSRS flashcards, and play point matches or money games against the built-in **NeonGammon (native)** Rust engine, **GNU Backgammon (GNUbg)**, or optional **TachiAI** (NeonDojo’s native port of BGBlitz’s evaluator).
 
 > **Name & architecture.** “Neon” is a nod to Arm’s Neon SIMD instructions on Apple Silicon. The native GPUI desktop app runs its Rust backend in-process and is NeonDojo’s only user interface; the former React browser client has been removed ([maintenance decision](docs/reviews/gpui-client-retirement.md)).
 >
@@ -25,9 +25,8 @@ Run the following commands from the repository root on an Apple Silicon Mac.
 
 - **Mac & toolchain:** Apple Silicon Mac running macOS 14 or later, Rust (tested with 1.100.1), and Xcode with the Metal toolchain for building the release `.app` bundle.
 - **Database (main app only):** Docker Compose for the bundled PostgreSQL 17 service, or an existing PostgreSQL database. NeonDojo Standalone runs on embedded SQLite and needs neither PostgreSQL nor Docker.
-- **NeonGammon (native) — built in:** Bundles the networks and bearoff database of NeonGammon 4.1.0 and runs its in-process Rust port (`crates/neongammon-engine`) with no Python setup. Supports 1–4 ply analysis, 1–3 ply play, **2-ply + Top-2**, opponent presets, rollouts, benchmarks, and duels. [Settings and engines](docs/reference/settings.md#settings-and-engines)
+- **NeonGammon (native) — built in:** The default analysis and playing engine for new installations. Bundles the networks and bearoff database of NeonGammon 4.1.0 and runs its in-process Rust port (`crates/neongammon-engine`) with no Python setup. Supports 1–4 ply analysis, 1–3 ply play, **2-ply + Top-2**, opponent presets, rollouts, benchmarks, and duels. To build the app from source, install the locked NeonGammon 4.1.0 wheel under `local-data/` as the source of those files. [NeonGammon (native)](docs/open-sage-local.md#developer-setup)
 - **GNUbg:** Required for GNUbg analysis (1–5 ply), MAT conversion, and play rules (playing against GNUbg also requires its embedded Python module). Tested with GNUbg 1.08.003.
-- **NeonGammon (Python wheel) — optional:** Install the locked ARM64 Python 3.12 environment, then enter its `bin/python` path in **Settings → Engines → NeonGammon** and choose **Verify and save**. [Local NeonGammon installation](docs/open-sage-local.md#reproducible-installation)
 - **TachiAI — optional:** NeonDojo’s native Rust port of BGBlitz’s evaluator (`crates/neondojo-tachiai`) for analysis, play, benchmarks, duels, and rollouts at 1–4 ply. NeonDojo does not ship BGBlitz’s weights; install BGBlitz in `/Applications/BGBlitz` (or set `NEONDOJO_BGBLITZ_HOME`) so TachiAI can read its `v6_192_nf` networks and Bebop bearoff database. [TachiAI](docs/reference/settings.md#tachiai)
 
 ### Database and engine
@@ -53,7 +52,7 @@ When rebuilding while an older `NeonDojo.app` from that path is open, pass `--re
 
 After launching:
 
-- **NeonGammon (native)** is ready immediately; the workspace footer reports its status alongside GNUbg and NeonGammon.
+- **NeonGammon (native)** is ready immediately and is the default analysis and playing engine; the workspace footer reports its status alongside GNUbg.
 - Open **Settings → Engines** and choose **Check installation** to verify GNUbg and its weights against a real position. If GNUbg is not found automatically, enter its executable path, run the check, and choose **Apply**.
 
 ### Standalone SQLite decision review
@@ -88,8 +87,8 @@ To test the main-app areas already ported to the main SQLite store (settings, pr
 
 - **Match library:** Import MAT (including `.txt` transcripts), XG, SGF, BGF, and OGXM files individually or by folder (scanned in the background). Review import warnings, detect duplicates, filter by player or localized date, and export original files, SGF, or XG. [Match library](docs/reference/library.md#match-databases)
 - **Positions:** Search by exact 80-bit GNUbg Position ID to jump to every occurrence in its game and match context, query analyzed decisions across the library, save positions and filters, and practice similar positions. [Saved positions](docs/reference/library.md#saved-positions-and-searches)
-- **Analysis:** Evaluate positions, games, and matches with built-in **NeonGammon (native)** (1–4 ply), **GNUbg** (1–5 ply), the optional Python **NeonGammon** wheel (1–4 ply), or optional [**TachiAI**](docs/reference/settings.md#tachiai), NeonDojo's port of BGBlitz's evaluator (1–4 ply, with the weights of a local BGBlitz install). Review dice equity, error statistics, game plans, and opening books. Inspect imported XG rollouts or run local checker and cube rollouts with NeonGammon (native), a verified NeonGammon 4.0.0+ wheel, or TachiAI. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
-- **Playing:** Play point matches and money games in **Competition**, **Training**, **Coach**, or **Tutor** mode against NeonGammon (native), GNUbg, Python NeonGammon, or TachiAI, with calibrated NeonGammon difficulty presets and **2-ply + Top-2 (10 mEq)** for close checker decisions. [Playing](docs/reference/playing.md#playing-against-an-engine)
+- **Analysis:** Evaluate positions, games, and matches with built-in **NeonGammon (native)** (1–4 ply), **GNUbg** (1–5 ply), or optional [**TachiAI**](docs/reference/settings.md#tachiai), NeonDojo's port of BGBlitz's evaluator (1–4 ply, with the weights of a local BGBlitz install). Review dice equity, error statistics, game plans, and opening books. Inspect imported XG rollouts or run local checker and cube rollouts with NeonGammon (native) or TachiAI. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
+- **Playing:** Play point matches and money games in **Competition**, **Training**, **Coach**, or **Tutor** mode against NeonGammon (native), GNUbg, or TachiAI, with calibrated NeonGammon difficulty presets and **2-ply + Top-2 (10 mEq)** for close checker decisions. [Playing](docs/reference/playing.md#playing-against-an-engine)
 - **Study:** Review performance reports, optional OpenAI / Chat Completions AI match assessments, and recurring mistakes. Practice with FSRS-scheduled flashcards graded against your configured error threshold, and exchange decks and reviews with Anki. [Study](docs/reference/study.md#study)
 - **Players and extras:** Merge player aliases, manage virtual player profiles, run engine benchmarks and resumable engine duels, and create portable database backups. [Player database](docs/reference/library.md#player-database) · [Extras](docs/reference/extras.md)
 
@@ -151,7 +150,7 @@ Browse the [NeonDojo user guide](docs/user-guide/README.md) or check [local veri
 | Players | [User guide](docs/user-guide/README.md) | Guided tour of every workspace, learning paths by level, keyboard reference, troubleshooting, and glossary |
 | Feature reference | [Analysis](docs/reference/analysis.md) | Analysis workspace, candidate and cube review, displayed and imported analysis, opening books, game plans, error statistics, notes, time estimates, and analysis jobs |
 | | [Match library, positions and players](docs/reference/library.md) | Match databases, duplicate detection, import formats and notes, saved positions, analyzed-decision search, similar positions and practice, player database, and virtual profiles |
-| | [Playing](docs/reference/playing.md) | Matches against NeonGammon (native), GNUbg, NeonGammon, or TachiAI, difficulty presets, 2-ply + Top-2, resigning, game results, feedback modes, and the play API |
+| | [Playing](docs/reference/playing.md) | Matches against NeonGammon (native), GNUbg, or TachiAI, difficulty presets, 2-ply + Top-2, resigning, game results, feedback modes, and the play API |
 | | [Study](docs/reference/study.md) | Overview, reports, AI assessment, recurring mistakes, flashcards, and Anki |
 | | [Settings, engines and profiles](docs/reference/settings.md) | Settings, engine installations and thread budgets, configuration profiles, custom board themes, and languages |
 | | [Extras](docs/reference/extras.md) | Version information, engine benchmarks, engine duels, and database backup |
@@ -160,7 +159,7 @@ Browse the [NeonDojo user guide](docs/user-guide/README.md) or check [local veri
 | | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite tests, PostgreSQL and GNUbg integration tests, TachiAI checks against BGBlitz, import corpus, and native play tests |
 | | [Architecture and data](docs/development/architecture.md) | Repository layout, PostgreSQL-to-SQLite migration, SQLite stores, PostgreSQL schema baseline, match/position storage, and private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md), and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens, and Lucide action icons |
-| | [Local NeonGammon setup](docs/open-sage-local.md) | Installing and verifying the pinned NeonGammon wheel, measurements, and limits |
+| | [NeonGammon (native)](docs/open-sage-local.md) | The built-in NeonGammon engine, its bundled assets, verification, measurements, and the history of the retired Python engine |
 | | [Engine duel CPU budget](docs/engine-duel-cpu-budget.md) | Comparing engines under an equal CPU budget |
 | | [Import corpus results](docs/import-corpus-results.md) | Results of importing the local match corpus |
 | | [Repository guidance](AGENTS.md) | Rules and verification checklist for repository changes |
