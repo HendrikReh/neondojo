@@ -26,7 +26,7 @@ pub use library::{
     BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID, backfill as backfill_library_matches,
 };
 use native::*;
-pub(crate) use native::{benchmark_checker_turn, benchmark_sage_checker_turn, probe_native};
+pub(crate) use native::{benchmark_checker_turn, benchmark_external_checker_turn, probe_native};
 use repo::*;
 pub(crate) use review_gate::ACTIVE_COMPETITION_SQLITE;
 pub(crate) use review_gate::{

@@ -16482,6 +16482,13 @@
               }
             }
           },
+          "cubeful": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "TachiAI checker rollouts only. True plays the trials with the cube,\nwhich BGBlitz does without variance reduction. Otherwise the trials\nare cubeless (at the match score) with variance reduction."
+          },
           "decision_plies": {
             "type": [
               "integer",
@@ -16491,6 +16498,13 @@
             "description": "Simulation decision depth. Checker rollouts accept 1 or 2 (default 2), cube rollouts only 1.",
             "maximum": 2,
             "minimum": 1
+          },
+          "engine": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The engine that rolls out: `bgsage` (NeonGammon, the default) or `tachiai`."
           },
           "move_id": {
             "type": [
@@ -19549,7 +19563,8 @@
             }
           },
           "cube_enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "The trials are played with the cube."
           },
           "cube_plies": {
             "type": "integer",
@@ -19581,7 +19596,7 @@
               "type": "number",
               "format": "double"
             },
-            "description": "Approximate 95% normal interval for independent checker streams."
+            "description": "Approximate 95% normal interval of the checker gap: from the lines'\nown errors for independently seeded plays, from the plays' difference\ntrial by trial for plays rolled out on the same dice."
           },
           "gnubg_match_id": {
             "type": "string"
@@ -19641,7 +19656,8 @@
               "type": "integer",
               "format": "int32",
               "minimum": 0
-            }
+            },
+            "description": "The dice seed of each line. NeonGammon rolls out the two checker\nplays on independent dice; TachiAI, as BGBlitz, on the same."
           },
           "subject": {
             "$ref": "#/components/schemas/RolloutSubject"
@@ -19656,6 +19672,10 @@
               "null"
             ],
             "format": "int32"
+          },
+          "variance_reduction": {
+            "type": "boolean",
+            "description": "Each roll's luck is taken out of the result (TachiAI's cubeless rollouts)."
           }
         }
       },

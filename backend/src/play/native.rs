@@ -331,12 +331,24 @@ pub(super) fn apply_snapshot(
     Ok(snapshot.native_id)
 }
 
-pub(crate) async fn benchmark_sage_checker_turn(
-    bot: &crate::engines::SageEngine,
+/// One timed play-benchmark turn of an engine other than GNUbg; `plies` is
+/// TachiAI's playing depth (NeonGammon's is in its profile).
+pub(crate) async fn benchmark_external_checker_turn(
+    bot: &crate::engines::AnalysisEngine,
+    plies: i32,
     rules: &Engine,
     previous: (&str, &str),
     bot_player: i32,
     dice: [i32; 2],
 ) -> anyhow::Result<()> {
-    open_sage::benchmark_checker_turn(bot, rules, previous, bot_player, dice).await
+    let bot = match bot {
+        crate::engines::AnalysisEngine::OpenSage(sage) => external::ExternalBot::Sage(sage),
+        crate::engines::AnalysisEngine::TachiAi(tachiai) => {
+            external::ExternalBot::TachiAi(tachiai, plies)
+        }
+        crate::engines::AnalysisEngine::Gnubg(_) => {
+            anyhow::bail!("GNUbg plays its benchmark turns itself")
+        }
+    };
+    external::benchmark_checker_turn(&bot, rules, previous, bot_player, dice).await
 }

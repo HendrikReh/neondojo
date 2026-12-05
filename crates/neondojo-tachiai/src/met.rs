@@ -516,6 +516,11 @@ impl MatchContext {
         &self.met
     }
 
+    /// The table, shared.
+    pub(crate) fn table(&self) -> Arc<Met> {
+        self.met.clone()
+    }
+
     pub fn cube(&self) -> i32 {
         self.cube
     }

@@ -132,13 +132,65 @@ pub(crate) fn engine_radios(
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
 ) -> RadioGroup {
-    let options = purpose.engines();
+    radios_of(
+        id,
+        purpose.engines(),
+        |engine| purpose.engine_available(engines, engine),
+        engines,
+        Some(selected),
+        locale,
+        on_change,
+    )
+}
+
+/// The engines that roll out positions.
+pub(crate) const ROLLOUT_ENGINES: &[(MatchAnalysisEngine, &str)] = &[
+    (MatchAnalysisEngine::Bgsage, "NeonGammon"),
+    (MatchAnalysisEngine::Tachiai, "TachiAI"),
+];
+
+/// Whether `engine` is installed, as far as `engines` knows.
+pub(crate) fn rollout_engine_available(
+    engines: &[EngineInfo],
+    engine: MatchAnalysisEngine,
+) -> bool {
+    engine_info(engines, engine).is_none_or(|info| info.available)
+}
+
+/// `selected` is `None` while no engine has been chosen yet.
+pub(crate) fn rollout_engine_radios(
+    id: &'static str,
+    engines: &[EngineInfo],
+    selected: Option<MatchAnalysisEngine>,
+    locale: Locale,
+    on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
+) -> RadioGroup {
+    radios_of(
+        id,
+        ROLLOUT_ENGINES,
+        |engine| rollout_engine_available(engines, engine),
+        engines,
+        selected,
+        locale,
+        on_change,
+    )
+}
+
+fn radios_of(
+    id: &'static str,
+    options: &'static [(MatchAnalysisEngine, &'static str)],
+    available: impl Fn(MatchAnalysisEngine) -> bool,
+    engines: &[EngineInfo],
+    selected: Option<MatchAnalysisEngine>,
+    locale: Locale,
+    on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
+) -> RadioGroup {
     let choices: Vec<(String, bool)> = options
         .iter()
         .map(|&(engine, default_name)| {
             let info = engine_info(engines, engine);
             let name = info.map_or(default_name, |info| info.name.as_str());
-            let available = purpose.engine_available(engines, engine);
+            let available = available(engine);
             let label = if available {
                 name.to_owned()
             } else {
@@ -153,7 +205,9 @@ pub(crate) fn engine_radios(
     engine_choice_group(
         id,
         choices,
-        options.iter().position(|(engine, _)| *engine == selected),
+        options
+            .iter()
+            .position(|(engine, _)| Some(*engine) == selected),
         move |index, window, cx| on_change(&options[index].0, window, cx),
     )
 }

@@ -247,7 +247,7 @@ CREATE TABLE benchmark_runs (
     CONSTRAINT benchmark_runs_plies_check CHECK ((plies >= 1) AND (plies <= 5)),
     CONSTRAINT benchmark_runs_startup_elapsed_ms_check CHECK (startup_elapsed_ms >= 0),
     CONSTRAINT benchmark_runs_status_check CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
-    CONSTRAINT benchmark_workload CHECK (((play_reference IS NULL) AND (reference IS NOT NULL) AND (protocol IS NOT NULL) AND (reference_sgf IS NOT NULL) AND (completed_turns = 0) AND (average_turn_ms IS NULL)) OR ((play_reference IS NOT NULL) AND (reference IS NULL) AND (protocol IS NULL) AND (reference_sgf IS NULL) AND ((plies >= 1) AND (plies <= 3)) AND (completed_games = 0) AND (analyzed_moves = 0) AND (average_move_ms IS NULL) AND (((play_reference ->> 'total_turns')) IS NOT NULL) AND ((completed_turns >= 0) AND (completed_turns <= ((play_reference ->> 'total_turns'))))))
+    CONSTRAINT benchmark_workload CHECK (((play_reference IS NULL) AND (reference IS NOT NULL) AND (protocol IS NOT NULL) AND (reference_sgf IS NOT NULL) AND (completed_turns = 0) AND (average_turn_ms IS NULL)) OR ((play_reference IS NOT NULL) AND (reference IS NULL) AND (protocol IS NULL) AND (reference_sgf IS NULL) AND ((plies >= 1) AND (plies <= 4)) AND (completed_games = 0) AND (analyzed_moves = 0) AND (average_move_ms IS NULL) AND (((play_reference ->> 'total_turns')) IS NOT NULL) AND ((completed_turns >= 0) AND (completed_turns <= ((play_reference ->> 'total_turns'))))))
 ) STRICT;
 CREATE UNIQUE INDEX benchmark_one_running ON benchmark_runs (status) WHERE status = 'running';
 CREATE INDEX benchmark_runs_history ON benchmark_runs (created_at DESC, queue_no DESC);

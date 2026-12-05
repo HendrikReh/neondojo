@@ -16,7 +16,7 @@ use crate::match_analysis::{
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use neondojo_tachiai::{
     Board, CubeState, DEFAULT_WEIGHT_SET, Equity, Evaluator, MatchContext, Met, RankedPlay,
-    Scoring, Side,
+    Rollout, RolloutControl, RolloutPosition, RolloutSettings, RolloutStat, Scoring, Side,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -80,6 +80,33 @@ impl TachiSnapshot {
             Ok(snapshot)
         })
         .await?
+    }
+
+    /// The install path and engine name a probe would record now, without
+    /// loading or hashing the weights: `None` when a file the evaluator
+    /// reads is missing. For reads that must stay quick.
+    pub(crate) async fn installed() -> Option<(String, String)> {
+        let home = bgblitz_home();
+        tokio::task::spawn_blocking(move || {
+            neondojo_tachiai::data_files(&home, DEFAULT_WEIGHT_SET)
+                .iter()
+                .all(|path| path.is_file())
+                .then(|| {
+                    let snapshot = Self {
+                        bgblitz_version: bgblitz_version(&home),
+                        weights_fingerprint: String::new(),
+                        bgblitz_home: home.to_string_lossy().into_owned(),
+                        weight_set: DEFAULT_WEIGHT_SET.into(),
+                        port_version: neondojo_tachiai::VERSION.into(),
+                        threads: 1,
+                        cubeless: false,
+                    };
+                    (snapshot.bgblitz_home.clone(), snapshot.name())
+                })
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// The name analyses record as their engine.
@@ -212,6 +239,15 @@ fn side(player: i32) -> Side {
 
 impl Turn {
     fn decode(position_id: &str, match_id: &str) -> Result<Self> {
+        let absolute: [i32; 26] = crate::backgammon::ids::decode_board(position_id, match_id)?
+            .try_into()
+            .ok()
+            .context("Invalid board length")?;
+        Self::at(absolute, match_id)
+    }
+
+    /// `absolute` in the context of `match_id`.
+    fn at(absolute: [i32; 26], match_id: &str) -> Result<Self> {
         let id = MatchId::decode(match_id).context("Invalid GNUbg Match ID")?;
         ensure!(
             id.get(Field::GAME_STATE) == 1,
@@ -222,10 +258,6 @@ impl Turn {
             "TachiAI cannot evaluate a resignation"
         );
         let player = id.get(Field::ON_ROLL);
-        let absolute: [i32; 26] = crate::backgammon::ids::decode_board(position_id, match_id)?
-            .try_into()
-            .ok()
-            .context("Invalid board length")?;
         let board =
             Board::from_absolute(&absolute).map_err(|error| anyhow!("Invalid board: {error}"))?;
         let value = 1 << id.get(Field::CUBE_LOG2);
@@ -781,6 +813,197 @@ impl TachiEngine {
     }
 }
 
+/// A rollout job, rolled out as BGBlitz rolls out.
+#[derive(Debug, Clone)]
+pub(crate) struct TachiRollout {
+    /// The Match ID of the decision. Its side on roll decides: the mover
+    /// of the checker plays, the doubler (before the roll) of a cube
+    /// decision.
+    pub match_id: String,
+    /// The absolute board before the decision.
+    pub before: [i32; 26],
+    /// The absolute boards after the checker plays to roll out, all on the
+    /// same dice; none rolls out the cube decision.
+    pub after: Vec<[i32; 26]>,
+    pub plies: i32,
+    pub trials: u32,
+    /// Half-moves after which a trial is cut off and evaluated.
+    pub truncation: Option<u32>,
+    /// BGBlitz's rollout seed, not 0.
+    pub seed: i32,
+    /// Trials are played with the doubling cube.
+    pub cubeful: bool,
+    /// Each roll's luck is taken out of the result. BGBlitz has this for
+    /// cubeless rollouts only.
+    pub variance_reduction: bool,
+}
+
+/// One rolled-out line for the side on roll, normalised to the current
+/// cube (EMG in match play).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TachiRolloutLine {
+    pub equity: f64,
+    pub standard_error: f64,
+    /// The cubeless outcomes of the line's games.
+    pub probabilities: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TachiRolloutLines {
+    pub trials: u32,
+    /// The plays in the order they were asked for, or No Double and
+    /// Double/Take (Double/Pass is +1 by definition).
+    pub lines: Vec<TachiRolloutLine>,
+    /// The standard error of the first play's equity minus the second's,
+    /// from their difference trial by trial: the plays share their dice.
+    pub gap_error: Option<f64>,
+}
+
+/// Stops the trials when the job that waits for them goes away.
+struct StopRollout(Arc<RolloutControl>);
+
+impl Drop for StopRollout {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+impl TachiEngine {
+    /// Rolls out the plays or the cube decision and reports the trials
+    /// played so far, over all lines, to `progress`; an error from
+    /// `progress` stops the rollout.
+    pub(crate) async fn rollout<F, Fut>(
+        &self,
+        request: TachiRollout,
+        mut progress: F,
+    ) -> Result<TachiRolloutLines>
+    where
+        F: FnMut(u32) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let turn = Turn::at(request.before, &request.match_id)?;
+        ensure!(
+            turn.dice.is_some() != request.after.is_empty(),
+            "A TachiAI rollout needs the dice for checker plays and none for a cube decision"
+        );
+        let after: Vec<Board> = request
+            .after
+            .iter()
+            .map(Board::from_absolute)
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|error| anyhow!("Invalid board: {error}"))?;
+        ensure!(
+            after
+                .iter()
+                .enumerate()
+                .all(|(i, board)| !after[..i].contains(board)),
+            "A TachiAI rollout compares different plays"
+        );
+        let position = RolloutPosition::new(turn.board, turn.side, &turn.scoring);
+        let settings = RolloutSettings {
+            trials: request.trials,
+            ply: u32::try_from(request.plies).context("Invalid rollout depth")?,
+            seed: request.seed,
+            truncation: request.truncation,
+            variance_reduction: request.variance_reduction,
+            cubeful: request.cubeful,
+        };
+        let control = Arc::new(RolloutControl::default());
+        let _stop = StopRollout(Arc::clone(&control));
+        let trials = request.trials;
+        let total = trials.saturating_mul(u32::try_from(after.len().max(1))?);
+        let work = self.run({
+            let control = Arc::clone(&control);
+            move |evaluator| rolled_out(evaluator, &position, &after, &settings, &control)
+        });
+        tokio::pin!(work);
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            tokio::select! {
+                lines = &mut work => return lines,
+                _ = tick.tick() => {
+                    let done = u32::try_from(control.trials_done()).unwrap_or(total);
+                    progress(done.min(total)).await?;
+                }
+            }
+        }
+    }
+}
+
+fn rolled_out(
+    evaluator: &Evaluator,
+    position: &RolloutPosition,
+    after: &[Board],
+    settings: &RolloutSettings,
+    control: &RolloutControl,
+) -> Result<TachiRolloutLines> {
+    let line = |stat: &RolloutStat, cubeless: &RolloutStat| {
+        let (equity, standard_error) = position.shown(stat);
+        TachiRolloutLine {
+            equity,
+            standard_error,
+            probabilities: probabilities(&cubeless.equity),
+        }
+    };
+    let (lines, gap_error) = if after.is_empty() {
+        let rollout = evaluator.rollout_position(position, settings, control)?;
+        ensure!(
+            rollout.trials == settings.trials,
+            "The TachiAI rollout was stopped"
+        );
+        let cube = rollout
+            .cube
+            .context("TachiAI rolls out no cube decision here")?;
+        (
+            vec![
+                line(&cube.no_double, &rollout.cubeless),
+                line(&cube.double_take, &cube.double_take_cubeless),
+            ],
+            None,
+        )
+    } else {
+        // Best first: back into the order asked for.
+        let rollouts = evaluator.rollout_plays(position, after, settings, control)?;
+        let rollouts: Vec<&Rollout> = after
+            .iter()
+            .map(|board| {
+                rollouts
+                    .iter()
+                    .find(|rollout| rollout.position == *board)
+                    .context("TachiAI did not roll out a play")
+            })
+            .collect::<Result<_>>()?;
+        ensure!(
+            rollouts.iter().all(|r| r.trials == settings.trials),
+            "The TachiAI rollout was stopped"
+        );
+        let gap_error = match rollouts.as_slice() {
+            [a, b, ..] => position.shown_gap_error(a, b),
+            _ => None,
+        };
+        (
+            rollouts
+                .iter()
+                .map(|r| line(r.cubeful.as_ref().unwrap_or(&r.cubeless), &r.cubeless))
+                .collect(),
+            gap_error,
+        )
+    };
+    ensure!(
+        lines.iter().all(|line| {
+            line.equity.is_finite()
+                && line.standard_error.is_finite()
+                && line.probabilities.iter().all(|p| p.is_finite())
+        }) && gap_error.is_none_or(f64::is_finite),
+        "Invalid TachiAI rollout result"
+    );
+    Ok(TachiRolloutLines {
+        trials: settings.trials,
+        lines,
+        gap_error,
+    })
+}
+
 impl TachiEngine {
     /// The board after the checker play BGBlitz's bot makes with the dice
     /// in the Match ID (`chooseMove` at `plies`: cubeless equity in money
@@ -1108,6 +1331,217 @@ mod tests {
                 // Money equity per cube, match equity as EMG: both small at the start.
                 assert!(best.equity.abs() < 0.5, "{}", best.equity);
             }
+        }
+    }
+
+    /// The opening position with `player` to act: the request of a rollout
+    /// of `plays` (steps in the player's own numbering), or without one of
+    /// the cube decision.
+    fn opening_rollout(
+        player: i32,
+        dice: [i32; 2],
+        length: i32,
+        plays: &[&[(usize, usize)]],
+    ) -> TachiRollout {
+        let before = crate::backgammon::initial_board();
+        let after = plays
+            .iter()
+            .map(|play| {
+                let mut local = crate::backgammon::local_board(&before, player);
+                for &(from, to) in *play {
+                    local[from] -= 1;
+                    local[to] += 1;
+                }
+                // `local_board` is its own inverse.
+                crate::backgammon::local_board(&local, player)
+            })
+            .collect();
+        TachiRollout {
+            match_id: crate::backgammon::ids::match_id(
+                length,
+                [0, 0],
+                1,
+                3,
+                false,
+                false,
+                player,
+                dice,
+            ),
+            before,
+            after,
+            plies: 1,
+            trials: 36,
+            truncation: Some(6),
+            seed: 11,
+            cubeful: true,
+            variance_reduction: false,
+        }
+    }
+
+    /// 3-1: making the 5-point, and breaking the 6-point.
+    const POINT: &[(usize, usize)] = &[(8, 5), (6, 5)];
+    const BROKEN: &[(usize, usize)] = &[(6, 3), (6, 5)];
+
+    #[tokio::test]
+    async fn rolls_out_plays_and_cube_decisions_for_the_side_on_roll() {
+        let Some(engine) = installed().await else {
+            return;
+        };
+        let idle = |_| async { Ok(()) };
+        for length in [0, 7] {
+            let mut by_player = Vec::new();
+            for player in [0, 1] {
+                let request = opening_rollout(player, [3, 1], length, &[BROKEN, POINT]);
+                let plays = engine.rollout(request.clone(), idle).await.unwrap();
+                assert_eq!((plays.trials, plays.lines.len()), (36, 2));
+                for line in &plays.lines {
+                    assert!(line.standard_error > 0., "{line:?}");
+                    let p = &line.probabilities;
+                    assert!((p[0] + p[3] - 1.).abs() < 1e-9, "{p:?}");
+                }
+                // The mover's view, in the order asked for.
+                let (broken, point) = (&plays.lines[0], &plays.lines[1]);
+                assert!(point.equity > broken.equity, "{plays:?}");
+                assert!(point.probabilities[0] > 0.5, "{plays:?}");
+                // The plays share their dice: their difference is known
+                // better than two independent rollouts would know it.
+                let gap_error = plays.gap_error.unwrap();
+                assert!(
+                    gap_error > 0. && gap_error < point.standard_error.hypot(broken.standard_error),
+                    "{plays:?}"
+                );
+                // Without the cube BGBlitz takes the luck of the dice out.
+                if player == 0 {
+                    let plain = TachiRollout {
+                        cubeful: false,
+                        truncation: Some(2),
+                        ..request.clone()
+                    };
+                    let reduced = TachiRollout {
+                        variance_reduction: true,
+                        ..plain.clone()
+                    };
+                    let plain = engine.rollout(plain, idle).await.unwrap();
+                    let reduced = engine.rollout(reduced, idle).await.unwrap();
+                    assert!(
+                        reduced.lines[1].equity > reduced.lines[0].equity,
+                        "{reduced:?}"
+                    );
+                    assert!(
+                        reduced
+                            .lines
+                            .iter()
+                            .zip(&plain.lines)
+                            .all(|(with, without)| {
+                                with.standard_error > 0.
+                                    && with.standard_error < without.standard_error
+                            }),
+                        "{reduced:?} {plain:?}"
+                    );
+                }
+                // Each play alone gets the same line.
+                let alone = TachiRollout {
+                    after: vec![request.after[1]],
+                    ..request
+                };
+                let alone = engine.rollout(alone, idle).await.unwrap();
+                assert_eq!((&alone.lines[0], alone.gap_error), (point, None));
+
+                let cube = engine
+                    .rollout(opening_rollout(player, [0, 0], length, &[]), idle)
+                    .await
+                    .unwrap();
+                assert_eq!((cube.trials, cube.lines.len()), (36, 2));
+                assert!(
+                    cube.lines.iter().all(|line| line.standard_error > 0.),
+                    "{cube:?}"
+                );
+                assert_eq!(cube.gap_error, None);
+                // A won race without a gammon: one point at the current
+                // cube, two after a take.
+                let mut race = [0; 26];
+                race[1] = 3;
+                race[19] = -14;
+                let mut won = opening_rollout(player, [0, 0], length, &[]);
+                won.before = crate::backgammon::local_board(&race, player);
+                won.truncation = None;
+                let won = engine.rollout(won, idle).await.unwrap();
+                let (no_double, double_take) = (&won.lines[0], &won.lines[1]);
+                // BGBlitz takes a decided game's result from its evaluator,
+                // which is a hair off the exact win.
+                assert!((no_double.equity - 1.).abs() < 1e-5, "{won:?}");
+                if length == 0 {
+                    assert!((double_take.equity - 2.).abs() < 1e-5, "{won:?}");
+                } else {
+                    assert!(double_take.equity > 1.5, "{won:?}");
+                }
+                for line in &won.lines {
+                    assert!(line.standard_error < 1e-5, "{won:?}");
+                    assert!((line.probabilities[0] - 1.).abs() < 1e-5, "{won:?}");
+                    assert!(line.probabilities[1] < 1e-5, "{won:?}");
+                }
+                by_player.push((plays, cube));
+            }
+            // Either colour gets the same result from its own side.
+            let close = |a: &TachiRolloutLines, b: &TachiRolloutLines| {
+                a.lines.iter().zip(&b.lines).all(|(x, y)| {
+                    (x.equity - y.equity).abs() < 1e-9
+                        && (x.standard_error - y.standard_error).abs() < 1e-9
+                })
+            };
+            let (white, black) = (&by_player[0], &by_player[1]);
+            assert!(close(&white.0, &black.0), "{white:?} {black:?}");
+            assert!(close(&white.1, &black.1), "{white:?} {black:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rollout_reports_progress_and_stops_with_its_job() {
+        let Some(engine) = installed().await else {
+            return;
+        };
+        let mut request = opening_rollout(0, [3, 1], 0, &[POINT, BROKEN]);
+        request.trials = 360;
+        request.truncation = None;
+        let seen = std::sync::Mutex::new(Vec::new());
+        let lines = engine
+            .rollout(request.clone(), |done| {
+                seen.lock().unwrap().push(done);
+                async { Ok(()) }
+            })
+            .await
+            .unwrap();
+        assert_eq!(lines.trials, 360);
+        // Trials over both plays.
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]) && seen.iter().all(|&n| n <= 720));
+        // A job that loses its lease stops the trials.
+        let lost = engine
+            .rollout(request.clone(), |_| async {
+                anyhow::bail!("Job lease was lost")
+            })
+            .await;
+        assert_eq!(lost.unwrap_err().to_string(), "Job lease was lost");
+        // Settings BGBlitz does not roll out, and requests that make no sense.
+        for broken in [
+            TachiRollout {
+                seed: 0,
+                ..request.clone()
+            },
+            TachiRollout {
+                variance_reduction: true,
+                ..request.clone()
+            },
+            TachiRollout {
+                after: Vec::new(),
+                ..request.clone()
+            },
+            TachiRollout {
+                after: vec![request.after[0]; 2],
+                ..request.clone()
+            },
+        ] {
+            assert!(engine.rollout(broken, |_| async { Ok(()) }).await.is_err());
         }
     }
 
