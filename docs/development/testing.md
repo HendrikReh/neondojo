@@ -67,7 +67,7 @@ git pull --ff-only
 tools/verify_local.sh --release
 ```
 
-A successful run builds the PostgreSQL app and standalone SQLite app, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
+A successful run includes the `--standalone`, `--docs`, `--neongammon` and `--tachiai` checks, so it needs BGBlitz and its results as [`--tachiai`](#local-verification) does. It builds the PostgreSQL app and standalone SQLite app, verifies their local signatures, builds the handbook, and archives both app bundles and the handbook. Use the printed `target/local-release/` directory and verify the checksums in it.
 
 ```sh
 cd "/path/to/printed-release-directory"

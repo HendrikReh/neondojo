@@ -156,7 +156,7 @@ Browse the [NeonDojo user guide](docs/user-guide/README.md) or check [local veri
 | | [Extras](docs/reference/extras.md) | Version information, engine benchmarks, engine duels, and database backup |
 | | [HedgeHog comparison](docs/reference/hedgehog-comparison.md) | Feature comparison with HedgeHog |
 | Developers | [API reference](docs/development/api.md) | REST endpoints, local-access rules, and OpenAPI generation |
-| | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite tests, PostgreSQL and GNUbg integration tests, import corpus, and native play tests |
+| | [Verification and tests](docs/development/testing.md) | Quality checks, `tools/verify_local.sh`, SQLite tests, PostgreSQL and GNUbg integration tests, TachiAI checks against BGBlitz, import corpus, and native play tests |
 | | [Architecture and data](docs/development/architecture.md) | Repository layout, PostgreSQL-to-SQLite migration, SQLite stores, PostgreSQL schema baseline, match/position storage, and private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md), and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens, and Lucide action icons |
 | | [Local NeonGammon setup](docs/open-sage-local.md) | Installing and verifying the pinned NeonGammon wheel, measurements, and limits |
