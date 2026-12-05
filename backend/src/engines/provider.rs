@@ -103,8 +103,7 @@ impl EngineId {
     /// Whether the engine plays: bot play and engine duels.
     pub(crate) const fn plays(self) -> bool {
         match self {
-            Self::Gnubg | Self::NeonGammonNative | Self::TachiAi => true,
-            Self::PureTd => false,
+            Self::Gnubg | Self::NeonGammonNative | Self::TachiAi | Self::PureTd => true,
         }
     }
 
@@ -250,7 +249,7 @@ mod tests {
         assert!(!EngineId::TachiAi.is_rules_engine());
         assert!(!EngineId::TachiAi.requires_verified_profile());
         assert!(!EngineId::TachiAi.supports_top_two(2));
-        assert!(!EngineId::PureTd.plays());
+        assert!(EngineId::PureTd.plays());
         assert!(!EngineId::PureTd.is_rules_engine());
         assert!(!EngineId::PureTd.requires_verified_profile());
         assert!(!EngineId::PureTd.supports_top_two(2));

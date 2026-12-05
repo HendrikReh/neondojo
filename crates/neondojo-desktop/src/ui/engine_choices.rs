@@ -86,19 +86,12 @@ pub(crate) enum EnginePurpose {
 impl EnginePurpose {
     /// The engines offered for this purpose, with their default names.
     pub(crate) fn engines(self) -> &'static [(MatchAnalysisEngine, &'static str)] {
-        match self {
-            Self::Analysis => &[
-                (MatchAnalysisEngine::Gnubg, "GNUbg"),
-                (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
-                (MatchAnalysisEngine::Tachiai, "TachiAI"),
-                (MatchAnalysisEngine::Puretd, "PureTD"),
-            ],
-            Self::Play => &[
-                (MatchAnalysisEngine::Gnubg, "GNUbg"),
-                (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
-                (MatchAnalysisEngine::Tachiai, "TachiAI"),
-            ],
-        }
+        &[
+            (MatchAnalysisEngine::Gnubg, "GNUbg"),
+            (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
+            (MatchAnalysisEngine::Tachiai, "TachiAI"),
+            (MatchAnalysisEngine::Puretd, "PureTD"),
+        ]
     }
 
     pub(crate) fn supported_depths(
