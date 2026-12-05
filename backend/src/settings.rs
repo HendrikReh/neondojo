@@ -817,14 +817,9 @@ fn conflict() -> ApiError {
 pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, DomainError> {
     let saved = load_row(state).await?;
     let settings = saved.settings;
-    // Benchmarks have not moved to the library, so none runs on one.
-    let on_postgres = state.library().is_none();
-    let running = on_postgres && crate::benchmarks::has_live_run(&state.pool).await?;
-    let benchmarked = if on_postgres {
-        crate::benchmarks::running_engine_version(&state.pool, &settings.gnubg_path).await?
-    } else {
-        None
-    };
+    let running = crate::benchmarks::has_live_run(state).await?;
+    let benchmarked =
+        crate::benchmarks::running_engine_version_in(state, &settings.gnubg_path).await?;
     let version = if running {
         saved._gnubg_version.or(benchmarked)
     } else {

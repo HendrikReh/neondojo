@@ -541,11 +541,8 @@ pub async fn check_health(state: &AppState) -> (bool, Health) {
         None => sqlx::query("SELECT 1").execute(&state.pool).await.is_ok(),
     };
     let gnubg = match crate::settings::load(state).await {
-        // Benchmarks have not moved to the library, so none holds the engine there.
-        Ok(settings) if state.library().is_some() => settings.gnubg().health_version().await.ok(),
         Ok(settings) => {
-            match crate::benchmarks::running_engine_version(&state.pool, &settings.gnubg_path).await
-            {
+            match crate::benchmarks::running_engine_version_in(state, &settings.gnubg_path).await {
                 Ok(Some(version)) => Some(version),
                 Ok(None) => settings.gnubg().health_version().await.ok(),
                 Err(_) => None,

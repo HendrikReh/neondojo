@@ -331,7 +331,7 @@ pub(super) async fn start_session(
     request.apply_match_choices(&mut settings)?;
     let tutor_threshold =
         validate_tutor_threshold(request.tutor_threshold)?.unwrap_or(error_thresholds.error);
-    if crate::benchmarks::has_live_run(&state.pool).await? {
+    if crate::benchmarks::has_live_run(&state).await? {
         return Err(benchmark_conflict());
     }
     let pinned_path = resolve_binary_async(&settings.gnubg_path)
