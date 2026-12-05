@@ -10,6 +10,9 @@ use std::{collections::HashMap, time::Duration};
 
 mod cards;
 pub(super) use cards::deck_cards;
+mod sqlite;
+#[cfg(test)]
+pub(crate) mod testing;
 
 const PAGE_SIZE: usize = 100;
 const MAX_REVIEWS: usize = 100_000;
@@ -121,12 +124,12 @@ enum Kind {
     Rescheduled,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Factor {
     value: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RemoteReview {
     id: String,
@@ -181,10 +184,10 @@ pub(crate) async fn sync_deck_service(
     id: Uuid,
 ) -> Result<SyncResult, crate::domain_error::DomainError> {
     let _permit = connect::reserve(state)?;
-    let cards = deck_cards(&state.pool, id).await?;
+    let cards = deck_cards(state, id).await?;
     let client = Client::from_state(state);
     let collection = Collection::open(&client).await?;
-    Ok(sync_deck(&state.pool, id, &client, &collection, &cards, None).await?)
+    Ok(sync_deck(state, id, &client, &collection, &cards, None).await?)
 }
 
 #[utoipa::path(post, path="/api/decks/{id}/sync-anki-reviews", params(("id"=Uuid,Path)), request_body=SyncRequest,
@@ -200,7 +203,7 @@ pub(in crate::learning) async fn sync(
 }
 
 pub(super) async fn sync_deck(
-    pool: &PgPool,
+    state: &AppState,
     id: Uuid,
     client: &Client,
     collection: &Collection,
@@ -209,36 +212,19 @@ pub(super) async fn sync_deck(
 ) -> ApiResult<SyncResult> {
     let matched = collection.matches(client, cards).await?;
     let remote = read_reviews(client, &collection.session, &matched).await?;
-    let (received, outgoing) = reconcile(pool, id, &matched, &remote, auto_link).await?;
+    let (received, outgoing) = reconcile_in(state, id, &matched, &remote, auto_link).await?;
     let sent = outgoing.len();
     for batch in outgoing.chunks(PAGE_SIZE) {
-        if let Some(link) = auto_link {
-            let enabled: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM anki_auto_sync WHERE deck_id=$1 AND link_id=$2)",
-            )
-            .bind(id)
-            .bind(link)
-            .fetch_one(pool)
-            .await
-            .map_err(anyhow::Error::from)?;
-            if !enabled {
-                return Err(conflict(
-                    "The automatic Anki link changed during synchronization",
-                ));
-            }
+        if let Some(link) = auto_link
+            && !linked(state, id, link).await?
+        {
+            return Err(conflict(
+                "The automatic Anki link changed during synchronization",
+            ));
         }
         write_reviews(client, &collection.session, batch).await?;
         if let Some(link) = auto_link {
-            sqlx::query(
-                "UPDATE anki_auto_sync SET sent_reviews=sent_reviews+$3
-                 WHERE deck_id=$1 AND link_id=$2",
-            )
-            .bind(id)
-            .bind(link)
-            .bind(batch.len() as i64)
-            .execute(pool)
-            .await
-            .map_err(anyhow::Error::from)?;
+            count_sent(state, id, link, batch.len() as i64).await?;
         }
     }
     Ok(SyncResult {
@@ -248,6 +234,39 @@ pub(super) async fn sync_deck(
         received_reviews: received,
         sent_reviews: sent,
     })
+}
+
+/// Whether `link` still links the deck `id` to Anki.
+async fn linked(state: &AppState, id: Uuid, link: Uuid) -> ApiResult<bool> {
+    if let Some(library) = state.library() {
+        return sqlite::linked(library, id, link).await;
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM anki_auto_sync WHERE deck_id=$1 AND link_id=$2)",
+    )
+    .bind(id)
+    .bind(link)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(anyhow::Error::from)?)
+}
+
+/// Count `sent` reviews towards the link `link` of the deck `id`.
+async fn count_sent(state: &AppState, id: Uuid, link: Uuid, sent: i64) -> ApiResult<()> {
+    if let Some(library) = state.library() {
+        return sqlite::count_sent(library, id, link, sent).await;
+    }
+    sqlx::query(
+        "UPDATE anki_auto_sync SET sent_reviews=sent_reviews+$3
+         WHERE deck_id=$1 AND link_id=$2",
+    )
+    .bind(id)
+    .bind(link)
+    .bind(sent)
+    .execute(&state.pool)
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(())
 }
 
 impl Collection {
@@ -372,6 +391,22 @@ async fn read_reviews(
     }
 }
 
+/// [`reconcile`] on the store `state` opens.
+async fn reconcile_in(
+    state: &AppState,
+    deck_id: Uuid,
+    matched: &HashMap<Uuid, String>,
+    remote: &HashMap<i64, RemoteReview>,
+    auto_link: Option<Uuid>,
+) -> ApiResult<(usize, Vec<OutgoingReview>)> {
+    match state.library() {
+        Some(library) => {
+            sqlite::reconcile(library, deck_id, matched.clone(), remote.clone(), auto_link).await
+        }
+        None => reconcile(&state.pool, deck_id, matched, remote, auto_link).await,
+    }
+}
+
 async fn reconcile(
     pool: &PgPool,
     deck_id: Uuid,
@@ -438,26 +473,90 @@ async fn reconcile(
         .await
         .map_err(anyhow::Error::from)?;
     let mut occupied = remote.keys().copied().collect::<BTreeSet<_>>();
-    if let (Some(first), Some(last)) = (local.first(), local.last()) {
+    if let Some((first, last)) = export_range(&local) {
         let existing: Vec<i64> = sqlx::query_scalar(
             "SELECT review_id FROM anki_review_exports WHERE review_id BETWEEN $1 AND $2",
         )
-        .bind(first.reviewed_at.timestamp_millis())
-        .bind(
-            last.reviewed_at
-                .timestamp_millis()
-                .saturating_add((MAX_REVIEWS * 3) as i64),
-        )
+        .bind(first)
+        .bind(last)
         .fetch_all(&mut *tx)
         .await
         .map_err(anyhow::Error::from)?;
         occupied.extend(existing);
     }
+    let Plan {
+        outgoing,
+        reserved,
+        incoming,
+    } = plan(&local, occupied, matched, remote)?;
+    if !reserved.is_empty() {
+        let (cards, requests): (Vec<_>, Vec<_>) = reserved
+            .iter()
+            .map(|(card, request, _)| (*card, *request))
+            .unzip();
+        let keys = reserved.iter().map(|(_, _, id)| *id).collect::<Vec<_>>();
+        sqlx::query(
+            "INSERT INTO anki_review_exports(card_id,request_id,review_id)
+             SELECT * FROM unnest($1::uuid[],$2::uuid[],$3::bigint[])",
+        )
+        .bind(cards)
+        .bind(requests)
+        .bind(keys)
+        .execute(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+    }
+
+    let received = save_incoming(&mut tx, &incoming).await?;
+    if received > 0 && auto_link.is_some() {
+        sqlx::query(
+            "UPDATE anki_auto_sync SET last_received_at=now(),
+                received_reviews=received_reviews+$2 WHERE deck_id=$1",
+        )
+        .bind(deck_id)
+        .bind(received as i64)
+        .execute(&mut *tx)
+        .await
+        .map_err(anyhow::Error::from)?;
+    }
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok((received, outgoing))
+}
+
+/// Where a sync's review ids may fall: from the first local review's time
+/// to well past the last's.
+fn export_range(local: &[LocalReview]) -> Option<(i64, i64)> {
+    let (first, last) = (local.first()?, local.last()?);
+    Some((
+        first.reviewed_at.timestamp_millis(),
+        last.reviewed_at
+            .timestamp_millis()
+            .saturating_add((MAX_REVIEWS * 3) as i64),
+    ))
+}
+
+/// What a sync sends and receives.
+struct Plan {
+    outgoing: Vec<OutgoingReview>,
+    /// The Anki ids given to local reviews exported for the first time.
+    reserved: Vec<(Uuid, Uuid, i64)>,
+    incoming: Vec<(Uuid, i64, Rating)>,
+}
+
+/// Give each `local` review an Anki id, a new one outside `occupied` if it
+/// has none, and decide which reviews go to Anki and which `remote` ones
+/// arrive.
+fn plan(
+    local: &[LocalReview],
+    mut occupied: BTreeSet<i64>,
+    matched: &HashMap<Uuid, String>,
+    remote: &HashMap<i64, RemoteReview>,
+) -> ApiResult<Plan> {
     let mut echoed = BTreeSet::new();
     let mut outgoing = Vec::new();
     let mut reserved = Vec::new();
     let mut last_candidate = 0;
-    for row in &local {
+    for row in local {
         let id = match row.export_id {
             Some(id) => id,
             None => {
@@ -484,24 +583,6 @@ async fn reconcile(
         }
     }
 
-    if !reserved.is_empty() {
-        let (cards, requests): (Vec<_>, Vec<_>) = reserved
-            .iter()
-            .map(|(card, request, _)| (*card, *request))
-            .unzip();
-        let keys = reserved.iter().map(|(_, _, id)| *id).collect::<Vec<_>>();
-        sqlx::query(
-            "INSERT INTO anki_review_exports(card_id,request_id,review_id)
-             SELECT * FROM unnest($1::uuid[],$2::uuid[],$3::bigint[])",
-        )
-        .bind(cards)
-        .bind(requests)
-        .bind(keys)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    }
-
     let by_remote = matched
         .iter()
         .map(|(id, anki)| (anki.as_str(), *id))
@@ -515,20 +596,11 @@ async fn reconcile(
             incoming.push((*card, id, rating));
         }
     }
-    let received = save_incoming(&mut tx, &incoming).await?;
-    if received > 0 && auto_link.is_some() {
-        sqlx::query(
-            "UPDATE anki_auto_sync SET last_received_at=now(),
-                received_reviews=received_reviews+$2 WHERE deck_id=$1",
-        )
-        .bind(deck_id)
-        .bind(received as i64)
-        .execute(&mut *tx)
-        .await
-        .map_err(anyhow::Error::from)?;
-    }
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok((received, outgoing))
+    Ok(Plan {
+        outgoing,
+        reserved,
+        incoming,
+    })
 }
 
 fn outgoing_review(id: i64, card: &str, row: &LocalReview) -> anyhow::Result<OutgoingReview> {

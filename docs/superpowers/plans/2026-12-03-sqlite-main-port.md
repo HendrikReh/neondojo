@@ -345,7 +345,7 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 
 **Triggers.** Submission reads the source revision of the position's match (`jobs_source_revision`). Every write that finishes a job deletes its progress events (`jobs_prune_finished_progress`). Every status change of a match job gives its saved analysis a new revision through `library::derived::mark_native_analysis_rows` (`jobs_revision_update`).
 
-**Worker.** The runtime starts the job worker on a library, and since [reports and match assessments](#reports-and-match-assessments-as-built) the AI assessment worker; the other three workers still start on PostgreSQL only. When it opens a library, it recovers every job still running, not only those whose lease expired: the file lock makes this process the library's only owner and its worker has not started, so each of those leases belongs to a process that is gone. The jobs are requeued at once, or failed after their third attempt, as an expired lease is (`runtime::tests::a_library_recovers_interrupted_jobs_when_it_opens`). PostgreSQL waits for the lease because another process may still hold it. A worker on a library claims analysis, dice and match jobs. Rollouts stay queued there until their slice, and a queued benchmark stays queued until the benchmark slice. The slot count reads the library's settings. Running a position job reads the position and its cube rule there; a match without a game catalog gets one from its source first, as on PostgreSQL.
+**Worker.** The runtime starts the job worker on a library, and since [reports and match assessments](#reports-and-match-assessments-as-built) the AI assessment worker, and since [Anki](#anki-as-built) the Anki sync worker; the browse index and engine match workers still start on PostgreSQL only. When it opens a library, it recovers every job still running, not only those whose lease expired: the file lock makes this process the library's only owner and its worker has not started, so each of those leases belongs to a process that is gone. The jobs are requeued at once, or failed after their third attempt, as an expired lease is (`runtime::tests::a_library_recovers_interrupted_jobs_when_it_opens`). PostgreSQL waits for the lease because another process may still hold it. A worker on a library claims analysis, dice and match jobs. Rollouts stay queued there until their slice, and a queued benchmark stays queued until the benchmark slice. The slot count reads the library's settings. Running a position job reads the position and its cube rule there; a match without a game catalog gets one from its source first, as on PostgreSQL.
 
 **Known differences.** Claims break ties on the creation time by id; PostgreSQL leaves their order open. Lease recovery fails a checker rollout without lines at progress 99, as PostgreSQL's `least(99, NULL)` does. Event ids differ after a transfer, since PostgreSQL's sequence counts the pruned progress events.
 
@@ -479,7 +479,7 @@ Step 4's position rollouts and benchmarks wait for the open TachiAI pull request
 - [x] **Card search and reviews.** Card search and the card view, previews, reviews and attempts, the queue, the daily plan and card suggestions.
 - [x] **Rounds and exercises.** Practice rounds, transfer practice, pip and score exercises.
 - [x] **Reports and match assessments.** Study reports and their history, match assessments and their worker.
-- [ ] **Anki.** Package import and export, media, AnkiConnect sync and its worker.
+- [x] **Anki.** Package import and export, media, AnkiConnect sync and its worker.
 
 #### Decks and card writes as built
 
@@ -629,6 +629,54 @@ The provider's address never matches a claimed job that still has its report, so
 - A live money report counted as a point report in the keys: its session is its own id, so it forms the same group.
 - In a grouped page, a money game snapshot joined by its own id, or a point snapshot by its session: neither id names a group. A money game's group is its session, and a session with a snapshot has no live report.
 - An assessment's outcome saved without checking that the job runs: every transition clears the claim's token, so a matching token means the job runs.
+
+#### Anki as built
+
+**Packages.** [`learning::anki::sqlite`](../../../backend/src/learning/anki/sqlite.rs) holds the library's side of exports, rendered packages, faces and media. An export reads the deck, its cards and their answers in one snapshot, builds the `.apkg` outside the store, and then records every card's fingerprint in one write. A note keeps its Anki modification time while its fingerprint is unchanged and otherwise moves past the stored one. A rendered package is read and checked in full by `flashcards::read_rendered_package`, in PostgreSQL's order and with its limits, and then saved in one write. The write covers the source decks, media, cards, faces and memberships, and then each deck's completeness and capacity checks and version. `PreparedCard` and `prepare_card` hold the card checks both stores share. The face reader and the media reader dispatch on the store. Media looks up the package as given and then in lower case, as on PostgreSQL. The `.apkg` builder, the renderer and the NeonDojo package import are shared.
+
+**Review sync.** [`review_sync::sqlite`](../../../backend/src/learning/anki/review_sync/sqlite.rs) reads a deck's cards, checks a link, counts sent reviews, and reconciles both review histories in one write. That write checks the deck, the link and the matched cards, reads the local reviews with their previous intervals, reserves Anki ids outside those already taken, and stores the received reviews and their counts. The pure `export_range` and `plan` decide what is sent and received on both stores. The library has one writer, so PostgreSQL's deck, card and link locks and its advisory lock on export ids have no counterpart.
+
+**Automatic sync.** [`auto_sync::sqlite`](../../../backend/src/learning/anki/auto_sync/sqlite.rs) holds the overview, the history, the settings, linking and unlinking, pauses and the worker's claims and finished attempts. A claim picks the next due deck of the collection and marks it running inside one write, with no `FOR UPDATE SKIP LOCKED`. A finished attempt fences on the claim's `running_until`, writes the history, resolves retried errors and prunes the history to its limit, as on PostgreSQL. The runtime now starts the Anki sync worker on both stores. The worker loop, the AnkiConnect client and the error mapping are shared.
+
+**Known differences.**
+- An export reads its deck in a snapshot instead of locking it. A card deleted between the read and the recorded fingerprint keeps the export's candidate modification time and records nothing.
+- A rendered package is held in memory before its write, within the package limits of up to 512 MiB of media and 512 MiB of card records. PostgreSQL streams it into its transaction.
+- Linked decks are listed by `nd_lower` of their names and then by id. PostgreSQL's `lower` follows its collation.
+
+**Parity.** [`library/anki_tests.rs`](../../../backend/src/library/anki_tests.rs) runs one package scenario on PostgreSQL and on a library transferred from it. A fake renderer copies a prepared folder, so no Anki installation is needed. The scenario covers:
+- exports of decision decks and copies, an Anki deck, a missing and an empty deck, a repeated export that keeps every modification time, and an export after a tag change that moves one note;
+- NeonDojo package imports into a deck with cards, an empty and a missing deck, and of a text file, a missing file and a folder;
+- rendered packages: a first import, faces and face documents, media by exact and upper-case package, and a missing name;
+- a second import with a changed prompt, a changed back, and new and changed media;
+- a second package that adds a card and moves another card to it unchanged, imported twice;
+- refusals of an unknown deck, an incomplete deck, a repeated card, an empty GUID, unsupported media, a deck listed twice, an empty deck, a long name, an invalid fingerprint and a deck over 1000 cards;
+- a deleted source deck that the next import creates again.
+
+[`library/anki_sync_tests.rs`](../../../backend/src/library/anki_sync_tests.rs) runs the sync scenario. It never contacts AnkiConnect: it hands the reconciliation the reviews Anki would list, and claims and finishes attempts itself. The seed adds:
+- three links: one deck failing with a conflict, one due after it, and a paused one in another collection;
+- a full history with open, resolved and synced entries;
+- reviews of two cards, one exported earlier under the id a new review would take.
+
+The scenario covers:
+- the overview, the history, settings and cards of linked, unlinked, empty and missing decks;
+- claims in due order, of another collection, of a paused deck, and retries of a synced attempt and of another deck's error;
+- a paused deck synced on request, failing, resumed, claimed at once and synced;
+- pauses and their refusals, link checks and sent counts;
+- reconciliations: nothing listed yet, an echo of an earlier export, a manual and a filtered review, a repeat, Anki listing what was sent, and a sync without a link that receives;
+- reconciliation refusals: an Anki id used for another review, an unrequested card, a card of another deck, another link and a missing deck;
+- finished attempts: a failure and the overview's status for it while the collection is open, a single error retried, all open errors retried, a stale claim, a resolved error, an attempt without matches, and a timeout with a long detail;
+- links to a new deck, to the same collection, to another collection, of a paused deck to another collection and to a missing deck, then unlinks.
+
+Both scenarios compare every answer and the rows they write.
+
+**Mutations.** 92 mutations of the library code; one of them does not compile.
+- **Packages.** The first run caught 33 of 37. A changed prompt and a card that moves to another package unchanged caught two more.
+- **Sync.** The first run caught 51 of 54. The overview of a failure with the collection open and a paused deck linked elsewhere caught two more.
+
+The three left are equivalent:
+- An export that skips its check for Anki cards: the next read refuses the first Anki card with the same error, and a deck never holds more than 1000 cards, so the size check cannot come first.
+- A rendered deck that reports its announced count: the completeness check just before it requires the same number.
+- A history read past its limit: every finished attempt prunes the history to that limit.
 
 ### 6. Play and engine duels
 

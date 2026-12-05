@@ -53,11 +53,11 @@ fn deck(row: &Row<'_>) -> rusqlite::Result<Deck> {
 }
 
 /// The columns [`card_row`] reads, of `learning_cards` aliased `c`.
-pub(super) const CARD: &str =
+pub(in crate::learning) const CARD: &str =
     "c.id, c.version, c.payload, c.due_at, c.review_count, c.anki_review_count,
     c.stability, c.difficulty, c.last_review, c.tags, c.tags_version";
 
-pub(super) fn card_row(row: &Row<'_>) -> rusqlite::Result<CardRow> {
+pub(in crate::learning) fn card_row(row: &Row<'_>) -> rusqlite::Result<CardRow> {
     Ok(CardRow {
         id: row.get::<_, Id>(0)?.into(),
         version: row.get(1)?,
@@ -127,7 +127,7 @@ fn check_deck_version(tx: &WriteTx<'_>, id: Uuid, expected_version: i64) -> ApiR
 }
 
 /// [`check_deck_capacity`](super::check_deck_capacity) inside a write.
-fn check_deck_capacity(tx: &WriteTx<'_>, deck_id: Uuid) -> ApiResult<i64> {
+pub(in crate::learning) fn check_deck_capacity(tx: &WriteTx<'_>, deck_id: Uuid) -> ApiResult<i64> {
     let total: i64 = tx.query_row(
         "SELECT count(*) FROM deck_cards WHERE deck_id = ?1",
         [Id(deck_id)],
@@ -141,7 +141,7 @@ fn check_deck_capacity(tx: &WriteTx<'_>, deck_id: Uuid) -> ApiResult<i64> {
     Ok(total)
 }
 
-fn bump_decks(tx: &WriteTx<'_>, ids: &[Uuid]) -> ApiResult<()> {
+pub(in crate::learning) fn bump_decks(tx: &WriteTx<'_>, ids: &[Uuid]) -> ApiResult<()> {
     tx.execute(
         "UPDATE decks SET version = version + 1
          WHERE id IN (SELECT unhex(value) FROM json_each(?1))",

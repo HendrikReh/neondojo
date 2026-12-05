@@ -65,7 +65,7 @@ pub(crate) async fn import_deck_apkg_from_path(
             "Anki package exceeds 32 MiB",
         ));
     }
-    require_deck(&state.pool, id).await?;
+    require_deck_in(state, id).await?;
     let permit = state
         .anki_limits
         .decision_imports
@@ -88,7 +88,7 @@ pub(in crate::learning) async fn import(
     Path(id): Path<Uuid>,
     Multipart(mut multipart): Multipart,
 ) -> ApiResult<Json<AddCardsResult>> {
-    require_deck(&state.pool, id).await?;
+    require_deck_in(&state, id).await?;
     let permit = state
         .anki_limits
         .decision_imports

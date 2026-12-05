@@ -137,17 +137,15 @@ async fn import_package_file_inner(
             "Anki could not render this package",
         ));
     }
-    let decks = import_rendered_package(&state.pool, &output)
-        .await
-        .map_err(|error| {
-            if error.is::<sqlx::Error>() {
-                crate::domain_error::DomainError::from(error)
-            } else {
-                crate::domain_error::DomainError::invalid(format!(
-                    "Cannot import this Anki package: {error}"
-                ))
-            }
-        })?;
+    let decks = import_rendered(state, &output).await.map_err(|error| {
+        if error.is::<sqlx::Error>() || error.is::<rusqlite::Error>() {
+            crate::domain_error::DomainError::from(error)
+        } else {
+            crate::domain_error::DomainError::invalid(format!(
+                "Cannot import this Anki package: {error}"
+            ))
+        }
+    })?;
     Ok(decks
         .into_iter()
         .map(|(name, cards)| ImportedAnkiDeck { name, cards })
@@ -351,6 +349,11 @@ pub(crate) async fn load_card_face_parts(
     card_id: Uuid,
     side: Side,
 ) -> Result<AnkiCardFaceParts, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return super::sqlite::card_face(library, card_id, side)
+            .await?
+            .ok_or_else(crate::domain_error::DomainError::missing);
+    }
     sqlx::query_as::<_, AnkiCardFaceParts>(
         "SELECT package, css, CASE WHEN $2 THEN back ELSE front END AS content, template_number
          FROM anki_card_faces WHERE card_id=$1",
@@ -419,6 +422,11 @@ pub(crate) async fn load_media_blob(
 ) -> Result<AnkiMediaBlob, crate::domain_error::DomainError> {
     // Imports preserve the stored fingerprint's spelling. Also resolve legacy native
     // URLs containing uppercase hex for a package stored with its canonical hash.
+    if let Some(library) = state.library() {
+        return super::sqlite::media(library, package.to_owned(), name.to_owned())
+            .await?
+            .ok_or_else(crate::domain_error::DomainError::missing);
+    }
     let (content_type, bytes): (String, Vec<u8>) = sqlx::query_as(
         "SELECT content_type,content FROM anki_media
             WHERE package IN ($1, lower($1)) AND name=$2 ORDER BY (package=$1) DESC LIMIT 1",
@@ -485,12 +493,19 @@ fn media_type(name: &str, bytes: &[u8]) -> Result<&'static str> {
     Ok(media_type)
 }
 
-async fn save_card(
-    tx: &mut PgConnection,
-    package: &str,
-    input: ImportedCard,
-    deck_id: Uuid,
-) -> Result<bool> {
+/// A rendered card checked and ready to save.
+pub(super) struct PreparedCard {
+    pub(super) deck: String,
+    pub(super) signature: String,
+    pub(super) payload: serde_json::Value,
+    pub(super) tags: Vec<String>,
+    pub(super) css: String,
+    pub(super) front: String,
+    pub(super) back: String,
+    pub(super) template_number: i32,
+}
+
+fn prepare_card(input: ImportedCard) -> Result<PreparedCard> {
     ensure!(
         !input.guid.is_empty() && input.guid.len() <= 64,
         "Invalid Anki card GUID"
@@ -513,20 +528,37 @@ async fn save_card(
         let tag = tag.replace(',', " ");
         tags.extend(topics::tags(vec![tag]).map_err(|error| anyhow::anyhow!("{}", error.1.error))?);
     }
-    let signature = format!("anki:{}:{}", input.guid, input.template_number);
-    let payload = serde_json::to_value(AnkiCard {
-        kind: KIND.into(),
-        prompt: input.prompt,
-    })?;
+    Ok(PreparedCard {
+        deck: input.deck,
+        signature: format!("anki:{}:{}", input.guid, input.template_number),
+        payload: serde_json::to_value(AnkiCard {
+            kind: KIND.into(),
+            prompt: input.prompt,
+        })?,
+        tags: tags.into_iter().collect(),
+        css: input.css,
+        front: input.front,
+        back: input.back,
+        template_number: input.template_number,
+    })
+}
+
+async fn save_card(
+    tx: &mut PgConnection,
+    package: &str,
+    input: ImportedCard,
+    deck_id: Uuid,
+) -> Result<bool> {
+    let card = prepare_card(input)?;
     let candidate = Uuid::new_v4();
     let card_id: Uuid = sqlx::query_scalar(
         "INSERT INTO learning_cards(id,signature,payload,tags) VALUES($1,$2,$3,$4)
          ON CONFLICT(signature) DO UPDATE SET payload=EXCLUDED.payload RETURNING id",
     )
     .bind(candidate)
-    .bind(&signature)
-    .bind(&payload)
-    .bind(tags.into_iter().collect::<Vec<_>>())
+    .bind(&card.signature)
+    .bind(&card.payload)
+    .bind(card.tags)
     .fetch_one(&mut *tx)
     .await?;
     let updated = sqlx::query(
@@ -538,10 +570,10 @@ async fn save_card(
     )
     .bind(card_id)
     .bind(package)
-    .bind(input.css)
-    .bind(input.front)
-    .bind(input.back)
-    .bind(input.template_number)
+    .bind(card.css)
+    .bind(card.front)
+    .bind(card.back)
+    .bind(card.template_number)
     .execute(&mut *tx)
     .await?;
     if card_id != candidate && updated.rows_affected() > 0 {
@@ -644,11 +676,8 @@ async fn read_card_record(
     Ok(Some(serde_json::from_str(std::str::from_utf8(payload)?)?))
 }
 
-/// Import an Anki collection prepared by tools/import_anki_flashcards.py.
-pub async fn import_rendered_package(
-    pool: &PgPool,
-    directory: &FilePath,
-) -> Result<Vec<(String, usize)>> {
+/// The manifest of a rendered package in `directory`, checked.
+async fn read_manifest(directory: &FilePath) -> Result<PackageImport> {
     let mut manifest = Vec::new();
     tokio::fs::File::open(directory.join("manifest.json"))
         .await?
@@ -669,41 +698,89 @@ pub async fn import_rendered_package(
         manifest.decks.len() <= MAX_PACKAGE_DECKS,
         "Anki package has more than {MAX_PACKAGE_DECKS} decks"
     );
+    Ok(manifest)
+}
+
+fn check_deck_size(deck: &DeckImport) -> Result<()> {
+    ensure!(
+        (1..=MAX_CARDS as usize).contains(&deck.cards),
+        "Invalid size for {}",
+        deck.name
+    );
+    Ok(())
+}
+
+/// The next media file of `media`, with its name and type.
+async fn next_media(
+    media: &mut tokio::fs::ReadDir,
+    remaining: &mut u64,
+) -> Result<Option<(String, &'static str, Vec<u8>)>> {
+    let Some(file) = media.next_entry().await? else {
+        return Ok(None);
+    };
+    ensure!(file.file_type().await?.is_file(), "Invalid media entry");
+    let name = file
+        .file_name()
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("Invalid media filename"))?;
+    ensure!(
+        !name.chars().any(char::is_control) && name.len() <= 255,
+        "Invalid media filename"
+    );
+    let bytes = read_media_file(&file.path(), remaining).await?;
+    let content_type = media_type(&name, &bytes)?;
+    Ok(Some((name, content_type, bytes)))
+}
+
+/// Count `input` towards its deck in `seen`, refusing a card of no deck of
+/// the manifest, one more than its deck announced, or a repeated card.
+fn count_card(
+    input: &ImportedCard,
+    seen: &mut BTreeMap<String, (usize, usize)>,
+    imported: &mut BTreeSet<(String, String, i32)>,
+) -> Result<()> {
+    let (expected, seen) = seen.get_mut(&input.deck).context("Unknown source deck")?;
+    *seen += 1;
+    ensure!(*seen <= *expected, "More cards than expected");
+    ensure!(
+        imported.insert((
+            input.deck.clone(),
+            input.guid.clone(),
+            input.template_number
+        )),
+        "Duplicate Anki card"
+    );
+    Ok(())
+}
+
+/// Import an Anki collection prepared by tools/import_anki_flashcards.py.
+pub async fn import_rendered_package(
+    pool: &PgPool,
+    directory: &FilePath,
+) -> Result<Vec<(String, usize)>> {
+    let manifest = read_manifest(directory).await?;
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(crate::advisory_locks::ANKI_PACKAGE_IMPORT)
         .execute(&mut *tx)
         .await?;
     let mut decks = BTreeMap::new();
+    let mut counts = BTreeMap::new();
     for deck in manifest.decks {
-        ensure!(
-            (1..=MAX_CARDS as usize).contains(&deck.cards),
-            "Invalid size for {}",
-            deck.name
-        );
+        check_deck_size(&deck)?;
         let id = source_deck(&mut tx, &deck.name).await?;
         ensure!(
-            decks
-                .insert(deck.name, (id, deck.cards, 0, false))
-                .is_none(),
+            decks.insert(deck.name.clone(), (id, false)).is_none(),
             "Duplicate source deck"
         );
+        counts.insert(deck.name, (deck.cards, 0));
     }
 
     let mut remaining_media = MAX_UNCOMPRESSED;
     let mut media = tokio::fs::read_dir(directory.join("media")).await?;
-    while let Some(file) = media.next_entry().await? {
-        ensure!(file.file_type().await?.is_file(), "Invalid media entry");
-        let name = file
-            .file_name()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("Invalid media filename"))?;
-        ensure!(
-            !name.chars().any(char::is_control) && name.len() <= 255,
-            "Invalid media filename"
-        );
-        let bytes = read_media_file(&file.path(), &mut remaining_media).await?;
-        let content_type = media_type(&name, &bytes)?;
+    while let Some((name, content_type, bytes)) =
+        next_media(&mut media, &mut remaining_media).await?
+    {
         sqlx::query("INSERT INTO anki_media(package,name,content_type,content) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
             .bind(&manifest.package)
             .bind(name)
@@ -720,22 +797,13 @@ pub async fn import_rendered_package(
     while let Some(input) =
         read_card_record(&mut cards, MAX_CARD_RECORD_BYTES, &mut remaining_cards).await?
     {
-        let (deck_id, expected, seen, added) =
-            decks.get_mut(&input.deck).context("Unknown source deck")?;
-        *seen += 1;
-        ensure!(*seen <= *expected, "More cards than expected");
-        ensure!(
-            imported.insert((
-                input.deck.clone(),
-                input.guid.clone(),
-                input.template_number
-            )),
-            "Duplicate Anki card"
-        );
+        count_card(&input, &mut counts, &mut imported)?;
+        let (deck_id, added) = decks.get_mut(&input.deck).context("Unknown source deck")?;
         *added |= save_card(&mut tx, &manifest.package, input, *deck_id).await?;
     }
-    let mut counts = Vec::new();
-    for (name, (id, expected, seen, added)) in decks {
+    let mut imported = Vec::new();
+    for (name, (id, added)) in decks {
+        let (expected, seen) = counts[&name];
         ensure!(
             seen == expected,
             "Incomplete deck {name}: {seen}/{expected}"
@@ -749,10 +817,81 @@ pub async fn import_rendered_package(
                 .execute(&mut *tx)
                 .await?;
         }
-        counts.push((name, seen));
+        imported.push((name, seen));
     }
     tx.commit().await?;
-    Ok(counts)
+    Ok(imported)
+}
+
+/// A rendered package read and checked in full, for the library, which
+/// writes it in one transaction.
+pub(super) struct RenderedPackage {
+    pub(super) package: String,
+    /// The decks in manifest order, with the number of cards each announced.
+    pub(super) decks: Vec<(String, usize)>,
+    pub(super) media: Vec<(String, &'static str, Vec<u8>)>,
+    pub(super) cards: Vec<PreparedCard>,
+    /// How many cards of each deck arrived.
+    pub(super) seen: BTreeMap<String, usize>,
+}
+
+/// Read the rendered package in `directory` with the checks
+/// [`import_rendered_package`] makes before it writes, in its order. The
+/// size limits keep the package within memory.
+async fn read_rendered_package(directory: &FilePath) -> Result<RenderedPackage> {
+    let manifest = read_manifest(directory).await?;
+    let mut counts = BTreeMap::new();
+    let mut decks = Vec::new();
+    for deck in manifest.decks {
+        check_deck_size(&deck)?;
+        deck_name(&deck.name).map_err(|error| anyhow::anyhow!("{}", error.1.error))?;
+        ensure!(
+            counts.insert(deck.name.clone(), (deck.cards, 0)).is_none(),
+            "Duplicate source deck"
+        );
+        decks.push((deck.name, deck.cards));
+    }
+    let mut remaining_media = MAX_UNCOMPRESSED;
+    let mut media = Vec::new();
+    let mut files = tokio::fs::read_dir(directory.join("media")).await?;
+    while let Some(file) = next_media(&mut files, &mut remaining_media).await? {
+        media.push(file);
+    }
+    let mut records =
+        tokio::io::BufReader::new(tokio::fs::File::open(directory.join("cards.jsonl")).await?);
+    let mut imported = BTreeSet::new();
+    let mut remaining_cards = MAX_CARD_RECORDS_BYTES;
+    let mut cards = Vec::new();
+    while let Some(input) =
+        read_card_record(&mut records, MAX_CARD_RECORD_BYTES, &mut remaining_cards).await?
+    {
+        count_card(&input, &mut counts, &mut imported)?;
+        cards.push(prepare_card(input)?);
+    }
+    Ok(RenderedPackage {
+        package: manifest.package,
+        decks,
+        media,
+        cards,
+        seen: counts
+            .into_iter()
+            .map(|(name, (_, seen))| (name, seen))
+            .collect(),
+    })
+}
+
+/// [`import_rendered_package`] on the store `state` opens.
+pub(crate) async fn import_rendered(
+    state: &AppState,
+    directory: &FilePath,
+) -> Result<Vec<(String, usize)>> {
+    match state.library() {
+        Some(library) => {
+            let package = read_rendered_package(directory).await?;
+            super::sqlite::save_rendered_package(library, package).await
+        }
+        None => import_rendered_package(&state.pool, directory).await,
+    }
 }
 
 #[cfg(test)]
