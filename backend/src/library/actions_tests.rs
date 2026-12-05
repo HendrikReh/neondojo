@@ -80,14 +80,10 @@ async fn seed_actions(pool: &PgPool) {
             by_name(TUTORIAL),
             by_name("rollout-54.sgf"),
         ),
-        // Without a game catalog or rollout rules: deletion recovers them.
+        // Without persisted rollout rules: deletion recovers them from original.
         format!(
-            "DELETE FROM match_games WHERE match_uuid = {}",
-            by_name(TUTORIAL)
-        ),
-        format!(
-            "UPDATE matches SET games_cataloged = false, moves_cataloged = false,
-                 beaver_enabled = NULL, max_cube_value = NULL WHERE filename = '{TUTORIAL}'"
+            "UPDATE matches SET beaver_enabled = NULL, max_cube_value = NULL
+             WHERE filename = '{TUTORIAL}'"
         ),
         // A source platform the retained host fills in from the place.
         format!("UPDATE matches SET place = 'BackgammonGalaxy' WHERE filename = '{TUTORIAL}'"),
@@ -548,9 +544,7 @@ const TABLES: [(&str, &str, &str); 17] = [
              m.source_match_id::text, m.source_match_no, m.source_database_id::text,
              m.source_database_name, m.white, m.black, m.match_length, m.display_name,
              m.played_on::text, m.tournament, m.round, m.place, m.result_state, m.white_score,
-             m.black_score, m.metadata_version, m.source_metadata_loaded::int,
-             m.moves_cataloged::int, m.imported_analysis_loaded::int, m.games_cataloged::int,
-             m.native_match_context_pending::int, encode(m.played_record_fingerprint, 'hex'),
+             m.black_score, m.metadata_version, encode(m.played_record_fingerprint, 'hex'),
              m.player_source_platform, m.beaver_enabled::int, m.max_cube_value,
              (extract(epoch FROM m.created_at) * 1000000)::bigint, m.position_count,
              m.play_mode, m.play_assisted::int, m.play_human_side, m.source_revision,
@@ -562,8 +556,7 @@ const TABLES: [(&str, &str, &str); 17] = [
              nd_uuid(m.source_match_id), m.source_match_no, nd_uuid(m.source_database_id),
              m.source_database_name, m.white, m.black, m.match_length, m.display_name,
              m.played_on, m.tournament, m.round, m.place, m.result_state, m.white_score,
-             m.black_score, m.metadata_version, m.source_metadata_loaded, m.moves_cataloged,
-             m.imported_analysis_loaded, m.games_cataloged, m.native_match_context_pending,
+             m.black_score, m.metadata_version,
              CASE WHEN m.played_record_fingerprint IS NOT NULL
                  THEN lower(hex(m.played_record_fingerprint)) END,
              m.player_source_platform, m.beaver_enabled, m.max_cube_value, m.created_at,

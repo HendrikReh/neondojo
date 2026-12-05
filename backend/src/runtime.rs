@@ -202,8 +202,6 @@ async fn open_storage(storage: Storage, max_connections: u32) -> Result<Opened> 
             crate::schema_migrations::run(&pool).await?;
             crate::benchmarks::recover_interrupted(&pool).await?;
             crate::jobs::recover_expired(&pool).await?;
-            while crate::databases::backfill_source_metadata(&pool).await? > 0 {}
-            while crate::play::backfill_library_matches(&pool).await? > 0 {}
             Ok(Opened::Postgres(pool))
         }
         // Recovery of interrupted work moves here with the areas that own it.

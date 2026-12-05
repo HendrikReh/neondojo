@@ -288,12 +288,6 @@ async fn seed_statistics(pool: &PgPool) {
         .fetch_one(pool)
         .await
         .unwrap();
-    crate::move_catalog::ensure_catalog(pool, unanalysed)
-        .await
-        .unwrap();
-    crate::imported_analysis::ensure_catalog(pool, unanalysed)
-        .await
-        .unwrap();
     for sql in [
         format!("DELETE FROM imported_analyses WHERE match_uuid = '{unanalysed}'"),
         // The first checkpoint of the failed job predates game summaries.
@@ -349,12 +343,6 @@ async fn seed_statistics(pool: &PgPool) {
                  WHERE job_id = '{}' AND game_no = 5 AND kind = 'checker')",
             job(4)
         ),
-        // A match imported before the game catalog existed.
-        format!(
-            "DELETE FROM match_games WHERE match_uuid = {}",
-            by_name(UNCATALOGED)
-        ),
-        format!("UPDATE matches SET games_cataloged = false WHERE filename = '{UNCATALOGED}'"),
         finished(5, COMPETITION),
         finished(6, RESULTS),
         format!(
@@ -936,7 +924,6 @@ fn covered(found: &Transcript) {
             ("marks of a job and another analysis", "UnprocessableEntity"),
             ("marks of a missing game", "NotFound"),
             ("marks of an invalid game", "UnprocessableEntity"),
-            ("marks of a match without a game catalog", "NotFound"),
             ("marks of a competition", "UnprocessableEntity"),
             ("marks of a missing match", "NotFound"),
             (
@@ -1071,211 +1058,4 @@ async fn analysis_statistics_match_postgres(pool: PgPool) {
     let (library, found, _) = compare(pool).await;
     covered(&found);
     library.close().await;
-}
-
-/// `answer` without the ids a library assigns when it catalogues a match's
-/// moves and imported analyses again.
-fn without_catalog_ids(mut answer: Value) -> Value {
-    match &mut answer {
-        Value::Object(fields) => {
-            for key in ["id", "move_id", "imported_rollout_id"] {
-                fields.remove(key);
-            }
-            for value in fields.values_mut() {
-                *value = without_catalog_ids(value.take());
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                *item = without_catalog_ids(item.take());
-            }
-        }
-        _ => {}
-    }
-    answer
-}
-
-/// The reads of [`a_library_catalogs_what_statistics_read`], by number.
-async fn catalog_read(facade: &BackendFacade, at: &Seeded, n: usize) -> Value {
-    let statistics = |id: Uuid, analysis_id: Option<String>| async move {
-        serde_json::to_value(
-            facade
-                .get_match_statistics(
-                    id,
-                    CatalogStatisticsQuery {
-                        analysis_id,
-                        game_no: None,
-                    },
-                )
-                .await
-                .unwrap(),
-        )
-    };
-    let marks = |id: Uuid, game_no: i32, analysis_id: Option<String>| async move {
-        serde_json::to_value(
-            facade
-                .get_move_assessments(
-                    id,
-                    MoveAssessmentQuery {
-                        game_no,
-                        job_id: None,
-                        analysis_id,
-                    },
-                )
-                .await
-                .unwrap(),
-        )
-    };
-    let review = |id: Uuid, key: String| async move {
-        serde_json::to_value(all_review(facade, id, &key, None, None).await.unwrap())
-    };
-    let answer = match n {
-        0 => statistics(at.rollouts, imported(at.rollouts)).await,
-        1 => statistics(at.results, analysis(job(1))).await,
-        2 => marks(at.rollouts, 1, imported(at.rollouts)).await,
-        3 => marks(at.results, 2, analysis(job(1))).await,
-        4 => review(at.rollouts, format!("imported:{}", at.rollouts)).await,
-        5 => review(at.results, format!("job:{}", job(1))).await,
-        _ => unreachable!(),
-    };
-    without_catalog_ids(answer.unwrap())
-}
-
-/// A library catalogues the moves and imported analyses of a match imported
-/// before it kept them when its statistics, checker marks or review need
-/// them, and not when it refuses the read; PostgreSQL answers 503 until its
-/// browse-index worker has catalogued them.
-#[sqlx::test]
-async fn a_library_catalogs_what_statistics_read(pool: PgPool) {
-    seed(&pool).await;
-    seed_catalog(&pool).await;
-    seed_statistics(&pool).await;
-    let at = seeded(&pool).await;
-    let library = parity::OnLibrary::transferred(&pool, MISSING_GNUBG, |state| state).await;
-    let facade = &library.facade;
-    let matches = [at.results, at.rollouts, at.competition];
-    let uncatalogue = || async {
-        library
-            .store()
-            .write(move |tx| -> anyhow::Result<()> {
-                for id in matches {
-                    let id = crate::sqlite_store::codec::Id(id);
-                    tx.execute("DELETE FROM match_moves WHERE match_uuid = ?1", [id])?;
-                    tx.execute("DELETE FROM imported_analyses WHERE match_uuid = ?1", [id])?;
-                    tx.execute(
-                        "UPDATE matches SET moves_cataloged = 0, imported_analysis_loaded = 0
-                         WHERE id = ?1",
-                        [id],
-                    )?;
-                }
-                Ok(())
-            })
-            .await
-            .unwrap();
-    };
-    let store = library.store();
-    let catalogued = |id: Uuid| async move {
-        store
-            .read(move |db| -> anyhow::Result<(i64, i64)> {
-                Ok(db.query_row(
-                    "SELECT (SELECT count(*) FROM match_moves WHERE match_uuid = ?1),
-                         (SELECT count(*) FROM imported_analyses WHERE match_uuid = ?1)",
-                    [crate::sqlite_store::codec::Id(id)],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?)
-            })
-            .await
-            .unwrap()
-    };
-    // The seeds edit the transferred records, so the answers and catalogs of
-    // reads that catalogued the matches themselves are the reference.
-    uncatalogue().await;
-    let mut expected = Vec::new();
-    for n in 0..6 {
-        expected.push(catalog_read(facade, &at, n).await);
-    }
-    let counts = catalogued(at.rollouts).await;
-    assert!(counts.0 > 0 && counts.1 > 0, "{counts:?}");
-    for (n, expected) in expected.iter().enumerate() {
-        uncatalogue().await;
-        assert_eq!(catalogued(at.rollouts).await, (0, 0));
-        assert_eq!(&catalog_read(facade, &at, n).await, expected, "read {n}");
-        if n % 2 == 0 {
-            assert_eq!(catalogued(at.rollouts).await, counts, "read {n}");
-        }
-    }
-    // Refused reads of a match in an unfinished competition catalogue nothing.
-    uncatalogue().await;
-    assert!(
-        facade
-            .get_match_statistics(at.competition, CatalogStatisticsQuery::default())
-            .await
-            .is_err()
-    );
-    assert!(
-        facade
-            .get_move_assessments(
-                at.competition,
-                MoveAssessmentQuery {
-                    game_no: 1,
-                    job_id: None,
-                    analysis_id: None,
-                },
-            )
-            .await
-            .is_err()
-    );
-    assert!(
-        all_review(facade, at.competition, "imported:x", None, None)
-            .await
-            .is_err()
-    );
-    assert_eq!(catalogued(at.competition).await, (0, 0));
-    library.close().await;
-
-    sqlx::query(
-        "UPDATE matches SET moves_cataloged = false, imported_analysis_loaded = false
-         WHERE id = $1",
-    )
-    .bind(at.rollouts)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let postgres = BackendFacade::new(crate::api::AppState::new(
-        pool.clone(),
-        crate::engine::Engine::new(MISSING_GNUBG.into()),
-    ));
-    let preparing = |error: DomainError| {
-        assert_eq!(
-            error.body.code.as_deref(),
-            Some("index_preparing"),
-            "{error:?}"
-        );
-    };
-    preparing(
-        postgres
-            .get_match_statistics(
-                at.rollouts,
-                CatalogStatisticsQuery {
-                    analysis_id: imported(at.rollouts),
-                    game_no: None,
-                },
-            )
-            .await
-            .err()
-            .expect("PostgreSQL catalogues the match in its browse-index worker"),
-    );
-    preparing(
-        postgres
-            .get_move_assessments(
-                at.rollouts,
-                MoveAssessmentQuery {
-                    game_no: 1,
-                    job_id: None,
-                    analysis_id: imported(at.rollouts),
-                },
-            )
-            .await
-            .unwrap_err(),
-    );
 }

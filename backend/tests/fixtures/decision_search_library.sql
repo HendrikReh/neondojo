@@ -5,13 +5,13 @@
 -- the matches, some under a differently cased and spaced name.
 INSERT INTO databases(id,name) SELECT md5('db-'||n)::uuid,'Synthetic '||n FROM generate_series(1,3) n;
 INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,
-                    database_id,played_on,moves_cataloged,imported_analysis_loaded,source_metadata_loaded)
+                    database_id,played_on)
 SELECT md5('match-'||n)::uuid,'match-'||n||CASE WHEN n%5=0 THEN '.xg' ELSE '.mat' END,
        CASE WHEN n%5=0 THEN 'xg' ELSE 'mat' END,md5(n::text),
        CASE WHEN n%2=0 THEN CASE WHEN n%10=4 THEN ' HERO ' ELSE 'Hero' END ELSE 'Player '||(n%7) END,
        'Opponent '||(n%40),7,60,''::bytea,'',
        CASE n%4 WHEN 0 THEN '81a18d0f-38c1-4db8-81c0-a743adbc4480'::uuid ELSE md5('db-'||(n%4))::uuid END,
-       date '2020-01-01'+(n%2000),true,true,true
+       date '2020-01-01'+(n%2000)
 FROM generate_series(1,10000) n;
 INSERT INTO match_games(match_uuid,game_no,position_count,white_score,black_score,crawford)
 SELECT md5('match-'||n)::uuid,g,20,0,0,false FROM generate_series(1,10000) n CROSS JOIN generate_series(1,3) g;

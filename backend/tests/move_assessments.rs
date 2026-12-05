@@ -311,68 +311,6 @@ async fn genuine_forced_native_decision_has_explicit_zero_loss(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn legacy_source_catalog_is_loaded_without_changing_original_or_manual_metadata(
-    pool: PgPool,
-) {
-    let source = include_str!("fixtures/analysis-game1.sgf");
-    let id = import_source(&pool, source).await;
-    sqlx::query("DELETE FROM imported_analyses WHERE match_uuid=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE matches SET imported_analysis_loaded=false,display_name='My review title',tournament='Manual tournament',round='Final' WHERE id=$1").bind(id).execute(&pool).await.unwrap();
-    let app = api::router(api::AppState::new(
-        pool.clone(),
-        Engine::new("gnubg".into()),
-    ));
-    let (status, preparing) = get(&app, &uri(id, 1, None)).await;
-    assert_eq!(status, 503, "{preparing}");
-    assert_eq!(preparing["code"], "index_preparing");
-    let mut cursor = neondojo::browse_indexes::BackfillCursor::default();
-    while neondojo::browse_indexes::backfill_batch(&pool, &mut cursor)
-        .await
-        .unwrap_or_else(|e| panic!("backfill failed: {e:?}"))
-    {}
-    let (status, data) = get(&app, &uri(id, 1, None)).await;
-    assert_eq!(status, 200, "{data}");
-    assert!(
-        !data["items"].as_array().unwrap().is_empty(),
-        "actual source candidate equities must be usable: {data}"
-    );
-    assert!(
-        data["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["source"] == "imported" && item["job_id"].is_null())
-    );
-    let saved: (Vec<u8>, String, String, String) =
-        sqlx::query_as("SELECT original,display_name,tournament,round FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        saved,
-        (
-            source.as_bytes().to_vec(),
-            "My review title".into(),
-            "Manual tournament".into(),
-            "Final".into()
-        )
-    );
-    let native_count: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        native_count, 0,
-        "reading imported results must not create native work"
-    );
-}
-
-#[sqlx::test(migrations = "./migrations")]
 async fn individual_hint_requires_explicit_choice_and_actual_play(pool: PgPool) {
     let (app, id, p) = setup(&pool).await;
     imported(&pool, id, p[0], 1, 0.16, "cubeful").await;

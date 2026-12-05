@@ -23,9 +23,6 @@ async fn fixture(pool: &PgPool, match_length: u32) -> (AppState, Uuid, Uuid, Uui
     .await
     .unwrap();
     let id = saved.r#match.id;
-    neondojo::move_catalog::ensure_catalog(pool, id)
-        .await
-        .unwrap();
     let position =
         sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 ORDER BY ordinal LIMIT 1")
             .bind(id)
@@ -531,9 +528,6 @@ async fn checker_comparison_issue_54(pool: PgPool) {
     .await
     .unwrap();
     let match_id = imported.r#match.id;
-    neondojo::move_catalog::ensure_catalog(&pool, match_id)
-        .await
-        .unwrap();
     let id: Uuid = sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 AND position_id='xs7BgCGY88gDQA' AND gnubg_match_id='cAmvAAAAAAAE'")
         .bind(match_id).fetch_one(&pool).await.unwrap();
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));

@@ -2,7 +2,7 @@
 //! declares `mod support;`; not every target needs every helper.
 #![allow(dead_code)]
 mod historical_schema;
-pub use historical_schema::{insert_historical_match, insert_opening_checker, migrate_through};
+pub use historical_schema::{insert_opening_checker, migrate_through};
 
 use axum::{Router, body::Body, http::Request};
 use http_body_util::BodyExt;
@@ -118,7 +118,7 @@ pub async fn foreign_analysis(pool: &PgPool) -> (Uuid, Vec<Uuid>) {
 }
 
 pub async fn add_foreign_analysis(pool: &PgPool, id: Uuid) -> Vec<Uuid> {
-    sqlx::query("UPDATE matches SET format='xg',imported_analysis_loaded=true WHERE id=$1")
+    sqlx::query("UPDATE matches SET format='xg' WHERE id=$1")
         .bind(id)
         .execute(pool)
         .await

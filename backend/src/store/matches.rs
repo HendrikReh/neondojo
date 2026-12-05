@@ -242,7 +242,7 @@ pub(crate) async fn insert_match_import(
     .fetch_optional(&mut **tx)
     .await?;
     ensure!(available.is_some(), "Database not found");
-    let inserted: Option<Uuid> = sqlx::query_scalar("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,database_id,played_on,tournament,round,place,result_state,white_score,black_score,source_metadata_loaded,import_warnings,beaver_enabled,max_cube_value) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,true,$19,$20,$21) ON CONFLICT(database_id,sha256) DO NOTHING RETURNING id")
+    let inserted: Option<Uuid> = sqlx::query_scalar("INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,database_id,played_on,tournament,round,place,result_state,white_score,black_score,import_warnings,beaver_enabled,max_cube_value) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) ON CONFLICT(database_id,sha256) DO NOTHING RETURNING id")
         .bind(id).bind(filename).bind(format).bind(&hash).bind(&imported.players[0]).bind(&imported.players[1])
         .bind(imported.match_length).bind(imported.positions.len() as i32).bind(bytes).bind(sgf).bind(database_id).bind(metadata.played_on).bind(metadata.tournament).bind(metadata.round).bind(metadata.place).bind(metadata.result_state).bind(metadata.white_score).bind(metadata.black_score).bind(sqlx::types::Json(&warnings)).bind(beaver_enabled).bind(max_cube_value)
         .fetch_optional(&mut **tx).await?;
@@ -313,45 +313,25 @@ async fn insert_games(
         });
         query.build().execute(&mut **tx).await?;
     }
-    sqlx::query("UPDATE matches SET games_cataloged=true WHERE id=$1 AND NOT games_cataloged")
-        .bind(match_id)
-        .execute(&mut **tx)
-        .await?;
     Ok(())
 }
 
-/// Imported sources are immutable. Read the catalog directly, or populate it once
-/// under the match row lock for libraries created before the catalog migration.
-/// The game catalog of a match, built once from the stored SGF for older
-/// imports. Results are not derived; scope checks need only the games.
+/// The game catalog of a match. Results are not derived; scope checks need
+/// only the games.
 const GAME_CATALOG: &str = "SELECT game_no,position_count,white_score,black_score,crawford,cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no";
 pub async fn game_catalog(pool: &PgPool, match_id: Uuid) -> Result<Option<Vec<MatchGame>>> {
-    let games = sqlx::query_as::<_, MatchGame>(GAME_CATALOG)
+    let mut tx = crate::database_pool::begin_read_snapshot(pool).await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)")
         .bind(match_id)
-        .fetch_all(pool)
+        .fetch_one(&mut *tx)
         .await?;
-    if !games.is_empty() {
-        return Ok(Some(games));
-    }
-    let mut tx = pool.begin().await?;
-    let source: Option<String> =
-        sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1 FOR UPDATE")
-            .bind(match_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some(source) = source else {
+    if !exists {
         return Ok(None);
-    };
-    // A concurrent request may have populated the catalog while this one waited.
+    }
     let games = sqlx::query_as::<_, MatchGame>(GAME_CATALOG)
         .bind(match_id)
         .fetch_all(&mut *tx)
         .await?;
-    if !games.is_empty() {
-        tx.commit().await?;
-        return Ok(Some(games));
-    }
-    let games = catalog_source_games(&mut tx, match_id, source).await?;
     tx.commit().await?;
     Ok(Some(games))
 }
@@ -365,18 +345,6 @@ pub(crate) async fn game_catalog_on(
         Some(library) => sqlite::game_catalog(library, match_id).await,
         None => game_catalog(&state.pool, match_id).await,
     }
-}
-
-pub(crate) async fn catalog_source_games(
-    tx: &mut sqlx::Transaction<'_, Postgres>,
-    match_id: Uuid,
-    source: String,
-) -> Result<Vec<MatchGame>> {
-    let games =
-        tokio::task::spawn_blocking(move || crate::import::parse_sgf(&source).map(|m| m.games))
-            .await??;
-    insert_games(tx, match_id, &games).await?;
-    Ok(games)
 }
 
 pub async fn import_warnings(pool: &PgPool, match_id: Uuid) -> Result<Option<Vec<ImportWarning>>> {
@@ -484,7 +452,7 @@ pub async fn matches(pool: &PgPool, q: &str, after: Option<Uuid>, limit: i64) ->
 }
 
 /// Positions embedded in independent cards can have no local match. For a
-/// local match, use the game's source rule (including pre-catalog imports).
+/// local match, use the game's source rule.
 pub(crate) async fn evaluation_cube_rule(
     pool: &PgPool,
     position: &Position,
@@ -497,18 +465,6 @@ pub(crate) async fn evaluation_cube_rule(
     .bind(position.game_no)
     .fetch_optional(pool)
     .await?;
-    let row = match row {
-        Some((None, cap)) => {
-            let enabled = game_catalog(pool, position.match_uuid)
-                .await?
-                .unwrap_or_default()
-                .iter()
-                .find(|g| g.game_no == position.game_no)
-                .and_then(|g| g.cube_enabled);
-            Some((enabled, cap))
-        }
-        row => row,
-    };
     cube_rule(position, row)
 }
 

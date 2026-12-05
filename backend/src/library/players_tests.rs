@@ -368,11 +368,6 @@ async fn seed_players(pool: &PgPool) -> Targets {
         .await
             > 0
     );
-    execute(
-        pool,
-        "UPDATE matches SET games_cataloged = false WHERE filename = 'rollout-54.sgf'",
-    )
-    .await;
     // One of the two profiles called Akiko Yazawa shows another name: the
     // match name stays the choice of both.
     assert_eq!(

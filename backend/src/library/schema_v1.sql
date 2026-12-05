@@ -789,9 +789,6 @@ CREATE TABLE matches (
     white_score INTEGER,
     black_score INTEGER,
     metadata_version INTEGER NOT NULL DEFAULT 0,
-    source_metadata_loaded INTEGER NOT NULL DEFAULT 0 CHECK (source_metadata_loaded IN (0, 1)),
-    moves_cataloged INTEGER NOT NULL DEFAULT 0 CHECK (moves_cataloged IN (0, 1)),
-    imported_analysis_loaded INTEGER NOT NULL DEFAULT 0 CHECK (imported_analysis_loaded IN (0, 1)),
     match_no INTEGER NOT NULL,
     collection_only INTEGER NOT NULL DEFAULT 0 CHECK (collection_only IN (0, 1)),
     source_match_id BLOB CHECK (length(source_match_id) = 16),
@@ -801,12 +798,10 @@ CREATE TABLE matches (
     source_revision INTEGER NOT NULL DEFAULT 0,
     play_mode TEXT,
     play_assisted INTEGER NOT NULL DEFAULT 0 CHECK (play_assisted IN (0, 1)),
-    native_match_context_pending INTEGER NOT NULL DEFAULT 0 CHECK (native_match_context_pending IN (0, 1)),
     player_source_platform TEXT,
     play_human_side INTEGER,
     played_record_fingerprint BLOB,
     import_warnings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(import_warnings)),
-    games_cataloged INTEGER NOT NULL DEFAULT 0 CHECK (games_cataloged IN (0, 1)),
     beaver_enabled INTEGER CHECK (beaver_enabled IN (0, 1)),
     max_cube_value INTEGER,
     -- Large values last: SQLite walks a row's overflow pages to reach any
@@ -818,7 +813,7 @@ CREATE TABLE matches (
     CONSTRAINT matches_match_no_key UNIQUE (match_no),
     CONSTRAINT matches_database_id_fkey FOREIGN KEY (database_id) REFERENCES databases(id),
     CONSTRAINT matches_black_score_check CHECK (black_score >= 0),
-    CONSTRAINT matches_collection_source CHECK ((collection_only = (database_id = x'00000000000000000000000000000002')) AND ((NOT collection_only) OR ((source_match_id IS NOT NULL) AND (source_match_no > 0) AND (source_database_id IS NOT NULL) AND (source_database_name IS NOT NULL) AND (length(original) = 0) AND (length(sgf) = 0) AND moves_cataloged AND imported_analysis_loaded AND source_metadata_loaded))),
+    CONSTRAINT matches_collection_source CHECK ((collection_only = (database_id = x'00000000000000000000000000000002')) AND ((NOT collection_only) OR ((source_match_id IS NOT NULL) AND (source_match_no > 0) AND (source_database_id IS NOT NULL) AND (source_database_name IS NOT NULL) AND (length(original) = 0) AND (length(sgf) = 0)))),
     CONSTRAINT matches_display_name_check CHECK (length(display_name) <= 240),
     CONSTRAINT matches_format_check CHECK (format IN ('mat', 'sgf', 'xg', 'bgf', 'ogxm')),
     CONSTRAINT matches_import_warnings_check CHECK (json_type(import_warnings) = 'array'),
@@ -847,9 +842,6 @@ CREATE INDEX matches_library_black_player ON matches (nd_lower(trim(black))) WHE
 CREATE INDEX matches_library_database_recent ON matches (database_id, created_at DESC, id) WHERE NOT collection_only;
 CREATE INDEX matches_library_recent ON matches (created_at DESC, id) WHERE NOT collection_only;
 CREATE INDEX matches_library_white_player ON matches (nd_lower(trim(white))) WHERE NOT collection_only;
-CREATE INDEX matches_pending_browse_catalogs ON matches (id) WHERE (NOT collection_only) AND ((NOT moves_cataloged) OR (NOT imported_analysis_loaded) OR (NOT games_cataloged));
-CREATE INDEX matches_pending_imported_catalog ON matches (id) WHERE (format IN ('xg', 'bgf', 'sgf')) AND ((NOT imported_analysis_loaded) OR (NOT moves_cataloged));
-CREATE INDEX matches_pending_source_metadata ON matches (id) WHERE (NOT source_metadata_loaded) OR native_match_context_pending;
 CREATE INDEX matches_played ON matches (played_on, id);
 CREATE INDEX matches_played_record_idx ON matches (match_length, played_record_fingerprint, match_no, id, sha256, database_id) WHERE (played_record_fingerprint IS NOT NULL) AND (NOT collection_only);
 

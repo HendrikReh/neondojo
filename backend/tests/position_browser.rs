@@ -77,9 +77,6 @@ async fn setup(pool: &PgPool) -> (axum::Router, Uuid, Vec<Position>) {
     .unwrap();
     let id = imported.r#match.id;
     save_match(pool, id).await;
-    neondojo::move_catalog::ensure_catalog(pool, id)
-        .await
-        .unwrap();
     let positions = sqlx::query_as("SELECT * FROM positions WHERE match_uuid=$1 ORDER BY ordinal")
         .bind(id)
         .fetch_all(pool)
@@ -342,7 +339,7 @@ async fn similar_practice_uses_imported_answers_and_respects_competition(pool: P
     let (app, match_id, positions) = setup(&pool).await;
     let position = &positions[0];
     let uri = format!("/api/positions/{}/practice-answer", position.id);
-    sqlx::query("UPDATE matches SET format='xg',imported_analysis_loaded=true WHERE id=$1")
+    sqlx::query("UPDATE matches SET format='xg' WHERE id=$1")
         .bind(match_id)
         .execute(&pool)
         .await
@@ -1577,9 +1574,6 @@ async fn table_columns_sort_both_directions_with_nulls_last_ties_and_keyset_page
     .r#match
     .id;
     save_match(&pool, second_match).await;
-    neondojo::move_catalog::ensure_catalog(&pool, second_match)
-        .await
-        .unwrap();
     let second: Vec<Position> =
         sqlx::query_as("SELECT * FROM positions WHERE match_uuid=$1 ORDER BY ordinal")
             .bind(second_match)

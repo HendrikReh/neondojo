@@ -162,13 +162,6 @@ async fn position_cards(
     requested: Option<&str>,
     saved_only: bool,
 ) -> ApiResult<std::collections::HashMap<Uuid, Option<CardContent>>> {
-    // Catalog only legacy hosts touched by this bounded occurrence selection.
-    let legacy: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT m.id FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=ANY($1) AND (NOT m.moves_cataloged OR NOT m.imported_analysis_loaded)")
-        .bind(ids).fetch_all(pool).await.map_err(anyhow::Error::from)?;
-    for match_id in legacy {
-        crate::move_catalog::ensure_catalog(pool, match_id).await?;
-        crate::imported_analysis::ensure_catalog(pool, match_id).await?;
-    }
     #[derive(FromRow)]
     struct PgRow {
         position: sqlx::types::Json<Position>,
@@ -397,7 +390,6 @@ async fn imported_decision_cards(
     player: Option<i32>,
     ids: Option<&[Uuid]>,
 ) -> ApiResult<Vec<(Uuid, Result<CardContent, String>)>> {
-    crate::move_catalog::ensure_catalog(pool, match_id).await?;
     #[derive(FromRow)]
     struct Row {
         cube_enabled: Option<bool>,

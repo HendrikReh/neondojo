@@ -17,7 +17,7 @@ use crate::{
         Store,
         codec::{Id, Json},
     },
-    store::matches_sqlite::{POSITION, ensure_source_catalogs, position},
+    store::matches_sqlite::{POSITION, position},
 };
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -25,9 +25,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// [`require_cataloged_on`](super::require_cataloged_on) on a library: the
-/// match exists and is reviewable, and its move and imported-analysis
-/// catalogs are catalogued from its stored source when they are missing.
-/// PostgreSQL answers 503 until its browse-index worker has catalogued them.
+/// match exists and is reviewable.
 pub(crate) async fn require_cataloged(library: &Store, id: Uuid) -> ApiResult<()> {
     let found = library
         .read(move |db| {
@@ -42,7 +40,6 @@ pub(crate) async fn require_cataloged(library: &Store, id: Uuid) -> ApiResult<()
     if !found {
         return Err(ApiError::missing());
     }
-    ensure_source_catalogs(library, id).await?;
     Ok(())
 }
 

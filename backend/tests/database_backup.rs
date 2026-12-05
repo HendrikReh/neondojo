@@ -55,8 +55,8 @@ async fn export_archive(app: &axum::Router) -> Bytes {
 
 async fn insert_match(pool: &PgPool, name: &str) -> (uuid::Uuid, i64) {
     sqlx::query_as(
-        "INSERT INTO matches (id,filename,format,sha256,white,black,match_length,position_count,original,sgf,source_metadata_loaded)
-         VALUES(gen_random_uuid(),$1,'sgf',$1,'Héndrik','Opponent',7,0,$2,'(;GM[6])',true)
+        "INSERT INTO matches (id,filename,format,sha256,white,black,match_length,position_count,original,sgf)
+         VALUES(gen_random_uuid(),$1,'sgf',$1,'Héndrik','Opponent',7,0,$2,'(;GM[6])')
          RETURNING id,match_no",
     )
     .bind(name)
@@ -92,84 +92,8 @@ async fn analysis_snapshot(pool: &PgPool, match_id: uuid::Uuid) -> serde_json::V
 }
 
 #[sqlx::test(migrations = false)]
-async fn adopts_provider_preview_and_restores_its_archive(pool: PgPool) {
-    let mut preview = sqlx::migrate!("./migrations");
-    let migrations = preview.migrations.to_mut();
-    migrations.retain(|m| m.version <= 100 || m.version == 106);
-    migrations.last_mut().unwrap().version = 101;
-    preview.run(&pool).await.unwrap();
-
-    let (id, _) = insert_match(&pool, "preview.sgf").await;
-    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
-    let archive = export_archive(&app).await;
-    neondojo::schema_migrations::run(&pool).await.unwrap();
-    neondojo::schema_migrations::MIGRATOR
-        .run(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        app.oneshot(restore(archive, true)).await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
-    assert!(
-        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM matches WHERE id=$1)")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap()
-    );
-}
-
-#[sqlx::test(migrations = false)]
-async fn restores_assessments_from_archives_before_reasoning_effort(pool: PgPool) {
-    migrate_through(&pool, 107).await;
-    for (language, base_url) in [
-        ("de", "https://api.openai.com/v1"),
-        ("en", "https://example.org/v1"),
-    ] {
-        sqlx::query(
-            "INSERT INTO match_assessments
-                (id,report_id,report_version,language,prompt_version,model,provider_base_url,status,error_code)
-             VALUES (gen_random_uuid(),gen_random_uuid(),1,$1,1,'model',$2,'failed','provider')",
-        )
-        .bind(language)
-        .bind(base_url)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
-    let archive = export_archive(&app).await;
-    neondojo::schema_migrations::MIGRATOR
-        .run(&pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM match_assessments")
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        check_result(&app, archive.clone()).await.1["status"],
-        "compatible"
-    );
-    assert_eq!(
-        app.oneshot(restore(archive, true)).await.unwrap().status(),
-        StatusCode::NO_CONTENT
-    );
-    let restored: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT language,reasoning_effort FROM match_assessments ORDER BY language")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        restored,
-        [("de".into(), Some("low".into())), ("en".into(), None)]
-    );
-}
-
-#[sqlx::test(migrations = false)]
-async fn restores_archive_layouts_before_and_after_duel_game_checkpoints(pool: PgPool) {
-    migrate_through(&pool, 98).await;
+async fn rejects_pre_0116_archive_as_incompatible_schema(pool: PgPool) {
+    migrate_through(&pool, 115).await;
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let old_archive = export_archive(&app).await;
     neondojo::schema_migrations::MIGRATOR
@@ -177,18 +101,14 @@ async fn restores_archive_layouts_before_and_after_duel_game_checkpoints(pool: P
         .await
         .unwrap();
     assert_eq!(
-        check_result(&app, old_archive.clone()).await.1["status"],
-        "compatible"
+        check_result(&app, old_archive).await.1["status"],
+        "incompatible_schema"
     );
-    assert_eq!(
-        app.clone()
-            .oneshot(restore(old_archive, true))
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::NO_CONTENT
-    );
+}
 
+#[sqlx::test(migrations = "./migrations")]
+async fn round_trips_duel_game_checkpoints(pool: PgPool) {
+    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let id = uuid::Uuid::new_v4();
     sqlx::query(
         "INSERT INTO engine_match_runs(id,configuration,engines,dice_version,status,total_matches)
@@ -221,248 +141,6 @@ async fn restores_archive_layouts_before_and_after_duel_game_checkpoints(pool: P
     let restored = sqlx::query_scalar::<_, Vec<u8>>("SELECT state FROM engine_match_game_checkpoints WHERE run_id=$1 AND unit_index=0 AND game_number=1")
         .bind(id).fetch_one(&pool).await.unwrap();
     assert_eq!(restored, state);
-}
-
-#[sqlx::test(migrations = false)]
-async fn restores_pre_cube_rule_archive_using_each_games_sgf(pool: PgPool) {
-    // Export real pre-0095 COPY rows and their original manifest fingerprint.
-    migrate_through(&pool, 94).await;
-    let (id, _) = insert_match(&pool, "mixed-rules.sgf").await;
-    let sgf = r"(;GM[6]MI[length:0]RU[No\Cube];W[31hefe])(;GM[6]MI[length:0];W[31hefe])";
-    sqlx::query("UPDATE matches SET sgf=$2 WHERE id=$1")
-        .bind(id)
-        .bind(sgf)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO match_games(id,match_uuid,game_no,position_count,white_score,black_score,crawford)
-        SELECT gen_random_uuid(),$1,n,1,0,0,false FROM generate_series(1,2) n")
-        .bind(id).execute(&pool).await.unwrap();
-    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
-    let archive = export_archive(&app).await;
-    neondojo::schema_migrations::MIGRATOR
-        .run(&pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM match_games WHERE match_uuid=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        check_result(&app, archive.clone()).await.1["status"],
-        "compatible"
-    );
-    let response = app
-        .clone()
-        .oneshot(restore(archive.clone(), true))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    let rules: Vec<bool> = sqlx::query_scalar(
-        "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no",
-    )
-    .bind(id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(rules, vec![false, true]);
-
-    sqlx::query(
-        "INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time)
-        SELECT $1,'unrelated layout change',true,checksum,0 FROM _sqlx_migrations WHERE version=95",
-    )
-    .bind(i64::MAX)
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        check_result(&app, archive).await.1["status"],
-        "incompatible_schema"
-    );
-}
-
-/// The cube-rule backfill runs after the restore has committed. Its failure
-/// must not report the committed restore as failed; the next start resolves
-/// the remaining rules.
-#[sqlx::test(migrations = false)]
-async fn restore_succeeds_when_the_post_commit_cube_rule_backfill_fails(pool: PgPool) {
-    migrate_through(&pool, 94).await;
-    let (id, _) = insert_match(&pool, "mixed-rules.sgf").await;
-    let sgf = r"(;GM[6]MI[length:0]RU[No\Cube];W[31hefe])(;GM[6]MI[length:0];W[31hefe])";
-    sqlx::query("UPDATE matches SET sgf=$2 WHERE id=$1")
-        .bind(id)
-        .bind(sgf)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO match_games(id,match_uuid,game_no,position_count,white_score,black_score,crawford)
-        SELECT gen_random_uuid(),$1,n,1,0,0,false FROM generate_series(1,2) n")
-        .bind(id).execute(&pool).await.unwrap();
-    let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
-    let archive = export_archive(&app).await;
-    neondojo::schema_migrations::MIGRATOR
-        .run(&pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM matches WHERE id=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    // Resolving a pending rule fails, as a lost connection or a lock
-    // conflict would. Marking rules as pending inside the restore still works.
-    sqlx::raw_sql(
-        "CREATE FUNCTION test_fail_cube_rule_backfill() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN
-             IF OLD.cube_enabled IS NULL AND NEW.cube_enabled IS NOT NULL THEN
-                 RAISE EXCEPTION 'injected cube-rule backfill failure';
-             END IF;
-             RETURN NEW;
-         END $$;
-         CREATE TRIGGER test_fail_cube_rule_backfill BEFORE UPDATE OF cube_enabled ON match_games
-         FOR EACH ROW EXECUTE FUNCTION test_fail_cube_rule_backfill();",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let response = app.clone().oneshot(restore(archive, true)).await.unwrap();
-    let status = response.status();
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    assert_eq!(
-        status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        String::from_utf8_lossy(&body)
-    );
-    let restored: Vec<Option<bool>> = sqlx::query_scalar(
-        "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no",
-    )
-    .bind(id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(restored, vec![None, None], "The restore was not committed");
-    // Requests are admitted again after a restore whose backfill failed.
-    let response = app
-        .clone()
-        .oneshot(
-            Request::get(format!("/api/matches/{id}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-
-    sqlx::raw_sql(
-        "DROP TRIGGER test_fail_cube_rule_backfill ON match_games;
-         DROP FUNCTION test_fail_cube_rule_backfill();",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    // The next start reads the remaining rules in the background.
-    let replay = neondojo::schema_migrations::resolve_game_cube_rules(
-        &pool,
-        &tokio_util::sync::CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(replay.resolved, 1);
-    let rules: Vec<Option<bool>> = sqlx::query_scalar(
-        "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no",
-    )
-    .bind(id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(rules, vec![Some(false), Some(true)]);
-}
-
-#[sqlx::test(migrations = false)]
-async fn restores_selected_import_from_before_selection_indexes(pool: PgPool) {
-    migrate_through(&pool, 95).await;
-    let match_id = crate::support::insert_historical_match(
-        &pool,
-        "foreign.sgf",
-        crate::support::FOREIGN_SOURCE,
-    )
-    .await;
-    crate::support::add_foreign_analysis(&pool, match_id).await;
-    let selected = format!("imported:{match_id}");
-    sqlx::query(
-        "INSERT INTO analysis_selections(match_id, analysis_id, source_revision)
-         SELECT id, $2, source_revision FROM matches WHERE id=$1",
-    )
-    .bind(match_id)
-    .bind(&selected)
-    .execute(&pool)
-    .await
-    .unwrap();
-    let before = analysis_snapshot(&pool, match_id).await;
-    assert_eq!(before["effective_selection"]["analysis_id"], selected);
-    assert_eq!(before["imports"].as_array().unwrap().len(), 2);
-    let app = router(AppState::new(pool.clone(), Engine::new("unused".into())));
-    let archive = export_archive(&app).await;
-
-    neondojo::schema_migrations::MIGRATOR
-        .run(&pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM matches WHERE id=$1")
-        .bind(match_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        check_result(&app, archive.clone()).await.1["status"],
-        "compatible"
-    );
-    let response = app.oneshot(restore(archive, true)).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert_eq!(analysis_snapshot(&pool, match_id).await, before);
-    let source: Vec<u8> = sqlx::query_scalar("SELECT original FROM matches WHERE id=$1")
-        .bind(match_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(source, crate::support::FOREIGN_SOURCE.as_bytes());
-}
-
-#[sqlx::test(migrations = false)]
-async fn restores_and_repairs_legacy_neongammon_labels(pool: PgPool) {
-    use serde_json::json;
-    migrate_through(&pool, 96).await;
-    let sgf = "(;GM[6]RU[NoCube];W[31hefe])";
-    let id = crate::support::insert_historical_match(&pool, "legacy-duel.sgf", sgf).await;
-    let legacy = json!({
-        "engine": "NeonGammon", "method": "evaluation", "depth": "2-ply cubeful", "depth_plies": 2,
-        "raw": {"version": 1, "native_id": "4HPwATDgc/ABMA:MIEFAAAAAAAE"},
-        "candidates": [{"equity": 0.125, "equity_kind": "cubeful", "depth": "2-ply cubeful"}]
-    });
-    let analysis = crate::support::insert_opening_checker(&pool, id, 1, &legacy).await;
-    let app = router(AppState::new(pool.clone(), Engine::new("unused".into())));
-    let archive = export_archive(&app).await;
-    neondojo::schema_migrations::MIGRATOR
-        .run(&pool)
-        .await
-        .unwrap();
-    let response = app.oneshot(restore(archive, true)).await.unwrap();
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-
-    let data: serde_json::Value =
-        sqlx::query_scalar("SELECT data FROM imported_analyses WHERE id=$1")
-            .bind(analysis)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let mut expected = legacy;
-    expected["depth"] = json!("2-ply cubeless");
-    expected["candidates"][0]["depth"] = json!("2-ply cubeless");
-    expected["candidates"][0]["equity_kind"] = json!("cubeless");
-    assert_eq!(data, expected);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -606,11 +284,9 @@ async fn restores_data_and_keeps_target_installation_settings(pool: PgPool) {
     sqlx::query(
         "INSERT INTO matches (id,filename,format,sha256,white,black,match_length,
              position_count,original,sgf,database_id,collection_only,source_match_id,
-             source_match_no,source_database_id,source_database_name,moves_cataloged,
-             imported_analysis_loaded,source_metadata_loaded)
+             source_match_no,source_database_id,source_database_name)
          VALUES(gen_random_uuid(),'position host','sgf','position-host','A','B',7,0,
-             ''::bytea,'','00000000-0000-0000-0000-000000000002',true,$1,$2,$3,'Fixture',
-             true,true,true)",
+             ''::bytea,'','00000000-0000-0000-0000-000000000002',true,$1,$2,$3,'Fixture')",
     )
     .bind(source_id)
     .bind(source_number)
@@ -1377,24 +1053,10 @@ async fn restore_copies_history_without_derived_triggers_or_notifications(pool: 
     assert_eq!(revision_tokens(&pool).await, tokens);
 }
 
-#[sqlx::test(migrations = false)]
-async fn rollout_backup_restores_previous_schema_and_round_trips_completed_evidence(pool: PgPool) {
-    migrate_through(&pool, 99).await;
+#[sqlx::test(migrations = "./migrations")]
+async fn rollout_backup_round_trips_completed_evidence(pool: PgPool) {
     let app = router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
     let (id, _) = insert_match(&pool, "rollout-backup").await;
-    let old = export_archive(&app).await;
-    neondojo::schema_migrations::MIGRATOR
-        .run(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        app.clone()
-            .oneshot(restore(old, true))
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::NO_CONTENT
-    );
     let evidence = serde_json::json!({"occurrence_id":uuid::Uuid::new_v4(),"match_uuid":id,"subject":"cube","lines":[{"label":"double_pass","equity":1.0,"trials":0}],"gap_interval":null});
     let job:uuid::Uuid=sqlx::query_scalar("INSERT INTO jobs(id,kind,match_uuid,plies,status,result) VALUES(gen_random_uuid(),'rollout',$1,1,'completed',$2) RETURNING id")
         .bind(id).bind(&evidence).fetch_one(&pool).await.unwrap();

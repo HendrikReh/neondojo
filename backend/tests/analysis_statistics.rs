@@ -360,37 +360,6 @@ fn openapi_documents_statistics_and_severity_values() {
     );
 }
 
-#[sqlx::test(migrations = "./migrations")]
-async fn statistics_read_legacy_source_catalog_without_writes(pool: PgPool) {
-    let (_, app, match_id) = setup(&pool).await;
-    let job = store::create_match_job_scoped(&pool, match_id, 1, 1, Some(3))
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM match_games WHERE match_uuid=$1")
-        .bind(match_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO match_analysis_games(job_id,game_no) VALUES($1,3)")
-        .bind(job.id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    let (status, data) = get(app, &format!("/api/jobs/{}/statistics", job.id)).await;
-    assert_eq!(status, 200, "{data}");
-    assert_eq!(data["games"].as_array().unwrap().len(), 1);
-    assert_eq!(data["games"][0]["game_no"], 3);
-    assert_eq!(data["games"][0]["white_score"], 6);
-    assert_eq!(data["games"][0]["crawford"], true);
-    assert_eq!(data["games"][0]["analyzed"], true);
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM match_games WHERE match_uuid=$1")
-        .bind(match_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(count, 0, "statistics reads do not mutate legacy catalogs");
-}
-
 fn breakdown(checker: [i32; 4], cube: [i32; 4], player: i32) -> Value {
     json!({"player":player,"checker":{"doubtful":checker[0],"bad":checker[1],"blunder":checker[2],"very_bad":checker[3]},"cube":{"doubtful":cube[0],"bad":cube[1],"blunder":cube[2],"very_bad":cube[3]}})
 }

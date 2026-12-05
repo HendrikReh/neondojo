@@ -264,43 +264,19 @@ async fn imported_reference_validation_and_visibility(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn real_binary_xg_legacy_catalog_is_loaded_without_engine_jobs(pool: PgPool) {
+async fn real_binary_xg_import_supplies_mistakes_without_engine_jobs(pool: PgPool) {
     let original = include_bytes!("fixtures/WC2014.xg");
     let sgf = import::xg_to_sgf(original).unwrap();
     let parsed = import::parse_sgf(&sgf).unwrap();
-    let id = store::import_match(&pool, "WC2014.xg", "xg", original, &sgf, &parsed)
+    let _id = store::import_match(&pool, "WC2014.xg", "xg", original, &sgf, &parsed)
         .await
         .unwrap()
         .r#match
         .id;
-    sqlx::query("DELETE FROM imported_analyses WHERE match_uuid=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("DELETE FROM match_games WHERE match_uuid=$1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "UPDATE matches SET imported_analysis_loaded=false,moves_cataloged=false WHERE id=$1",
-    )
-    .bind(id)
-    .execute(&pool)
-    .await
-    .unwrap();
     let router = app(&pool);
     let (status, choices) = call(&router, "GET", "/api/study/mistakes", Value::Null).await;
     assert_eq!(status, 200, "{choices}");
     assert_eq!(choices["players"].as_array().unwrap().len(), 2);
-    let loaded: bool =
-        sqlx::query_scalar("SELECT imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert!(!loaded, "choices must not parse legacy originals");
     let player = choices["players"][0].as_str().unwrap().replace(' ', "%20");
     prepare_decision_index(&pool).await;
     let (status, groups) = call(
@@ -316,13 +292,6 @@ async fn real_binary_xg_legacy_catalog_is_loaded_without_engine_jobs(pool: PgPoo
         "{groups}"
     );
     assert!(!groups["groups"].as_array().unwrap().is_empty(), "{groups}");
-    let loaded: bool =
-        sqlx::query_scalar("SELECT imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert!(loaded);
     let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
         .fetch_one(&pool)
         .await
@@ -385,97 +354,6 @@ async fn unknown_units_and_source_identity_mismatches_are_not_counted(pool: PgPo
     assert_eq!(status, 200, "{groups}");
     assert_eq!(groups["groups"], json!([]));
     assert_eq!(groups["analyzed_decisions"], 0);
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn legacy_catalog_batches_make_progress_without_returning_partial_counts(pool: PgPool) {
-    for n in 0..17 {
-        let sgf = format!("(;GM[6]PW[Alice]PB[Bob]MI[length:100][ws:{n}];W[31hefe])");
-        let id = store::import_match(
-            &pool,
-            &format!("legacy-{n}.sgf"),
-            "sgf",
-            sgf.as_bytes(),
-            &sgf,
-            &import::parse_sgf(&sgf).unwrap(),
-        )
-        .await
-        .unwrap()
-        .r#match
-        .id;
-        sqlx::query("UPDATE matches SET format='xg',imported_analysis_loaded=true,moves_cataloged=false WHERE id=$1").bind(id).execute(&pool).await.unwrap();
-    }
-    // Put an unreadable source at the start of the worker's UUID ordering.
-    let damaged: Uuid = sqlx::query_scalar(
-        "UPDATE matches SET sgf='invalid' WHERE id=(SELECT id FROM matches ORDER BY id LIMIT 1)
-         RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let router = app(&pool);
-    let (status, error) = call(
-        &router,
-        "GET",
-        "/api/study/mistakes?player=Alice",
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, 503, "{error}");
-    assert_eq!(error["code"], "index_preparing");
-    let mut cursor = None;
-    assert!(
-        neondojo::recurring_mistakes::backfill_batch(&pool, &mut cursor)
-            .await
-            .unwrap_or_else(|_| panic!("decision index backfill failed"))
-    );
-    let done: i64 = sqlx::query_scalar("SELECT count(*) FROM matches WHERE moves_cataloged")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(done, 15);
-    let (status, _) = call(
-        &router,
-        "GET",
-        "/api/study/mistakes?player=Alice",
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, 503);
-    assert!(
-        !neondojo::recurring_mistakes::backfill_batch(&pool, &mut cursor)
-            .await
-            .unwrap_or_else(|_| panic!("decision index backfill failed"))
-    );
-    assert!(cursor.is_none());
-    let pending: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM matches WHERE NOT moves_cataloged")
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        pending,
-        [damaged],
-        "the failing source must not block later batches"
-    );
-    sqlx::query("UPDATE matches SET sgf=convert_from(original,'UTF8') WHERE id=$1")
-        .bind(damaged)
-        .execute(&pool)
-        .await
-        .unwrap();
-    prepare_decision_index(&pool).await;
-    let (status, result) = call(
-        &router,
-        "GET",
-        "/api/study/mistakes?player=Alice",
-        Value::Null,
-    )
-    .await;
-    assert_eq!(status, 200, "{result}");
-    let done: i64 = sqlx::query_scalar("SELECT count(*) FROM matches WHERE moves_cataloged")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(done, 17);
 }
 
 #[sqlx::test(migrations = "./migrations")]

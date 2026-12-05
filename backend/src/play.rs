@@ -22,9 +22,7 @@ use feedback::{
     analyze_decision, default_analysis_plies, present, should_pause_for_feedback, stage_choice,
 };
 pub(crate) use feedback::{default_auto_analysis, default_play_mode, default_threshold};
-pub use library::{
-    BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID, backfill as backfill_library_matches,
-};
+pub use library::{BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID};
 use native::*;
 pub(crate) use native::{benchmark_checker_turn, benchmark_external_checker_turn, probe_native};
 use repo::*;

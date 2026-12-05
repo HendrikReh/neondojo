@@ -118,65 +118,6 @@ const TABLES: &[&str] = &[
     "engine_match_game_checkpoints",
 ];
 
-// Explicit table list for archives written before migration 0099 added
-// `engine_match_game_checkpoints`, independent of future table additions.
-const TABLES_BEFORE_DUEL_GAME_CHECKPOINTS: &[&str] = &[
-    "app_settings",
-    "opening_book_settings",
-    "configuration_profiles",
-    "configuration_state",
-    "databases",
-    "player_profiles",
-    "player_aliases",
-    "virtual_player_profiles",
-    "virtual_player_members",
-    "matches",
-    "analysis_selections",
-    "match_players",
-    "match_games",
-    "positions",
-    "match_moves",
-    "annotations",
-    "position_game_plans",
-    "saved_positions",
-    "position_filters",
-    "imported_analyses",
-    "imported_analysis_projections",
-    "decks",
-    "learning_preferences",
-    "mistake_practice_attempts",
-    "learning_cards",
-    "anki_media",
-    "anki_card_faces",
-    "anki_source_decks",
-    "learning_card_game_plans",
-    "deck_cards",
-    "learning_card_exports",
-    "score_practice_profiles",
-    "review_sessions",
-    "card_reviews",
-    "anki_received_reviews",
-    "anki_review_exports",
-    "anki_auto_sync",
-    "anki_sync_history",
-    "card_practice_rounds",
-    "card_practice_items",
-    "card_topics",
-    "transfer_practice_seen",
-    "benchmark_runs",
-    "jobs",
-    "job_events",
-    "match_analysis_games",
-    "move_analyses",
-    "match_analysis_timing",
-    "play_sessions",
-    "study_report_snapshots",
-    "match_assessments",
-    "similar_practice_summaries",
-    "engine_match_runs",
-    "engine_match_results",
-];
-
 /// How long a restore waits for background work it cannot stop (see
 /// [`BackgroundWork`]) to finish before it answers that the database is busy.
 /// It only covers work between two short polls; no API request waits for it.
@@ -373,73 +314,14 @@ struct Sequence {
     column_name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ArchiveLayout {
-    Current,
-    AssessmentPreview,
-    BeforeAssessmentEffort,
-    BeforeAssessmentProviders,
-    BeforeRolloutRules,
-    BeforeGamesCataloged,
-    BeforeDuelGameCheckpoints,
-    BeforeGameCubeRules,
-}
-
-impl ArchiveLayout {
-    fn tables(self) -> &'static [&'static str] {
-        match self {
-            Self::Current
-            | Self::AssessmentPreview
-            | Self::BeforeAssessmentEffort
-            | Self::BeforeAssessmentProviders
-            | Self::BeforeRolloutRules
-            | Self::BeforeGamesCataloged => TABLES,
-            Self::BeforeDuelGameCheckpoints | Self::BeforeGameCubeRules => {
-                TABLES_BEFORE_DUEL_GAME_CHECKPOINTS
-            }
-        }
-    }
-}
-
 #[derive(Debug, PartialEq, Eq)]
 struct ArchiveSchema {
     current: String,
-    current_layout: ArchiveLayout,
-    assessment_preview: Option<String>,
-    before_assessment_effort: Option<String>,
-    before_assessment_providers: Option<String>,
-    before_rollout_rules: Option<String>,
-    before_games_cataloged: Option<String>,
-    before_rollouts: Option<String>,
-    before_duel_game_checkpoints: Option<String>,
-    before_game_cube_rules: Option<String>,
 }
 
 impl ArchiveSchema {
-    fn layout(&self, fingerprint: &str) -> Option<ArchiveLayout> {
-        if fingerprint == self.current {
-            Some(self.current_layout)
-        } else if self.assessment_preview.as_deref() == Some(fingerprint) {
-            Some(ArchiveLayout::AssessmentPreview)
-        } else if self.before_assessment_effort.as_deref() == Some(fingerprint) {
-            Some(ArchiveLayout::BeforeAssessmentEffort)
-        } else if self.before_assessment_providers.as_deref() == Some(fingerprint) {
-            Some(ArchiveLayout::BeforeAssessmentProviders)
-        } else if self.before_rollout_rules.as_deref() == Some(fingerprint) {
-            Some(ArchiveLayout::BeforeRolloutRules)
-        } else if self.before_games_cataloged.as_deref() == Some(fingerprint)
-            || self.before_rollouts.as_deref() == Some(fingerprint)
-        {
-            // Migration 0100 kept the pre-0103 COPY layout. Older applications
-            // cannot accept the new rollout job kind.
-            Some(ArchiveLayout::BeforeGamesCataloged)
-        } else if self.before_duel_game_checkpoints.as_deref() == Some(fingerprint) {
-            Some(ArchiveLayout::BeforeDuelGameCheckpoints)
-        } else if self.before_game_cube_rules.as_deref() == Some(fingerprint) {
-            Some(ArchiveLayout::BeforeGameCubeRules)
-        } else {
-            None
-        }
+    fn is_compatible(&self, fingerprint: &str) -> bool {
+        fingerprint == self.current
     }
 }
 
@@ -450,92 +332,15 @@ async fn schema(connection: &mut PgConnection) -> Result<ArchiveSchema> {
     .fetch_all(connection)
     .await?;
     let mut digest = Sha256::new();
-    let mut current_layout = ArchiveLayout::BeforeGameCubeRules;
-    let provider = crate::schema_migrations::MIGRATOR
-        .iter()
-        .find(|m| m.version == 106);
-    let mut assessment_preview = None;
-    let mut before_assessment_effort = None;
-    let mut before_assessment_providers = None;
-    let mut before_rollout_rules = None;
-    let mut before_games_cataloged = None;
-    let mut before_rollouts = None;
-    let mut before_game_cube_rules = None;
-    let mut before_duel_game_checkpoints = None;
     for (version, checksum) in crate::schema_migrations::expanded_history(migrations) {
-        if version == 101 && provider.is_some_and(|m| m.checksum.as_ref() == checksum) {
-            digest.update(version.to_be_bytes());
-            digest.update(checksum);
-            current_layout = ArchiveLayout::AssessmentPreview;
-            continue;
-        }
         if ARCHIVE_COMPATIBLE_MIGRATIONS.contains(&version) {
             continue;
-        }
-        // Retain old formats only across explicitly supported migrations.
-        let known = crate::schema_migrations::MIGRATOR
-            .iter()
-            .any(|m| m.version == version && m.checksum.as_ref() == checksum);
-        match (version, known) {
-            (95, true) => {
-                before_game_cube_rules = Some(format!("{:x}", digest.clone().finalize()));
-                current_layout = ArchiveLayout::BeforeDuelGameCheckpoints;
-            }
-            (99, true) => {
-                before_duel_game_checkpoints = Some(format!("{:x}", digest.clone().finalize()));
-                current_layout = ArchiveLayout::BeforeGamesCataloged;
-            }
-            (100, true) => {
-                before_rollouts = Some(format!("{:x}", digest.clone().finalize()));
-            }
-            (103, true) => {
-                // The preview branched after 0100 with only the provider column.
-                if let Some(provider) = provider {
-                    let mut preview = digest.clone();
-                    preview.update(101_i64.to_be_bytes());
-                    preview.update(&provider.checksum);
-                    assessment_preview = Some(format!("{:x}", preview.finalize()));
-                }
-                before_games_cataloged = Some(format!("{:x}", digest.clone().finalize()));
-                current_layout = ArchiveLayout::BeforeRolloutRules;
-            }
-            (104, true) => {
-                before_rollout_rules = Some(format!("{:x}", digest.clone().finalize()));
-                current_layout = ArchiveLayout::BeforeAssessmentProviders;
-            }
-            (106, true) => {
-                before_assessment_providers = Some(format!("{:x}", digest.clone().finalize()));
-                current_layout = ArchiveLayout::BeforeAssessmentEffort;
-            }
-            (108, true) => {
-                before_assessment_effort = Some(format!("{:x}", digest.clone().finalize()));
-                current_layout = ArchiveLayout::Current;
-            }
-            _ => {
-                assessment_preview = None;
-                before_assessment_effort = None;
-                before_assessment_providers = None;
-                before_rollout_rules = None;
-                before_games_cataloged = None;
-                before_rollouts = None;
-                before_game_cube_rules = None;
-                before_duel_game_checkpoints = None;
-            }
         }
         digest.update(version.to_be_bytes());
         digest.update(checksum);
     }
     Ok(ArchiveSchema {
         current: format!("{:x}", digest.finalize()),
-        current_layout,
-        assessment_preview: assessment_preview.filter(|_| before_assessment_providers.is_some()),
-        before_assessment_effort,
-        before_assessment_providers,
-        before_rollout_rules,
-        before_games_cataloged,
-        before_rollouts,
-        before_duel_game_checkpoints,
-        before_game_cube_rules,
     })
 }
 
@@ -547,11 +352,7 @@ fn relation(name: &str) -> String {
     format!("public.{}", identifier(name))
 }
 
-async fn columns(
-    connection: &mut PgConnection,
-    table: &str,
-    layout: ArchiveLayout,
-) -> Result<String> {
+async fn columns(connection: &mut PgConnection, table: &str) -> Result<String> {
     let columns: Vec<String> = sqlx::query_scalar(
         "SELECT attname::text FROM pg_attribute
          WHERE attrelid=$1::regclass AND attnum>0 AND NOT attisdropped AND attgenerated=''
@@ -561,41 +362,8 @@ async fn columns(
     .fetch_all(connection)
     .await?;
     anyhow::ensure!(!columns.is_empty(), "Backup table has no columns");
-    let omit_cube_enabled = layout == ArchiveLayout::BeforeGameCubeRules && table == "match_games";
-    let omit_games_cataloged = table == "matches"
-        && matches!(
-            layout,
-            ArchiveLayout::AssessmentPreview
-                | ArchiveLayout::BeforeGamesCataloged
-                | ArchiveLayout::BeforeDuelGameCheckpoints
-                | ArchiveLayout::BeforeGameCubeRules
-        );
-    let omit_rollout_rules = table == "matches"
-        && !matches!(
-            layout,
-            ArchiveLayout::Current
-                | ArchiveLayout::BeforeAssessmentEffort
-                | ArchiveLayout::BeforeAssessmentProviders
-        );
     Ok(columns
         .iter()
-        .filter(|name| {
-            let name = name.as_str();
-            !(omit_cube_enabled && name == "cube_enabled")
-                && !(omit_games_cataloged && name == "games_cataloged")
-                && !(omit_rollout_rules && matches!(name, "beaver_enabled" | "max_cube_value"))
-                && !(table == "match_assessments"
-                    && !matches!(
-                        layout,
-                        ArchiveLayout::Current
-                            | ArchiveLayout::AssessmentPreview
-                            | ArchiveLayout::BeforeAssessmentEffort
-                    )
-                    && name == "provider_base_url")
-                && !(table == "match_assessments"
-                    && layout != ArchiveLayout::Current
-                    && name == "reasoning_effort")
-        })
         .map(|name| identifier(name))
         .collect::<Vec<_>>()
         .join(","))
@@ -1212,43 +980,6 @@ mod tests {
                 .map(|table| (*table).to_owned()),
         );
         assert_eq!(actual, covered);
-    }
-
-    #[test]
-    fn archive_layout_tables_are_explicit_and_exact() {
-        use super::{ArchiveLayout, TABLES, TABLES_BEFORE_DUEL_GAME_CHECKPOINTS};
-
-        for current_tables_layout in [
-            ArchiveLayout::Current,
-            ArchiveLayout::AssessmentPreview,
-            ArchiveLayout::BeforeAssessmentEffort,
-            ArchiveLayout::BeforeAssessmentProviders,
-            ArchiveLayout::BeforeRolloutRules,
-            ArchiveLayout::BeforeGamesCataloged,
-        ] {
-            assert_eq!(current_tables_layout.tables(), TABLES);
-            assert!(
-                current_tables_layout
-                    .tables()
-                    .contains(&"engine_match_game_checkpoints")
-            );
-        }
-
-        for legacy in [
-            ArchiveLayout::BeforeDuelGameCheckpoints,
-            ArchiveLayout::BeforeGameCubeRules,
-        ] {
-            let tables = legacy.tables();
-            assert_eq!(tables, TABLES_BEFORE_DUEL_GAME_CHECKPOINTS);
-            assert!(!tables.contains(&"engine_match_game_checkpoints"));
-            assert_eq!(tables.len() + 1, TABLES.len());
-            for table in tables {
-                assert!(
-                    TABLES.contains(table),
-                    "legacy layout table {table} missing from current TABLES"
-                );
-            }
-        }
     }
 
     #[tokio::test]

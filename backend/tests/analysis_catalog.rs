@@ -591,7 +591,7 @@ async fn retained_native_occurrences_remain_automatically_readable_without_full_
 ) {
     let (app, id, p) = setup(&pool).await;
     let job = match_job(&pool, id, p[0], None, "GNU Backgammon", 2, "completed").await;
-    sqlx::query("UPDATE matches SET source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Fixture',database_id='00000000-0000-0000-0000-000000000002',collection_only=true,original=''::bytea,sgf='',moves_cataloged=true,imported_analysis_loaded=true,source_metadata_loaded=true WHERE id=$1")
+    sqlx::query("UPDATE matches SET source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Fixture',database_id='00000000-0000-0000-0000-000000000002',collection_only=true,original=''::bytea,sgf='' WHERE id=$1")
         .bind(id).execute(&pool).await.unwrap();
     let (status, catalog) = get(&app, &format!("/api/matches/{id}/analyses")).await;
     assert_eq!(status, 200, "{catalog}");

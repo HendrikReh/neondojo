@@ -103,7 +103,7 @@ impl Source {
         } else {
             self.beaver_enabled.or(match beaver_rule {
                 BeaverRule::Off => Some(false),
-                BeaverRule::InOriginal(_) | BeaverRule::Unknown => None,
+                BeaverRule::InOriginal | BeaverRule::Unknown => None,
             })
         };
         let persisted_max_cube = self

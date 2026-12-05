@@ -32,9 +32,6 @@ async fn fixture(pool: &PgPool, count: u128) -> (axum::Router, Uuid, Uuid, Uuid)
     )
     .await
     .unwrap();
-    neondojo::move_catalog::ensure_catalog(pool, imported.r#match.id)
-        .await
-        .unwrap();
     let position = store::positions(pool, Some(imported.r#match.id), None, None, 1)
         .await
         .unwrap()

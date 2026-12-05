@@ -101,16 +101,6 @@ mod sqlite {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    pub(super) fn source(db: &Connection, match_id: Uuid) -> Result<Option<String>> {
-        Ok(db
-            .query_row(
-                "SELECT sgf FROM matches WHERE id = ?1",
-                [Id(match_id)],
-                |row| row.get(0),
-            )
-            .optional()?)
-    }
-
     pub(super) fn positions(db: &Connection, match_id: Uuid, game_no: Option<i32>) -> Result<i64> {
         Ok(db.query_row(
             "SELECT count(*) FROM positions WHERE match_uuid = ?1 AND (?2 IS NULL OR game_no = ?2)",
@@ -169,12 +159,6 @@ fn compatible_estimate(
     })
 }
 
-async fn legacy_game_in_scope(sgf: String, game_no: i32) -> anyhow::Result<bool> {
-    let count =
-        tokio::task::spawn_blocking(move || crate::match_analysis::game_count(&sgf)).await??;
-    Ok((1..=count).contains(&game_no))
-}
-
 pub(crate) async fn estimate_match_analysis(
     state: &AppState,
     id: Uuid,
@@ -228,23 +212,7 @@ pub(crate) async fn estimate_match_analysis(
                 .await
                 .map_err(anyhow::Error::from)?,
         };
-        let in_scope = if games.is_empty() {
-            // Legacy matches may not have a catalog yet. Read their SGF tree
-            // count without invoking the metadata-backfilling store helper.
-            let sgf: Option<String> = match state.library() {
-                Some(library) => library.read(move |db| sqlite::source(db, id)).await?,
-                None => sqlx::query_scalar("SELECT sgf FROM matches WHERE id=$1")
-                    .bind(id)
-                    .fetch_optional(&state.pool)
-                    .await
-                    .map_err(anyhow::Error::from)?,
-            };
-            let sgf = sgf.ok_or_else(DomainError::missing)?;
-            legacy_game_in_scope(sgf, game_no).await?
-        } else {
-            games.contains(&game_no)
-        };
-        if !in_scope {
+        if !games.contains(&game_no) {
             return Err(DomainError::invalid("game_no is outside this match"));
         }
     }
@@ -437,26 +405,6 @@ mod tests {
     use crate::engines::{SageEngine, SageSnapshot};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
-
-    #[test]
-    fn legacy_game_validation_yields_while_sgf_parsing_is_queued() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .max_blocking_threads(1)
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let (release, wait) = tokio::sync::oneshot::channel::<()>();
-            let blocker = tokio::task::spawn_blocking(move || wait.blocking_recv());
-            let scope = legacy_game_in_scope("(;GM[6])(;GM[6])".into(), 2);
-            tokio::pin!(scope);
-            assert!(futures_util::poll!(&mut scope).is_pending());
-            release.send(()).unwrap();
-            blocker.await.unwrap().unwrap();
-            assert!(scope.await.unwrap());
-            assert!(!legacy_game_in_scope("(;GM[6])".into(), 2).await.unwrap());
-        });
-    }
 
     async fn get_estimate(state: &AppState, id: Uuid) -> serde_json::Value {
         let response = crate::api::router(state.clone())

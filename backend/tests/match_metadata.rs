@@ -120,7 +120,7 @@ async fn metadata_get_preserves_unknown_values_and_money_game_without_backfill(p
     let id = import(&pool, &SOURCE.replace("length:7", "length:0")).await;
     // A legacy row may still need startup backfill. Reading must neither parse
     // its source date/event nor mark that backfill as completed.
-    sqlx::query("UPDATE matches SET played_on=NULL,tournament=NULL,white_score=NULL,black_score=NULL,result_state='unknown',source_metadata_loaded=false WHERE id=$1")
+    sqlx::query("UPDATE matches SET played_on=NULL,tournament=NULL,white_score=NULL,black_score=NULL,result_state='unknown' WHERE id=$1")
         .bind(id).execute(&pool).await.unwrap();
     let before = stored_match(&pool, id).await;
     let value = metadata(&pool, id).await;

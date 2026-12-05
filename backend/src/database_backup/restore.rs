@@ -1,6 +1,6 @@
 use super::{
-    ArchiveLayout, DERIVED_TABLES, TABLES, archive::Prepared, columns, relation, schema,
-    schema_mismatch, sequences, transfer_settings, validate_sequences,
+    DERIVED_TABLES, TABLES, archive::Prepared, columns, relation, schema, schema_mismatch,
+    sequences, transfer_settings, validate_sequences,
 };
 use crate::api::{ApiError, ApiResult, AppState};
 use anyhow::{Context, Result};
@@ -85,11 +85,10 @@ async fn copy_tables(
     connection: &mut PgConnection,
     file: &mut File,
     lengths: Vec<u64>,
-    layout: ArchiveLayout,
 ) -> ApiResult<()> {
     let mut buffer = vec![0; 128 * 1024];
-    for (table, mut remaining) in layout.tables().iter().zip(lengths) {
-        let columns = columns(connection, table, layout).await?;
+    for (table, mut remaining) in TABLES.iter().zip(lengths) {
+        let columns = columns(connection, table).await?;
         let name = relation(table);
         set_copy_triggers(connection, table, false).await?;
         let mut writer = connection
@@ -265,10 +264,9 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
         .await
         .context("Opening restore transaction")?;
     transfer_settings(&mut tx).await?;
-    let layout = schema(&mut tx)
-        .await?
-        .layout(&input.manifest.schema)
-        .ok_or_else(schema_mismatch)?;
+    if !schema(&mut tx).await?.is_compatible(&input.manifest.schema) {
+        return Err(schema_mismatch());
+    }
     let sequences = sequences(&mut tx).await?;
     validate_sequences(&input.manifest, sequences.len())?;
 
@@ -318,28 +316,13 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
         .execute(&mut *tx)
         .await
         .context("Preparing target backup tables")?;
-    copy_tables(&mut tx, &mut input.file, input.lengths, layout).await?;
+    copy_tables(&mut tx, &mut input.file, input.lengths).await?;
     // Archives from before migration 0113 may hold work saved on the retired
     // Python NeonGammon; remove it as the migration did.
     sqlx::query("SELECT public.retire_bgsage()")
         .execute(&mut *tx)
         .await
         .context("Retiring the Python NeonGammon's work")?;
-    if matches!(
-        layout,
-        ArchiveLayout::AssessmentPreview
-            | ArchiveLayout::BeforeGamesCataloged
-            | ArchiveLayout::BeforeDuelGameCheckpoints
-            | ArchiveLayout::BeforeGameCubeRules
-    ) {
-        sqlx::query(
-            "UPDATE public.matches m SET games_cataloged = true
-             WHERE EXISTS (SELECT 1 FROM public.match_games g WHERE g.match_uuid = m.id)",
-        )
-        .execute(&mut *tx)
-        .await
-        .context("Backfilling games_cataloged for restored matches")?;
-    }
     sqlx::query(
         "DELETE FROM public.match_players mp USING public.matches m
          WHERE mp.match_id = m.id AND m.database_id = $1",
@@ -348,23 +331,6 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
     .execute(&mut *tx)
     .await
     .context("Cleaning restored Engine Duels match_players")?;
-    if layout != ArchiveLayout::Current {
-        // Archives before migration 0108 lack the column; OpenAI jobs used low effort.
-        sqlx::query(
-            "UPDATE public.match_assessments SET reasoning_effort='low'
-             WHERE reasoning_effort IS NULL AND provider_base_url=$1",
-        )
-        .bind(crate::match_assessment::OPENAI_BASE_URL)
-        .execute(&mut *tx)
-        .await
-        .context("Backfilling reasoning effort for restored AI assessments")?;
-    }
-    if layout == ArchiveLayout::BeforeGameCubeRules {
-        sqlx::query("SELECT mark_legacy_game_cube_rules()")
-            .execute(&mut *tx)
-            .await
-            .context("Marking restored games for cube-rule replay")?;
-    }
     // Games whose rules are already known correct their retained NeonGammon
     // labels with the restore. Games still pending correct theirs when the
     // backfill resolves them.

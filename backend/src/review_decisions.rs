@@ -226,29 +226,20 @@ async fn read_all_review(
     Ok(page.items)
 }
 
-/// Read-only check that the match exists, is reviewable, and has its move and
-/// imported-analysis catalogs populated. Wakes `browse_indexes::worker` and
-/// returns `503 index_preparing` for uncataloged legacy matches.
+/// Read-only check that the match exists and is reviewable.
 pub(crate) async fn require_cataloged_on(
-    state: &AppState,
+    _state: &AppState,
     connection: &mut PgConnection,
     id: Uuid,
 ) -> ApiResult<()> {
     crate::play::require_review_available_on(&mut *connection, id).await?;
-    let flags: Option<(bool, bool)> =
-        sqlx::query_as("SELECT moves_cataloged,imported_analysis_loaded FROM matches WHERE id=$1")
-            .bind(id)
-            .fetch_optional(&mut *connection)
-            .await
-            .map_err(anyhow::Error::from)?;
-    let Some((moves_cataloged, imported_loaded)) = flags else {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM matches WHERE id=$1)")
+        .bind(id)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(anyhow::Error::from)?;
+    if !exists {
         return Err(ApiError::missing());
-    };
-    if !moves_cataloged || !imported_loaded {
-        return Err(crate::browse_indexes::preparing(
-            state,
-            "The match analysis catalog",
-        ));
     }
     Ok(())
 }
@@ -781,12 +772,6 @@ mod tests {
             .unwrap()
             .r#match
             .id;
-        crate::move_catalog::ensure_catalog(&pool, id)
-            .await
-            .unwrap();
-        crate::imported_analysis::ensure_catalog(&pool, id)
-            .await
-            .unwrap();
         sqlx::query("ANALYZE imported_analyses")
             .execute(&pool)
             .await

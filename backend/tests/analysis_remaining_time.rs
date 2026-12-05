@@ -203,7 +203,7 @@ async fn timing_endpoint_honors_source_and_competition_guards(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE matches SET collection_only=true,database_id='00000000-0000-0000-0000-000000000002',source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Original database',original=''::bytea,sgf='',moves_cataloged=true,imported_analysis_loaded=true,source_metadata_loaded=true WHERE id=$1").bind(match_id).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE matches SET collection_only=true,database_id='00000000-0000-0000-0000-000000000002',source_match_id=id,source_match_no=match_no,source_database_id=database_id,source_database_name='Original database',original=''::bytea,sgf='' WHERE id=$1").bind(match_id).execute(&pool).await.unwrap();
     assert_eq!(read(&app, id).await.0, 422);
 }
 

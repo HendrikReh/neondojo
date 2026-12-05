@@ -1773,21 +1773,6 @@ async fn decision_search_follows_new_imports_reanalyses_legacy_catalogs_and_data
     assert_eq!(page["items"][0]["equity_loss"], 0.3);
     assert_eq!(page["items"][0]["reference"]["job_id"], json!(reanalysis));
 
-    // An older import whose catalogs are missing is cataloged again first.
-    sqlx::query("UPDATE matches SET moves_cataloged=false WHERE id=$1")
-        .bind(first)
-        .execute(&pool)
-        .await
-        .unwrap();
-    prepare_decision_index(&pool).await;
-    assert_eq!(search(String::new()).await, page);
-    let cataloged: bool = sqlx::query_scalar("SELECT moves_cataloged FROM matches WHERE id=$1")
-        .bind(first)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert!(cataloged);
-
     // The database filter keeps the order; another database has no results.
     let database: Uuid = sqlx::query_scalar("SELECT database_id FROM matches WHERE id=$1")
         .bind(first)

@@ -64,8 +64,7 @@ pub(super) fn removed_source_copy(id: Uuid) -> String {
         "INSERT INTO matches (id, filename, format, sha256, white, black, match_length,
              position_count, original, sgf, created_at, database_id, display_name,
              played_on, tournament, round, place, result_state, white_score, black_score,
-             metadata_version, moves_cataloged, games_cataloged, source_metadata_loaded,
-             imported_analysis_loaded, collection_only, source_match_id, source_match_no,
+             metadata_version, collection_only, source_match_id, source_match_no,
              source_database_id, source_database_name, play_mode, play_assisted,
              play_human_side, source_revision, import_warnings, beaver_enabled,
              max_cube_value)
@@ -73,7 +72,7 @@ pub(super) fn removed_source_copy(id: Uuid) -> String {
              m.match_length, 0, ''::bytea, '', m.created_at,
              '00000000-0000-0000-0000-000000000002', m.display_name, m.played_on,
              m.tournament, m.round, m.place, m.result_state, m.white_score, m.black_score,
-             m.metadata_version, true, true, true, true, true, m.id, m.match_no,
+             m.metadata_version, true, m.id, m.match_no,
              m.database_id, d.name, m.play_mode, m.play_assisted, m.play_human_side,
              m.source_revision, m.import_warnings, m.beaver_enabled, m.max_cube_value
          FROM matches m JOIN databases d ON d.id = m.database_id
@@ -238,12 +237,6 @@ async fn seed_analysis(pool: &PgPool) -> (SageSnapshot, String) {
             "1, 1",
             "2026-02-07 08:00:00+00",
         ),
-        // A match imported before the game catalog existed.
-        format!(
-            "DELETE FROM match_games WHERE match_uuid = {}",
-            by_name(UNCATALOGED)
-        ),
-        format!("UPDATE matches SET games_cataloged = false WHERE filename = '{UNCATALOGED}'"),
     ] {
         sqlx::query(&sql)
             .execute(pool)

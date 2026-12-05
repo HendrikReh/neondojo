@@ -12,7 +12,7 @@ use sqlx::PgConnection;
 const DATASET: &str = r#"
 INSERT INTO databases(id,name) SELECT md5('perf-db-'||k)::uuid,'Perf database '||k FROM generate_series(1,10) k;
 INSERT INTO matches(id,filename,format,sha256,white,black,match_length,position_count,original,sgf,
-    database_id,display_name,tournament,round,moves_cataloged,imported_analysis_loaded,source_metadata_loaded,
+    database_id,display_name,tournament,round,
     collection_only,source_match_id,source_match_no,source_database_id,source_database_name,created_at)
 SELECT md5('match-'||n)::uuid,'match-'||n||'.xg','xg',md5(n::text),'Player '||(n%400),'Opponent '||(n%37),
     CASE WHEN n%3=0 THEN 0 ELSE 5+2*(n%4) END,45,''::bytea,'',
@@ -20,7 +20,7 @@ SELECT md5('match-'||n)::uuid,'match-'||n||'.xg','xg',md5(n::text),'Player '||(n
          WHEN n%100=0 THEN md5('perf-db-1')::uuid ELSE md5('perf-db-'||(2+n%9))::uuid END,
     CASE WHEN n%2=0 THEN '' ELSE 'Match '||n END,
     CASE WHEN n%5=0 THEN 'Tournament '||(n%20) END,CASE WHEN n%5=0 THEN 'Round '||(n%7) END,
-    true,true,true,n>9800,
+    n>9800,
     CASE WHEN n>9800 THEN md5('source-'||n)::uuid END,CASE WHEN n>9800 THEN n END,
     CASE WHEN n>9800 THEN CASE WHEN n%4=0 THEN md5('perf-db-1')::uuid ELSE md5('perf-db-'||(2+n%9))::uuid END END,
     CASE WHEN n>9800 THEN 'Perf database' END,timestamptz '2026-01-01 00:00:00+00'+make_interval(secs=>n)

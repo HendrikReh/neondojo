@@ -194,9 +194,6 @@ async fn competition_position_analysis_and_existing_job_reads_are_blocked_until_
     let (status, browser) = call(app.clone(), "GET", "/api/position-browser", Value::Null).await;
     assert_eq!(status, 200, "{browser}");
     assert!(browser["items"].as_array().unwrap().is_empty(), "{browser}");
-    neondojo::move_catalog::ensure_catalog(&pool, match_id)
-        .await
-        .unwrap();
     let move_id: uuid::Uuid = sqlx::query_scalar(
         "SELECT id FROM match_moves WHERE match_uuid=$1 ORDER BY move_no LIMIT 1",
     )

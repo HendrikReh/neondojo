@@ -46,9 +46,6 @@ async fn imported(pool: &PgPool) -> (Uuid, Vec<Position>) {
     .await
     .unwrap();
     let id = result.r#match.id;
-    neondojo::move_catalog::ensure_catalog(pool, id)
-        .await
-        .unwrap();
     let positions = store::positions(pool, Some(id), None, None, 100)
         .await
         .unwrap()
@@ -120,48 +117,6 @@ async fn saved_positions_with_mixed_legacy_context_share_their_known_catalog_gam
             .gnubg_match_id,
         "legacy unknown"
     );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-async fn uncatalogued_legacy_saved_positions_retain_one_game_with_available_score_context(
-    pool: PgPool,
-) {
-    let sgf = SOURCE.replace("game:0][ws:0][bs:0]", "game:0][ws:4][bs:2]");
-    let result = store::import_match(
-        &pool,
-        "legacy.sgf",
-        "sgf",
-        sgf.as_bytes(),
-        &sgf,
-        &import::parse_sgf(&sgf).unwrap(),
-    )
-    .await
-    .unwrap();
-    let source = result.r#match.id;
-    let positions = store::positions(&pool, Some(source), None, None, 100)
-        .await
-        .unwrap()
-        .items;
-    // Before game catalogs existed, positions were the only stored game state.
-    sqlx::query("DELETE FROM match_games WHERE match_uuid=$1")
-        .bind(source)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE positions SET gnubg_match_id='legacy unknown' WHERE id=$1")
-        .bind(positions[1].id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    save(&pool, positions[0].id).await;
-    save(&pool, positions[1].id).await;
-    delete(&pool, source).await;
-    let host = owner(&pool, positions[0].id).await;
-    let games = store::match_games(&pool, host).await.unwrap().unwrap();
-    assert_eq!(games.len(), 1);
-    assert_eq!(games[0].position_count, 2);
-    assert_eq!((games[0].white_score, games[0].black_score), (4, 2));
-    assert_eq!(owner(&pool, positions[1].id).await, host);
 }
 
 #[sqlx::test(migrations = "./migrations")]
