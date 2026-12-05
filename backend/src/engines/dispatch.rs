@@ -111,7 +111,7 @@ impl AnalysisEngine {
     }
 
     /// The executable identity benchmarks are keyed by: GNUbg's resolved
-    /// binary, or NeonGammon's absolute Python path as saved in its profile.
+    /// binary, or NeonGammon's native label.
     pub(crate) async fn resolved_binary(&self) -> Result<String> {
         match self {
             Self::Gnubg(engine) => crate::engine::resolve_binary_async(engine.binary()).await,
@@ -323,16 +323,8 @@ mod tests {
     async fn cube_equities_rejects_mismatched_neongammon_depth_before_invoking_worker() {
         let engine = AnalysisEngine::OpenSage(
             SageEngine::new(SageSnapshot {
-                python: "/missing/python".into(),
-                package_version: "3.2.2".into(),
                 artifact_fingerprint: "a".repeat(64),
-                threads: 2,
-                plies: 2,
-                adapter_version: 1,
-                one_ply_verified: true,
-                rollouts: None,
-                cubeless: false,
-                native: false,
+                ..SageSnapshot::native(2, 2)
             })
             .unwrap(),
         );

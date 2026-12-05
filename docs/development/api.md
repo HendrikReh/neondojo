@@ -142,5 +142,5 @@ The remaining endpoints are listed in [OpenAPI](../openapi.json) under these tag
 | `/api/game-plans`, `/api/move-explanations`, `/api/cube-context`, `/api/cube-chances` | Positions, Match analysis | [Analysis](../reference/analysis.md#analysis-workspace) |
 | `/api/matches/{id}/analysis/estimate`, `/api/jobs/{id}/remaining-time` | Match analysis | [Analysis time estimates](../reference/analysis.md#analysis-time-estimates) |
 | `/api/players`, `/api/virtual-players` | Players | [Player database](../reference/library.md#player-database) |
-| `/api/configuration`, `/api/profiles`, `/api/engines/bgsage` | Configuration, Profiles, Settings | [Settings, engines and profiles](../reference/settings.md#settings-and-engines) |
+| `/api/configuration`, `/api/profiles`, `/api/engines/gnubg/check` | Configuration, Profiles, Settings | [Settings, engines and profiles](../reference/settings.md#settings-and-engines) |
 | `/api/benchmarks`, `/api/engine-matches`, `/api/version` | Benchmark, Engine matches, System | [Extras](../reference/extras.md#extras) |

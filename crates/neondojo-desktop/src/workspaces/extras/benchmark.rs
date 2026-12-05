@@ -322,7 +322,7 @@ pub fn benchmark_comparisons(runs: &[BenchmarkRun]) -> Vec<BenchmarkComparisonRo
 /// Extracts recorded thread count from a benchmark run snapshot (or legacy version string).
 pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
     let engine = run.engine_snapshot.as_ref().map(|s| &s.engine);
-    if !matches!(run.engine_id.as_str(), "bgsage" | "neongammon") {
+    if run.engine_id != "neongammon" {
         return engine.and_then(|e| e.gnubg_threads);
     }
     if let Some(threads) = engine
@@ -343,11 +343,7 @@ pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
 }
 
 fn preferred_depth_for_engine(engine_id: &str) -> i32 {
-    if matches!(engine_id, "bgsage" | "neongammon") {
-        2
-    } else {
-        3
-    }
+    if engine_id == "neongammon" { 2 } else { 3 }
 }
 
 fn resolve_preferred_depth(engine_id: &str, available: &[i32]) -> Option<i32> {
@@ -887,7 +883,7 @@ impl BenchmarkWorkspace {
         let entity = cx.entity().clone();
 
         let engines: Vec<_> = if self.engines.is_empty() {
-            ["gnubg", "bgsage", "neongammon"]
+            ["gnubg", "neongammon"]
                 .into_iter()
                 .map(|id| (id.to_owned(), engine_display_name(id).to_owned(), true))
                 .collect()
@@ -2096,7 +2092,7 @@ mod tests {
             );
             assert_eq!(window.find(three).disabled(), Some(true));
             workspace.update(cx, |ws, cx| {
-                ws.engines = ["gnubg", "bgsage"]
+                ws.engines = ["gnubg", "neongammon"]
                     .into_iter()
                     .map(|id| EngineInfo {
                         id: id.into(),

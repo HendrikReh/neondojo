@@ -200,36 +200,25 @@ pub(crate) async fn submit(
             .await
             .map_err(anyhow::Error::from)?
             .map_err(invalid)?;
-    // Rollouts run on the NeonGammon runtime the analysis engine names,
-    // the wheel unless the native engine is selected.
-    let rollout_engine = match crate::settings::load(state).await?.analysis_engine.as_str() {
-        native @ "neongammon" => native.to_owned(),
-        _ => "bgsage".to_owned(),
-    };
+    // Rollouts run on NeonGammon (native), whichever engine analyses.
     let (_, mut snapshot) = crate::settings::snapshot_for_analysis(
         state,
         Some(result.checker_plies),
-        Some(&rollout_engine),
+        Some(crate::engines::EngineId::NeonGammonNative.id()),
     )
     .await
     .map_err(invalid)?;
     let sage = snapshot
         .open_sage
         .as_mut()
-        .ok_or_else(|| DomainError::invalid("Verify the NeonGammon installation in Settings"))?;
+        .ok_or_else(|| DomainError::invalid("NeonGammon (native) is not available"))?;
     let min_threads =
-        u32::try_from(crate::engines::EngineId::NeonGammon.min_threads()).unwrap_or(2);
+        u32::try_from(crate::engines::EngineId::NeonGammonNative.min_threads()).unwrap_or(2);
     sage.threads = crate::engine::cpu::HostCpuBudget::host()
         .await
         .clamp_background_threads(sage.threads, min_threads);
-    let verified = if sage.native {
-        // The native profile carries its capabilities.
-        sage.rollouts
-    } else {
-        let installed = crate::settings::open_sage::load(state).await?.snapshot;
-        cached_rollout_capabilities(installed.as_ref(), sage)
-    };
-    let capabilities = match verified {
+    // The verified profile carries its capabilities.
+    let capabilities = match sage.rollouts {
         Some(known) => known,
         None => SageEngine::rollout_capabilities(sage)
             .await
@@ -364,18 +353,6 @@ async fn create(
 )]
 pub struct RolloutDoc;
 
-fn cached_rollout_capabilities(
-    installed: Option<&crate::engines::SageSnapshot>,
-    sage: &crate::engines::SageSnapshot,
-) -> Option<crate::engines::RolloutCapabilities> {
-    installed
-        .filter(|s| {
-            s.package_version == sage.package_version
-                && s.artifact_fingerprint == sage.artifact_fingerprint
-        })
-        .and_then(|s| s.rollouts)
-}
-
 fn rollout_fingerprint(
     result: &LocalRolloutResult,
     snapshot: &crate::settings::EngineSnapshot,
@@ -392,73 +369,16 @@ fn rollout_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::{RolloutCapabilities, SageSnapshot};
-
-    fn sample_snapshot(
-        version: &str,
-        fingerprint: &str,
-        threads: u32,
-        rollouts: Option<RolloutCapabilities>,
-    ) -> SageSnapshot {
-        SageSnapshot {
-            python: "/usr/bin/python3".into(),
-            package_version: version.into(),
-            artifact_fingerprint: fingerprint.into(),
-            threads,
-            plies: 2,
-            adapter_version: 1,
-            one_ply_verified: true,
-            rollouts,
-            cubeless: false,
-            native: false,
-        }
-    }
-
-    #[tokio::test]
-    async fn cached_rollout_capabilities_ignores_thread_count_and_checks_identity() {
-        let caps = RolloutCapabilities {
-            checker: true,
-            cube: true,
-        };
-        let fp = "a".repeat(64);
-        let installed = sample_snapshot("4.0.0", &fp, 4, Some(caps));
-
-        // Different thread count with same (package_version, artifact_fingerprint) hits cache.
-        let non_default_threads = sample_snapshot("4.0.0", &fp, 7, None);
-        assert_eq!(
-            cached_rollout_capabilities(Some(&installed), &non_default_threads),
-            Some(caps)
-        );
-
-        // Different package_version misses cache.
-        let other_version = sample_snapshot("4.1.0", &fp, 4, None);
-        assert_eq!(
-            cached_rollout_capabilities(Some(&installed), &other_version),
-            None
-        );
-
-        // Different artifact_fingerprint misses cache.
-        let other_fp = sample_snapshot("4.0.0", &"b".repeat(64), 4, None);
-        assert_eq!(
-            cached_rollout_capabilities(Some(&installed), &other_fp),
-            None
-        );
-
-        // Missing installation misses cache.
-        assert_eq!(
-            cached_rollout_capabilities(None, &non_default_threads),
-            None
-        );
-    }
+    use crate::engines::SageSnapshot;
 
     fn rollout_request_fixture() -> (LocalRolloutResult, crate::settings::EngineSnapshot) {
         let snapshot = crate::settings::EngineSnapshot {
-            engine_id: "bgsage".into(),
+            engine_id: "neongammon".into(),
             gnubg_path: "gnubg".into(),
-            engine_version: Some("4.0.0".into()),
+            engine_version: Some("4.1.0".into()),
             gnubg_threads: None,
             gnubg_move_filter: None,
-            open_sage: Some(sample_snapshot("4.0.0", &"a".repeat(64), 4, None)),
+            open_sage: Some(SageSnapshot::native(2, 4)),
         };
         let result = LocalRolloutResult {
             subject: RolloutSubject::Cube,

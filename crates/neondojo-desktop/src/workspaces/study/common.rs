@@ -374,10 +374,10 @@ pub fn preview_for_notation(pos: &Position, notation: &str) -> Option<MovePrevie
     preview.is_ok().then_some(preview)
 }
 
-/// Maps internal engine identifiers (`gnubg`, `bgsage`) to user-facing engine names.
+/// Maps internal engine identifiers (`gnubg`, `neongammon`) to user-facing engine names.
 pub fn engine_display_name(engine_id: &str) -> &'static str {
     match crate::review::engine_display_name(engine_id) {
-        "NeonGammon" => "NeonGammon",
+        "NeonGammon (native)" => "NeonGammon (native)",
         _ => "GNUbg",
     }
 }

@@ -46,7 +46,6 @@ fn engine_choice_group(
 pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngine {
     match engine {
         ConfigurationEngine::Gnubg => MatchAnalysisEngine::Gnubg,
-        ConfigurationEngine::OpenSage => MatchAnalysisEngine::Bgsage,
         ConfigurationEngine::NeonGammonNative => MatchAnalysisEngine::NeonGammonNative,
     }
 }
@@ -54,7 +53,6 @@ pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngi
 pub(crate) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
     match engine {
         MatchAnalysisEngine::Gnubg => "gnubg",
-        MatchAnalysisEngine::Bgsage => "bgsage",
         MatchAnalysisEngine::NeonGammonNative => "neongammon",
     }
 }
@@ -69,7 +67,6 @@ pub(crate) fn engine_info(
 pub(crate) fn configuration_engine(engine: MatchAnalysisEngine) -> ConfigurationEngine {
     match engine {
         MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
-        MatchAnalysisEngine::Bgsage => ConfigurationEngine::OpenSage,
         MatchAnalysisEngine::NeonGammonNative => ConfigurationEngine::NeonGammonNative,
     }
 }
@@ -124,7 +121,6 @@ pub(crate) fn engine_radios(
 ) -> RadioGroup {
     let options = [
         (MatchAnalysisEngine::Gnubg, "GNUbg"),
-        (MatchAnalysisEngine::Bgsage, "NeonGammon"),
         (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
     ];
     let choices = options.map(|(engine, default_name)| {

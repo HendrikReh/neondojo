@@ -190,11 +190,6 @@ async fn preserve_host_settings(connection: &mut PgConnection, binary: &str) -> 
             "UPDATE public.play_sessions SET state = jsonb_set(state, '{{engine_snapshots,{part},gnubg_path}}', to_jsonb(gnubg_path))
              WHERE jsonb_typeof(state#>'{{engine_snapshots,{part}}}')='object'"
         )).execute(&mut *connection).await?;
-        sqlx::query(&format!(
-            "UPDATE public.play_sessions SET state = jsonb_set(state, '{{engine_snapshots,{part},open_sage,python}}',
-                 to_jsonb(COALESCE((SELECT python_path FROM public.engine_installations WHERE engine_id='bgsage' AND snapshot IS NOT NULL), '')))
-             WHERE jsonb_typeof(state#>'{{engine_snapshots,{part},open_sage}}')='object'"
-        )).execute(&mut *connection).await?;
     }
     for side in ["a", "b"] {
         sqlx::query(&format!(
@@ -203,13 +198,6 @@ async fn preserve_host_settings(connection: &mut PgConnection, binary: &str) -> 
              WHERE jsonb_typeof(engines->'{side}')='object'"
         ))
         .bind(binary)
-        .execute(&mut *connection)
-        .await?;
-        sqlx::query(&format!(
-            "UPDATE public.engine_match_runs SET engines = jsonb_set(engines, '{{{side},open_sage,python}}',
-                 to_jsonb(COALESCE((SELECT python_path FROM public.engine_installations WHERE engine_id='bgsage' AND snapshot IS NOT NULL), '')))
-             WHERE jsonb_typeof(engines#>'{{{side},open_sage}}')='object'"
-        ))
         .execute(&mut *connection)
         .await?;
     }
@@ -331,6 +319,12 @@ pub(super) async fn replace(state: &AppState, mut input: Prepared) -> ApiResult<
         .await
         .context("Preparing target backup tables")?;
     copy_tables(&mut tx, &mut input.file, input.lengths, layout).await?;
+    // Archives from before migration 0110 may hold work saved on the retired
+    // Python NeonGammon; remove it as the migration did.
+    sqlx::query("SELECT public.retire_bgsage()")
+        .execute(&mut *tx)
+        .await
+        .context("Retiring the Python NeonGammon's work")?;
     if matches!(
         layout,
         ArchiveLayout::AssessmentPreview

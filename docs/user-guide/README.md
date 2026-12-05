@@ -134,7 +134,7 @@ flowchart LR
 The **New match** dialog opens over the board. Your current match stays visible behind it.
 
 1. Check **Your name** and choose the **Bot engine** and its **Playing strength**. These start from your settings and apply only to this match.
-   - With a verified NeonGammon installation that supports presets, **Playing strength** offers four **Difficulty presets** (**Beginner**, **Casual**, **Intermediate**, and **Full Strength**) alongside the verified fixed depths and **2-ply + Top-2 (10 mEq)**. For five-point matches, the presets show about 20.3, 15.8, 9.3, and 1.0 PR, respectively. Full Strength uses 3-ply for checker moves and 2-ply for cube decisions. In **2-ply + Top-2**, NeonGammon re-evaluates the two leading checker plays at 3-ply in contact positions when they are within 0.010 equity at 2-ply, while other checker moves and all cube decisions stay at 2-ply. Switching **Bot engine** to NeonGammon for a match starts at `2-ply`.
+   - With NeonGammon (native) as the bot engine, **Playing strength** offers four **Difficulty presets** (**Beginner**, **Casual**, **Intermediate**, and **Full Strength**) alongside 1-ply, 2-ply and **2-ply + Top-2 (10 mEq)**. For five-point matches, the presets show about 20.3, 15.8, 9.3, and 1.0 PR, respectively. Full Strength uses 3-ply for checker moves and 2-ply for cube decisions. In **2-ply + Top-2**, NeonGammon re-evaluates the two leading checker plays at 3-ply in contact positions when they are within 0.010 equity at 2-ply, while other checker moves and all cube decisions stay at 2-ply. Switching **Bot engine** to NeonGammon for a match starts at `2-ply`.
 2. Choose **Your checkers**: **White** or **Black**. Your checkers are always shown at the bottom of the board.
 3. Choose the **Match length**: a **Money game** or a match of 1, 3, 5, 7, 9, 11, 15, 21 or 25 points.
 4. Choose a **Play mode**. The modes are described in the next section.
@@ -302,7 +302,7 @@ Use the saved path to simulate a missing BackgammonDB file. Keep the installed f
 
 #### Position rollouts
 
-When two checker plays look close, you can have NeonGammon simulate games from each resulting board. With a verified NeonGammon installation that supports rollouts, choose **Roll out selected moves** in **Candidate moves** or **Compare moves**, pick two different legal plays, and choose **Start rollout**. Reopen the same decision to find the run under **Saved rollouts**. **Too close to call** means the approximate 95% interval for the equity difference includes zero.
+When two checker plays look close, you can have NeonGammon simulate games from each resulting board. Choose **Roll out selected moves** in **Candidate moves** or **Compare moves**, pick two different legal plays, and choose **Start rollout**. Reopen the same decision to find the run under **Saved rollouts**. **Too close to call** means the approximate 95% interval for the equity difference includes zero.
 
 For a cube offer or response, select the decision in **Cube** and choose **Roll out cube decision**. If an imported XG file already contains a rollout, **Rollout details** opens the recorded result directly. [Rollout settings and interpretation](../reference/analysis.md#position-rollouts)
 
@@ -718,7 +718,7 @@ Details: [Database backup](../reference/extras.md#database-backup)
 
 ![Versions shows the NeonDojo build and the availability of GNUbg and NeonGammon](images/extras-versions.webp)
 
-Open **NeonDojo → About NeonDojo** in the macOS menu bar to view the NeonDojo release version and build commit, copyright and license notice, the versions of GNU Backgammon and NeonGammon, and whether they are available. **Technical details** shows the full commit, the engine version output, and the **NeonGammon source** commit for recognized releases. **Copy version information** copies a report you can attach to a bug report.
+Open **NeonDojo → About NeonDojo** in the macOS menu bar to view the NeonDojo release version and build commit, copyright and license notice, the versions of GNU Backgammon and NeonGammon, and whether they are available. **Technical details** shows the full commit, the engine version output, and the **NeonGammon source** commit of the bundled NeonGammon release. **Copy version information** copies a report you can attach to a bug report.
 
 Details: [Version information](../reference/extras.md#version-information)
 
@@ -774,7 +774,7 @@ Each value is the lower bound of its grade. The four values must be greater than
 
 #### Engines (Engines on this computer)
 
-Open **Settings → Engines** to set the GNUbg executable and the NeonGammon Python environment, and the maximum number of threads per engine, separately for analysis (including engine duels) and for playing. Each thread selector displays its default count directly: **Default (1)** for GNUbg (both analysis and playing), **Default (4)** for NeonGammon analysis/duels, and **Default (2)** for NeonGammon playing; NeonGammon workers share one CPU thread budget so playing moves can run between analysis evaluations without oversubscribing the machine. **Simultaneous analysis jobs** (1–8, **Default (1)**) lets several analyses run at the same time; NeonGammon still runs one analysis at a time. **Check installation** and **Verify and save** run a real position evaluation before a setting is accepted. NeonDojo never falls back to another engine on its own. A missing engine is reported as unavailable. See also [Local NeonGammon setup](../open-sage-local.md).
+Open **Settings → Engines** to set the GNUbg executable and the maximum number of threads per engine, separately for analysis (including engine duels) and for playing. Each thread selector displays its default count directly: **Default (1)** for GNUbg (both analysis and playing), **Default (4)** for NeonGammon analysis/duels, and **Default (2)** for NeonGammon playing; NeonGammon workers share one CPU thread budget so playing moves can run between analysis evaluations without oversubscribing the machine. **Simultaneous analysis jobs** (1–8, **Default (1)**) lets several analyses run at the same time; NeonGammon analyses take turns on one shared worker. **Check installation** runs a real GNUbg position evaluation before a path is accepted. NeonGammon (native) is built into the app and needs no setup; its footer dot shows whether it is available. NeonDojo never falls back to another engine on its own. A missing engine is reported as unavailable. See also [NeonGammon (native)](../open-sage-local.md).
 
 ---
 
@@ -867,7 +867,7 @@ Single-letter play and review shortcuts act on the focused workspace. Tab to a d
 | --- | --- |
 | NeonDojo cannot connect to the library | Start PostgreSQL. If you use the bundled database, run `docker compose up -d --wait db` from the checkout. In the connection banner choose **Try again**, check the database name and port in the URI, then choose **Try again** to reconnect. [Database setup](https://github.com/HendrikReh/neondojo/blob/main/README.md#database-and-engine) |
 | Analyses fail | **Settings → Engines → Check installation**. GNUbg needs its neural-network weights. Playing also needs GNUbg's embedded Python. |
-| NeonGammon is unavailable or a preset is disabled | In **Settings → Engines**, enter the full path to the Python executable in the NeonGammon environment and choose **Verify and save**. The install guide pins 4.1.0 for new installations. Named presets require a supported release with preset support (3.1.0 onward) and the checker depth for that preset. [Installation](../open-sage-local.md#reproducible-installation) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
+| NeonGammon is unavailable or a preset is disabled | NeonGammon (native) runs on networks bundled in `NeonDojo.app`. If the footer shows it as unavailable, the bundle is missing or has changed files: reinstall NeonDojo, or for a build from source install the NeonGammon 4.1.0 assets and rebuild. Presets need NeonGammon (native) to be available. [NeonGammon (native)](../open-sage-local.md#bundled-assets) · [Playing strengths](../reference/playing.md#neongammon-difficulty-presets) |
 | A move shows a dash instead of a loss | The displayed analysis does not cover this position. Analyze the numbered game under **Analysis options**, or choose a saved result that covers the decision under **Displayed analysis**. |
 | No PR is shown | PR needs a **complete** native GNUbg analysis of the match. Imported, NeonGammon and partial analyses don't supply PR. Bot matches played with learning aids show no PR. |
 | *My recurring mistakes* shows nothing | Choose a player, and check the database, minimum-loss and *Only matches played without learning aids* filters. The player's matches need an analysis; **Analyze in Player database** leads to **Analyze unrated matches …**. |

@@ -12,16 +12,13 @@ use crate::{
 use uuid::Uuid;
 
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires isolated PostgreSQL, GNUbg Python and locked NEONDOJO_SAGE_PYTHON"]
+#[ignore = "requires isolated PostgreSQL, GNUbg Python and the NeonGammon assets"]
 async fn mixed_duels_retain_checker_evaluations_for_both_sides(pool: sqlx::PgPool) {
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()));
     rules.check_installation().await.unwrap();
-    let sage = crate::engines::SageEngine::new(
-        crate::engines::SageEngine::probe(std::env::var("NEONDOJO_SAGE_PYTHON").unwrap(), 2)
-            .await
-            .unwrap(),
-    )
-    .unwrap();
+    let sage =
+        crate::engines::SageEngine::new(crate::engines::SageEngine::probe(2, 2).await.unwrap())
+            .unwrap();
     let engines = [
         AnalysisEngine::Gnubg(rules.clone()),
         AnalysisEngine::OpenSage(sage),
@@ -262,12 +259,11 @@ async fn cubeless_money_block_plays_independent_games_without_cube_or_jacoby() {
 }
 
 #[tokio::test]
-#[ignore = "requires local GNUbg and NEONDOJO_SAGE_PYTHON"]
+#[ignore = "requires local GNUbg and the NeonGammon assets"]
 async fn cubeless_open_sage_plays_a_money_block_against_gnubg() {
-    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
     let mut profile = crate::engines::SageSnapshot {
         cubeless: true,
-        ..crate::engines::SageEngine::probe(python, 2).await.unwrap()
+        ..crate::engines::SageEngine::probe(2, 2).await.unwrap()
     };
     profile.plies = 2;
     let sage = crate::engines::SageEngine::new(profile).unwrap();
@@ -1012,10 +1008,9 @@ async fn read_json(response: axum::response::Response) -> serde_json::Value {
 }
 
 #[tokio::test]
-#[ignore = "requires local GNUbg and NEONDOJO_SAGE_PYTHON"]
+#[ignore = "requires local GNUbg and the NeonGammon assets"]
 async fn open_sage_and_gnubg_complete_both_legs() {
-    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-    let sage = crate::engines::SageEngine::probe(python, 2).await.unwrap();
+    let sage = crate::engines::SageEngine::probe(2, 2).await.unwrap();
     let sage = AnalysisEngine::OpenSage(crate::engines::SageEngine::new(sage).unwrap());
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()));
     let gnubg = AnalysisEngine::Gnubg(rules.clone());
@@ -1064,12 +1059,9 @@ async fn open_sage_and_gnubg_complete_both_legs() {
 }
 
 #[tokio::test]
-#[ignore = "requires local GNUbg and NEONDOJO_SAGE_PYTHON"]
+#[ignore = "requires local GNUbg and the NeonGammon assets"]
 async fn mixed_duel_preserves_legal_moves_for_retained_seed() {
-    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-    let sage = crate::engines::SageEngine::probe_profile(python, 3, 10)
-        .await
-        .unwrap();
+    let sage = crate::engines::SageEngine::probe(3, 10).await.unwrap();
     let sage = AnalysisEngine::OpenSage(crate::engines::SageEngine::new(sage).unwrap());
     let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or_else(|_| "gnubg".into()))
         .with_threads(Some(10));
@@ -1080,7 +1072,7 @@ async fn mixed_duel_preserves_legal_moves_for_retained_seed() {
             plies: 3,
         },
         b: Competitor {
-            engine_id: "bgsage".into(),
+            engine_id: "neongammon".into(),
             plies: 3,
         },
         format: DuelFormat::Match,

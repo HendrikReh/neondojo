@@ -516,6 +516,8 @@ async fn active_attempts_are_resumable_and_share_the_existing_review_transaction
         pool.clone(),
         Engine::new("unused".into()),
     ));
+    // An unplayable GNUbg leaves the checker evaluation unavailable.
+    crate::support::use_gnubg(&app, &pool).await;
     let (_, deck) = call(app.clone(), "POST", "/api/decks", json!({"name":"Active"})).await;
     let deck_id = Uuid::parse_str(deck["id"].as_str().unwrap()).unwrap();
     let sgf = "(;GM[6]MI[length:7];W[31hefe])";

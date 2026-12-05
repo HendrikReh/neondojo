@@ -258,7 +258,9 @@ async fn rejects_invalid_depths_and_unavailable_engines_without_partial_runs(poo
         json!({"engine_id":"gnubg","plies":[1,1]}),
         json!({"engine_id":"gnubg","plies":[-1]}),
         json!({"engine_id":"gnubg","plies":[6]}),
-        json!({"engine_id":"bgsage","plies":[0]}),
+        json!({"engine_id":"neongammon","plies":[0]}),
+        json!({"engine_id":"neongammon","plies":[5]}),
+        json!({"engine_id":"bgsage","plies":[2]}),
         json!({"engine_id":"gnubg","plies":[1]}),
         json!({}),
     ] {

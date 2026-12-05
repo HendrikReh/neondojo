@@ -565,8 +565,28 @@ async fn loads_pre_play_mode_profiles_without_changing_saved_preferences(pool: P
 async fn changing_only_the_play_engine_verifies_its_installation(pool: PgPool) {
     let (app, state) = profile_support::initialized(&pool, false).await;
     let mut config = state["current_configuration"].clone();
-    assert_eq!(config["play"]["engine"], "gnubg");
+    let other = if config["play"]["engine"] == "gnubg" {
+        "neongammon"
+    } else {
+        "gnubg"
+    };
+    // The retired Python NeonGammon is no longer a configuration value.
     config["play"]["engine"] = json!("bgsage");
+    let (code, error) = call(
+        app.clone(),
+        "PUT",
+        "/api/configuration",
+        json!({"expected_revision":state["revision"],"configuration":config}),
+    )
+    .await;
+    assert_eq!(code, 422, "{error}");
+    assert_eq!(error["code"], "invalid_configuration", "{error}");
+    assert!(
+        error["error"].as_str().unwrap().contains("bgsage"),
+        "{error}"
+    );
+    // Any engine change checks the GNUbg rules engine, which is missing here.
+    config["play"]["engine"] = json!(other);
     let (code, error) = call(
         app.clone(),
         "PUT",
@@ -580,7 +600,7 @@ async fn changing_only_the_play_engine_verifies_its_installation(pool: PgPool) {
             .as_array()
             .unwrap()
             .iter()
-            .any(|issue| issue["path"] == "play.engine" && issue["code"] == "engine_unavailable"),
+            .any(|issue| issue["code"] == "engine_unavailable"),
         "{error}"
     );
     let (_, after) = call(app, "GET", "/api/configuration", Value::Null).await;
@@ -598,8 +618,8 @@ async fn every_engine_and_book_change_is_verified_on_both_save_paths(pool: PgPoo
     ] {
         sqlx::query(&format!(
             "UPDATE {table} SET {column}={column}
-                || jsonb_build_object('analysis', {column}->'analysis' || '{{\"engine\":\"bgsage\",\"plies\":2}}')
-                || jsonb_build_object('play', {column}->'play' || '{{\"engine\":\"bgsage\",\"plies\":2,\"top_two\":false}}')
+                || jsonb_build_object('analysis', {column}->'analysis' || '{{\"engine\":\"neongammon\",\"plies\":2}}')
+                || jsonb_build_object('play', {column}->'play' || '{{\"engine\":\"neongammon\",\"plies\":2,\"top_two\":false}}')
                 || jsonb_build_object('opening_book', {column}->'opening_book' || '{{\"path\":\"/missing/book.sqlite\"}}')"
         ))
         .execute(&pool)

@@ -58,22 +58,10 @@ fn position_analysis(engine: &str, cube_enabled: &str) -> String {
 /// A saved NeonGammon engine snapshot whose engine identity names the
 /// checker mode, and that identity for cubeless play.
 fn sage_snapshot() -> (Value, String) {
-    let sage = crate::engines::SageSnapshot {
-        python: "/missing/python".into(),
-        package_version: "3.1.0".into(),
-        artifact_fingerprint: "26e7701c27c6c5e0cd3cc864768e27675f0d72149c2ad545ffb0c5293ff705d5"
-            .into(),
-        threads: 2,
-        plies: 2,
-        adapter_version: 1,
-        one_ply_verified: true,
-        rollouts: None,
-        cubeless: false,
-        native: false,
-    };
+    let sage = crate::engines::SageSnapshot::native(2, 2);
     let engine = sage.describe("cubeless");
     (
-        serde_json::json!({"engine_id": "bgsage", "gnubg_path": "", "engine_version": null,
+        serde_json::json!({"engine_id": "neongammon", "gnubg_path": "", "engine_version": null,
             "open_sage": sage}),
         engine,
     )
@@ -674,7 +662,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
     record(
         t,
         "NeonGammon position jobs",
-        jobs(p1, Some(MatchAnalysisEngine::Bgsage)),
+        jobs(p1, Some(MatchAnalysisEngine::NeonGammonNative)),
     )
     .await;
     record(t, "jobs of another position", jobs(at.p2, None)).await;

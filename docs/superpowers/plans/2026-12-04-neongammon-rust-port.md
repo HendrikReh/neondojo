@@ -1,6 +1,6 @@
 # NeonGammon Rust port
 
-Status: phases 1–6 complete (2026-12-04); phase 7 parity and performance complete, the default decision pending (2026-12-05). Phases 1–6 are on branch `claude/neongammon-rs`, phase 7 on `claude/neongammon-rs-phase7`.
+Status: phases 1–6 complete (2026-12-04); phase 7 parity and performance complete (2026-12-05). The default decision was made the same day: NeonGammon (native) replaces the Python engine ([Retirement of the Python engine](#retirement-of-the-python-engine-2026-12-05)). Phases 1–6 are on branch `claude/neongammon-rs`, phase 7 on `claude/neongammon-rs-phase7`.
 
 ## Decisions
 
@@ -156,3 +156,15 @@ VECLIB_MAXIMUM_THREADS=1 local-data/neongammon-4.1.0/venv/bin/python -I \
 
 - Cancelling native work other than a rollout stops waiting for it, but the computation finishes on its blocking thread. Its runtime is then discarded. The CPU reservation ends when the request is abandoned, not when that thread finishes.
 - The reported engine cost is the process's CPU time during the request (`getrusage`), so it includes other threads' work.
+
+## Retirement of the Python engine (2026-12-05)
+
+Phase 7 showed the port giving the wheel's results at 1–4 ply and running as fast or faster at every depth, so NeonDojo retired the Python engine instead of keeping both runtimes. The decision reverses the engine-identity row above: saved `bgsage` work no longer runs on its pinned wheel.
+
+- **Default.** NeonGammon (native) is the default analysis and playing engine of new installations. GNUbg stays required for play rules, dice and imports. Explicit choices are kept, except that settings and configuration profiles that chose `bgsage` now choose `neongammon`.
+- **Removed.** The Python sidecar `backend/src/engines/worker.py`, the **Settings → Engines** Python path card, `/api/engines/bgsage`, the probe `tools/probe_open_sage.py` with its tests and reports, `tools/open-sage/verify_game_batches.py`, `shared/neongammon-releases.json`, the variables `NEONDOJO_SAGE_PYTHON`, `OPEN_SAGE_TEST_PYTHON` and `OPEN_SAGE_322_TEST_PYTHON`, the one-NeonGammon-analysis-at-a-time job claim and the `bgsage-*` benchmark protocols. The native protocols are `neongammon-match-v1-{N}ply-4threads` and `neongammon-checker-turn-v1-{N}ply-2threads-gnubg-rules`.
+- **Assets.** Builds still take the networks and bearoff database from the locked 4.1.0 wheel under `local-data/`, which developers install only as the asset source.
+- **Parity evidence.** Before the sidecar was removed, `record_wheel_answers` in `backend/src/engines/native_tests.rs` (commit `45fae45c`) recorded the wheel's answers to the differential requests and the WC2014 reference match in `backend/tests/fixtures/neongammon-4.1.0`. `native_matches_the_recorded_wheel` and `native_matches_the_recorded_reference_match` replace `native_matches_the_wheel` and `native_matches_the_wheel_on_the_reference_match` and need only the assets.
+- **Migration 0110.** `0110_retire_python_neongammon.sql` defines and runs `retire_bgsage()`. It deletes the analysis jobs with their results, benchmark runs, engine duels with their archived matches, play sessions and cached score-practice profiles saved on `bgsage`, and the library matches of unfinished bot sessions; matches that hold saved positions stay. Finished bot matches, learning cards and their review history are kept. It maps settings, configuration profiles and the current configuration to `neongammon`, makes `neongammon` the column default, drops the `bgsage` depth constraints and the `engine_installations` table. A database restore runs `retire_bgsage()` after loading, and a trigger maps archived settings rows as they arrive, so backups from before 0110 restore into the same state. The SQLite library schema (`schema_v1.sql`) no longer accepts `bgsage` and has no `engine_installations` table.
+
+User documentation: [NeonGammon (native)](../../open-sage-local.md).

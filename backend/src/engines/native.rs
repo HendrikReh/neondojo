@@ -1,11 +1,11 @@
 //! NeonGammon in process: the Rust port of release 4.1.0
-//! (`neongammon-engine`) answering the requests of the Python sidecar
-//! (`worker.py`) for the native engine (`neongammon`).
+//! (`neongammon-engine`) answering the worker requests of `process.rs` for
+//! the engine `neongammon`.
 //!
-//! The requests, results and errors are the sidecar's, so the worker slots,
-//! verified batches, duels, timeouts and result checks in `process.rs` serve
-//! both runtimes. Each handler follows the sidecar's path for the 4.1.0
-//! wheel. The networks and the bearoff database are loaded once from the
+//! The requests, results and errors are those of the retired Python worker,
+//! so the worker slots, verified batches, duels, timeouts and result checks
+//! in `process.rs` are unchanged. Each handler follows that worker's path for
+//! the 4.1.0 wheel, whose recorded answers `native_tests.rs` checks. The networks and the bearoff database are loaded once from the
 //! bundled assets and verified against the digests 4.1.0 pins; they stay in
 //! memory, so there are no installation files to watch between requests.
 
@@ -100,7 +100,7 @@ fn process_cpu_us() -> u64 {
     us(usage.ru_utime) + us(usage.ru_stime)
 }
 
-/// The sidecar's `probabilities` of an analyzer result: five values within
+/// The retired worker's `probabilities` of an analyzer result: five values within
 /// float32 rounding of `[0, 1]`, clamped, nested and widened to six. The
 /// engine reports raw network values; the wheel's analyzer first caps
 /// gammons by wins and backgammons by gammons (`Probabilities.clamp_list`),
@@ -152,7 +152,7 @@ fn flag(request: &Value, key: &str, error: &str) -> Result<bool> {
     }
 }
 
-/// The sidecar's `cube_context`: the request's cube and score, no beaver and
+/// The retired worker's `cube_context`: the request's cube and score, no beaver and
 /// no cube cap.
 fn cube_context(request: &Value) -> Result<CubeContext> {
     let context = &request["context"];
@@ -194,7 +194,7 @@ struct CheckerInput {
     top_two: bool,
 }
 
-/// One runtime per worker slot, like one sidecar process.
+/// One runtime per worker slot.
 pub(super) struct Runtime {
     profile: SageSnapshot,
     fingerprint: String,
@@ -207,7 +207,7 @@ pub(super) struct Runtime {
 }
 
 impl Runtime {
-    /// The sidecar's handshake: check the profile and the assets, then play
+    /// The worker handshake: check the profile and the assets, then play
     /// the opening 31 at the profile's depth.
     pub(super) fn initialize(profile: &SageSnapshot) -> Result<(Self, Value)> {
         ensure!(
@@ -216,13 +216,13 @@ impl Runtime {
         );
         ensure!(
             profile.package_version == PACKAGE_VERSION,
-            "Unsupported NeonGammon/NumPy version; install the locked wheels"
+            "Unsupported NeonGammon version; NeonDojo runs NeonGammon 4.1.0"
         );
         let assets = assets()?;
         let fingerprint = assets.fingerprint().to_owned();
         ensure!(
             profile.artifact_fingerprint.is_empty() || profile.artifact_fingerprint == fingerprint,
-            "NeonGammon assets changed since submission; restore the saved installation"
+            "NeonGammon assets changed since submission; reinstall NeonDojo"
         );
         let runtime = Self {
             profile: profile.clone(),
@@ -303,7 +303,7 @@ impl Runtime {
             "checker" => self.checker(request)?,
             "resignation" => self.resignation(request)?,
             "cube" => self.cube(request)?,
-            _ => bail!("Unsupported sidecar operation"),
+            _ => bail!("Unsupported NeonGammon operation"),
         };
         let cost = EngineCost {
             cpu_us: process_cpu_us().saturating_sub(cpu),
@@ -777,7 +777,7 @@ impl Runtime {
     }
 }
 
-/// The sidecar's `validate_result` for a checker candidate.
+/// The retired worker's `validate_result` for a checker candidate.
 fn validate_move(m: &ScoredMove) -> Result<Vec<f64>> {
     let probabilities = probabilities(m.probs)?;
     for (name, value) in [

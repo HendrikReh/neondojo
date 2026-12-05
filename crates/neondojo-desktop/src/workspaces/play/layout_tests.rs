@@ -52,8 +52,8 @@ fn open_play(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<PlayWorkspace>
 
 fn neongammon_with_presets() -> EngineInfo {
     EngineInfo {
-        id: "bgsage".into(),
-        name: "NeonGammon".into(),
+        id: "neongammon".into(),
+        name: "NeonGammon (native)".into(),
         plies: vec![1, 2, 3, 4],
         difficulty_presets: Some(true),
         available: true,
@@ -183,7 +183,7 @@ fn new_match_radios_offer_only_supported_strengths(cx: &mut TestAppContext) {
             assert_strengths(window, &all_strengths, all_strengths[index + 3]);
             let ws = play.read(cx);
             let req = ws.setup_choices.to_create_request(&ws.engines).unwrap();
-            assert_eq!(req.play_engine.as_deref(), Some("bgsage"));
+            assert_eq!(req.play_engine.as_deref(), Some("neongammon"));
             assert_eq!(
                 (req.play_difficulty, req.play_plies, req.play_top_two),
                 (Some(preset), None, None)
@@ -255,7 +255,7 @@ fn reopening_new_match_restores_the_latest_applied_strength(cx: &mut TestAppCont
     cx.update_window(window, |_, window, cx| {
         let group = "play-setup-strength-group";
         let saved = SavedPlayDefaults {
-            engine: MatchAnalysisEngine::Bgsage,
+            engine: MatchAnalysisEngine::NeonGammonNative,
             strength: PlyStrength::TopTwo,
             revision: 2,
             ..SavedPlayDefaults::default()
@@ -723,10 +723,10 @@ async fn new_match_explains_disabled_presets_and_accepts_supported_strengths(
             cx.update_window(window, |_, window, cx| {
                 crate::i18n::set_locale(locale, cx);
                 play.update(cx, |ws, cx| {
-                    ws.setup_choices.bot_engine = MatchAnalysisEngine::Bgsage;
+                    ws.setup_choices.bot_engine = MatchAnalysisEngine::NeonGammonNative;
                     ws.engines = vec![EngineInfo {
-                        id: "bgsage".into(),
-                        name: "NeonGammon".into(),
+                        id: "neongammon".into(),
+                        name: "NeonGammon (native)".into(),
                         available,
                         version: None,
                         fork: None,
@@ -799,7 +799,10 @@ async fn new_match_shows_all_settings_and_keeps_actions_visible_when_resized(
     let (window, play) = open_play(cx);
     cx.update(|cx| play.update(cx, |ws, _| ws.engines = vec![neongammon_with_presets()]));
     for locale in Locale::LANGUAGES {
-        for engine in [MatchAnalysisEngine::Gnubg, MatchAnalysisEngine::Bgsage] {
+        for engine in [
+            MatchAnalysisEngine::Gnubg,
+            MatchAnalysisEngine::NeonGammonNative,
+        ] {
             for mode in [PlayMode::Training, PlayMode::Tutor] {
                 cx.update_window(window, |_, window, cx| {
                     crate::i18n::set_locale(locale, cx);

@@ -6,7 +6,7 @@
 #   tools/verify_local.sh --standalone    also run the standalone SQLite checks
 #   tools/verify_local.sh --commit <rev>  verify another commit in the clean worktree
 #   tools/verify_local.sh --docs          build and check the handbook
-#   tools/verify_local.sh --neongammon    probe the pinned wheel and run the live engine test
+#   tools/verify_local.sh --neongammon    run NeonGammon (native) on the pinned 4.1.0 assets
 #   tools/verify_local.sh --release       verify, build and archive both editions and the handbook
 #
 # NEONDOJO_TEST_DATABASE_URL overrides the PostgreSQL maintenance database
@@ -154,8 +154,9 @@ standalone_gpui() {
     decision_review::tests:: -- --test-threads=1
 }
 
-# Installs the hash-locked wheels into a reusable environment under target/.
-# The release wheel lives in the private NeonGammon repository, which pip
+# Installs the hash-locked wheels into a reusable environment under target/;
+# NeonGammon (native) loads its networks and bearoff database from the
+# wheel's assets. The release wheel lives in the private NeonGammon repository, which pip
 # cannot read. The wheels come from the local installation in
 # local-data/neongammon-<version>/wheels or, failing that, from the
 # authenticated GitHub CLI. Pip installs offline and checks every hash.
@@ -168,7 +169,7 @@ install_neongammon() {
     if ! gh release download "v$pin" --repo HendrikReh/neongammon \
         --pattern '*-cp312-cp312-*_arm64.whl' --dir "$wheels" --skip-existing; then
       echo "No NeonGammon $pin wheel in $main_checkout/local-data/neongammon-$pin/wheels, and gh could not download it." >&2
-      echo "Install it as described in docs/open-sage-local.md, or set NEONDOJO_SAGE_PYTHON." >&2
+      echo "Install it as described in docs/open-sage-local.md, or set NEONDOJO_NEONGAMMON_ASSETS." >&2
       return 1
     fi
   fi
@@ -185,25 +186,28 @@ install_neongammon() {
   cp "$requirements" "$venv/verified-requirements"
 }
 
+# Runs NeonGammon (native) on the pinned assets: the live analysis test and
+# the comparison with the 4.1.0 wheel's recorded answers. The assets'
+# digests are checked when the engine loads them.
 check_neongammon() {
   local requirements=tools/open-sage/requirements-macos-arm64.lock
-  local sage_python="${NEONDOJO_SAGE_PYTHON:-}"
+  local assets="${NEONDOJO_NEONGAMMON_ASSETS:-}"
   local key venv pin
   pin=$(sed -n 's/^neongammon==\([^ ]*\).*/\1/p' "$requirements")
-  if [ -z "$sage_python" ]; then
+  if [ -z "$assets" ]; then
     key=$(shasum -a 256 "$requirements" | cut -c 1-12)
     venv="$root/target/neongammon-$key"
-    sage_python="$venv/bin/python"
     if ! cmp -s "$requirements" "$venv/verified-requirements"; then
       install_neongammon "$requirements" "$venv" "$pin"
     fi
+    assets="$venv/lib/python3.12/site-packages/neongammon/_assets"
   fi
-  "$sage_python" -c 'from importlib.metadata import version; import sys; assert version("neongammon") == sys.argv[1]' "$pin"
-  "$sage_python" -B tools/probe_open_sage.py --levels 1ply 2ply \
-    --output "$CARGO_TARGET_DIR/verified-neongammon.json"
-  env DATABASE_URL="$database_url" NEONDOJO_SAGE_PYTHON="$sage_python" \
+  env DATABASE_URL="$database_url" NEONDOJO_NEONGAMMON_ASSETS="$assets" \
     cargo test --locked --release -p neondojo --test integration -- \
     open_sage::native_checker_cube_and_match_analysis --exact --ignored --test-threads=1
+  env NEONDOJO_NEONGAMMON_ASSETS="$assets" \
+    cargo test --locked --release -p neondojo --lib -- \
+    engines::process::native_tests::native_matches_the_recorded_wheel --exact --ignored
 }
 
 check_documentation() {
@@ -267,7 +271,7 @@ if [ "$standalone" = 1 ]; then
   step "Standalone GPUI reviewer" standalone_gpui
 fi
 if [ "$neongammon" = 1 ]; then
-  step "Pinned NeonGammon wheel and live analysis" check_neongammon
+  step "NeonGammon (native) on the pinned assets" check_neongammon
 fi
 if [ "$documentation" = 1 ]; then
   step "Handbook" check_documentation

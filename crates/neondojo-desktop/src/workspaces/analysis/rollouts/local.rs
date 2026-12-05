@@ -713,12 +713,7 @@ impl Render for LocalDialog {
                         .text_meta()
                         .text_color(p.muted)
                         .child(format!(
-                            "{} {} · {}",
-                            if engine.native {
-                                "NeonGammon (native)"
-                            } else {
-                                "NeonGammon"
-                            },
+                            "NeonGammon (native) {} · {}",
                             engine.package_version,
                             field(locale, "threads", engine.threads),
                         ))

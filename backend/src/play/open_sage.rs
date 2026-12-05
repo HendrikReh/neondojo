@@ -565,7 +565,7 @@ mod tests {
             "human_name": "Human",
             "match_length": 0,
             "bearoff_direction": "right",
-            "engine": {"id": "bgsage", "version": "test", "plies": 2},
+            "engine": {"id": "neongammon", "version": "test", "plies": 2},
             "position": {
                 "id": Uuid::new_v4(),
                 "match_uuid": Uuid::new_v4(),
@@ -625,8 +625,7 @@ mod tests {
     async fn full_strength_uses_pinned_checker_depth_and_two_ply_cube() {
         use crate::backgammon::ids::{match_id, position_id};
 
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-        let mut profile = SageEngine::probe_profile(python, 2, 2).await.unwrap();
+        let mut profile = SageEngine::probe(2, 2).await.unwrap();
         let opening = [
             0, -2, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -5, 5, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 2, 0,
         ];
@@ -675,8 +674,7 @@ mod tests {
     async fn bot_cube_decision_equals_the_full_cube_evaluation() {
         use crate::backgammon::ids::{match_id, position_id};
 
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-        let mut profile = SageEngine::probe_profile(python, 2, 2).await.unwrap();
+        let mut profile = SageEngine::probe(2, 2).await.unwrap();
         // The 5-away/4-away contact position of the Full Strength test.
         let cube_board = [
             0, -1, 0, 2, -1, 0, 4, 2, 2, 0, 0, 0, -4, 3, 0, 0, 0, -3, 2, -4, -2, 0, 0, 0, 0, 0,
@@ -716,8 +714,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires locked NeonGammon and GNUbg with embedded Python; no database"]
     async fn sage_executes_reference_checker_turns_using_gnubg_rules() {
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-        let bot = SageEngine::new(SageEngine::probe(python, 2).await.unwrap()).unwrap();
+        let bot = SageEngine::new(SageEngine::probe(2, 2).await.unwrap()).unwrap();
         let rules = Engine::new(std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()));
         let turns: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../benchmarks/play_turns_v1.json")).unwrap();
@@ -744,10 +741,9 @@ mod reuse_tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
-    #[ignore = "requires GNUbg Python and locked NEONDOJO_SAGE_PYTHON"]
+    #[ignore = "requires GNUbg Python and the NeonGammon assets"]
     async fn sage_reference_uses_one_rules_process_per_turn() {
-        let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-        let bot = SageEngine::new(SageEngine::probe(python, 2).await.unwrap()).unwrap();
+        let bot = SageEngine::new(SageEngine::probe(2, 2).await.unwrap()).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let binary =
             crate::engine::resolve_binary(&std::env::var("GNUBG_BIN").unwrap_or("gnubg".into()))

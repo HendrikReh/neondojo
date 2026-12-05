@@ -20,7 +20,7 @@ use crate::{
         DeleteConfigurationProfile, ProfileSourceAction, RenameConfigurationProfile,
         SaveConfigurationProfile, ValidateConfigurationProfile,
     },
-    settings::{AppSettings, OpenSageInstallation},
+    settings::AppSettings,
     sqlite_store::{
         Store, WriteTx,
         codec::{Flag, Id, Json, Micros},
@@ -145,41 +145,6 @@ pub(crate) fn raise_book_version(db: &Connection, expected: i64) -> rusqlite::Re
         [expected],
     )?;
     Ok(())
-}
-
-pub(crate) fn installation(db: &Connection) -> rusqlite::Result<OpenSageInstallation> {
-    db.query_row(
-        "SELECT version, python_path, snapshot FROM engine_installations
-         WHERE engine_id = 'bgsage'",
-        [],
-        |row| {
-            Ok(OpenSageInstallation {
-                version: row.get(0)?,
-                python_path: row.get(1)?,
-                snapshot: row
-                    .get::<_, Option<Json<_>>>(2)?
-                    .map(|Json(snapshot)| snapshot),
-            })
-        },
-    )
-}
-
-/// Record a verified NeonGammon installation over revision `expected`.
-/// `None` when the installation changed in the meantime.
-pub(crate) fn save_installation(
-    db: &Connection,
-    expected: i64,
-    snapshot: &crate::engines::SageSnapshot,
-) -> rusqlite::Result<Option<OpenSageInstallation>> {
-    let saved = db.execute(
-        "UPDATE engine_installations SET version = version + 1, python_path = ?2, snapshot = ?3
-         WHERE engine_id = 'bgsage' AND version = ?1",
-        (expected, &snapshot.python, Json(snapshot)),
-    )?;
-    if saved == 0 {
-        return Ok(None);
-    }
-    installation(db).map(Some)
 }
 
 pub(crate) fn error_thresholds(db: &Connection) -> rusqlite::Result<ErrorThresholds> {

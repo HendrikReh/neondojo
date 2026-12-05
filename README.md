@@ -9,7 +9,7 @@
 [![NeonDojo manual](https://img.shields.io/badge/manual-NeonDojo-0969DA)](docs/user-guide/README.md)
 [![NeonGammon manual](https://img.shields.io/badge/manual-NeonGammon-0969DA)](https://hendrikreh.github.io/neongammon/)
 
-NeonDojo is a local backgammon study app for Apple Silicon Macs. Import a match, compare the checker plays and cube decisions you made with engine analysis, and turn missed decisions into practice cards. You can also play point matches and money games against GNU Backgammon (GNUbg) or the optional [NeonGammon](https://github.com/HendrikReh/neongammon) engine. The interface is available in English and German.
+NeonDojo is a local backgammon study app for Apple Silicon Macs. Import a match, compare the checker plays and cube decisions you made with engine analysis, and turn missed decisions into practice cards. You can also play point matches and money games against GNU Backgammon (GNUbg) or the built-in [NeonGammon](https://github.com/HendrikReh/neongammon) engine. The interface is available in English and German.
 
 “Neon” is a nod to Arm’s Neon SIMD instructions, which let Apple Silicon apply one operation to several values at once.
 
@@ -28,8 +28,7 @@ Run the following commands from the repository root on your Mac.
 - An Apple Silicon Mac running macOS 14 or later, Rust (tested with 1.100.1), and Xcode with the Metal toolchain for the release app bundle.
 - Docker Compose for the bundled PostgreSQL 17 database, or an existing PostgreSQL database for your library. The main app needs PostgreSQL until it has moved to SQLite. NeonDojo Standalone runs without it.
 - GNUbg with its neural-network weights for analysis. Playing with GNUbg also requires its embedded Python module. Analysis and play have been tested with GNUbg 1.08.003.
-- NeonGammon (native) is built in: the app bundles the networks of NeonGammon 4.1.0 and runs its Rust port without Python. [Settings and engines](docs/reference/settings.md#settings-and-engines)
-- Optional NeonGammon engine. Install the locked ARM64 Python 3.12 environment. After launching the native app, enter the full path to that environment’s Python interpreter in **Settings → Engines → NeonGammon** and choose **Verify and save**. [Local NeonGammon installation](docs/open-sage-local.md#reproducible-installation)
+- NeonGammon (native) is built in and is the default analysis and playing engine for new installations. The app bundles the networks and bearoff database of NeonGammon 4.1.0 and runs its Rust port without Python or an installation step. To build the app from source, install the locked NeonGammon 4.1.0 wheel under `local-data/` as the source of those files. [NeonGammon (native)](docs/open-sage-local.md#developer-setup)
 
 ### Database and engine
 
@@ -95,7 +94,7 @@ In **Match library**, choose **Delete match…** and confirm the named match. Sa
 
 - **Match library.** Import MAT (including plain-text `.txt` transcripts), XG, SGF, BGF, and OGXM files individually or by folder. Review import notes, find duplicate matches, and export the original file, SGF, or XG. [Match library](docs/reference/library.md#match-databases)
 - **Positions.** Search for an exact GNUbg Position ID to find each occurrence in its game and match context. Search analyzed decisions, save positions and searches, and practice similar positions. [Saved positions](docs/reference/library.md#saved-positions-and-searches)
-- **Analysis.** Evaluate positions, games, and matches with GNUbg up to 5-ply or NeonGammon up to 4-ply. Review dice equity, error statistics, and opening books. Inspect imported XG rollouts or use a verified NeonGammon 4.0.0 or later installation to roll out two checker plays or a cube decision. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
+- **Analysis.** Evaluate positions, games, and matches with GNUbg up to 5-ply or NeonGammon up to 4-ply. Review dice equity, error statistics, and opening books. Inspect imported XG rollouts or use NeonGammon to roll out two checker plays or a cube decision. [Ply convention](docs/reference/settings.md#ply-convention) · [Position rollouts](docs/reference/analysis.md#position-rollouts)
 - **Playing.** Play in Competition, Training, Coach, or Tutor mode. NeonGammon offers difficulty presets and a 2-ply + Top-2 option for close checker decisions. [Playing](docs/reference/playing.md#playing-against-an-engine)
 - **Study.** Review reports, optional AI assessments, and recurring mistakes. Practice with FSRS-scheduled flashcards and exchange decks and reviews with Anki. [Study](docs/reference/study.md#study)
 - **Players and extras.** Merge player aliases, group profiles, run engine benchmarks and duels, or back up your library. [Player database](docs/reference/library.md#player-database) · [Extras](docs/reference/extras.md)
@@ -164,7 +163,7 @@ Read the [NeonDojo user guide](docs/user-guide/README.md) in this repository. [L
 | | [Verification and tests](docs/development/testing.md) | Quality checks, local verification, SQLite tests, PostgreSQL and GNUbg integration tests, import corpus and native play tests |
 | | [Architecture and data](docs/development/architecture.md) | Repository layout, storage migration from PostgreSQL to SQLite, SQLite stores, PostgreSQL schema baseline, storage of matches and positions, private demo data |
 | | [UI navigation](docs/ui-navigation.md), [typography](docs/typography.md) and [action icons](docs/design/action-icons-proposal.md) | Text navigation, keyboard operation, type scale, tokens and Lucide action icons for interface changes |
-| | [Local NeonGammon setup](docs/open-sage-local.md) | Installing and verifying the pinned NeonGammon release, measurements and limits |
+| | [NeonGammon (native)](docs/open-sage-local.md) | The built-in NeonGammon engine, its bundled assets, verification, measurements and the history of the retired Python engine |
 | | [Engine duel CPU budget](docs/engine-duel-cpu-budget.md) | Concept for comparing engines with the same computing budget |
 | | [Import corpus results](docs/import-corpus-results.md) | Results of importing the local match corpus |
 | | [Repository guidance](AGENTS.md) | Rules for changes to this repository |

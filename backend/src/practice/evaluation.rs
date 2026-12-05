@@ -872,9 +872,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires a locked native NeonGammon installation"]
     async fn native_open_sage_grades_checker_offer_and_response() {
-        let python =
-            std::env::var("NEONDOJO_SAGE_PYTHON").expect("Set the NeonGammon venv Python path");
-        let profile = SageEngine::probe_profile(python, 2, 2).await.unwrap();
+        let profile = SageEngine::probe(2, 2).await.unwrap();
         native_checker_and_cube(AnalysisEngine::OpenSage(SageEngine::new(profile).unwrap())).await;
     }
 }

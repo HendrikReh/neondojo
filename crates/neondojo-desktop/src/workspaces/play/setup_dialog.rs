@@ -144,7 +144,7 @@ impl MatchStrength {
             .into_iter()
             .map(Self::Depth)
             .collect();
-        if engine == MatchAnalysisEngine::Bgsage
+        if engine == MatchAnalysisEngine::NeonGammonNative
             && let Some(info) = engine_info(engines, engine)
         {
             choices.extend(
@@ -274,7 +274,7 @@ impl PlaySetupChoices {
     fn preferred_strength(&self) -> MatchStrength {
         MatchStrength::Depth(PlyStrength::Ply(match self.bot_engine {
             MatchAnalysisEngine::Gnubg => 1,
-            MatchAnalysisEngine::Bgsage | MatchAnalysisEngine::NeonGammonNative => 2,
+            MatchAnalysisEngine::NeonGammonNative => 2,
         }))
     }
 
@@ -434,12 +434,13 @@ pub fn render_play_setup_form(
         move |&engine, window, cx| (cb.on_engine)(engine, window, cx),
     )
     .disabled(busy);
-    let preset_explanation = if !is_human && choices.bot_engine == MatchAnalysisEngine::Bgsage {
-        engine_info(engines, choices.bot_engine)
-            .and_then(|info| unavailable_preset_message(info, locale))
-    } else {
-        None
-    };
+    let preset_explanation =
+        if !is_human && choices.bot_engine == MatchAnalysisEngine::NeonGammonNative {
+            engine_info(engines, choices.bot_engine)
+                .and_then(|info| unavailable_preset_message(info, locale))
+        } else {
+            None
+        };
     let strengths = MatchStrength::choices(engines, choices.bot_engine);
     let selected = strengths
         .iter()
@@ -482,7 +483,7 @@ pub fn render_play_setup_form(
     );
 
     let analysis_engine_name = match choices.analysis_engine.as_str() {
-        id @ ("bgsage" | "neongammon") => crate::review::engine_display_name(id),
+        id @ "neongammon" => crate::review::engine_display_name(id),
         _ => "GNUbg",
     };
     let engine_footer_line = format!(

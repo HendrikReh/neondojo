@@ -22,6 +22,18 @@ pub fn app(pool: &PgPool, engine: &str) -> Router {
     api::router(AppState::new(pool.clone(), Engine::new(engine.into())))
 }
 
+/// Selects GNUbg for analysis and play. NeonGammon (native) is the default
+/// engine of a new library (migration 0110); tests of GNUbg behavior select
+/// GNUbg first. Reading the settings creates them with the app's GNUbg path.
+pub async fn use_gnubg(app: &Router, pool: &PgPool) {
+    let (status, settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
+    assert_eq!(status, 200, "{settings}");
+    sqlx::query("UPDATE app_settings SET analysis_engine='gnubg',play_engine='gnubg'")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 /// Sends `body` as JSON, including a literal `null`. A response body that is
 /// not JSON becomes `Value::Null`.
 pub async fn call(app: Router, method: &str, uri: &str, body: Value) -> (u16, Value) {

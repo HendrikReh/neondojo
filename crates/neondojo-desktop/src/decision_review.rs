@@ -1411,7 +1411,6 @@ mod tests {
             assert!(window.find("version-open-github").visible());
             assert!(window.find("version-details-toggle").visible());
             assert!(window.try_find("version-check-gnubg").is_none());
-            assert!(window.try_find("version-check-sage").is_none());
             assert!(window.try_find("version-copy-btn").is_none());
         })
         .unwrap();

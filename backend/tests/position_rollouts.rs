@@ -70,24 +70,12 @@ async fn target_accepts_all_legal_boards_and_rejects_identical_selections_before
 }
 
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON"]
+#[ignore = "requires the NeonGammon assets"]
 async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube_response(
     pool: PgPool,
 ) {
     let (state, match_id, position, response) = fixture(&pool, 5).await;
     let app = api::router(state.clone());
-    let (code, install) = send(
-        &app,
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":0,"path":std::env::var("NEONDOJO_SAGE_PYTHON").unwrap()}),
-    )
-    .await;
-    assert_eq!(code, 200, "{install}");
-    assert_eq!(
-        install["snapshot"]["rollouts"],
-        json!({"checker":true,"cube":true})
-    );
     let (_, view) = send(
         &app,
         "GET",
@@ -108,6 +96,11 @@ async fn real_worker_deduplicates_recovers_checker_checkpoint_and_rolls_out_cube
     assert_eq!(code, 202, "{first}");
     assert_eq!(other, 202, "{second}");
     assert_eq!(first["id"], second["id"]);
+    assert_eq!(first["engine_snapshot"]["engine_id"], "neongammon");
+    assert_eq!(
+        first["engine_snapshot"]["open_sage"]["rollouts"],
+        json!({"checker":true,"cube":true})
+    );
     let job: Uuid = serde_json::from_value(first["id"].clone()).unwrap();
     // Recreate a pre-upgrade job, then advance the match as live play would.
     // Submitting through the HTTP API must retain the queued job and its provenance.
@@ -288,11 +281,11 @@ async fn history_filters_the_requested_subject_before_limiting_a_shared_occurren
     }
 }
 
-/// End-to-end reference for neongammon#54. New jobs use 4.0.0 and NeonDojo's
-/// independent dice streams, so compare equity gaps with the published 3.2.2
+/// End-to-end reference for neongammon#54. New jobs use NeonGammon (native)
+/// 4.1.0 and NeonDojo's independent dice streams, so compare equity gaps with the published 3.2.2
 /// reference intervals rather than requiring identical Monte Carlo estimates.
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON and full 20,736-trial rollouts"]
+#[ignore = "requires the NeonGammon assets and full 20,736-trial rollouts"]
 async fn checker_comparison_issue_54(pool: PgPool) {
     let sgf = include_str!("fixtures/rollout-54.sgf");
     let imported = store::import_match(
@@ -313,14 +306,6 @@ async fn checker_comparison_issue_54(pool: PgPool) {
         .bind(match_id).fetch_one(&pool).await.unwrap();
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
     let app = api::router(state.clone());
-    let (code, install) = send(
-        &app,
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":0,"path":std::env::var("NEONDOJO_SAGE_PYTHON").unwrap()}),
-    )
-    .await;
-    assert_eq!(code, 200, "{install}");
     let path = format!("/api/rollouts?position_id={id}");
     let (code, target) = send(&app, "GET", &path, Value::Null).await;
     assert_eq!(code, 200, "{target}");
