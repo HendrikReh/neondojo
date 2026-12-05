@@ -260,7 +260,7 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
     let lower = raw.to_ascii_lowercase();
     if lower.contains("neongammon (native)") {
         "NeonGammon (native)".to_string()
-    } else if lower.contains("neongammon") || lower.contains("sage") {
+    } else if lower.contains("neongammon") {
         "NeonGammon".to_string()
     } else if lower.contains("tachiai") {
         "TachiAI".to_string()

@@ -78,7 +78,7 @@ mod sqlite {
         Ok(db
             .query_row(
                 "SELECT analysis_engine, analysis_plies, gnubg_path, gnubg_threads,
-                     open_sage_threads
+                     neongammon_threads
                  FROM app_settings WHERE singleton = 1",
                 [],
                 |row| {
@@ -194,13 +194,13 @@ pub(crate) async fn estimate_match_analysis(
     let saved: Option<SettingsRow> = match state.library() {
         Some(library) => library.read(sqlite::settings).await?,
         None => sqlx::query_as(
-            "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,open_sage_threads FROM app_settings WHERE singleton=true",
+            "SELECT analysis_engine,analysis_plies,gnubg_path,gnubg_threads,neongammon_threads FROM app_settings WHERE singleton=true",
         )
         .fetch_optional(&state.pool)
         .await
         .map_err(anyhow::Error::from)?,
     };
-    let (default_engine, default_plies, binary, gnubg_threads, open_sage_threads) = saved
+    let (default_engine, default_plies, binary, gnubg_threads, neongammon_threads) = saved
         .unwrap_or_else(|| {
             (
                 EngineId::Gnubg.id().into(),
@@ -300,13 +300,15 @@ pub(crate) async fn estimate_match_analysis(
             // loads and checks the assets when the analysis starts.
             crate::engines::native_assets_available()
                 .then(|| {
-                    crate::engines::SageEngine::new(crate::engines::SageSnapshot::native(
-                        plies,
-                        crate::settings::sage_threads(
-                            open_sage_threads,
-                            crate::settings::sage_default_analysis_threads(),
+                    crate::engines::NeonGammonEngine::new(
+                        crate::engines::NeonGammonSnapshot::native(
+                            plies,
+                            crate::settings::neongammon_threads(
+                                neongammon_threads,
+                                crate::settings::neongammon_default_analysis_threads(),
+                            ),
                         ),
-                    ))
+                    )
                     .ok()
                 })
                 .flatten()
@@ -434,7 +436,7 @@ pub struct EstimateDoc;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::{SageEngine, SageSnapshot};
+    use crate::engines::{NeonGammonEngine, NeonGammonSnapshot};
     use http_body_util::BodyExt;
     use tower::ServiceExt;
 
@@ -481,9 +483,9 @@ mod tests {
     async fn neongammon_estimate_uses_the_profile_identity_without_starting_a_worker(
         pool: sqlx::PgPool,
     ) {
-        let measured = SageEngine::new(SageSnapshot::native(
+        let measured = NeonGammonEngine::new(NeonGammonSnapshot::native(
             4,
-            crate::settings::sage_default_analysis_threads(),
+            crate::settings::neongammon_default_analysis_threads(),
         ))
         .unwrap();
         let reference = reference_for("neongammon", 4, None);

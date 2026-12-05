@@ -1,7 +1,7 @@
 use super::{DuelUnit, GameDice, dice, engine_match};
 use crate::{
     engine::Engine,
-    engines::{AnalysisEngine, SageEngine},
+    engines::{AnalysisEngine, NeonGammonEngine},
 };
 use sha2::{Digest, Sha256};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Instant};
@@ -35,8 +35,8 @@ async fn two_neongammon_depths_use_one_rules_process_per_game() {
         r#""${GNUBG_BIN:-gnubg}""#,
     ));
     let bot = async |plies: i32| {
-        let snapshot = SageEngine::probe(plies, 4).await.unwrap();
-        AnalysisEngine::OpenSage(SageEngine::new(snapshot).unwrap())
+        let snapshot = NeonGammonEngine::probe(plies, 4).await.unwrap();
+        AnalysisEngine::NeonGammon(NeonGammonEngine::new(snapshot).unwrap())
     };
     let first = bot(2).await;
     let second = bot(3).await;

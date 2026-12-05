@@ -488,7 +488,9 @@ async fn similar_practice_scores_with_neongammon_and_never_falls_back_to_gnubg(p
     // NeonGammon (native) scores when its assets are present and is
     // unavailable otherwise. Practice evaluations run one at a time per
     // process; wait for other tests' turns.
-    let assets = neondojo::engines::SageEngine::probe(2, 2).await.is_ok();
+    let assets = neondojo::engines::NeonGammonEngine::probe(2, 2)
+        .await
+        .is_ok();
     let (status, score) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
         loop {
             let (status, body) = call(

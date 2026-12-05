@@ -35,7 +35,7 @@ pub(crate) async fn get_session_service(
 ) -> Result<PlaySession, DomainError> {
     let row = saved(state, id).await?;
     let session = present_with_results(row.state, row.sgf).await?;
-    open_sage::schedule_warmup(&session, state);
+    neongammon::schedule_warmup(&session, state);
     Ok(session)
 }
 
@@ -349,13 +349,13 @@ pub(super) async fn start_session(
                 && EngineId::parse(&settings.play_engine).is_some_and(EngineId::is_rules_engine)
         }),
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
         puretd: None,
     };
     let play_snapshot = async |id: &str,
                                gnubg_threads: Option<i32>,
-                               sage_threads: u32,
+                               neongammon_threads: u32,
                                plies: i32|
            -> Result<crate::settings::EngineSnapshot, DomainError> {
         if id == EngineId::Gnubg.id() {
@@ -364,9 +364,16 @@ pub(super) async fn start_session(
                 ..rules.clone()
             });
         }
-        crate::settings::snapshot_for(&state, id, &pinned_path, gnubg_threads, sage_threads, plies)
-            .await
-            .map_err(native_error)
+        crate::settings::snapshot_for(
+            &state,
+            id,
+            &pinned_path,
+            gnubg_threads,
+            neongammon_threads,
+            plies,
+        )
+        .await
+        .map_err(native_error)
     };
     let (bot, engine_info) = if request.opponent == PlayOpponent::Human {
         (
@@ -384,20 +391,15 @@ pub(super) async fn start_session(
             play_snapshot(
                 &settings.play_engine,
                 settings.gnubg_play_threads,
-                settings.sage_play_threads(),
+                settings.neongammon_play_threads(),
                 settings.play_plies,
             )
             .await?,
         )
         .await;
-        if request.play_difficulty.is_some()
-            && !bot
-                .open_sage
-                .as_ref()
-                .is_some_and(crate::engines::SageSnapshot::supports_difficulty_presets)
-        {
+        if request.play_difficulty.is_some() && bot.neongammon.is_none() {
             return Err(DomainError::invalid(
-                "NeonGammon difficulty presets require NeonGammon 3.1.0 or newer",
+                "Difficulty presets require NeonGammon",
             ));
         }
         let version = bot
@@ -414,17 +416,17 @@ pub(super) async fn start_session(
         };
         (bot, engine_info)
     };
-    let analysis = if let Some(profile) = &bot.open_sage
+    let analysis = if let Some(profile) = &bot.neongammon
         && settings.analysis_engine == settings.play_engine
         && settings.analysis_plies == profile.plies
-        && settings.sage_analysis_threads() == profile.threads
+        && settings.neongammon_analysis_threads() == profile.threads
     {
         bot.clone()
     } else {
         play_snapshot(
             &settings.analysis_engine,
             settings.gnubg_threads,
-            settings.sage_analysis_threads(),
+            settings.neongammon_analysis_threads(),
             settings.analysis_plies,
         )
         .await?
@@ -531,7 +533,7 @@ pub(super) async fn start_session(
         .map_err(native_error)?;
     stage_opening(&mut session, false)?;
     insert_saved_session(&state, &mut session, &pinned_path).await?;
-    open_sage::schedule_warmup(&session, &state);
+    neongammon::schedule_warmup(&session, &state);
     Ok(session)
 }
 
@@ -1364,8 +1366,8 @@ mod tests {
                 "gnubg_path": "gnubg",
                 "gnubg_threads": null,
                 "gnubg_play_threads": null,
-                "open_sage_threads": null,
-                "open_sage_play_threads": null,
+                "neongammon_threads": null,
+                "neongammon_play_threads": null,
                 "parallel_analysis_jobs": null
             }))
             .unwrap();

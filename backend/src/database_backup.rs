@@ -51,11 +51,12 @@ const DERIVED_TABLES: &[&str] = &[
 // with earlier archives. They only affect derived data, notifications,
 // indexes, views, triggers, how long job progress events are kept (0094),
 // legacy catalog labels (0097), the engines settings accept (0109, 0110,
-// 0111, 0113, 0114, 0115) or the depths a play benchmark may measure (0112).
+// 0111, 0113, 0114, 0115), the depths a play benchmark may measure (0112),
+// or column renames on `app_settings` that keep the COPY column order intact (0117).
 // Restores run 0113's `retire_bgsage()` after the copy, and its settings
 // trigger maps the retired engine as archived rows arrive.
 const ARCHIVE_COMPATIBLE_MIGRATIONS: &[i64] = &[
-    89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102, 105, 107, 109, 110, 111, 112, 113, 114, 115,
+    89, 90, 91, 92, 93, 94, 96, 97, 98, 101, 102, 105, 107, 109, 110, 111, 112, 113, 114, 115, 117,
 ];
 
 // Parent tables precede their children so foreign keys remain enforced. Host

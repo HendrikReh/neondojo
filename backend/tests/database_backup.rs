@@ -1423,19 +1423,20 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
         Engine::new("/fallback/gnubg".into()),
     ));
     let duel_id = uuid::Uuid::new_v4();
-    let profile =
-        |plies| serde_json::to_value(neondojo::engines::SageSnapshot::native(plies, 2)).unwrap();
+    let profile = |plies| {
+        serde_json::to_value(neondojo::engines::NeonGammonSnapshot::native(plies, 2)).unwrap()
+    };
     let engines = serde_json::json!({
         "rules_version": "GNU Backgammon 1.08",
         "a": {
             "engine_id": "neongammon",
             "gnubg_path": "/attacker/gnubg-a",
-            "open_sage": profile(2)
+            "neongammon": profile(2)
         },
         "b": {
             "engine_id": "neongammon",
             "gnubg_path": "/attacker/gnubg-b",
-            "open_sage": profile(3)
+            "neongammon": profile(3)
         }
     });
     sqlx::query(
@@ -1472,7 +1473,7 @@ async fn restores_engine_match_runs_and_rebinds_executable_paths_to_host(pool: P
     for side in ["a", "b"] {
         assert_eq!(rebound[side]["gnubg_path"], "/host/gnubg");
         // The native profile names no host path and is restored unchanged.
-        assert_eq!(rebound[side]["open_sage"], engines[side]["open_sage"]);
+        assert_eq!(rebound[side]["neongammon"], engines[side]["neongammon"]);
     }
 }
 

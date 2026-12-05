@@ -852,7 +852,7 @@ impl Render for LocalDialog {
             if let Some(engine) = j
                 .engine_snapshot
                 .as_ref()
-                .and_then(|s| s.open_sage.as_ref())
+                .and_then(|s| s.neongammon.as_ref())
             {
                 let full_fp = engine.artifact_fingerprint.clone();
                 let short_fp: String = full_fp.chars().take(12).collect();
@@ -1321,7 +1321,6 @@ mod tests {
             version: None,
             fork: None,
             plies: vec![1, 2],
-            difficulty_presets: None,
             max_parallel_threads: None,
         };
         let all = [
@@ -1382,7 +1381,7 @@ mod tests {
             engine_version: None,
             gnubg_threads: None,
             gnubg_move_filter: None,
-            open_sage: None,
+            neongammon: None,
             tachiai: None,
             puretd: None,
         };

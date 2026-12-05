@@ -2523,7 +2523,7 @@ pub(crate) mod tests {
     use gpui_kit::{AppContext, TestAppContext, WindowOptions};
     use neondojo::configuration::ErrorThresholds;
     use neondojo::domain_error::{DomainError, ErrorKind};
-    use neondojo::engines::SageDifficulty;
+    use neondojo::engines::NeonGammonDifficulty;
     use neondojo::model::Position;
     use neondojo::play::{
         OpeningRoll, PlayDecision, PlayEngine, PlayHistory, PlayMove, PlayPhase, PlayStep,
@@ -2915,7 +2915,6 @@ pub(crate) mod tests {
             name: "NeonGammon (native)".into(),
             available: true,
             plies: vec![1, 2, 3, 4],
-            difficulty_presets: Some(true),
             version: None,
             fork: None,
             max_parallel_threads: None,
@@ -2932,14 +2931,14 @@ pub(crate) mod tests {
         );
 
         choices.select_strength(
-            MatchStrength::Preset(SageDifficulty::Intermediate),
+            MatchStrength::Preset(NeonGammonDifficulty::Intermediate),
             &engines,
         );
         let req = choices.to_create_request(&engines).unwrap();
         assert_eq!(req.play_engine.as_deref(), Some("neongammon"));
         assert_eq!(
             (req.play_plies, req.play_top_two, req.play_difficulty),
-            (None, None, Some(SageDifficulty::Intermediate))
+            (None, None, Some(NeonGammonDifficulty::Intermediate))
         );
 
         choices.select_strength(top_two, &engines);

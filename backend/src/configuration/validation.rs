@@ -646,18 +646,18 @@ async fn unavailable(
                 "analysis.engine",
                 &config.analysis.engine,
                 config.analysis.plies,
-                settings.sage_analysis_threads(),
+                settings.neongammon_analysis_threads(),
             ),
             (
                 "play.engine",
                 &config.play.engine,
                 config.play.plies,
-                settings.sage_play_threads(),
+                settings.neongammon_play_threads(),
             ),
         ] {
             let engine = crate::engines::EngineId::from(selected);
             if engine.requires_verified_profile()
-                && crate::settings::open_sage::verified_profile(plies, threads)
+                && crate::settings::neongammon::verified_profile(plies, threads)
                     .await
                     .is_err()
             {

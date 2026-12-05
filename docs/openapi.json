@@ -13604,7 +13604,7 @@
             "description": "Host-local override for analyses and engine duels. Null uses one GNUbg calculation thread. Omit on PUT to keep the saved value.",
             "minimum": 1
           },
-          "open_sage_play_threads": {
+          "neongammon_play_threads": {
             "type": [
               "integer",
               "null"
@@ -13613,7 +13613,7 @@
             "description": "Host-local override for playing. Null uses two threads. Omit on PUT to keep the saved value.",
             "minimum": 2
           },
-          "open_sage_threads": {
+          "neongammon_threads": {
             "type": [
               "integer",
               "null"
@@ -16327,7 +16327,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/SageDifficulty",
+                "$ref": "#/components/schemas/NeonGammonDifficulty",
                 "description": "Named NeonGammon opponent policy for this match only."
               }
             ]
@@ -17794,13 +17794,6 @@
           "available": {
             "type": "boolean"
           },
-          "difficulty_presets": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Whether the verified NeonGammon wheel provides named opponent presets."
-          },
           "fork": {
             "oneOf": [
               {
@@ -17880,13 +17873,13 @@
             "format": "int32",
             "minimum": 1
           },
-          "open_sage": {
+          "neongammon": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/SageSnapshot"
+                "$ref": "#/components/schemas/NeonGammonSnapshot"
               }
             ]
           },
@@ -20787,6 +20780,46 @@
           }
         }
       },
+      "NeonGammonDifficulty": {
+        "type": "string",
+        "description": "Named opponent presets backed by the calibrated NeonGammon policy.",
+        "enum": [
+          "beginner",
+          "casual",
+          "intermediate",
+          "full_strength"
+        ]
+      },
+      "NeonGammonSnapshot": {
+        "type": "object",
+        "required": [
+          "package_version",
+          "artifact_fingerprint",
+          "threads",
+          "plies"
+        ],
+        "properties": {
+          "artifact_fingerprint": {
+            "type": "string"
+          },
+          "cubeless": {
+            "type": "boolean",
+            "description": "Cubeless evaluation for cubeless money duels; absent means cubeful."
+          },
+          "package_version": {
+            "type": "string"
+          },
+          "plies": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "threads": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "NextCard": {
         "type": "object",
         "required": [
@@ -21302,7 +21335,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/SageDifficulty",
+                "$ref": "#/components/schemas/NeonGammonDifficulty",
                 "description": "Named NeonGammon opponent policy pinned to the match."
               }
             ]
@@ -23806,21 +23839,6 @@
           }
         }
       },
-      "RolloutCapabilities": {
-        "type": "object",
-        "required": [
-          "checker",
-          "cube"
-        ],
-        "properties": {
-          "checker": {
-            "type": "boolean"
-          },
-          "cube": {
-            "type": "boolean"
-          }
-        }
-      },
       "RolloutChoice": {
         "type": "object",
         "required": [
@@ -24101,66 +24119,6 @@
           }
         },
         "additionalProperties": false
-      },
-      "SageDifficulty": {
-        "type": "string",
-        "description": "Named opponent presets backed by the calibrated NeonGammon policy.",
-        "enum": [
-          "beginner",
-          "casual",
-          "intermediate",
-          "full_strength"
-        ]
-      },
-      "SageSnapshot": {
-        "type": "object",
-        "required": [
-          "package_version",
-          "artifact_fingerprint",
-          "threads",
-          "plies",
-          "adapter_version"
-        ],
-        "properties": {
-          "adapter_version": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "artifact_fingerprint": {
-            "type": "string"
-          },
-          "cubeless": {
-            "type": "boolean",
-            "description": "Cubeless evaluation for cubeless money duels; absent means cubeful."
-          },
-          "one_ply_verified": {
-            "type": "boolean",
-            "description": "Capability proven during installation verification; absent in legacy snapshots."
-          },
-          "package_version": {
-            "type": "string"
-          },
-          "plies": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "rollouts": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/RolloutCapabilities"
-              }
-            ]
-          },
-          "threads": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          }
-        }
       },
       "SaveCardTopic": {
         "type": "object",

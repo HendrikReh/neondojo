@@ -72,7 +72,7 @@ async fn incomplete_checkpoint_names_its_saved_provider(pool: PgPool) -> Result<
             engine_version: None,
             gnubg_threads: None,
             gnubg_move_filter: None,
-            open_sage: None,
+            neongammon: None,
             tachiai: None,
             puretd: None,
         });
@@ -345,18 +345,18 @@ async fn benchmark_game_checkpoint(pool: PgPool) -> Result<()> {
 #[sqlx::test(migrations = "./migrations")]
 #[ignore = "requires the NeonGammon assets and PostgreSQL"]
 async fn native_neongammon_resumes_only_the_unfinished_game(pool: PgPool) -> Result<()> {
-    use crate::{engines::SageEngine, settings::EngineSnapshot};
+    use crate::{engines::NeonGammonEngine, settings::EngineSnapshot};
 
     let source = "(;GM[6]MI[length:7][ws:0][bs:0];W[31hefe])\n(;GM[6]MI[length:7][ws:1][bs:0];W[31hefe];B[42qusu])";
     let id = import_source(&pool, source).await?;
-    let sage = SageEngine::new(SageEngine::probe(1, 2).await?)?;
+    let sage = NeonGammonEngine::new(NeonGammonEngine::probe(1, 2).await?)?;
     let saved = EngineSnapshot {
         engine_id: "neongammon".into(),
         gnubg_path: "/unused/gnubg".into(),
         engine_version: sage.saved_version().map(str::to_owned),
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: Some(sage.snapshot().clone()),
+        neongammon: Some(sage.snapshot().clone()),
         tachiai: None,
         puretd: None,
     };

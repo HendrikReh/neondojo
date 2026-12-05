@@ -335,8 +335,8 @@ pub fn default_host_settings(gnubg_path: &str) -> AppSettings {
         gnubg_path: gnubg_path.to_string(),
         gnubg_threads: None,
         gnubg_play_threads: None,
-        open_sage_threads: None,
-        open_sage_play_threads: None,
+        neongammon_threads: None,
+        neongammon_play_threads: None,
         parallel_analysis_jobs: None,
         bearoff_direction: "right".into(),
     }
@@ -517,8 +517,8 @@ pub(crate) fn same_host_fields(a: &AppSettings, b: &AppSettings) -> bool {
     a.gnubg_path == b.gnubg_path
         && a.gnubg_threads == b.gnubg_threads
         && a.gnubg_play_threads == b.gnubg_play_threads
-        && a.open_sage_threads == b.open_sage_threads
-        && a.open_sage_play_threads == b.open_sage_play_threads
+        && a.neongammon_threads == b.neongammon_threads
+        && a.neongammon_play_threads == b.neongammon_play_threads
         && a.parallel_analysis_jobs == b.parallel_analysis_jobs
 }
 
@@ -526,8 +526,8 @@ fn copy_host_fields(from: &AppSettings, to: &mut AppSettings) {
     to.gnubg_path = from.gnubg_path.clone();
     to.gnubg_threads = from.gnubg_threads;
     to.gnubg_play_threads = from.gnubg_play_threads;
-    to.open_sage_threads = from.open_sage_threads;
-    to.open_sage_play_threads = from.open_sage_play_threads;
+    to.neongammon_threads = from.neongammon_threads;
+    to.neongammon_play_threads = from.neongammon_play_threads;
     to.parallel_analysis_jobs = from.parallel_analysis_jobs;
 }
 

@@ -6,7 +6,7 @@ mod feedback;
 mod forfeit;
 mod library;
 mod native;
-mod open_sage;
+mod neongammon;
 mod pause;
 mod repo;
 mod reports;
@@ -76,7 +76,7 @@ pub struct PlayEngine {
     pub top_two: bool,
     /// Named NeonGammon opponent policy pinned to the match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub difficulty: Option<crate::engines::SageDifficulty>,
+    pub difficulty: Option<crate::engines::NeonGammonDifficulty>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PlayStep {
@@ -484,7 +484,7 @@ pub struct CreatePlaySession {
     /// Selective 3-ply for NeonGammon's two leading checker candidates.
     pub play_top_two: Option<bool>,
     /// Named NeonGammon opponent policy for this match only.
-    pub play_difficulty: Option<crate::engines::SageDifficulty>,
+    pub play_difficulty: Option<crate::engines::NeonGammonDifficulty>,
 }
 
 impl CreatePlaySession {

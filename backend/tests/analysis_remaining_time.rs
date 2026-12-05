@@ -243,7 +243,7 @@ async fn timing_calibration_uses_saved_job_installation_and_plies(pool: PgPool) 
     let snapshot = neondojo::settings::EngineSnapshot {
         gnubg_threads: None,
         gnubg_move_filter: None,
-        open_sage: None,
+        neongammon: None,
         tachiai: None,
         puretd: None,
         engine_id: "gnubg".into(),

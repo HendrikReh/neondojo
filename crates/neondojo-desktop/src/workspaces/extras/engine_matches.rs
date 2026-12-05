@@ -192,18 +192,8 @@ impl From<&EngineInfo> for DuelEngineOption {
     }
 }
 
-pub fn duel_depths_for_engine(engine_id: &str, engines: &[DuelEngineOption]) -> Vec<i32> {
+pub fn duel_depths_for_engine(engine_id: &str, _engines: &[DuelEngineOption]) -> Vec<i32> {
     engine_depths(engine_id, "duel")
-        .into_iter()
-        .filter(|&depth| {
-            engine_id != "neongammon"
-                || depth != 1
-                || engines
-                    .iter()
-                    .find(|e| e.id == engine_id)
-                    .is_some_and(|e| e.plies.contains(&1))
-        })
-        .collect()
 }
 
 fn is_series_active(status: &str) -> bool {
@@ -2299,7 +2289,7 @@ mod tests {
                 id: "neongammon".into(),
                 name: "NeonGammon (native)".into(),
                 available: true,
-                plies: vec![2, 3, 4],
+                plies: vec![1, 2, 3, 4],
             },
         ];
         let (window, dialog) = open_series_setup(cx, SeriesDraft::default(), engines);
@@ -2327,7 +2317,7 @@ mod tests {
                 window
                     .within(b_strength)
                     .try_find_by_label("1-ply")
-                    .is_none()
+                    .is_some()
             );
             assert!(
                 window
@@ -2335,7 +2325,7 @@ mod tests {
                     .try_find_by_label("5-ply")
                     .is_none()
             );
-            window.within(b_strength).click(2usize, cx);
+            window.within(b_strength).click(3usize, cx);
             window.render_frame(cx);
             let req = dialog.read(cx).draft.to_create_request().unwrap();
             assert_eq!((req.a.engine_id.as_str(), req.a.plies), ("gnubg", 5));
@@ -2360,7 +2350,6 @@ mod tests {
             );
             dialog.update(cx, |dlg, cx| {
                 dlg.engines[1].available = true;
-                dlg.engines[1].plies.push(1);
                 cx.notify();
             });
             window.render_frame(cx);

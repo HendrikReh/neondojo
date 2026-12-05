@@ -1,12 +1,10 @@
 //! NeonGammon (native) profiles and, with the assets, its analyses.
-use neondojo::engines::{SageEngine, SageSnapshot};
+use neondojo::engines::{NeonGammonEngine, NeonGammonSnapshot};
 
-fn snapshot() -> SageSnapshot {
-    SageSnapshot {
+fn snapshot() -> NeonGammonSnapshot {
+    NeonGammonSnapshot {
         artifact_fingerprint: "a".repeat(64),
-        one_ply_verified: false,
-        rollouts: None,
-        ..SageSnapshot::native(2, 2)
+        ..NeonGammonSnapshot::native(2, 2)
     }
 }
 
@@ -16,18 +14,18 @@ fn unsupported_profiles_are_rejected_before_starting_the_engine() {
         let mut value = snapshot();
         value.plies = plies;
         value.threads = threads;
-        assert!(SageEngine::new(value).is_err());
+        assert!(NeonGammonEngine::new(value).is_err());
     }
     let mut value = snapshot();
     value.artifact_fingerprint.clear();
-    assert!(SageEngine::new(value).is_err());
+    assert!(NeonGammonEngine::new(value).is_err());
 }
 
 #[test]
-fn custom_thread_count_is_part_of_the_sage_profile() {
+fn custom_thread_count_is_part_of_the_neongammon_profile() {
     let mut profile = snapshot();
     profile.threads = 64;
-    let engine = SageEngine::new(profile).unwrap();
+    let engine = NeonGammonEngine::new(profile).unwrap();
     assert_eq!(engine.snapshot().threads, 64);
     assert!(engine.saved_version().unwrap().contains("threads 64"));
 }
@@ -35,7 +33,7 @@ fn custom_thread_count_is_part_of_the_sage_profile() {
 #[tokio::test]
 async fn unsupported_probes_fail_explicitly() {
     for (plies, threads) in [(5, 2), (2, 1)] {
-        let error = SageEngine::probe(plies, threads).await.unwrap_err();
+        let error = NeonGammonEngine::probe(plies, threads).await.unwrap_err();
         assert!(!error.to_string().is_empty());
     }
 }
@@ -44,10 +42,10 @@ async fn unsupported_probes_fail_explicitly() {
 #[ignore = "requires the NeonGammon assets; no database"]
 async fn native_checker_cube_and_match_analysis() {
     for (depth, threads) in [(1, 2), (2, 6)] {
-        let profile = SageEngine::probe(depth, threads).await.unwrap();
+        let profile = NeonGammonEngine::probe(depth, threads).await.unwrap();
         assert!(profile.has_verified_release_fingerprint());
         assert_eq!(profile.threads, threads);
-        let engine = SageEngine::new(profile).unwrap();
+        let engine = NeonGammonEngine::new(profile).unwrap();
         let version = engine.version().await.unwrap();
         assert!(
             version.contains(&format!("{depth}ply"))
@@ -93,7 +91,7 @@ async fn native_checker_cube_and_match_analysis() {
 #[tokio::test]
 #[ignore = "requires the NeonGammon assets"]
 async fn native_long_match_evaluates_only_games_with_supported_away_scores() {
-    let engine = SageEngine::new(SageEngine::probe(2, 2).await.unwrap()).unwrap();
+    let engine = NeonGammonEngine::new(NeonGammonEngine::probe(2, 2).await.unwrap()).unwrap();
     let source = concat!(
         "(;GM[6]MI[length:31][ws:5][bs:5]RE[W+1R];W[31hefe])",
         "(;GM[6]MI[length:31][ws:6][bs:5]RE[B+1R];W[31hefe])",
@@ -114,7 +112,7 @@ async fn native_long_match_evaluates_only_games_with_supported_away_scores() {
 #[tokio::test]
 #[ignore = "requires the NeonGammon assets; no database"]
 async fn native_reference_game_five_full_coverage() {
-    let engine = SageEngine::new(SageEngine::probe(2, 4).await.unwrap()).unwrap();
+    let engine = NeonGammonEngine::new(NeonGammonEngine::probe(2, 4).await.unwrap()).unwrap();
     let source = neondojo::benchmarks::REFERENCE_SGF;
     let result = engine.analyze_game(source, 5, 2).await.unwrap();
     assert!(!result.decisions.is_empty());
@@ -124,17 +122,7 @@ async fn native_reference_game_five_full_coverage() {
 fn one_ply_snapshot_preserves_its_exact_depth() {
     let mut profile = snapshot();
     profile.plies = 1;
-    profile.one_ply_verified = true;
-    let engine = SageEngine::new(profile).unwrap();
+    let engine = NeonGammonEngine::new(profile).unwrap();
     assert_eq!(engine.snapshot().plies, 1);
     assert!(engine.saved_version().unwrap().contains("1ply"));
-}
-
-#[test]
-fn legacy_snapshot_does_not_authorize_one_ply() {
-    let legacy = snapshot();
-    let mut value = serde_json::to_value(&legacy).unwrap();
-    value["plies"] = serde_json::json!(1);
-    let profile = serde_json::from_value(value).unwrap();
-    assert!(SageEngine::new(profile).is_err());
 }

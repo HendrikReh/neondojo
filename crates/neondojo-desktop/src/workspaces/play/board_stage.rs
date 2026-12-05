@@ -162,10 +162,10 @@ const PLAYER_CHECKER_SIZE: f32 = 28.0;
 pub fn bot_engine_label(locale: Locale, session: &PlaySession) -> String {
     let strength = if let Some(diff) = session.engine.difficulty {
         let key = match diff {
-            neondojo::engines::SageDifficulty::Beginner => "beginner",
-            neondojo::engines::SageDifficulty::Casual => "casual",
-            neondojo::engines::SageDifficulty::Intermediate => "intermediate",
-            neondojo::engines::SageDifficulty::FullStrength => "full_strength",
+            neondojo::engines::NeonGammonDifficulty::Beginner => "beginner",
+            neondojo::engines::NeonGammonDifficulty::Casual => "casual",
+            neondojo::engines::NeonGammonDifficulty::Intermediate => "intermediate",
+            neondojo::engines::NeonGammonDifficulty::FullStrength => "full_strength",
         };
         I18n::t(locale, "play", key).to_string()
     } else if session.engine.top_two {

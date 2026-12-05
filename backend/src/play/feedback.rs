@@ -537,8 +537,8 @@ pub(super) async fn analyze_decision(
     path: &str,
 ) -> anyhow::Result<Vec<PlayAlternative>> {
     let engine = match session.analysis_engine(path)?.interactive() {
-        crate::engines::AnalysisEngine::OpenSage(engine) => {
-            return super::open_sage::alternatives(session, &engine).await;
+        crate::engines::AnalysisEngine::NeonGammon(engine) => {
+            return super::neongammon::alternatives(session, &engine).await;
         }
         crate::engines::AnalysisEngine::TachiAi(engine) => {
             return tachiai_alternatives(session, &engine).await;

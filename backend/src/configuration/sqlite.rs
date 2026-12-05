@@ -87,8 +87,8 @@ pub(crate) fn settings(db: &Connection) -> rusqlite::Result<(AppSettings, Option
                 gnubg_path: row.get("gnubg_path")?,
                 gnubg_threads: row.get("gnubg_threads")?,
                 gnubg_play_threads: row.get("gnubg_play_threads")?,
-                open_sage_threads: row.get("open_sage_threads")?,
-                open_sage_play_threads: row.get("open_sage_play_threads")?,
+                neongammon_threads: row.get("neongammon_threads")?,
+                neongammon_play_threads: row.get("neongammon_play_threads")?,
                 parallel_analysis_jobs: row.get("parallel_analysis_jobs")?,
                 bearoff_direction: row.get("bearoff_direction")?,
             };
@@ -106,17 +106,17 @@ pub(crate) fn save_host_settings(
 ) -> rusqlite::Result<()> {
     db.execute(
         "UPDATE app_settings SET version = ?1 + 1, gnubg_path = ?2, gnubg_version = ?3,
-             gnubg_threads = ?4, open_sage_threads = ?5, gnubg_play_threads = ?6,
-             open_sage_play_threads = ?7, parallel_analysis_jobs = ?8
+             gnubg_threads = ?4, neongammon_threads = ?5, gnubg_play_threads = ?6,
+             neongammon_play_threads = ?7, parallel_analysis_jobs = ?8
          WHERE singleton = 1",
         (
             settings.version,
             &settings.gnubg_path,
             gnubg_version,
             settings.gnubg_threads,
-            settings.open_sage_threads,
+            settings.neongammon_threads,
             settings.gnubg_play_threads,
-            settings.open_sage_play_threads,
+            settings.neongammon_play_threads,
             settings.parallel_analysis_jobs,
         ),
     )?;
