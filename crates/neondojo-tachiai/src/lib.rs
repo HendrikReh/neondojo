@@ -23,7 +23,9 @@
 //!   statistics, in money and match play; `tests/rollout.rs`).
 //!
 //! [`Evaluator::rank_plays`] and [`Evaluator::analyze_cube`] combine them
-//! for an analysis (see [`analysis`] for what is not compared with BGBlitz).
+//! for an analysis. The values and the order of the checker plays match
+//! BGBlitz's analyser bit for bit too ([`Evaluator::best_plays`];
+//! `tests/analysis.rs`).
 
 mod activation;
 pub mod analysis;

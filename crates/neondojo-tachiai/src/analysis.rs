@@ -2,12 +2,20 @@
 //! cubeful equity and cube decisions, both normalised to the current cube
 //! (match winning chances converted to EMG).
 //!
-//! BGBlitz's analyser runs the search ([`Evaluator::choose_move`],
-//! [`Evaluator::evaluate_ply`]) and turns each result into a cubeful value
-//! with the cube model before the roll. That second step for checker
-//! plays (the cube model applied to the position after each play, with
-//! the opponent on roll) has not been compared with BGBlitz; the search
-//! and the cube model it combines have.
+//! BGBlitz's analyser (`bgblitz.play.TachiAIPosEvaluator`) runs the search
+//! ([`Evaluator::choose_move`], [`Evaluator::evaluate_ply`]) and turns each
+//! result into a cubeful value with the cube model before the roll.
+//!
+//! For a checker play `getBestMoves` asks the cube model twice about the
+//! position after the play: once as if the mover were still on roll, once
+//! with the opponent on roll. The play is worth the opponent's cubeful
+//! equity, turned to the mover's view, when the opponent doubles or
+//! redoubles; otherwise it keeps the value of the first question. The list
+//! is then ordered by that value, plays of equal value by their cubeless
+//! one. Without the cube the plays keep the order of the search.
+//! `tests/analysis.rs` compares both with BGBlitz.
+
+use std::cmp::Ordering;
 
 use crate::{
     Board, CubeDecision, CubeState, Emg, Equity, Evaluator, MatchContext, MetError, Play,
@@ -67,9 +75,8 @@ pub struct CubeAnalysis {
     pub evaluation: SearchEquity,
 }
 
-/// `equity` as seen by the other side: probabilities swapped, equity
-/// negated. The match equity is dropped for the caller to compute from the
-/// other side's view.
+/// `Equity.switchView()`: `equity` as seen by the other side:
+/// probabilities swapped, equity negated, the match winning chance turned.
 fn other_view(equity: &SearchEquity) -> SearchEquity {
     let e = &equity.equity;
     SearchEquity {
@@ -83,17 +90,41 @@ fn other_view(equity: &SearchEquity) -> SearchEquity {
             equity: -e.equity,
         },
         std_dev: equity.std_dev,
-        match_equity: None,
+        match_equity: equity.match_equity.map(|mwc| 1.0 - mwc),
+    }
+}
+
+/// A play with what BGBlitz orders its list by.
+struct Valued {
+    ranked: RankedPlay,
+    /// `Equity.getCubeful()`: the cubeful equity (money) or match winning
+    /// chance.
+    cubeful: f64,
+    /// `Equity.getEffectiveEquity(true)`: the cubeless equity (money) or
+    /// match winning chance.
+    cubeless: f64,
+}
+
+/// `(int) Math.signum(b - a)` as an ordering: the larger value first.
+fn descending(a: f64, b: f64) -> Ordering {
+    let d = b - a;
+    if d > 0.0 {
+        Ordering::Greater
+    } else if d < 0.0 {
+        Ordering::Less
+    } else {
+        Ordering::Equal
     }
 }
 
 impl Evaluator {
     /// The plays of `on_roll` for `dice` that BGBlitz's search keeps to
-    /// the end at `ply` ([`Evaluator::search_plays`]), ranked by
+    /// the end at `ply` ([`Evaluator::search_plays`]), valued as
+    /// [`Evaluator::best_plays`] values them and ranked by
     /// [`RankedPlay::equity`], best first. Empty when no checker can move.
     /// The search picks the plays as BGBlitz does (by cubeless equity, or
     /// match equity in match play); `cubeful` then values each one with
-    /// the cube model, the opponent on roll.
+    /// the cube model.
     ///
     /// # Errors
     ///
@@ -108,13 +139,36 @@ impl Evaluator {
         cubeful: bool,
     ) -> Result<Vec<RankedPlay>, MetError> {
         let plays = self.search_plays(board, on_roll, dice, ply, scoring.game());
-        let mut ranked = plays
-            .into_iter()
-            .map(|play| self.ranked(play, on_roll, scoring, cubeful))
-            .collect::<Result<Vec<_>, MetError>>()?;
-        // Stable: ties keep the search's order.
-        ranked.sort_by(|a, b| b.equity.total_cmp(&a.equity));
+        let mut ranked = self.listed(plays, on_roll, scoring, cubeful)?;
+        if !cubeful {
+            // The search's order follows the match winning chance, plays
+            // within 1e-6 of each other the money equity. Stable: ties
+            // keep the search's order.
+            ranked.sort_by(|a, b| b.equity.total_cmp(&a.equity));
+        }
         Ok(ranked)
+    }
+
+    /// `TachiAIPosEvaluator.getBestMoves`: the best `results` plays of
+    /// `on_roll` for `dice` at `ply` ([`Evaluator::choose_move`]), valued
+    /// and ordered as a BGBlitz analysis lists them.
+    ///
+    /// # Errors
+    ///
+    /// When the match equity table has no value for the score.
+    #[allow(clippy::too_many_arguments)]
+    pub fn best_plays(
+        &self,
+        board: &Board,
+        on_roll: Side,
+        dice: (i32, i32),
+        ply: u32,
+        results: usize,
+        scoring: &Scoring,
+        cubeful: bool,
+    ) -> Result<Vec<RankedPlay>, MetError> {
+        let plays = self.choose_move(board, on_roll, on_roll, dice, ply, results, scoring.game());
+        self.listed(plays, on_roll, scoring, cubeful)
     }
 
     /// The position `after` a play of `mover`, valued at `ply` as
@@ -139,55 +193,101 @@ impl Evaluator {
             equity,
             ply,
         };
-        self.ranked(play, mover, scoring, cubeful)
+        Ok(self.valued(play, mover, scoring, cubeful)?.ranked)
     }
 
-    fn ranked(
+    /// The search's `plays` as BGBlitz lists them: with the cube ordered
+    /// by cubeful value, equal ones by the cubeless value (a stable sort,
+    /// as Java's); without it in the search's order.
+    fn listed(
+        &self,
+        plays: Vec<Play>,
+        mover: Side,
+        scoring: &Scoring,
+        cubeful: bool,
+    ) -> Result<Vec<RankedPlay>, MetError> {
+        let mut valued = plays
+            .into_iter()
+            .map(|play| self.valued(play, mover, scoring, cubeful))
+            .collect::<Result<Vec<_>, MetError>>()?;
+        if cubeful {
+            valued.sort_by(|a, b| {
+                descending(a.cubeful, b.cubeful).then(descending(a.cubeless, b.cubeless))
+            });
+        }
+        Ok(valued.into_iter().map(|v| v.ranked).collect())
+    }
+
+    fn valued(
         &self,
         play: Play,
         mover: Side,
         scoring: &Scoring,
         cubeful: bool,
-    ) -> Result<RankedPlay, MetError> {
-        Ok(RankedPlay {
-            equity: self.play_equity(&play, mover, scoring, cubeful)?,
-            probabilities: play.equity.equity,
-            play,
+    ) -> Result<Valued, MetError> {
+        let cubeless = match scoring.game() {
+            Some(game) => play
+                .equity
+                .match_equity
+                .unwrap_or_else(|| game.match_equity(&play.equity.equity, mover)),
+            None => play.equity.equity.equity,
+        };
+        let value = if cubeful {
+            self.cubeful_value(&play, mover, scoring, cubeless)?
+        } else {
+            cubeless
+        };
+        Ok(Valued {
+            ranked: RankedPlay {
+                equity: match scoring.emg(mover) {
+                    Some(emg) => emg.to_money(value),
+                    None => value,
+                },
+                probabilities: play.equity.equity,
+                play,
+            },
+            cubeful: value,
+            cubeless,
         })
     }
 
-    fn play_equity(
+    /// `TachiAIPosEvaluator.a(MoveEquityPair[], ...)` for one play: its
+    /// cubeful equity (money) or match winning chance for `mover`.
+    /// `cubeless` is the mover's cubeless match winning chance.
+    fn cubeful_value(
         &self,
         play: &Play,
         mover: Side,
         scoring: &Scoring,
-        cubeful: bool,
+        cubeless: f64,
     ) -> Result<f64, MetError> {
-        let mover_emg = scoring.emg(mover);
-        let cubeless = |e: &SearchEquity| match (scoring.game(), mover_emg) {
-            (Some(game), Some(emg)) => emg.to_money(
-                e.match_equity
-                    .unwrap_or_else(|| game.match_equity(&e.equity, mover)),
-            ),
-            _ => e.equity.equity,
-        };
-        if !cubeful || play.position.is_game_over() {
-            return Ok(cubeless(&play.equity));
-        }
+        let after = &play.position;
         let opponent = mover.opponent();
-        let theirs = other_view(&play.equity);
         Ok(match scoring {
             Scoring::Money { cube, jacoby } => {
-                -self
-                    .money_cube_decision(&play.position, opponent, &theirs, *cube, *jacoby)
-                    .cubeful
+                let mine = &play.equity;
+                let theirs = other_view(mine);
+                let own = self.money_cube_decision(after, mover, mine, *cube, *jacoby);
+                let reply = self.money_cube_decision(after, opponent, &theirs, *cube, *jacoby);
+                if reply.is_double() {
+                    -reply.cubeful
+                } else {
+                    own.cubeful
+                }
             }
             Scoring::Match { game, owner } => {
-                let decision =
-                    self.match_cube_decision(&play.position, opponent, &theirs, game, *owner)?;
-                mover_emg
-                    .expect("match play has an EMG")
-                    .to_money(1.0 - decision.cubeful)
+                let mine = SearchEquity {
+                    match_equity: Some(cubeless),
+                    ..play.equity
+                };
+                let theirs = other_view(&mine);
+                let own = self.match_cube_decision(after, mover, &mine, game, *owner)?;
+                let reply = self.match_cube_decision(after, opponent, &theirs, game, *owner)?;
+                if reply.is_double() {
+                    1.0 - reply.cubeful
+                } else {
+                    own.cubeful
+                }
             }
         })
     }
@@ -253,7 +353,7 @@ mod tests {
         assert_eq!(o.equity.gammon_lost, 0.2);
         assert_eq!(o.equity.equity, -0.305);
         assert_eq!(o.std_dev, 0.3);
-        assert_eq!(o.match_equity, None);
+        assert_eq!(o.match_equity, Some(1.0 - 0.55));
         assert_eq!(other_view(&o).equity, e.equity);
     }
 }
