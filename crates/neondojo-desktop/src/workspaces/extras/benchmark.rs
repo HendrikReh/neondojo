@@ -2221,7 +2221,7 @@ mod tests {
                 cx.notify();
             });
             window.render_frame(cx);
-            window.within(engines).click(2usize, cx);
+            window.within(engines).click(3usize, cx);
             window.render_frame(cx);
             assert_eq!(workspace.read(cx).engine_id, "tachiai");
             assert_ne!(window.find("bench-analysis-ply-4").disabled(), Some(true));
