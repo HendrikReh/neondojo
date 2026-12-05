@@ -37,24 +37,10 @@ const ANALYSED: &str = "analysis-game1.sgf";
 /// A match in an unfinished competition, see the browse seed.
 const COMPETITION: &str = "WC2014.xg";
 
-/// A NeonGammon installation whose interpreter only has to exist, and the
-/// version its verified snapshot reports at 4 plies.
-fn sage(dir: &std::path::Path) -> (SageSnapshot, String) {
-    let python = dir.join("python");
-    std::fs::write(&python, "#!/bin/sh\nexit 1\n").unwrap();
-    let installed = SageSnapshot {
-        python: python.to_str().unwrap().into(),
-        package_version: "3.1.0".into(),
-        artifact_fingerprint: "26e7701c27c6c5e0cd3cc864768e27675f0d72149c2ad545ffb0c5293ff705d5"
-            .into(),
-        threads: 2,
-        plies: 2,
-        adapter_version: 1,
-        one_ply_verified: true,
-        rollouts: None,
-        cubeless: false,
-        native: false,
-    };
+/// The NeonGammon (native) profile, and the version its snapshot reports
+/// at 4 plies.
+fn sage() -> (SageSnapshot, String) {
+    let installed = SageSnapshot::native(2, 2);
     let version = SageEngine::new(SageSnapshot {
         plies: 4,
         threads: crate::settings::sage_default_analysis_threads(),
@@ -97,33 +83,26 @@ pub(super) fn removed_source_copy(id: Uuid) -> String {
 /// A match the seed takes the game catalog from.
 const UNCATALOGED: &str = "tutorial.bgf";
 
-/// Add to the browse seed a NeonGammon installation with a benchmark on
+/// Add to the browse seed a NeonGammon (native) benchmark on
 /// this machine; running match jobs whose remaining time is estimated from
 /// observed moves, from the benchmark alone, and not at all, one on a stale
 /// attempt and one whose lease expired; and finished jobs that the latest
 /// job and the comparison runs have to tell apart. Returns the NeonGammon
-/// installation at the benchmark's depth and its version.
-async fn seed_analysis(pool: &PgPool, dir: &std::path::Path) -> (SageSnapshot, String) {
-    let (installed, version) = sage(dir);
-    sqlx::query(
-        "UPDATE engine_installations SET python_path = $1, snapshot = $2 WHERE engine_id = 'bgsage'",
-    )
-    .bind(&installed.python)
-    .bind(sqlx::types::Json(&installed))
-    .execute(pool)
-    .await
-    .unwrap();
+/// profile at the benchmark's depth and its version.
+async fn seed_analysis(pool: &PgPool) -> (SageSnapshot, String) {
+    let (installed, version) = sage();
     // An older matching run, the matching run, and newer runs that each
     // differ in one column the estimate has to match. Their rates tell them
     // apart.
-    let python = installed.python.as_str();
+    let native = crate::engines::SageEngine::new(installed.clone()).unwrap();
+    let native = native.binary();
     for (engine, version, path, plies, rate) in [
-        ("bgsage", version.as_str(), python, 4, 1400.0),
-        ("bgsage", version.as_str(), python, 4, 1260.0),
-        ("bgsage", version.as_str(), "/other/python", 4, 3000.0),
-        ("bgsage", "other version", python, 4, 3100.0),
-        ("bgsage", version.as_str(), python, 2, 3200.0),
-        ("gnubg", version.as_str(), python, 4, 3300.0),
+        ("neongammon", version.as_str(), native, 4, 1400.0),
+        ("neongammon", version.as_str(), native, 4, 1260.0),
+        ("neongammon", version.as_str(), "/other/engine", 4, 3000.0),
+        ("neongammon", "other version", native, 4, 3100.0),
+        ("neongammon", version.as_str(), native, 2, 3200.0),
+        ("gnubg", version.as_str(), native, 4, 3300.0),
     ] {
         crate::benchmarks::seed_completed_run(pool, engine, version, path, plies, rate).await;
     }
@@ -288,7 +267,7 @@ struct Seeded {
     /// The player and dice of each position of the analysed game.
     positions: Vec<(i32, [i32; 2])>,
     position_job: Uuid,
-    /// The NeonGammon installation at the benchmark's depth, and its version.
+    /// The NeonGammon profile at the benchmark's depth, and its version.
     sage: (SageSnapshot, String),
     /// The second games of the seeded running jobs' matches.
     xg_second: Vec<(i32, [i32; 2])>,
@@ -494,7 +473,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             EstimateQuery {
                 plies: Some(4),
                 game_no: None,
-                engine_id: Some("bgsage".into()),
+                engine_id: Some("neongammon".into()),
             },
         ),
         (
@@ -503,7 +482,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             EstimateQuery {
                 plies: Some(4),
                 game_no: Some(2),
-                engine_id: Some("bgsage".into()),
+                engine_id: Some("neongammon".into()),
             },
         ),
         (
@@ -520,7 +499,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             EstimateQuery {
                 plies: Some(5),
                 game_no: None,
-                engine_id: Some("bgsage".into()),
+                engine_id: Some("neongammon".into()),
             },
         ),
         (
@@ -561,7 +540,7 @@ async fn scenario(facade: &BackendFacade, t: &mut Transcript, at: &Seeded) {
             "latest of NeonGammon",
             at.results,
             None,
-            Some(MatchAnalysisEngine::Bgsage),
+            Some(MatchAnalysisEngine::NeonGammonNative),
         ),
         ("latest of a game outside", at.results, Some(9), None),
         ("latest in a competition", at.competition, None, None),
@@ -1235,10 +1214,8 @@ const TABLES: [(&str, &str, &str); 6] = [
 /// with `gnubg` as the engine, and require the same answers and tables.
 async fn compare(pool: PgPool, gnubg: &str) -> (parity::OnLibrary, Transcript) {
     assert_eq!(SOURCES.len(), 8);
-    let dir = std::env::temp_dir().join(format!("neondojo-match-analysis-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
     seed(&pool).await;
-    let sage = seed_analysis(&pool, &dir).await;
+    let sage = seed_analysis(&pool).await;
     let at = seeded(&pool, sage).await;
     let library = parity::OnLibrary::transferred(&pool, gnubg, |state| state).await;
 
@@ -1268,7 +1245,6 @@ async fn compare(pool: PgPool, gnubg: &str) -> (parity::OnLibrary, Transcript) {
     }
     parity::require_same(&found, &expected);
     covered(&found, &at);
-    std::fs::remove_dir_all(&dir).ok();
     (library, found)
 }
 

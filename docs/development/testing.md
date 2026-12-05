@@ -23,7 +23,7 @@ DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
   cargo test -p neondojo --test integration position_browser::
 ```
 
-The filter matches substrings, so `play::` also selects `open_sage_play::` and `settings::` also selects `open_sage_settings::`. Exclude those with `--skip open_sage_play::` or `--skip open_sage_settings::` after `--`. Tests of all modules share one process. Use `--test-threads=1` for tests that need exclusive use of a process-wide resource, such as the NeonGammon worker described in [Local NeonGammon setup](../open-sage-local.md).
+The filter matches substrings, so `play::` also selects `open_sage_play::` and `settings::` also selects `open_sage_settings::`. Exclude those with `--skip open_sage_play::` or `--skip open_sage_settings::` after `--`. Tests of all modules share one process. Use `--test-threads=1` for tests that need exclusive use of a process-wide resource, such as the NeonGammon workers described in [NeonGammon (native)](../open-sage-local.md#engine-behavior).
 
 [cargo-nextest](https://nexte.st/) runs each test in its own process and in parallel across test binaries. With nextest installed, `cargo nextest run --workspace` replaces `cargo test --workspace` and does not run doctests; `-E 'binary(integration) & test(/^play::/)'` selects exactly the `play` module of the integration tests. On November 21, 2026, on the Mac mini M4 Pro, the default suite of 604 tests took 56 s with `cargo test` and 54 s with nextest, after the build. With one binary per test file, `cargo test` had needed 100 s. After a change in the library, rebuilding the tests took 4.0 s instead of 6.3 s.
 
@@ -43,7 +43,7 @@ The default checks cover formatting, workspace Clippy with warnings denied, work
 
 `--standalone` builds the signed standalone bundle with SQLite 3.51.3, compares all 738 WC2014 decisions against a disposable native PostgreSQL 16 library, and runs the SQLite integration suite and the live GPUI reviewer test. Homebrew `postgresql@16` supplies the parity server. The bundle is available at `target/local-desktop/NeonDojo Standalone.app` in the verification checkout. To test Finder launch, run the signed app with a disposable library using `--sqlite-library`.
 
-`--neongammon` probes the pinned 1-ply and 2-ply wheel and runs live checker, cube, and match analysis. Python 3.12 creates a reusable environment under `target/` and installs the wheels from the [requirements lock](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/requirements-macos-arm64.lock) with every SHA-256 hash checked. Pip cannot download the release wheel itself, because the NeonGammon repository is private. The script takes the wheels of the [local installation](../open-sage-local.md#download-the-two-wheels) in `local-data/neongammon-<version>/wheels` of the main checkout. If they are missing, it downloads the release wheel with the authenticated GitHub CLI. Set `NEONDOJO_SAGE_PYTHON` to use an installed interpreter with the pinned build instead.
+`--neongammon` runs NeonGammon (native) on the pinned 4.1.0 assets: live checker, cube, and match analysis (`open_sage::native_checker_cube_and_match_analysis`) and the comparison with the wheel's recorded answers (`native_matches_the_recorded_wheel`), both in release. It needs the wheel only for its networks and bearoff database. Python 3.12 creates a reusable environment under `target/` and installs the wheels from the [requirements lock](https://github.com/HendrikReh/neondojo/blob/main/tools/open-sage/requirements-macos-arm64.lock) with every SHA-256 hash checked. Pip cannot download the release wheel itself, because the NeonGammon repository is private. The script takes the wheels of the [local installation](../open-sage-local.md#download-the-two-wheels) in `local-data/neongammon-<version>/wheels` of the main checkout. If they are missing, it downloads the release wheel with the authenticated GitHub CLI. Set `NEONDOJO_NEONGAMMON_ASSETS` to an assets directory to skip the environment. [Parity with the 4.1.0 wheel](../open-sage-local.md#parity-with-the-410-wheel)
 
 `--tachiai` runs the [TachiAI checks against BGBlitz](#tachiai-checks-against-bgblitz) in a release build and fails if one of them cannot run. The workspace tests include the same checks, but they skip without BGBlitz or its results, which a clean verification checkout never holds. The option reads the results from `local-data/tachiai-oracle` of the main checkout; set `TACHIAI_ORACLE_DIR` to use another directory. It needs BGBlitz in `/Applications/BGBlitz` (`BGBLITZ_HOME` selects another install).
 
@@ -194,14 +194,14 @@ In the default PostgreSQL suite, `review_decisions::review_query_plans_use_the_c
 
 ### NeonGammon checker rollout reference
 
-Set `NEONDOJO_SAGE_PYTHON` to the verified 4.0.0 interpreter. This test runs both checker comparisons through the local job worker. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
+The test needs the NeonGammon assets, which a checkout finds automatically. It runs both checker comparisons through the local job worker on NeonGammon (native) and checks the equity gaps against the published 3.2.2 reference intervals. [NeonGammon #54](https://github.com/HendrikReh/neongammon/issues/54)
 
 ```sh
 DATABASE_URL=postgres://neondojo:neondojo_local@127.0.0.1:54329/postgres \
   cargo test -p neondojo --test integration position_rollouts::checker_comparison_issue_54 -- --ignored --nocapture
 ```
 
-The [SGF fixture](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/rollout-54.sgf) reproduces `xs7BgCGY88gDQA:cAmvAAAAAAAE`. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.
+The [SGF fixture](https://github.com/HendrikReh/neondojo/blob/main/backend/tests/fixtures/rollout-54.sgf) reproduces `xs7BgCGY88gDQA:cAmvAAAAAAAE`. The table shows the first move’s cubeful equity minus the second’s, with approximate 95% intervals. The values were recorded with the retired Python engine, NeonGammon 4.0.0. Each candidate played full games with 2-ply checker and cube decisions, the bundled bearoff database, and four threads. NeonDojo used base seed 1 and independent streams per candidate. The published 3.2.2 reference uses different seeds.
 
 | First move minus second move | 1,296 games per candidate | 20,736 games per candidate |
 | --- | --- | --- |
@@ -325,14 +325,13 @@ GNUBG_BIN=/absolute/path/to/gnubg \
 
 ### Engine Duel process reuse
 
-The native regression plays a three-point match using dice seed 13, NeonGammon at 2-ply versus 3-ply, and four threads per side. It counts Python worker starts separately for each depth and GNUbg rules processes per game. It checks the saved checker evaluations and per-side move counts, then prints hashes of the played decisions and imported evaluations for comparison across builds.
+The native regression plays a three-point match using dice seed 13, NeonGammon (native) at 2-ply versus 3-ply, and four threads per side. It counts GNUbg rules processes per game, checks the saved checker evaluations and per-side move counts, then prints hashes of the played decisions and imported evaluations for comparison across builds. It needs GNUbg with embedded Python and the NeonGammon assets.
 
 ```sh
-NEONDOJO_SAGE_PYTHON=/path/to/venv/bin/python \
-cargo test -p neondojo --lib two_neongammon_depths_reuse_workers -- --ignored --nocapture
+cargo test -p neondojo --lib two_neongammon_depths_use_one_rules_process_per_game -- --ignored --nocapture
 ```
 
-On November 25, 2026, four local runs per version on an Apple M4 Pro used NeonGammon 3.1.2 and GNUbg 1.08.003 (20261117). Wall time covers one completed duel, including worker startup and SGF retention. The initial installation probes run before timing begins.
+The measurement below predates NeonGammon (native): it counted the Python engine's worker processes, which the native engine no longer starts. On November 25, 2026, four local runs per version on an Apple M4 Pro used NeonGammon 3.1.2 and GNUbg 1.08.003 (20261117). Wall time covers one completed duel, including worker startup and SGF retention. The initial installation probes run before timing begins.
 
 | Measurement | Before reuse | With reuse |
 |---|---:|---:|

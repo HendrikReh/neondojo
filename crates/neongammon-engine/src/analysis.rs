@@ -146,6 +146,8 @@ pub struct PostMove {
 pub struct Engine {
     pub(crate) model: Arc<Stage11>,
     pub(crate) bearoff: Option<Arc<BearoffDb>>,
+    /// Threads for the rolls of 2–4 ply searches; `None` searches serially.
+    pub(crate) pool: Option<Arc<rayon::ThreadPool>>,
 }
 
 impl Engine {
@@ -155,7 +157,28 @@ impl Engine {
 
     /// An engine over networks and a database other engines also use.
     pub fn shared(model: Arc<Stage11>, bearoff: Option<Arc<BearoffDb>>) -> Self {
-        Self { model, bearoff }
+        Self {
+            model,
+            bearoff,
+            pool: None,
+        }
+    }
+
+    /// The engine with its 2–4 ply searches spread over `threads` threads
+    /// (serial for 1). Results do not depend on the count: each node adds
+    /// its rolls' values in roll order. Rollouts keep their own threads.
+    pub fn with_search_threads(mut self, threads: usize) -> Result<Self, crate::EngineError> {
+        self.pool = if threads > 1 {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .thread_name(|i| format!("neongammon-search-{i}"))
+                .build()
+                .map_err(|e| crate::EngineError::Threads(e.to_string()))?;
+            Some(Arc::new(pool))
+        } else {
+            None
+        };
+        Ok(self)
     }
 
     pub fn model(&self) -> &Stage11 {

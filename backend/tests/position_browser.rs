@@ -478,16 +478,18 @@ async fn similar_practice_scores_with_neongammon_and_never_falls_back_to_gnubg(p
     .unwrap();
     std::fs::set_permissions(&gnubg, std::fs::Permissions::from_mode(0o755)).unwrap();
     let gnubg = gnubg.display().to_string();
-    sqlx::query("INSERT INTO app_settings(singleton,gnubg_path,analysis_engine,analysis_plies) VALUES(true,$1,'bgsage',2)")
+    sqlx::query("INSERT INTO app_settings(singleton,gnubg_path,analysis_engine,analysis_plies) VALUES(true,$1,'neongammon',2)")
         .bind(&gnubg)
         .execute(&pool)
         .await
         .unwrap();
     let app = api::router(AppState::new(pool, Engine::new(gnubg)));
     let uri = format!("/api/positions/{}/practice-score", positions[0].id);
-    // This test database has no verified NeonGammon installation. Practice
-    // evaluations run one at a time per process; wait for other tests' turns.
-    let (status, error) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+    // NeonGammon (native) scores when its assets are present and is
+    // unavailable otherwise. Practice evaluations run one at a time per
+    // process; wait for other tests' turns.
+    let assets = neondojo::engines::SageEngine::probe(2, 2).await.is_ok();
+    let (status, score) = tokio::time::timeout(std::time::Duration::from_secs(60), async {
         loop {
             let (status, body) = call(
                 app.clone(),
@@ -504,8 +506,13 @@ async fn similar_practice_scores_with_neongammon_and_never_falls_back_to_gnubg(p
     })
     .await
     .expect("another practice evaluation kept the engine busy");
-    assert_eq!(status, 503, "{error}");
-    assert_eq!(error["error"], "Exercise evaluation is unavailable");
+    if assets {
+        assert_eq!(status, 200, "{score}");
+        assert!(score["best_equity"].is_number(), "{score}");
+    } else {
+        assert_eq!(status, 503, "{score}");
+        assert_eq!(score["error"], "Exercise evaluation is unavailable");
+    }
     // A forced-pass check needs no engine; this position has a legal move.
     let (status, invalid) = call(app, "POST", &uri, Some(json!({"steps":[]}))).await;
     assert_eq!(status, 422, "{invalid}");

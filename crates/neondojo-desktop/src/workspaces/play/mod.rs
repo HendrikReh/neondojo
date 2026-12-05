@@ -2911,8 +2911,8 @@ pub(crate) mod tests {
         use neondojo::api::MatchAnalysisEngine;
         use setup_dialog::MatchStrength;
         let engines = [EngineInfo {
-            id: "bgsage".into(),
-            name: "NeonGammon".into(),
+            id: "neongammon".into(),
+            name: "NeonGammon (native)".into(),
             available: true,
             plies: vec![1, 2, 3, 4],
             difficulty_presets: Some(true),
@@ -2921,11 +2921,11 @@ pub(crate) mod tests {
             max_parallel_threads: None,
         }];
         let mut choices = PlaySetupChoices::default();
-        choices.select_engine(MatchAnalysisEngine::Bgsage, &engines);
+        choices.select_engine(MatchAnalysisEngine::NeonGammonNative, &engines);
         let top_two = MatchStrength::Depth(PlyStrength::TopTwo);
         choices.select_strength(top_two, &engines);
         let req = choices.to_create_request(&engines).unwrap();
-        assert_eq!(req.play_engine.as_deref(), Some("bgsage"));
+        assert_eq!(req.play_engine.as_deref(), Some("neongammon"));
         assert_eq!(
             (req.play_plies, req.play_top_two, req.play_difficulty),
             (Some(2), Some(true), None)
@@ -2936,7 +2936,7 @@ pub(crate) mod tests {
             &engines,
         );
         let req = choices.to_create_request(&engines).unwrap();
-        assert_eq!(req.play_engine.as_deref(), Some("bgsage"));
+        assert_eq!(req.play_engine.as_deref(), Some("neongammon"));
         assert_eq!(
             (req.play_plies, req.play_top_two, req.play_difficulty),
             (None, None, Some(SageDifficulty::Intermediate))

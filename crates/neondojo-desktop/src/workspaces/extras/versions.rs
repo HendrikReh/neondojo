@@ -3,8 +3,8 @@
 //! Features:
 //! - App logo, release/commit from `facade.version()` (sync, works even without DB),
 //!   tagline, copyright, and license
-//! - Independent GNUbg (`facade.check_gnubg`) & NeonGammon (`facade.get_open_sage`)
-//!   capability checks plus engine catalog inspection
+//! - Independent GNUbg (`facade.check_gnubg`) capability check plus engine
+//!   catalog inspection, which also reports the bundled NeonGammon (native)
 //! - Collapsible technical details with NeonGammon source commit link
 //! - Copy diagnostics to clipboard (`cx.write_to_clipboard`)
 //! - GitHub source link via `cx.open_url`
@@ -28,7 +28,7 @@ use gpui_kit::{
     base::StyledExt, div, prelude::FluentBuilder, px,
 };
 use neondojo::api::VersionInfo as BackendVersionInfo;
-use neondojo::settings::{EngineInfo, OpenSageInstallation};
+use neondojo::settings::EngineInfo;
 use neondojo_i18n::{I18n, Locale};
 
 pub const NEONDOJO_GITHUB_URL: &str = "https://github.com/HendrikReh/neondojo";
@@ -59,8 +59,6 @@ pub fn short_engine_version(engine_id: &str, details: Option<&str>) -> Option<St
         raw.strip_prefix("NeonGammon (native)")
             .unwrap_or(raw)
             .trim_start()
-    } else if engine_id == "bgsage" {
-        raw.strip_prefix("NeonGammon").unwrap_or(raw).trim_start()
     } else {
         raw
     };
@@ -84,8 +82,8 @@ pub fn format_diagnostics_clipboard(
     app_commit: Option<&str>,
     gnubg_details: Option<&str>,
     gnubg_available: bool,
-    sage_details: Option<&str>,
-    sage_available: bool,
+    neongammon_details: Option<&str>,
+    neongammon_available: bool,
     fork_url: Option<&str>,
 ) -> String {
     let unavailable = I18n::t(locale, "app", "versions.unavailable");
@@ -118,10 +116,10 @@ pub fn format_diagnostics_clipboard(
         ),
         format!(
             "NeonGammon: {}",
-            sage_details
+            neongammon_details
                 .filter(|d| !d.trim().is_empty())
                 .map(redact_postgres_uri)
-                .unwrap_or_else(|| if sage_available {
+                .unwrap_or_else(|| if neongammon_available {
                     available.to_string()
                 } else {
                     unavailable.to_string()
@@ -152,11 +150,9 @@ pub struct VersionInfoView {
     app_version: BackendVersionInfo,
     engines: Option<Vec<EngineInfo>>,
     gnubg_check: CheckStatus<String>,
-    sage_install: CheckStatus<OpenSageInstallation>,
     details_open: bool,
     copied_notice: bool,
     _gnubg_task: Option<Task<()>>,
-    _sage_task: Option<Task<()>>,
     _engines_task: Option<Task<()>>,
 }
 
@@ -171,11 +167,9 @@ impl VersionInfoView {
             app_version,
             engines: None,
             gnubg_check: CheckStatus::Idle,
-            sage_install: CheckStatus::Idle,
             details_open: false,
             copied_notice: false,
             _gnubg_task: None,
-            _sage_task: None,
             _engines_task: None,
         };
         view.refresh_all(cx);
@@ -192,7 +186,6 @@ impl VersionInfoView {
         if self.show_engines {
             self.load_engines_catalog(cx);
             self.run_gnubg_check(cx);
-            self.run_sage_check(cx);
         }
     }
 
@@ -246,34 +239,6 @@ impl VersionInfoView {
         }));
     }
 
-    /// Runs an independent NeonGammon installation status read (`facade.get_open_sage`).
-    fn run_sage_check(&mut self, cx: &mut Context<Self>) {
-        let locale = current_locale(cx);
-        let Some(read_task) =
-            spawn_facade_read(
-                cx,
-                move |facade| async move { facade.get_open_sage().await },
-            )
-        else {
-            return;
-        };
-        self.sage_install = CheckStatus::Checking;
-        cx.notify();
-
-        self._sage_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(res) = read_task.await else {
-                return;
-            };
-            let _ = this.update(cx, |v, cx| {
-                v.sage_install = match res {
-                    Ok(install) => CheckStatus::Ready(install),
-                    Err(err) => CheckStatus::Error(format_domain_error(locale, &err).into()),
-                };
-                cx.notify();
-            });
-        }));
-    }
-
     fn gnubg_info(&self) -> (bool, Option<String>) {
         match &self.gnubg_check {
             CheckStatus::Ready(ver) => (true, Some(ver.clone())),
@@ -292,36 +257,11 @@ impl VersionInfoView {
 
     /// The bundled native engine: no separate install check, the engine list
     /// probe already loads and verifies its assets.
-    fn native_info(&self) -> (bool, Option<String>) {
+    fn native_info(&self) -> (bool, Option<String>, Option<(String, String)>) {
         let eng = self
             .engines
             .as_ref()
             .and_then(|list| list.iter().find(|e| e.id == "neongammon"));
-        match eng {
-            Some(e) if e.available => (true, e.version.clone()),
-            _ => (false, None),
-        }
-    }
-
-    fn sage_info(&self) -> (bool, Option<String>, Option<(String, String)>) {
-        if let CheckStatus::Ready(install) = &self.sage_install
-            && let Some(snap) = &install.snapshot
-        {
-            let details = format!(
-                "NeonGammon {} · {} · {}",
-                snap.package_version,
-                &snap.artifact_fingerprint[..snap.artifact_fingerprint.len().min(12)],
-                snap.python
-            );
-            let fork = snap
-                .known_fork()
-                .map(|f| (f.repository.to_string(), f.revision.to_string()));
-            return (true, Some(details), fork);
-        }
-        let eng = self
-            .engines
-            .as_ref()
-            .and_then(|list| list.iter().find(|e| e.id == "bgsage"));
         match eng {
             Some(e) if e.available => (
                 true,
@@ -362,7 +302,7 @@ impl VersionInfoView {
     fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
         let locale = current_locale(cx);
         let (gnubg_avail, gnubg_details) = self.gnubg_info();
-        let (sage_avail, sage_details, fork) = self.sage_info();
+        let (native_avail, native_details, fork) = self.native_info();
         let fork_url = fork
             .as_ref()
             .map(|(repo, rev)| format!("https://github.com/{repo}/commit/{rev}"));
@@ -425,13 +365,13 @@ impl VersionInfoView {
                 fork_url: None,
             },
             neongammon: EngineDiagnostics {
-                available: sage_avail,
-                status: if sage_avail {
+                available: native_avail,
+                status: if native_avail {
                     "Ready".into()
                 } else {
                     "Unavailable".into()
                 },
-                version: sage_details,
+                version: native_details,
                 fork_url,
             },
             active_analysis_jobs: 0,
@@ -461,12 +401,9 @@ impl Render for VersionInfoView {
         let gnubg_short = short_engine_version("gnubg", gnubg_details.as_deref());
         let gnubg_checking = matches!(self.gnubg_check, CheckStatus::Checking);
 
-        let (sage_avail, sage_details, fork) = self.sage_info();
-        let sage_short = short_engine_version("bgsage", sage_details.as_deref());
+        let (native_avail, native_details, fork) = self.native_info();
         let (tachiai_avail, tachiai_source) = self.tachiai_info();
         let (puretd_avail, puretd_version) = self.puretd_info();
-        let sage_checking = matches!(self.sage_install, CheckStatus::Checking);
-        let (native_avail, native_details) = self.native_info();
         let native_short = short_engine_version("neongammon", native_details.as_deref());
         let native_checking = self.engines.is_none();
         let fork_url = fork
@@ -505,7 +442,6 @@ impl Render for VersionInfoView {
         };
 
         let ent_gnubg = entity.clone();
-        let ent_sage = entity.clone();
         let ent_details = entity.clone();
         let ent_copy = entity.clone();
         let show_engines = self.show_engines;
@@ -627,57 +563,6 @@ impl Render for VersionInfoView {
                                                 ),
                                         ),
                                 )
-                                // NeonGammon row
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .py(px(6.0))
-                                        .border_b_1()
-                                        .border_color(p.border)
-                                        .child(
-                                            div()
-                                                .text_label()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(p.text)
-                                                .child("NeonGammon"),
-                                        )
-                                        .child(
-                                            div()
-                                                .h_flex()
-                                                .items_center()
-                                                .gap(px(8.0))
-                                                .when_some(sage_short, |this, ver| {
-                                                    this.child(
-                                                        div()
-                                                            .mono_font()
-                                                            .text_body()
-                                                            .text_color(p.text)
-                                                            .child(ver),
-                                                    )
-                                                })
-                                                .child(status_badge(sage_avail, sage_checking))
-                                                .child(
-                                                    ActionButton::new("version-check-sage")
-                                                        .icon(ActionIconName::Refresh)
-                                                        .tooltip(I18n::t(
-                                                            locale,
-                                                            "app",
-                                                            "versions.retry",
-                                                        ))
-                                                        .ghost()
-                                                        .dense_nav()
-                                                        .disabled(sage_checking)
-                                                        .palette(p)
-                                                        .on_click(move |_, _, cx| {
-                                                            ent_sage.update(cx, |v, cx| {
-                                                                v.run_sage_check(cx)
-                                                            });
-                                                        }),
-                                                ),
-                                        ),
-                                )
                                 // NeonGammon (native) row: bundled with the app.
                                 .child(
                                     div()
@@ -790,22 +675,6 @@ impl Render for VersionInfoView {
                                 )
                             },
                         )
-                        .when_some(
-                            match &self.sage_install {
-                                CheckStatus::Error(err) => Some(format!("NeonGammon: {err}")),
-                                _ => None,
-                            },
-                            |this, msg| {
-                                this.child(
-                                    StatusBanner::new(
-                                        "version-sage-error",
-                                        BannerKind::Warning,
-                                        msg,
-                                    )
-                                    .palette(p),
-                                )
-                            },
-                        )
                     })
                     // Technical details
                     .child(
@@ -859,13 +728,6 @@ impl Render for VersionInfoView {
                                                     div()
                                                         .mono_font()
                                                         .child(format!("GNU Backgammon: {g}")),
-                                                )
-                                            })
-                                            .when_some(sage_details.clone(), |d, s| {
-                                                d.child(
-                                                    div()
-                                                        .mono_font()
-                                                        .child(format!("NeonGammon: {s}")),
                                                 )
                                             })
                                             .when_some(native_details.clone(), |d, s| {
@@ -987,10 +849,6 @@ mod tests {
             Some("1.08.003")
         );
         assert_eq!(
-            short_engine_version("bgsage", Some("NeonGammon 3.2.2; model abcd")).as_deref(),
-            Some("3.2.2")
-        );
-        assert_eq!(
             short_engine_version("neongammon", Some("NeonGammon (native) 4.1.0; model abcd"))
                 .as_deref(),
             Some("4.1.0")
@@ -1005,14 +863,14 @@ mod tests {
             Some("abcdef123456"),
             Some("GNU Backgammon 1.08.003"),
             true,
-            Some("NeonGammon 3.2.2"),
+            Some("NeonGammon (native) 4.1.0"),
             true,
             Some("https://github.com/HendrikReh/neongammon/commit/81aec61"),
         );
         assert!(clip.contains("NeonDojo version: 1.4.2"));
         assert!(clip.contains("NeonDojo commit: abcdef123456"));
         assert!(clip.contains("GNU Backgammon: GNU Backgammon 1.08.003"));
-        assert!(clip.contains("NeonGammon: NeonGammon 3.2.2"));
+        assert!(clip.contains("NeonGammon: NeonGammon (native) 4.1.0"));
         assert!(clip.contains("https://github.com/HendrikReh/neongammon/commit/81aec61"));
     }
 }

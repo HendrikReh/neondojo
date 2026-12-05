@@ -607,7 +607,7 @@ async fn calculation_monitor_uses_explicit_engine_filter_only(pool: PgPool) {
     let (_, id, p) = setup(&pool).await;
     let legacy = match_job(&pool, id, p[0], None, "GNU Backgammon", 2, "completed").await;
     let sage = match_job(&pool, id, p[0], None, "NeonGammon", 1, "completed").await;
-    sqlx::query("UPDATE jobs SET engine_snapshot=$2 WHERE id=$1").bind(sage.id).bind(json!({"engine_id":"bgsage","gnubg_path":"unused","engine_version":null,"open_sage":null})).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE jobs SET engine_snapshot=$2 WHERE id=$1").bind(sage.id).bind(json!({"engine_id":"neongammon","gnubg_path":"unused","engine_version":null,"open_sage":null})).execute(&pool).await.unwrap();
     sqlx::query("UPDATE app_settings SET analysis_engine='gnubg'")
         .execute(&pool)
         .await
@@ -629,7 +629,7 @@ async fn calculation_monitor_uses_explicit_engine_filter_only(pool: PgPool) {
         legacy.id
     );
     assert_eq!(
-        store::latest_match_job_scoped(&pool, id, None, Some("bgsage"))
+        store::latest_match_job_scoped(&pool, id, None, Some("neongammon"))
             .await
             .unwrap()
             .unwrap()

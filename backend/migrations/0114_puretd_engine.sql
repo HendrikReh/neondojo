@@ -4,13 +4,13 @@
 ALTER TABLE app_settings
     DROP CONSTRAINT app_settings_analysis_engine_check,
     ADD CONSTRAINT app_settings_analysis_engine_check
-        CHECK (analysis_engine = ANY (ARRAY['gnubg'::text, 'bgsage'::text, 'neongammon'::text, 'tachiai'::text, 'puretd'::text])),
+        CHECK (analysis_engine = ANY (ARRAY['gnubg'::text, 'neongammon'::text, 'tachiai'::text, 'puretd'::text])),
     ADD CONSTRAINT app_settings_puretd_analysis_depth_check
         CHECK ((analysis_engine <> 'puretd'::text) OR ((analysis_plies >= 1) AND (analysis_plies <= 3)));
 
 -- Catalog rows of PureTD jobs without a recorded engine name (running or
 -- failed) say PureTD instead of falling back to GNU Backgammon. The view is
--- otherwise that of migration 0110.
+-- otherwise that of migration 0110, with the retired Python engine removed.
 CREATE OR REPLACE VIEW public.analysis_catalog_sources AS
  SELECT m.id AS match_id,
     ('job:'::text || (j.id)::text) AS analysis_id,
@@ -27,7 +27,6 @@ CREATE OR REPLACE VIEW public.analysis_catalog_sources AS
     counts.cube_count,
     COALESCE(NULLIF((j.result ->> 'engine'::text), ''::text),
         CASE
-            WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'bgsage'::text) THEN 'NeonGammon'::text
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'neongammon'::text) THEN 'NeonGammon (native)'::text
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'tachiai'::text) THEN 'TachiAI'::text
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'puretd'::text) THEN 'PureTD'::text
@@ -67,7 +66,6 @@ UNION ALL
     (0)::bigint AS cube_count,
     COALESCE(NULLIF((j.result ->> 'engine'::text), ''::text),
         CASE
-            WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'bgsage'::text) THEN 'NeonGammon'::text
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'neongammon'::text) THEN 'NeonGammon (native)'::text
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'tachiai'::text) THEN 'TachiAI'::text
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'puretd'::text) THEN 'PureTD'::text

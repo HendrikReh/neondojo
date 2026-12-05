@@ -137,6 +137,8 @@ impl Mismatches {
     }
 }
 
+/// The engine under test, its searches on `NEONGAMMON_SEARCH_THREADS`
+/// threads (default 4; 1 searches serially).
 pub fn engine() -> Option<Engine> {
     let Some(dir) = std::env::var_os("NEONGAMMON_MODELS_DIR") else {
         eprintln!("NEONGAMMON_MODELS_DIR not set: analysis comparison skipped");
@@ -145,5 +147,13 @@ pub fn engine() -> Option<Engine> {
     let dir = PathBuf::from(dir);
     let model = Stage11::load(&dir).unwrap();
     let db = BearoffDb::load(&dir.join(Path::new("../data/bearoff_1sided.db"))).unwrap();
-    Some(Engine::new(model, Some(db)))
+    let threads = std::env::var("NEONGAMMON_SEARCH_THREADS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4);
+    Some(
+        Engine::new(model, Some(db))
+            .with_search_threads(threads)
+            .unwrap(),
+    )
 }

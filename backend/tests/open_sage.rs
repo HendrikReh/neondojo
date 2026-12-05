@@ -1,22 +1,17 @@
-use neondojo::engines::{SUPPORTED_SAGE_PACKAGE_VERSIONS, SageEngine, SageSnapshot};
+//! NeonGammon (native) profiles and, with the assets, its analyses.
+use neondojo::engines::{SageEngine, SageSnapshot};
 
 fn snapshot() -> SageSnapshot {
     SageSnapshot {
-        python: "/missing/python".into(),
-        package_version: "3.0.0".into(),
         artifact_fingerprint: "a".repeat(64),
-        threads: 2,
-        plies: 2,
-        adapter_version: 1,
         one_ply_verified: false,
         rollouts: None,
-        cubeless: false,
-        native: false,
+        ..SageSnapshot::native(2, 2)
     }
 }
 
 #[test]
-fn unsupported_profiles_are_rejected_before_starting_processes() {
+fn unsupported_profiles_are_rejected_before_starting_the_engine() {
     for (plies, threads) in [(0, 2), (5, 2), (2, 0), (2, 1)] {
         let mut value = snapshot();
         value.plies = plies;
@@ -38,23 +33,19 @@ fn custom_thread_count_is_part_of_the_sage_profile() {
 }
 
 #[tokio::test]
-async fn missing_interpreter_fails_explicitly() {
-    let error = SageEngine::probe("/missing/python".into(), 2)
-        .await
-        .unwrap_err();
-    assert!(!error.to_string().is_empty());
+async fn unsupported_probes_fail_explicitly() {
+    for (plies, threads) in [(5, 2), (2, 1)] {
+        let error = SageEngine::probe(plies, threads).await.unwrap_err();
+        assert!(!error.to_string().is_empty());
+    }
 }
 
 #[tokio::test]
-#[ignore = "requires the locked native macOS ARM64 NeonGammon installation; no database"]
+#[ignore = "requires the NeonGammon assets; no database"]
 async fn native_checker_cube_and_match_analysis() {
-    let python = std::env::var("NEONDOJO_SAGE_PYTHON")
-        .expect("Set NEONDOJO_SAGE_PYTHON to the locked venv interpreter");
     for (depth, threads) in [(1, 2), (2, 6)] {
-        let profile = SageEngine::probe_profile(python.clone(), depth, threads)
-            .await
-            .unwrap();
-        assert!(SUPPORTED_SAGE_PACKAGE_VERSIONS.contains(&profile.package_version.as_str()));
+        let profile = SageEngine::probe(depth, threads).await.unwrap();
+        assert!(profile.has_verified_release_fingerprint());
         assert_eq!(profile.threads, threads);
         let engine = SageEngine::new(profile).unwrap();
         let version = engine.version().await.unwrap();
@@ -100,10 +91,9 @@ async fn native_checker_cube_and_match_analysis() {
 }
 
 #[tokio::test]
-#[ignore = "requires a locked NeonGammon installation"]
+#[ignore = "requires the NeonGammon assets"]
 async fn native_long_match_evaluates_only_games_with_supported_away_scores() {
-    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-    let engine = SageEngine::new(SageEngine::probe(python, 2).await.unwrap()).unwrap();
+    let engine = SageEngine::new(SageEngine::probe(2, 2).await.unwrap()).unwrap();
     let source = concat!(
         "(;GM[6]MI[length:31][ws:5][bs:5]RE[W+1R];W[31hefe])",
         "(;GM[6]MI[length:31][ws:6][bs:5]RE[B+1R];W[31hefe])",
@@ -122,10 +112,9 @@ async fn native_long_match_evaluates_only_games_with_supported_away_scores() {
 }
 
 #[tokio::test]
-#[ignore = "requires locked native NeonGammon; no database"]
+#[ignore = "requires the NeonGammon assets; no database"]
 async fn native_reference_game_five_full_coverage() {
-    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-    let engine = SageEngine::new(SageEngine::probe(python, 4).await.unwrap()).unwrap();
+    let engine = SageEngine::new(SageEngine::probe(2, 4).await.unwrap()).unwrap();
     let source = neondojo::benchmarks::REFERENCE_SGF;
     let result = engine.analyze_game(source, 5, 2).await.unwrap();
     assert!(!result.decisions.is_empty());

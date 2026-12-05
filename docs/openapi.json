@@ -4156,74 +4156,6 @@
         }
       }
     },
-    "/api/engines/bgsage": {
-      "get": {
-        "tags": [
-          "Settings"
-        ],
-        "operationId": "get_installation",
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Installation"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "Settings"
-        ],
-        "operationId": "put_installation",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InstallationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Installation"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/engines/gnubg/check": {
       "post": {
         "tags": [
@@ -15863,7 +15795,6 @@
         "type": "string",
         "enum": [
           "gnubg",
-          "bgsage",
           "neongammon",
           "tachiai",
           "puretd"
@@ -16406,7 +16337,7 @@
               "string",
               "null"
             ],
-            "description": "Bot engine for this match only (`gnubg`, `bgsage` or `neongammon`); defaults to the saved play engine."
+            "description": "Bot engine for this match only (`gnubg` or `neongammon`); defaults to the saved play engine."
           },
           "play_mode": {
             "oneOf": [
@@ -16506,7 +16437,7 @@
               "string",
               "null"
             ],
-            "description": "The engine that rolls out: `bgsage` (NeonGammon, the default) or `tachiai`."
+            "description": "The engine that rolls out: `neongammon` (NeonGammon (native), the default) or `tachiai`."
           },
           "move_id": {
             "type": [
@@ -18816,48 +18747,6 @@
         },
         "additionalProperties": false
       },
-      "Installation": {
-        "type": "object",
-        "required": [
-          "version",
-          "python_path"
-        ],
-        "properties": {
-          "python_path": {
-            "type": "string"
-          },
-          "snapshot": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/SageSnapshot"
-              }
-            ]
-          },
-          "version": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "InstallationRequest": {
-        "type": "object",
-        "required": [
-          "version",
-          "path"
-        ],
-        "properties": {
-          "path": {
-            "type": "string"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
       "Job": {
         "type": "object",
         "required": [
@@ -19747,7 +19636,6 @@
         "type": "string",
         "enum": [
           "gnubg",
-          "bgsage",
           "neongammon",
           "tachiai",
           "puretd"
@@ -24227,7 +24115,6 @@
       "SageSnapshot": {
         "type": "object",
         "required": [
-          "python",
           "package_version",
           "artifact_fingerprint",
           "threads",
@@ -24247,10 +24134,6 @@
             "type": "boolean",
             "description": "Cubeless evaluation for cubeless money duels; absent means cubeful."
           },
-          "native": {
-            "type": "boolean",
-            "description": "The Rust port in process (`neongammon`) instead of the Python wheel;\nabsent means the wheel. A native profile has no Python path."
-          },
           "one_ply_verified": {
             "type": "boolean",
             "description": "Capability proven during installation verification; absent in legacy snapshots."
@@ -24261,9 +24144,6 @@
           "plies": {
             "type": "integer",
             "format": "int32"
-          },
-          "python": {
-            "type": "string"
           },
           "rollouts": {
             "oneOf": [
@@ -25143,7 +25023,7 @@
           },
           "engine_id": {
             "type": "string",
-            "description": "Engine ID the session was played against (`gnubg` or `bgsage`)."
+            "description": "Engine ID the session was played against (`gnubg` or `neongammon`)."
           },
           "first_attempt_rating": {
             "type": [

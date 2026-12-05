@@ -65,6 +65,8 @@ pub enum EngineError {
     InvalidDifficulty(String),
     #[error("invalid rollout settings: {0}")]
     InvalidRollout(String),
+    #[error("cannot start the search threads: {0}")]
+    Threads(String),
     #[error("the rollout was cancelled")]
     Cancelled,
     #[error("cannot read {0}: {1}")]

@@ -63,7 +63,10 @@ async fn first_launch_adopts_existing_engine_and_opening_book(pool: PgPool) {
         .unwrap();
     let config = state.current_configuration;
     assert_eq!(config.general.player_name, "Legacy");
-    assert_eq!(config.analysis.engine, ConfigurationEngine::OpenSage);
+    assert_eq!(
+        config.analysis.engine,
+        ConfigurationEngine::NeonGammonNative
+    );
     assert_eq!(config.analysis.plies, 2);
     assert_eq!(
         config.opening_book.provider,

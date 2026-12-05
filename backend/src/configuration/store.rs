@@ -493,9 +493,9 @@ mod tests {
     fn changed() -> ProfileConfiguration {
         let mut config = base();
         config.general.player_name = "Changed".into();
-        config.analysis.engine = ConfigurationEngine::OpenSage;
+        config.analysis.engine = ConfigurationEngine::NeonGammonNative;
         config.analysis.plies = 2;
-        config.play.engine = ConfigurationEngine::OpenSage;
+        config.play.engine = ConfigurationEngine::NeonGammonNative;
         config.play.plies = 2;
         config.play.top_two = true;
         config.play.default_mode = crate::play::PlayMode::Tutor;

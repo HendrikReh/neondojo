@@ -1,6 +1,6 @@
 # NeonGammon Rust port
 
-Status: phases 1–6 complete (2026-12-04). Branch `claude/neongammon-rs`.
+Status: phases 1–6 complete (2026-12-04); phase 7 parity and performance complete (2026-12-05). The default decision was made the same day: NeonGammon (native) replaces the Python engine ([Retirement of the Python engine](#retirement-of-the-python-engine-2026-12-05)). Phases 1–6 are on branch `claude/neongammon-rs`, phase 7 on `claude/neongammon-rs-phase7`.
 
 ## Decisions
 
@@ -46,7 +46,7 @@ The cube fixture takes its positions from the core fixture and gets checker play
 
 The rollout fixture runs the analyzer at `eval_level='rollout'` as NeonDojo's worker configures it: decision, truncation and late ply equal, no target standard error, no prefilter, and cube-aware trial moves when cubeful. It covers cubeful and cubeless post-move rollouts and cube actions over the cube contexts of the 1-ply fixture, with one thread and with eight, because the wheel sums threaded trials in a different order. It also records the single-threaded progress reports. The difficulty fixture runs `DifficultyPolicy` with the analyzers NeonDojo's worker injects. It records sequences of checker and cube choices, some continuing the policy's random stream and some after a reseed, plus Python's `random.Random` draws and weighted `choices` for a few seeds. The dice fixture comes from `dice_reference.cpp`, the 4.1.0 dice generator built against libc++. The rollout fixture checks the same dice against the wheel itself.
 
-The analyzer passes every reported probability vector through `Probabilities`, which caps gammons at the wins, backgammons at the gammons, and the same for losses (`1 - win`), in double precision. The engine returns the native values and `nn::nested_probs` applies that rule; the tests compare through it, and the backend integration has to apply it too.
+The analyzer passes every reported probability vector through `Probabilities`, which caps gammons at the wins, backgammons at the gammons, and the same for losses (`1 - win`), in double precision. The engine returns the native values and `nn::nested_probs` applies that rule; the tests compare through it, and the backend integration applies it too (`engines/native.rs`, since phase 7).
 
 ### What bit-exactness required
 
@@ -79,11 +79,11 @@ When a fixture fails by one ulp, disassemble the wheel function before changing 
 | --- | --- | --- | --- |
 | 1 | Board, move generation (first-seen order), Tesauro and extended encodings, network loading and inference, 24-network `stage11r` routing, bearoff database | `board`, `moves`, `encoding`, `game_plan`, `neural_net_*`, `bearoff_db`, `weights.py` | Done: bit-identical on 288 positions covering all 24 network slots and 800 bearoff lookups |
 | 2 | 1-ply cubeful evaluation: match equity table, Janowski cube life, `cl2cf`, cube decision at 1-ply, bearoff-aware candidate scoring, analyzer `checker_play`, `cube_action`, `cube_decision` and `post_move_analytics` | `match_equity`, `cube`, `cube_eval`, `analyzer_session`, `bearoff_strategy`, `facade.py`, `cubeful.py`, `batch.py` | Done: bit-identical on 672 checker plays (12,136 ranked moves, including the batched delta and GEMM network paths), 1,008 cube actions and 1,008 post-move evaluations over money, capped, match, Crawford and post-Crawford contexts, plus 1,184 scalar cube cases |
-| 3 | 2–4 ply search: move filters, `force_boards`, root pinning, top-two promotion | `multipy`, `cube_eval`, `analyzer_session`, `pubeval`, `strategies.py`, `cubeful.py` | Done: bit-identical on 372 cubeful and 342 cubeless checker plays, 396 cube actions, 372 post-move evaluations and 32 three-ply endpoint pairs at 2–4 ply. The search runs serially: the wheel adds its threads' per-roll results in roll order, so threads change speed, not values |
+| 3 | 2–4 ply search: move filters, `force_boards`, root pinning, top-two promotion | `multipy`, `cube_eval`, `analyzer_session`, `pubeval`, `strategies.py`, `cubeful.py` | Done: bit-identical on 372 cubeful and 342 cubeless checker plays, 396 cube actions, 372 post-move evaluations and 32 three-ply endpoint pairs at 2–4 ply. The wheel adds its threads' per-roll results in roll order, so threads change speed, not values; phase 7 threads the port's search the same way |
 | 4 | Rollouts: seeded stratified dice, variance reduction, truncation, cache, cancellation and progress | `rollout_*`, `rollout_vr.h`, `rollout.py` | Done: bit-identical on 150 rollouts (50 cubeful and 50 cubeless post-move rollouts, 50 cube actions) at 1 and 2 ply, truncated after 1, 2, 3 or 5 half-moves or played out, with 36–300 trials and with and without the bearoff database. Each rollout runs serially and on 8 threads, including the 36 whose threaded result differs from the serial one. Progress reports and cancellation are covered too. Not ported: per-phase `TrialEvalConfig` settings and inner cube rollouts, target standard error batches, the automatic thread count and rollout checker play (candidate filter and prefilter). NeonDojo's worker uses none of them: it rolls out each checker play as a single post-move position |
 | 5 | Difficulty presets with the wheel's seeded sampling | `difficulty.py` | Done: identical choices in 350 checker and cube decisions over 25 policies (Beginner, Casual and Intermediate at 1-ply, Full Strength with 2- and 3-ply checker play and 2-ply cube decisions) and five seeds up to 2^64 - 1, half of the cube decisions within a preset's loss limit, with and without reseeding between calls. The fixture's choices include 37 plays and 14 cube decisions that differ from the engine's best. Python's random draws and weighted choices are bit-identical. Not ported: policies over rollout analyzers, which NeonDojo does not create |
 | 6 | Backend integration: new engine provider and ID, asset location and integrity probe, settings, job and duel snapshots, documentation | `backend/src/engines/`, `text_export.py` | Done: the native runtime answers the sidecar protocol in process. 656 requests through both transports give identical JSON: checker play (plain, all legal, forced board, top two), cube actions and decisions, resignations, opponent presets, checker and cube rollouts and verified batches, at 1–4 ply cubeful and 1–3 ply cubeless. Move notation is bit-identical on 18,096 plays |
-| 7 | Parity corpus at 1–4 ply including cube decisions and match scores, parallel roll evaluation and performance comparison, then the decision to make it the default for new work | — | — |
+| 7 | Parity corpus at 1–4 ply including cube decisions and match scores, parallel roll evaluation and performance comparison, then the decision to make it the default for new work | `multipy`, `batch.py`, `worker.py` | Done: the WC2014 reference match (738 decisions over changing scores and cubes) analyses identically at 1–4 ply. The search threads its rolls, plays and batch rows deterministically and is as fast as the wheel or faster at every depth. The default decision is pending ([Performance](#performance)) |
 
 Phases 2–5 each extend the fixture generator with the operations they port and keep the bit-exact standard where the wheel's path is reproducible.
 
@@ -117,7 +117,54 @@ NEONDOJO_SAGE_PYTHON="$PWD/local-data/neongammon-4.1.0/venv/bin/python" \
 
 serde_json's default float parser can round a shortest decimal one ULP away from the value Python wrote. The comparison therefore passes the native result through the same JSON text and parser as the sidecar's.
 
+`native_matches_the_wheel_on_the_reference_match` is the parity corpus. It analyses the ten games of the WC2014 reference match (`benchmarks/reference.sgf`, the benchmark's match: 460 checker and 278 cube decisions over changing match scores, cube values, owners and Crawford) through both runtimes as a match job does, in verified batches. Moves, rankings, notation and cube actions must be identical and numbers agree within two units in the last place, the serde_json rounding above. It also times both runtimes:
+
+```sh
+NEONDOJO_SAGE_PYTHON="$PWD/local-data/neongammon-4.1.0/venv/bin/python" \
+  cargo test --release -p neondojo --lib native_matches_the_wheel_on_the_reference_match -- --ignored --nocapture
+```
+
+`NEONGAMMON_CORPUS_PLIES` (default `1,2,3,4`) selects the depths and `NEONGAMMON_CORPUS_THREADS` (default 8) the threads of both. Its first run found the one difference so far: the native transport reported the network's raw probabilities where the analyzer nests them, so a bear-in against a checker on the bar failed. The differential test now includes that position.
+
+### Performance
+
+The search evaluates a node's 21 rolls, the plays of a checker decision and the rows of a verified batch on a rayon pool of the profile's thread count, the CPU seats each request reserves. Each node still adds its rolls in roll order and each play and row is independent, so the results are the same for any thread count. The oracle tests run on four threads by default (`NEONGAMMON_SEARCH_THREADS`). Rollouts keep their own trial threads and search serially within a trial. Three changes made the port as fast as the wheel:
+
+- **Single-threaded BLAS.** Accelerate threads `cblas_sgemm` itself unless told otherwise, which competes with the search threads. The sidecar sets `VECLIB_MAXIMUM_THREADS=1`. In process, each thread calls `BLASSetThreading`, which is looked up at runtime because the app still starts on macOS 14.
+- **Interleaved output layer.** The five output dot products advance together in NEON registers, so their FMA chains overlap. Each lane still accumulates in hidden-unit order.
+- **Threaded batches.** Like `batch_checker_play` and `batch_cube_action_nply`, a verified batch scores its rows in parallel. Before this the native engine took 18.5 s at 3-ply against the wheel's 12.0 s.
+
+WC2014 reference match, both runtimes on 8 threads, M4 Pro, interleaved game by game on a loaded machine (load average 20–45):
+
+| Depth | Wheel | Native | Native speed |
+| --- | --- | --- | --- |
+| 1-ply | 1.2 s | 0.1 s | 8.6× |
+| 2-ply | 1.3 s | 0.3 s | 4.4× |
+| 3-ply | 9.2 s | 8.2 s | 1.12× |
+| 4-ply | 157.2 s | 152.4 s | 1.03× |
+
+Each figure is the time of one match job, including the wheel's process exchange. A single search costs about the same CPU in both. On 20 positions of the core fixture at 3-ply, checker play took 3.6 s of CPU serially in the port and 3.3 s in the wheel, and 0.69 s and 0.59 s wall time on 8 threads. To repeat:
+
+```sh
+cargo run --release -p neongammon-engine --example search_bench -- \
+  "$PWD/local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets/models" 3 8 20
+VECLIB_MAXIMUM_THREADS=1 local-data/neongammon-4.1.0/venv/bin/python -I \
+  tools/neongammon-rs/bench_search.py crates/neongammon-engine/tests/fixtures/core-4.1.0.json 3 8 20
+```
+
 ### Known limitations
 
 - Cancelling native work other than a rollout stops waiting for it, but the computation finishes on its blocking thread. Its runtime is then discarded. The CPU reservation ends when the request is abandoned, not when that thread finishes.
 - The reported engine cost is the process's CPU time during the request (`getrusage`), so it includes other threads' work.
+
+## Retirement of the Python engine (2026-12-05)
+
+Phase 7 showed the port giving the wheel's results at 1–4 ply and running as fast or faster at every depth, so NeonDojo retired the Python engine instead of keeping both runtimes. The decision reverses the engine-identity row above: saved `bgsage` work no longer runs on its pinned wheel.
+
+- **Default.** NeonGammon (native) is the default analysis and playing engine of new installations. GNUbg stays required for play rules, dice and imports. Explicit choices are kept, except that settings and configuration profiles that chose `bgsage` now choose `neongammon`.
+- **Removed.** The Python sidecar `backend/src/engines/worker.py`, the **Settings → Engines** Python path card, `/api/engines/bgsage`, the probe `tools/probe_open_sage.py` with its tests and reports, `tools/open-sage/verify_game_batches.py`, `shared/neongammon-releases.json`, the variables `NEONDOJO_SAGE_PYTHON`, `OPEN_SAGE_TEST_PYTHON` and `OPEN_SAGE_322_TEST_PYTHON`, the one-NeonGammon-analysis-at-a-time job claim and the `bgsage-*` benchmark protocols. The native protocols are `neongammon-match-v1-{N}ply-4threads` and `neongammon-checker-turn-v1-{N}ply-2threads-gnubg-rules`.
+- **Assets.** Builds still take the networks and bearoff database from the locked 4.1.0 wheel under `local-data/`, which developers install only as the asset source.
+- **Parity evidence.** Before the sidecar was removed, `record_wheel_answers` in `backend/src/engines/native_tests.rs` (commit `45fae45c`) recorded the wheel's answers to the differential requests and the WC2014 reference match in `backend/tests/fixtures/neongammon-4.1.0`. `native_matches_the_recorded_wheel` and `native_matches_the_recorded_reference_match` replace `native_matches_the_wheel` and `native_matches_the_wheel_on_the_reference_match` and need only the assets.
+- **Migration 0113.** `0113_retire_python_neongammon.sql` defines and runs `retire_bgsage()`. It deletes the analysis jobs with their results, benchmark runs, engine duels with their archived matches, play sessions and cached score-practice profiles saved on `bgsage`, and the library matches of unfinished bot sessions; matches that hold saved positions stay. Finished bot matches, learning cards and their review history are kept. It maps settings, configuration profiles and the current configuration to `neongammon`, makes `neongammon` the column default, drops the `bgsage` depth constraints and the `engine_installations` table. A database restore runs `retire_bgsage()` after loading, and a trigger maps archived settings rows as they arrive, so backups from before 0110 restore into the same state. The SQLite library schema (`schema_v1.sql`) no longer accepts `bgsage` and has no `engine_installations` table.
+
+User documentation: [NeonGammon (native)](../../open-sage-local.md).
