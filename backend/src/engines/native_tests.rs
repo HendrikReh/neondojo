@@ -177,6 +177,19 @@ async fn run(
     let mut wheel = Worker::initialize(&wheel_profile).await.unwrap();
     let mut native = Worker::initialize(&native_profile).await.unwrap();
     let mut requests = requests(&wheel_profile, count);
+    // WC2014 game 1: bearing in against a checker on the bar, where the
+    // networks put a lost backgammon above a lost gammon until the analyzer
+    // nests them.
+    let bearing_in = [
+        1, 2, 2, -5, 3, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 0, -2, -4, 0,
+    ];
+    requests.push(
+        json!({"operation": "checker", "board": bearing_in, "dice": [3, 1],
+                         "context": context(4), "all_legal": true}),
+    );
+    if !cubeless {
+        requests.push(json!({"operation": "cube", "board": bearing_in, "context": context(4)}));
+    }
     if with_rollouts {
         requests.extend(rollouts());
     }

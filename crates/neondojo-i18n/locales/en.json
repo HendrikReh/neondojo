@@ -1475,6 +1475,8 @@
     "sameDatabase": "Already in database",
     "notFound": "No longer available",
     "busy": "Analysis in progress; retained",
+    "skipped": "Not changed; still selected",
+    "actionFailed": "A database error stopped the action. Try again with the matches that are still selected.",
     "error": "Action failed",
     "loading": "Loading…",
     "noMatches": "No matching matches.",
