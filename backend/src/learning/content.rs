@@ -680,6 +680,12 @@ pub(super) async fn answer_on_connection(
     .bind(id)
     .fetch_all(connection)
     .await?;
+    Ok(answer(c, annotations))
+}
+
+/// The answer to the card `c`, with the tags and comments of its notes and
+/// the card's own tags in `annotations`.
+pub(super) fn answer(c: &CardContent, annotations: Vec<(Vec<String>, String)>) -> CardAnswer {
     let mut tags = BTreeSet::new();
     let mut notes = Vec::new();
     for (annotation_tags, comment) in annotations {
@@ -688,12 +694,12 @@ pub(super) async fn answer_on_connection(
             notes.push(comment);
         }
     }
-    Ok(CardAnswer {
+    CardAnswer {
         solution: Some(c.solution.clone()),
         notes: notes.join("\n\n"),
         tags: tags.into_iter().collect(),
         played: c.played.clone(),
-    })
+    }
 }
 
 #[cfg(test)]

@@ -39,6 +39,8 @@ mod review_tests;
 #[cfg(test)]
 mod statistics_tests;
 #[cfg(test)]
+mod study_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::sqlite_store::{Schema, Store, lock::FileLock};

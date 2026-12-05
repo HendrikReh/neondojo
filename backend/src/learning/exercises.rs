@@ -241,6 +241,9 @@ pub(super) async fn preview(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<CardAnswer>> {
+    if let Some(library) = state.library() {
+        return Ok(Json(super::reviews::sqlite::preview(library, id).await?));
+    }
     let mut connection = state.pool.acquire().await.map_err(anyhow::Error::from)?;
     let row: CardRow = sqlx::query_as("SELECT * FROM learning_cards WHERE id=$1")
         .bind(id)

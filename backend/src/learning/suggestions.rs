@@ -9,6 +9,8 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+mod sqlite;
+
 const MAX_SUGGESTIONS: usize = 10;
 const MAX_RECURRING_PICKS: usize = 3;
 
@@ -82,21 +84,80 @@ pub(crate) async fn save_suggestions_service(
 }
 
 #[derive(FromRow)]
-struct MatchScope {
+pub(super) struct MatchScope {
     database_id: Uuid,
     white: String,
     black: String,
 }
 
-async fn match_scope(pool: &PgPool, id: Uuid) -> ApiResult<MatchScope> {
+async fn match_scope(state: &AppState, id: Uuid) -> ApiResult<MatchScope> {
+    if let Some(library) = state.library() {
+        return sqlite::match_scope(library, id).await;
+    }
     sqlx::query_as(
         "SELECT database_id,white,black FROM matches WHERE id=$1 AND NOT collection_only",
     )
     .bind(id)
-    .fetch_optional(pool)
+    .fetch_optional(&state.pool)
     .await
     .map_err(anyhow::Error::from)?
     .ok_or_else(ApiError::missing)
+}
+
+/// The completed native analysis of the match `id`: whether it has one,
+/// and its decisions.
+async fn native_match(state: &AppState, id: Uuid) -> ApiResult<(bool, Vec<SourceDecision>)> {
+    match state.library() {
+        Some(library) => recurring_mistakes::sqlite::load_native_match(library, id).await,
+        None => source::load_native_match(&state.pool, id).await,
+    }
+}
+
+/// The decisions of the player `name`'s matches in the database `database`.
+async fn player_history(
+    state: &AppState,
+    database: Uuid,
+    name: String,
+) -> ApiResult<Vec<SourceDecision>> {
+    match state.library() {
+        Some(library) => {
+            recurring_mistakes::sqlite::load(library, Some(database), None, Some(vec![name])).await
+        }
+        None => {
+            source::load(
+                &state.pool,
+                Some(database),
+                None,
+                Some(std::slice::from_ref(&name)),
+            )
+            .await
+        }
+    }
+}
+
+/// The card of each signature in `signatures`, and whether the deck
+/// `deck_id` holds it.
+async fn existing(
+    state: &AppState,
+    deck_id: Uuid,
+    signatures: Vec<String>,
+) -> ApiResult<HashMap<String, (Uuid, bool)>> {
+    if let Some(library) = state.library() {
+        return sqlite::existing(library, deck_id, signatures).await;
+    }
+    Ok(sqlx::query_as::<_, (String, Uuid, bool)>(
+        "SELECT c.signature,c.id,dc.card_id IS NOT NULL FROM learning_cards c
+         LEFT JOIN deck_cards dc ON dc.card_id=c.id AND dc.deck_id=$1
+         WHERE c.signature=ANY($2)",
+    )
+    .bind(deck_id)
+    .bind(&signatures)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(anyhow::Error::from)?
+    .into_iter()
+    .map(|(signature, card, in_deck)| (signature, (card, in_deck)))
+    .collect())
 }
 
 struct Eligible {
@@ -173,10 +234,9 @@ pub(super) async fn preview(
         ));
     }
 
-    let pool = &state.pool;
-    require_deck(pool, id).await?;
-    let scope = match_scope(pool, query.match_id).await?;
-    let (has_analysis, rows) = source::load_native_match(pool, query.match_id).await?;
+    require_deck_in(&state, id).await?;
+    let scope = match_scope(&state, query.match_id).await?;
+    let (has_analysis, rows) = native_match(&state, query.match_id).await?;
     let mut candidates: Vec<_> = rows
         .into_iter()
         .filter(|row| {
@@ -207,14 +267,7 @@ pub(super) async fn preview(
         {
             continue;
         }
-        let rows = match source::load(
-            pool,
-            Some(scope.database_id),
-            None,
-            Some(std::slice::from_ref(&name)),
-        )
-        .await
-        {
+        let rows = match player_history(&state, scope.database_id, name.clone()).await {
             Ok(rows) => rows,
             Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, body))
                 if body.error == source::TOO_BROAD =>
@@ -275,19 +328,7 @@ pub(super) async fn preview(
         .iter()
         .map(|&index| card_signature(&candidates[index].content))
         .collect();
-    let existing: HashMap<_, _> = sqlx::query_as::<_, (String, Uuid, bool)>(
-        "SELECT c.signature,c.id,dc.card_id IS NOT NULL FROM learning_cards c
-         LEFT JOIN deck_cards dc ON dc.card_id=c.id AND dc.deck_id=$1
-         WHERE c.signature=ANY($2)",
-    )
-    .bind(id)
-    .bind(&signatures)
-    .fetch_all(pool)
-    .await
-    .map_err(anyhow::Error::from)?
-    .into_iter()
-    .map(|(signature, card, in_deck)| (signature, (card, in_deck)))
-    .collect();
+    let existing = existing(&state, id, signatures.clone()).await?;
     let items = chosen
         .into_iter()
         .zip(signatures)
@@ -328,10 +369,9 @@ pub(super) async fn save(
         return Err(ApiError::invalid("Select one to ten distinct decisions"));
     }
 
-    let pool = &state.pool;
-    require_deck(pool, id).await?;
-    match_scope(pool, body.match_id).await?;
-    let (_, rows) = source::load_native_match(pool, body.match_id).await?;
+    require_deck_in(&state, id).await?;
+    match_scope(&state, body.match_id).await?;
+    let (_, rows) = native_match(&state, body.match_id).await?;
     let mut unique = BTreeMap::new();
     for row in rows
         .into_iter()

@@ -476,7 +476,7 @@ Cards, decks, FSRS schedules, rounds, queue, search, topics, transfer practice, 
 Step 4's position rollouts and benchmarks wait for the open TachiAI pull requests, which rewrite the same files and add migrations; step 5 starts meanwhile. It lands in slices, each a pull request:
 
 - [x] **Decks and card writes.** Deck lists and changes; cards added from a position, a match, a job, saved positions and analysed decisions; memberships added, moved and removed; cards deleted; duplicates listed and merged; card tags, tag suggestions and saved topics.
-- [ ] **Card search and reviews.** Card search and the card view, previews, reviews and attempts, the queue, the daily plan and card suggestions.
+- [x] **Card search and reviews.** Card search and the card view, previews, reviews and attempts, the queue, the daily plan and card suggestions.
 - [ ] **Rounds and exercises.** Practice rounds, transfer practice, pip and score exercises.
 - [ ] **Reports and match assessments.** Study reports and their history, match assessments and their worker.
 - [ ] **Anki.** Package import and export, media, AnkiConnect sync and its worker.
@@ -513,6 +513,43 @@ It compares every answer, with due times blanked, and the decks, memberships, ca
   - The collection-only filter of imported records and of a whole-match job's match: the fixture has no analysed collection-only copy.
   - A whole-match job's game catalog: every match's catalog equals its replay.
   - The order of a whole-match job's decisions across games: a read of every game stops at the first game's unusable decisions in either order.
+
+#### Card search and reviews as built
+
+**Search.** [`learning::search::sqlite`](../../../backend/src/learning/search/sqlite.rs) holds the card filters, sorts and pages, the card view and card answers. The shared handler validates the query and assembles the page from the rows either store reads (`PageRows`, `CardRows`), so note excerpts, tags and the cursor are built once. A card's payload keeps its ids as text and the library stores ids as 16-byte BLOBs, so the note scope (`NOTE_SCOPE`: the notes of the card's match, position, game and move) converts them with `unhex`. Text filters lowercase with `nd_lower` where PostgreSQL uses `lower`, and match with the same `LIKE … ESCAPE` patterns; note text matches the stored `search_text`. A game-plan filter classifies the cards that have no plan first, in one write of up to 4,096 cards; PostgreSQL commits its batches one by one. Both stores refuse the search with the same message while cards are left.
+
+**Reviews.** [`learning::reviews::sqlite`](../../../backend/src/learning/reviews/sqlite.rs) holds the overview, the queue, previews, reveals, ratings and first attempts, and the daily allowance of new cards. A write holds the library's single write lock from `BEGIN IMMEDIATE`, so PostgreSQL's card row locks have no counterpart; a rating's time is the write's start time. A first attempt reads the card and its gate, evaluates the answer outside the store, then saves it in a write that checks the card's version and an existing attempt again. The FSRS step (`scheduler::rate`), the revealed and attempted cards (`attempts::revealed`, `attempts::attempted`) and the card answer (`content::answer`) are shared.
+
+**Suggestions.** The match scope and the existing cards read the library in [`learning::suggestions::sqlite`](../../../backend/src/learning/suggestions/sqlite.rs). A match's decisions and a player's history come from the recurring mistakes' loaders, which read a library too (`recurring_mistakes::sqlite::load_native_match`).
+
+**Known differences.** Sorts by question and by tags, and a card's deck names, compare by code point; PostgreSQL uses its database collation. Card ids a store creates differ, so a sort that ties on its key orders those cards by different ids.
+
+**Parity.** [`library/study_tests.rs`](../../../backend/src/library/study_tests.rs) reuses the cards seed and adds:
+- an Anki card with Anki reviews only, in Zeta and in a later deck `Übung` with the largest id;
+- a card of the match in an unfinished competition, in no deck, reviewed in Anki and due first, with non-ASCII players;
+- a copy of a whole-match job's card without its position, whose saved first attempt has outlived its session's day;
+- notes only one part of the note scope reaches: on the game of the blocked card's position, on the game of two cube cards without a position (with mixed-case tags) and on a position of that game, on the decision move of the card without a position, and on the move of the competition match the blocked card's decision counts to, which belongs to the other side;
+- prompts and players that sort differently trimmed, lowercased or with the players reversed; a new card due before the others and one not due yet; a new card whose first attempt belongs to its earlier version;
+- game plans of a retired classifier;
+- an earlier review of the cubeless card with its expired session, and a legal best play for the single-candidate card of a position, so its first attempt is graded from the saved analysis without an engine.
+
+One scenario runs on PostgreSQL and on a library transferred from it:
+- decks, the daily plan read, refused and changed, and the overview;
+- every card by cursor and by page; each filter (deck, without a deck, kind, status, game plan, position id, player, topics with descendants, note comments, card and note tags, free text over players, prompt, position id, match id, tags, notes and deck names, with non-ASCII capitals and literal `%` and `_`) and every refusal; sorts by question and tags in both directions on several pages;
+- the card view and previews of a noted card, a card with notes of two kinds, the Anki card, a cubeless and a cube card, a missing card and a blocked card;
+- suggestions of an analysed match by player and minimum loss, of a match without a native analysis, of a collection-only copy and every refusal, saved and listed again for the deck and for another deck;
+- the queue of each deck; reveals and ratings with stale versions, repeated and reused requests, a request and a session of another card, and an expired session; first attempts with stale versions, an Anki card, a blocked card, a reveal before and after, repeated and changed requests, the queue with the saved attempt, and a rating of it; the queue and the overview at the end.
+
+It compares every answer, with due times near now as passed or ahead, and the cards (by signature, with versions, review counts, rounded stability and difficulty, and whether due and update times follow creation), review sessions (with whether they have expired), reviews, game plans and preferences row by row.
+
+**Mutations.** 142 mutations of the library code. The first scenario caught 63 of the 100 that finished, one of them by never ending its cursor walk; that hang stopped 42 more. Notes on games and decision moves, non-ASCII capitals, Anki-only reviews, prompts and tags that sort differently, a retired classifier, cards outside decks and queue cases then brought the count to 134. Of the 8 left:
+- **Three are equivalent.**
+  - A first attempt's write checks again for a saved attempt and the competition gate, which its read already checked. They differ only when another request saves an attempt or a competition starts in between.
+  - A decision move's kind: a game numbers its moves once, so the move the decision counts to is the card's kind on consistent data.
+- **Five are not reached.**
+  - A whole-match job's cube card that was not doubled, and a "no double" analysis before a noted decision move: the fixture has neither.
+  - The game plan batches' limit of 4,096 cards, twice.
+  - The match players' history in suggestions: the players of the analysed match play no other analysed match, so both histories are empty.
 
 ### 6. Play and engine duels
 

@@ -31,10 +31,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 /// A copy of a card under a legacy signature.
-const LEGACY: Uuid = Uuid::from_u128(0xc1);
+pub(super) const LEGACY: Uuid = Uuid::from_u128(0xc1);
 /// A cubeless copy of a card under its own signature, and another copy of it
 /// under a legacy signature.
-const CUBELESS: Uuid = Uuid::from_u128(0xc2);
+pub(super) const CUBELESS: Uuid = Uuid::from_u128(0xc2);
 const CUBELESS_LEGACY: Uuid = Uuid::from_u128(0xc3);
 const MISSING: Uuid = Uuid::from_u128(0xdead);
 /// The match whose analysis is its import.
@@ -45,18 +45,18 @@ const SECOND_JOB: u128 = 20;
 
 /// Rows the scenario reads, found on PostgreSQL before the transfer, which
 /// keeps their ids.
-struct Targets {
+pub(super) struct Targets {
     /// A saved position of the GNU Backgammon match whose seeded card came
     /// from its whole-match analysis.
-    position: Uuid,
+    pub(super) position: Uuid,
     imported: Uuid,
     /// Matches whose imported analysis the scenario requests by id.
     other_imports: Vec<(Uuid, String)>,
-    gnubg: Uuid,
+    pub(super) gnubg: Uuid,
     /// The catalog's analyses of the GNU Backgammon match.
     analyses: Vec<String>,
     /// Its latest whole-match job.
-    gnubg_job: Uuid,
+    pub(super) gnubg_job: Uuid,
     native: Vec<MistakeReference>,
     imported_decisions: Vec<MistakeReference>,
     /// An imported checker record whose position is gone.
@@ -65,7 +65,7 @@ struct Targets {
 
 /// The duplicates and analysed decisions the scenario needs beyond the
 /// saved-positions seed.
-async fn seed_cards(pool: &PgPool) -> Targets {
+pub(super) async fn seed_cards(pool: &PgPool) -> Targets {
     let id = async |sql: String| -> Uuid {
         sqlx::query_scalar(&sql)
             .fetch_one(pool)
@@ -294,7 +294,7 @@ fn record<T: Serialize>(
     }
 }
 
-fn request() -> AddCards {
+pub(super) fn request() -> AddCards {
     AddCards {
         analysis_id: None,
         match_id: None,

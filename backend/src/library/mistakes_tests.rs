@@ -157,7 +157,7 @@ async fn index(facade: &BackendFacade) {
 }
 
 /// The steps of the legal play of `position` that ends as `notation` does.
-fn steps_to(position: &Position, notation: &str) -> Option<Vec<PlayStep>> {
+pub(super) fn steps_to(position: &Position, notation: &str) -> Option<Vec<PlayStep>> {
     let target = crate::move_assessments::after_play(position, notation)?;
     let board: [i32; 26] = position.board.as_slice().try_into().ok()?;
     let dice: [i32; 2] = position.dice.as_slice().try_into().ok()?;
