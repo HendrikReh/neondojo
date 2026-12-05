@@ -93,7 +93,7 @@ impl SearchEquity {
 
     /// `Equity.getEffectiveEquity(same_view)`: the match equity when set
     /// (the opponent's as `1 - me`), else the money equity.
-    fn effective(&self, same_view: bool) -> f64 {
+    pub(crate) fn effective(&self, same_view: bool) -> f64 {
         match self.match_equity {
             Some(me) if same_view => me,
             Some(me) => 1.0 - me,
@@ -257,6 +257,20 @@ impl Candidate {
             ply: self.ply,
         }
     }
+}
+
+thread_local! {
+    /// Set on a thread that is one of several running searches side by
+    /// side (rollout trials): its searches stay on that thread.
+    static SERIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `work` with every search inside it on the calling thread.
+pub(crate) fn serially<R>(work: impl FnOnce() -> R) -> R {
+    let before = SERIAL.replace(true);
+    let result = work();
+    SERIAL.set(before);
+    result
 }
 
 const fn side(color: i32) -> Side {
@@ -599,7 +613,7 @@ impl Evaluator {
     /// results come back in item order.
     fn map<T: Sync, R: Send>(&self, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
         let threads = self.threads.min(items.len());
-        if threads <= 1 {
+        if threads <= 1 || SERIAL.get() {
             return items.iter().map(f).collect();
         }
         let next = AtomicUsize::new(0);

@@ -87,12 +87,10 @@ impl EngineId {
         }
     }
 
-    /// Whether the engine can play: bot play, engine duels, benchmarks and
-    /// rollouts. TachiAI analyses only; selecting it elsewhere fails.
+    /// Whether the engine plays: bot play and engine duels.
     pub(crate) const fn plays(self) -> bool {
         match self {
-            Self::Gnubg | Self::NeonGammon => true,
-            Self::TachiAi => false,
+            Self::Gnubg | Self::NeonGammon | Self::TachiAi => true,
         }
     }
 
@@ -220,7 +218,7 @@ mod tests {
         assert!(!EngineId::Gnubg.supports_top_two(2));
         assert!(EngineId::NeonGammon.requires_verified_profile());
         assert!(!EngineId::Gnubg.has_difficulty_presets());
-        assert!(!EngineId::TachiAi.plays());
+        assert!(EngineId::TachiAi.plays());
         assert!(!EngineId::TachiAi.is_rules_engine());
         assert!(!EngineId::TachiAi.requires_verified_profile());
         assert!(!EngineId::TachiAi.supports_top_two(2));

@@ -157,18 +157,27 @@ pub(crate) async fn create_series(
                     tachiai: None,
                 })
             } else {
+                let name = EngineId::parse(&id).map_or("Engine", EngineId::display_name);
                 let mut snapshot =
                     settings::snapshot_for(state, &id, &path, None, sage_threads, plies)
                         .await
                         .map_err(|error| {
                             DomainError::invalid(format!(
-                                "NeonGammon installation check failed: {error:#}"
+                                "{name} installation check failed: {error:#}"
                             ))
                         })?;
                 if cubeless {
-                    snapshot = settings::cubeless_sage(snapshot).await.map_err(|error| {
-                        DomainError::invalid(format!("NeonGammon cubeless check failed: {error:#}"))
-                    })?;
+                    if let Some(tachiai) = snapshot.tachiai.as_mut() {
+                        // TachiAI's checker plays are cubeless already; the
+                        // flag keeps its cube out of the series.
+                        tachiai.cubeless = true;
+                    } else {
+                        snapshot = settings::cubeless_sage(snapshot).await.map_err(|error| {
+                            DomainError::invalid(format!(
+                                "NeonGammon cubeless check failed: {error:#}"
+                            ))
+                        })?;
+                    }
                 }
                 Ok(snapshot)
             }

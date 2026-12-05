@@ -149,8 +149,8 @@ impl CubeState {
         self.value < 2 || self.owned_by(side)
     }
 
-    /// `Board.c(side)`.
-    fn has_access(&self, side: Side) -> bool {
+    /// `Board.c(side)`: `side` may turn the cube.
+    pub(crate) fn has_access(&self, side: Side) -> bool {
         self.value <= 1 || self.owned_by(side)
     }
 }

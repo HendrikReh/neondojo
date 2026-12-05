@@ -59,6 +59,7 @@ mod schema_migrations;
 mod search_performance;
 mod settings;
 mod study_reports;
+mod tachiai_play;
 mod virtual_players;
 mod workflow;
 

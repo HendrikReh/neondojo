@@ -418,7 +418,7 @@ pub(crate) async fn snapshot_for(
         None
     };
     let tachiai = if provider == EngineId::TachiAi {
-        Some(crate::engines::TachiSnapshot::probe(tachiai_threads().await).await?)
+        Some(crate::engines::TachiSnapshot::probe(tachiai_threads("analysis").await).await?)
     } else {
         None
     };
@@ -451,15 +451,31 @@ pub(crate) async fn snapshot_for(
     })
 }
 
-/// TachiAI's search threads: its configured default within the host's
-/// background budget.
-async fn tachiai_threads() -> u32 {
+/// TachiAI's configured thread count for `purpose` (`analysis` or `play`),
+/// which its benchmark protocols name.
+pub(crate) fn tachiai_default_threads(purpose: &str) -> u32 {
+    u32::try_from(EngineId::TachiAi.default_threads(purpose)).unwrap_or(1)
+}
+
+/// TachiAI's search threads for `purpose`: its configured default within the
+/// host's background budget.
+pub(crate) async fn tachiai_threads(purpose: &str) -> u32 {
     let engine = EngineId::TachiAi;
-    let requested = u32::try_from(engine.default_threads("analysis")).unwrap_or(1);
+    let requested = tachiai_default_threads(purpose);
     let min_threads = u32::try_from(engine.min_threads()).unwrap_or(1);
     crate::engine::cpu::HostCpuBudget::host()
         .await
         .clamp_background_threads(requested, min_threads)
+}
+
+/// `snapshot` with TachiAI's playing thread count, for a bot or a duel
+/// competitor. Threads change only the speed, not the decisions.
+pub(crate) async fn for_play(mut snapshot: EngineSnapshot) -> EngineSnapshot {
+    if let Some(tachiai) = snapshot.tachiai.as_mut() {
+        tachiai.threads = tachiai_threads("play").await;
+        snapshot.engine_version = Some(tachiai.name());
+    }
+    snapshot
 }
 
 fn validate_path(path: &str) -> ApiResult<()> {
@@ -670,10 +686,13 @@ async fn save_settings_update(
         .map_err(|e| {
             DomainError::invalid(format!("NeonGammon installation check failed: {e:#}"))
         })?;
-    if settings.analysis_engine != current.analysis_engine
-        && EngineId::parse(&settings.analysis_engine) == Some(EngineId::TachiAi)
+    let selects_tachiai = |engine: &str, before: &str| {
+        engine != before && EngineId::parse(engine) == Some(EngineId::TachiAi)
+    };
+    if selects_tachiai(&settings.analysis_engine, &current.analysis_engine)
+        || selects_tachiai(&settings.play_engine, &current.play_engine)
     {
-        crate::engines::TachiSnapshot::probe(tachiai_threads().await)
+        crate::engines::TachiSnapshot::probe(tachiai_threads("analysis").await)
             .await
             .map_err(|e| {
                 DomainError::invalid(format!("TachiAI installation check failed: {e:#}"))
@@ -802,14 +821,14 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
             .collect()
     };
     // Loading is cached; the probe hashes the weights and evaluates a position.
-    let tachiai_version = match crate::engines::TachiSnapshot::probe(tachiai_threads().await).await
-    {
-        Ok(snapshot) => Some(snapshot.name()),
-        Err(error) => {
-            tracing::debug!(%error, "TachiAI is not available");
-            None
-        }
-    };
+    let tachiai_version =
+        match crate::engines::TachiSnapshot::probe(tachiai_threads("analysis").await).await {
+            Ok(snapshot) => Some(snapshot.name()),
+            Err(error) => {
+                tracing::debug!(%error, "TachiAI is not available");
+                None
+            }
+        };
     let cpu_threads = crate::engine::host_parallel_threads().await;
     let gnubg_parallel_limit = if !running
         && version.is_some()

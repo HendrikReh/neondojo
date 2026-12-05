@@ -191,12 +191,13 @@ CREATE TABLE app_settings (
     CONSTRAINT app_settings_open_sage_play_threads_check CHECK (open_sage_play_threads >= 2),
     CONSTRAINT app_settings_open_sage_threads_check CHECK (open_sage_threads >= 2),
     CONSTRAINT app_settings_parallel_analysis_jobs_check CHECK (parallel_analysis_jobs >= 1),
-    CONSTRAINT app_settings_play_engine_check CHECK (play_engine IN ('gnubg', 'bgsage')),
-    CONSTRAINT app_settings_play_plies_check CHECK ((play_plies >= 1) AND (play_plies <= 3)),
+    CONSTRAINT app_settings_play_engine_check CHECK (play_engine IN ('gnubg', 'bgsage', 'tachiai')),
+    CONSTRAINT app_settings_play_plies_check CHECK ((play_plies >= 1) AND ((play_plies <= 3) OR ((play_engine = 'tachiai') AND (play_plies <= 4)))),
     CONSTRAINT app_settings_play_top_two_profile CHECK ((NOT play_top_two) OR ((play_engine = 'bgsage') AND (play_plies = 2))),
     CONSTRAINT app_settings_sage_analysis_depth_check CHECK ((analysis_engine <> 'bgsage') OR ((analysis_plies >= 1) AND (analysis_plies <= 4))),
     CONSTRAINT app_settings_sage_play_depth_check CHECK ((play_engine <> 'bgsage') OR (play_plies IN (1, 2))),
     CONSTRAINT app_settings_tachiai_analysis_depth_check CHECK ((analysis_engine <> 'tachiai') OR ((analysis_plies >= 1) AND (analysis_plies <= 4))),
+    CONSTRAINT app_settings_tachiai_play_depth_check CHECK ((play_engine <> 'tachiai') OR ((play_plies >= 1) AND (play_plies <= 4))),
     CONSTRAINT app_settings_singleton_check CHECK (singleton),
     CONSTRAINT app_settings_tutor_threshold_check CHECK ((tutor_threshold > 0) AND (tutor_threshold <= 1)),
     CONSTRAINT app_settings_version_check CHECK (version >= 0)
@@ -246,7 +247,7 @@ CREATE TABLE benchmark_runs (
     CONSTRAINT benchmark_runs_plies_check CHECK ((plies >= 1) AND (plies <= 5)),
     CONSTRAINT benchmark_runs_startup_elapsed_ms_check CHECK (startup_elapsed_ms >= 0),
     CONSTRAINT benchmark_runs_status_check CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
-    CONSTRAINT benchmark_workload CHECK (((play_reference IS NULL) AND (reference IS NOT NULL) AND (protocol IS NOT NULL) AND (reference_sgf IS NOT NULL) AND (completed_turns = 0) AND (average_turn_ms IS NULL)) OR ((play_reference IS NOT NULL) AND (reference IS NULL) AND (protocol IS NULL) AND (reference_sgf IS NULL) AND ((plies >= 1) AND (plies <= 3)) AND (completed_games = 0) AND (analyzed_moves = 0) AND (average_move_ms IS NULL) AND (((play_reference ->> 'total_turns')) IS NOT NULL) AND ((completed_turns >= 0) AND (completed_turns <= ((play_reference ->> 'total_turns'))))))
+    CONSTRAINT benchmark_workload CHECK (((play_reference IS NULL) AND (reference IS NOT NULL) AND (protocol IS NOT NULL) AND (reference_sgf IS NOT NULL) AND (completed_turns = 0) AND (average_turn_ms IS NULL)) OR ((play_reference IS NOT NULL) AND (reference IS NULL) AND (protocol IS NULL) AND (reference_sgf IS NULL) AND ((plies >= 1) AND (plies <= 4)) AND (completed_games = 0) AND (analyzed_moves = 0) AND (average_move_ms IS NULL) AND (((play_reference ->> 'total_turns')) IS NOT NULL) AND ((completed_turns >= 0) AND (completed_turns <= ((play_reference ->> 'total_turns'))))))
 ) STRICT;
 CREATE UNIQUE INDEX benchmark_one_running ON benchmark_runs (status) WHERE status = 'running';
 CREATE INDEX benchmark_runs_history ON benchmark_runs (created_at DESC, queue_no DESC);

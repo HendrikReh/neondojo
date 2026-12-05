@@ -222,6 +222,8 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
     let lower = raw.to_ascii_lowercase();
     if lower.contains("neongammon") || lower.contains("bgsage") || lower.contains("sage") {
         "NeonGammon".to_string()
+    } else if lower.contains("tachiai") {
+        "TachiAI".to_string()
     } else if lower.contains("gnubg") || lower.contains("gnu") {
         "GNUbg".to_string()
     } else {

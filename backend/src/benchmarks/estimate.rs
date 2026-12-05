@@ -269,9 +269,19 @@ pub(crate) async fn estimate_match_analysis(
         return Ok(result.unavailable(EstimateUnavailableReason::NoCheckerMoves));
     }
     let identity = match provider {
-        // No benchmarks measure TachiAI yet.
         EngineId::TachiAi => {
-            return Ok(result.unavailable(EstimateUnavailableReason::NoMatchingBenchmark));
+            let Some(identity) = crate::engines::TachiSnapshot::installed().await else {
+                return Ok(result.unavailable(EstimateUnavailableReason::EngineUnavailable));
+            };
+            // Benchmarks measure TachiAI with its configured analysis threads;
+            // a host budget below them has no matching run.
+            if crate::settings::tachiai_threads("analysis").await
+                != crate::settings::tachiai_default_threads("analysis")
+            {
+                result.engine_version = Some(identity.1);
+                return Ok(result.unavailable(EstimateUnavailableReason::NoMatchingBenchmark));
+            }
+            Some(identity)
         }
         EngineId::NeonGammon => {
             if let Some(engine) = crate::settings::open_sage::load(state)

@@ -25,3 +25,4 @@ pub(crate) use sage::{
     RolloutEvaluation, SageOpponentCube, sage_version_has_cubeful_depth, valid_sage_depth,
 };
 pub use tachiai::{TachiEngine, TachiSnapshot};
+pub(crate) use tachiai::{TachiRollout, TachiRolloutLine, TachiRolloutLines};
