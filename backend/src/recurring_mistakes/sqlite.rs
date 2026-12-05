@@ -371,7 +371,7 @@ fn imported_rows(
 }
 
 /// `source::load`: the projected decisions of the scope.
-pub(super) async fn load(
+pub(crate) async fn load(
     library: &Store,
     database: Option<Uuid>,
     match_id: Option<Uuid>,
@@ -383,6 +383,22 @@ pub(super) async fn load(
         .await?
         .project()
         .await
+}
+
+/// `source::load_native_match`: the projected native decisions of the
+/// match `match_id`, and whether it has a completed analysis.
+pub(crate) async fn load_native_match(
+    library: &Store,
+    match_id: Uuid,
+) -> ApiResult<(bool, Vec<SourceDecision>)> {
+    let (games, rows) = library
+        .read(move |db| native_rows(db, &Scope::new(None, Some(match_id), None)))
+        .await?;
+    let has_analysis = !games.is_empty();
+    let decisions = tokio::task::spawn_blocking(move || super::source::reconstruct(games, rows))
+        .await
+        .map_err(anyhow::Error::from)??;
+    Ok((has_analysis, decisions))
 }
 
 /// `source::players`: the player choices of the scope's matches.

@@ -15,6 +15,8 @@ mod actions_tests;
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
+mod cards_tests;
+#[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
 mod import_tests;
@@ -33,9 +35,15 @@ mod players_tests;
 #[cfg(test)]
 mod positions_tests;
 #[cfg(test)]
+mod reports_tests;
+#[cfg(test)]
 mod review_tests;
 #[cfg(test)]
+mod rounds_tests;
+#[cfg(test)]
 mod statistics_tests;
+#[cfg(test)]
+mod study_tests;
 #[cfg(test)]
 mod tests;
 

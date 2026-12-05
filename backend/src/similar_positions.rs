@@ -287,8 +287,7 @@ async fn score(
 }
 
 async fn checker_answer(state: &AppState, position: &Position) -> ApiResult<CheckerPracticeAnswer> {
-    let Some((best, engine, depth)) =
-        crate::learning::saved_checker_move(&state.pool, position).await?
+    let Some((best, engine, depth)) = crate::learning::saved_checker_move(state, position).await?
     else {
         return Err(ApiError::invalid(
             "The selected analysis has no supported checker answer for this position",

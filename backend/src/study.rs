@@ -12,6 +12,8 @@ use sqlx::FromRow;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
+mod sqlite;
+
 const REPORT_SOURCES:&str="WITH report_sources AS (
     SELECT id,session_id,library_match_id,game_no,state,sgf,created_at,updated_at,true AS archived
       FROM study_report_snapshots
@@ -131,6 +133,44 @@ pub(crate) async fn list_reports_service(
             "Report cursor uses a different grouping",
         ));
     }
+    let mut rows = match state.library() {
+        Some(library) => sqlite::report_rows(library, cursor, limit, grouped).await?,
+        None => report_rows(&state.pool, cursor, limit, grouped).await?,
+    };
+    let mut group_ids = Vec::new();
+    for row in &rows {
+        if group_ids.last() != Some(&row.page_id) {
+            group_ids.push(row.page_id);
+        }
+    }
+    let has_more = group_ids.len() > limit as usize;
+    if has_more {
+        let extra_group = group_ids[limit as usize];
+        rows.retain(|row| row.page_id != extra_group);
+    }
+    let next_cursor = if has_more {
+        let last = rows.last().context("Study report page has no cursor row")?;
+        Some(crate::cursor::encode(&Cursor {
+            updated_at: last.page_updated_at,
+            id: last.page_id,
+            grouped,
+        })?)
+    } else {
+        None
+    };
+    let items = rows.into_iter().map(ReportRow::into_summary).collect();
+    Ok(StudyReportPage { items, next_cursor })
+}
+
+/// The rows of one report page on PostgreSQL: every report of up to
+/// `limit + 1` groups after `cursor`. The extra group tells whether another
+/// page follows.
+async fn report_rows(
+    pool: &sqlx::PgPool,
+    cursor: Option<Cursor>,
+    limit: i64,
+    grouped: bool,
+) -> anyhow::Result<Vec<ReportRow>> {
     // Resolve page boundaries from indexed, small metadata. Report sources are
     // referenced only once below, so PostgreSQL can inline them and fetch JSON
     // only for the selected page instead of materializing every full report/SGF.
@@ -173,37 +213,13 @@ pub(crate) async fn list_reports_service(
         LEFT JOIN matches m ON m.id=s.library_match_id
         ORDER BY g.updated_at DESC,g.id DESC,s.game_no ASC,s.id DESC"
     );
-    let mut rows: Vec<ReportRow> = sqlx::query_as(&sql)
+    Ok(sqlx::query_as(&sql)
         .bind(cursor.as_ref().map(|c| c.updated_at))
         .bind(cursor.as_ref().map(|c| c.id))
         .bind(limit + 1)
         .bind(grouped)
-        .fetch_all(&state.pool)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let mut group_ids = Vec::new();
-    for row in &rows {
-        if group_ids.last() != Some(&row.page_id) {
-            group_ids.push(row.page_id);
-        }
-    }
-    let has_more = group_ids.len() > limit as usize;
-    if has_more {
-        let extra_group = group_ids[limit as usize];
-        rows.retain(|row| row.page_id != extra_group);
-    }
-    let next_cursor = if has_more {
-        let last = rows.last().context("Study report page has no cursor row")?;
-        Some(crate::cursor::encode(&Cursor {
-            updated_at: last.page_updated_at,
-            id: last.page_id,
-            grouped,
-        })?)
-    } else {
-        None
-    };
-    let items = rows.into_iter().map(ReportRow::into_summary).collect();
-    Ok(StudyReportPage { items, next_cursor })
+        .fetch_all(pool)
+        .await?)
 }
 
 #[utoipa::path(get, path="/api/study/reports", params(ReportQuery), responses((status=200, body=StudyReportPage),(status=422,body=ErrorBody)), tag="Study")]
@@ -218,7 +234,7 @@ pub(crate) async fn get_report_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<PlaySession, crate::domain_error::DomainError> {
-    let (session, _) = report_checkpoint(&state.pool, id).await?;
+    let (session, _) = report_checkpoint(state, id).await?;
     Ok(session)
 }
 
@@ -230,13 +246,16 @@ async fn get_report(
     Ok(Json(get_report_service(&state, id).await?))
 }
 pub(crate) async fn report_checkpoint(
-    pool: &sqlx::PgPool,
+    state: &AppState,
     id: Uuid,
 ) -> ApiResult<(PlaySession, String)> {
-    load_report_checkpoint(pool, id)
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or_else(ApiError::missing)
+    match state.library() {
+        Some(library) => sqlite::report_checkpoint(library, id).await?,
+        None => load_report_checkpoint(&state.pool, id)
+            .await
+            .map_err(anyhow::Error::from)?,
+    }
+    .ok_or_else(ApiError::missing)
 }
 /// The saved report and its SGF, or `None` when the report no longer exists.
 /// Keeps the database error intact for callers that retry transient ones.
@@ -255,6 +274,14 @@ pub(crate) async fn load_report_checkpoint(
         sqlx::query_as(&sql).bind(id).fetch_optional(pool).await?;
     Ok(row.map(|(state, sgf)| (state.0, sgf)))
 }
+/// The saved report and its SGF on the library `library`, or `None` when the
+/// report no longer exists.
+pub(crate) async fn sqlite_report_checkpoint(
+    library: &crate::sqlite_store::Store,
+    id: Uuid,
+) -> anyhow::Result<Option<(PlaySession, String)>> {
+    sqlite::report_checkpoint(library, id).await
+}
 #[derive(Deserialize)]
 struct ReportHistoryQuery {
     version: i64,
@@ -264,7 +291,7 @@ pub(crate) async fn report_history_service(
     id: Uuid,
     version: i64,
 ) -> Result<crate::play::PlayHistorySnapshots, crate::domain_error::DomainError> {
-    let (session, sgf) = report_checkpoint(&state.pool, id).await?;
+    let (session, sgf) = report_checkpoint(state, id).await?;
     if session.version != version {
         return Err(crate::domain_error::DomainError::conflict(
             "Report version differs from saved snapshot",
