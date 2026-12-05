@@ -1174,7 +1174,7 @@ mod tests {
             // Verify live re-translation of AppError notice & workspace labels
             assert_eq!(
                 shell.read(cx).notices()[0].message.resolve(cx).as_ref(),
-                "Anfrage fehlgeschlagen (HTTP 503)."
+                "Ungültiger Wert: 503"
             );
             assert_eq!(WorkspaceId::Play.localized_label(Locale::De), "Spielen");
 

@@ -37,7 +37,7 @@ use gpui_kit::{
 use neondojo::{
     analysis_catalog::AnalysisCatalogEntry,
     analysis_statistics::{
-        ErrorSeverityCounts, PlayerErrorBreakdown,
+        PlayerErrorBreakdown,
         catalog::{CatalogGameStatistics, MatchAnalysisStatistics},
     },
     match_analysis::CubeEquityUnit as BackendCubeUnit,

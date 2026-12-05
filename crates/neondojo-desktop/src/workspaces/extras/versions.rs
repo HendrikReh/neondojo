@@ -29,7 +29,7 @@ use gpui_kit::{
 };
 use neondojo::api::VersionInfo as BackendVersionInfo;
 use neondojo::settings::EngineInfo;
-use neondojo_i18n::{I18n, Locale};
+use neondojo_i18n::I18n;
 
 pub const NEONDOJO_GITHUB_URL: &str = "https://github.com/HendrikReh/neondojo";
 
