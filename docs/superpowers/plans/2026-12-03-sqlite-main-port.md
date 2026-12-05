@@ -345,7 +345,7 @@ Job queue, claims, leases, checkpoints and recovery; match analysis; imported an
 
 **Triggers.** Submission reads the source revision of the position's match (`jobs_source_revision`). Every write that finishes a job deletes its progress events (`jobs_prune_finished_progress`). Every status change of a match job gives its saved analysis a new revision through `library::derived::mark_native_analysis_rows` (`jobs_revision_update`).
 
-**Worker.** The runtime starts the job worker on a library; the other four workers still start on PostgreSQL only. When it opens a library, it recovers every job still running, not only those whose lease expired: the file lock makes this process the library's only owner and its worker has not started, so each of those leases belongs to a process that is gone. The jobs are requeued at once, or failed after their third attempt, as an expired lease is (`runtime::tests::a_library_recovers_interrupted_jobs_when_it_opens`). PostgreSQL waits for the lease because another process may still hold it. A worker on a library claims analysis, dice and match jobs. Rollouts stay queued there until their slice, and a queued benchmark stays queued until the benchmark slice. The slot count reads the library's settings. Running a position job reads the position and its cube rule there; a match without a game catalog gets one from its source first, as on PostgreSQL.
+**Worker.** The runtime starts the job worker on a library, and since [reports and match assessments](#reports-and-match-assessments-as-built) the AI assessment worker; the other three workers still start on PostgreSQL only. When it opens a library, it recovers every job still running, not only those whose lease expired: the file lock makes this process the library's only owner and its worker has not started, so each of those leases belongs to a process that is gone. The jobs are requeued at once, or failed after their third attempt, as an expired lease is (`runtime::tests::a_library_recovers_interrupted_jobs_when_it_opens`). PostgreSQL waits for the lease because another process may still hold it. A worker on a library claims analysis, dice and match jobs. Rollouts stay queued there until their slice, and a queued benchmark stays queued until the benchmark slice. The slot count reads the library's settings. Running a position job reads the position and its cube rule there; a match without a game catalog gets one from its source first, as on PostgreSQL.
 
 **Known differences.** Claims break ties on the creation time by id; PostgreSQL leaves their order open. Lease recovery fails a checker rollout without lines at progress 99, as PostgreSQL's `least(99, NULL)` does. Event ids differ after a transfer, since PostgreSQL's sequence counts the pruned progress events.
 
@@ -478,7 +478,7 @@ Step 4's position rollouts and benchmarks wait for the open TachiAI pull request
 - [x] **Decks and card writes.** Deck lists and changes; cards added from a position, a match, a job, saved positions and analysed decisions; memberships added, moved and removed; cards deleted; duplicates listed and merged; card tags, tag suggestions and saved topics.
 - [x] **Card search and reviews.** Card search and the card view, previews, reviews and attempts, the queue, the daily plan and card suggestions.
 - [x] **Rounds and exercises.** Practice rounds, transfer practice, pip and score exercises.
-- [ ] **Reports and match assessments.** Study reports and their history, match assessments and their worker.
+- [x] **Reports and match assessments.** Study reports and their history, match assessments and their worker.
 - [ ] **Anki.** Package import and export, media, AnkiConnect sync and its worker.
 
 #### Decks and card writes as built
@@ -602,6 +602,33 @@ Of the 9 left:
 - **Three are not reached.**
   - A forced pass counted as correct: the fixture has no card without a legal play.
   - Playable and error verdicts in the transfer history: a transfer question grades a play other than the best only from a native NeonGammon analysis, and the fixture's analyses come from GNU Backgammon.
+
+#### Reports and match assessments as built
+
+**Reports.** [`study::sqlite`](../../../backend/src/study/sqlite.rs) reads the learning reports: snapshots saved with completed sessions, and finished sessions with a review and no snapshot yet. A report page selects its groups from small keys, as on PostgreSQL. PostgreSQL then inlines its report sources into the page join; SQLite would materialize them, with every report's state and SGF, so each source joins the selected groups by its own index. The library's `study_report_snapshots_recent` index also covers the session and game, because a table scan would read through each snapshot's state and SGF to reach `updated_at`. A report read stamps the report's match and, for a snapshot, its id, version and game into the state in Rust, as PostgreSQL's `jsonb_set` chain does. Both stores share the validation, the cursors, the paging and the summaries (`report_rows` on PostgreSQL, `ReportRow::into_summary`). The history is built from the report by the shared `play::build_history_snapshots`.
+
+**Match assessments.** [`match_assessment::sqlite`](../../../backend/src/match_assessment/sqlite.rs) holds the queue: the job read, the start that queues a new job or a failed one again, the claim and the outcome. The library has one writer, so a claim needs no `FOR UPDATE SKIP LOCKED`: one write marks jobs whose lease ran out interrupted and claims the oldest queued job. Saving an outcome fences on the claim's token, so a result that arrives after its lease ran out is still saved until another claim acts on the job. The worker now starts on both stores. Its library loop (`run_one_on_library`) has no transient errors to wait out: a failed report read fails the job as `source_unavailable`, and a failed write ends the attempt with its error, where PostgreSQL requeues the job or retries the write for up to two minutes. Availability, the evidence, the provider call and the result's validation are shared.
+
+**Known differences.** None in answers or rows. Waiting out a database outage is PostgreSQL's alone, as above.
+
+**Parity.** [`library/reports_tests.rs`](../../../backend/src/library/reports_tests.rs) runs one scenario on PostgreSQL and on a library transferred from it. The seed holds two finished point matches saved at the same time, one with a named library match and a valid SGF, the other without analysed decisions, in a library match without a name and against a named NeonGammon opponent; a completed assessment of an earlier version of the first; a point session archived in a snapshot at an older version; an ended money session archived in three game snapshots; a running money session; and a session still being played and one without a review. The scenario covers:
+- every report, flat and by session, and every page of one, two and three reports and of one and two groups;
+- refusals of limits, groupings and cursors, including a cursor of the other grouping;
+- each report read, and the sessions that are no reports, including the archived session's own id;
+- the history of a report and a snapshot, and refusals of other versions, an invalid record and a missing report;
+- assessment availability: ready (without the earlier version's job), without analysed decisions, and a money game;
+- starts refused for an old version, missing analyses, a money game and a missing report;
+- a start, its repetition and a start in another language;
+- the worker failing a job whose provider changed its address, a failed job started again with the new provider, a job whose report was deleted before the worker read it, and a claim with nothing queued;
+- a job whose worker stopped, recovered as interrupted, and a completed job kept by a new start.
+
+The provider's address never matches a claimed job that still has its report, so the worker sends no request. The scenario compares every answer and the assessment rows. [`match_assessment::sqlite`](../../../backend/src/match_assessment/sqlite.rs) also tests on a library that a late result is saved while the claim holds, that a lost claim saves nothing, and that a running job is neither queued again nor expired by another claim.
+
+**Mutations.** 64 mutations of the library code. The scenario first caught 56. A library match without a name, an earlier version's assessment and a second claim while a job runs caught three more. The five left are equivalent:
+- The tie-break of the selected groups: it decides only which group is selected last, and that extra group is dropped; the page and its cursor follow the final order.
+- A live money report counted as a point report in the keys: its session is its own id, so it forms the same group.
+- In a grouped page, a money game snapshot joined by its own id, or a point snapshot by its session: neither id names a group. A money game's group is its session, and a session with a snapshot has no live report.
+- An assessment's outcome saved without checking that the job runs: every transition clears the claim's token, so a matching token means the job runs.
 
 ### 6. Play and engine duels
 

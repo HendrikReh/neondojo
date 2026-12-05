@@ -279,11 +279,13 @@ async fn init_state(config: CoreConfig) -> Result<api::AppState> {
 
 fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()> {
     let mut workers = JoinSet::new();
-    // The analysis job worker runs on both stores. Every other worker reads
-    // its queue from PostgreSQL and starts on a library once its area has
-    // moved there. A library needs no browse-index worker: its reads build
-    // review hit sets, catalogs and the recurring-mistake index.
+    // The analysis job and AI assessment workers run on both stores. Every
+    // other worker reads its queue from PostgreSQL and starts on a library
+    // once its area has moved there. A library needs no browse-index worker:
+    // its reads build review hit sets, catalogs and the recurring-mistake
+    // index.
     workers.spawn(crate::jobs::worker(state.clone(), stop.clone()));
+    workers.spawn(crate::match_assessment::worker(state.clone()));
     if state.library().is_some() {
         return workers;
     }
@@ -294,7 +296,6 @@ fn spawn_workers(state: &api::AppState, stop: &CancellationToken) -> JoinSet<()>
         .background_tasks
         .spawn(async move { crate::schema_migrations::replay_game_cube_rules(&replay).await });
     workers.spawn(crate::browse_indexes::worker(state.clone()));
-    workers.spawn(crate::match_assessment::worker(state.clone()));
     workers.spawn(crate::engine_matches::worker(state.clone()));
     workers.spawn(crate::learning::anki_sync_worker(state.clone()));
     workers
