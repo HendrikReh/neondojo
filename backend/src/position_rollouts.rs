@@ -419,6 +419,7 @@ mod tests {
             gnubg_move_filter: None,
             open_sage: Some(SageSnapshot::native(2, 4)),
             tachiai: None,
+            puretd: None,
         };
         let result = LocalRolloutResult {
             subject: RolloutSubject::Cube,

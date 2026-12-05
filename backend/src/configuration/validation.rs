@@ -688,6 +688,16 @@ async fn unavailable(
                 });
             }
         }
+        if config.analysis.engine == ConfigurationEngine::PureTd
+            && crate::engines::PureTdSnapshot::probe(1).await.is_err()
+        {
+            issues.push(ConfigurationIssue {
+                path: "analysis.engine".into(),
+                code: "engine_unavailable".into(),
+                message: "The PureTD weights and bearoff tables are unavailable".into(),
+                engine: Some(ConfigurationEngine::PureTd),
+            });
+        }
     }
     if book && config.opening_book.provider != ConfigurationBookProvider::Off {
         let cfg = crate::opening_book::BookConfig {

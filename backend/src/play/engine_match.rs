@@ -179,7 +179,7 @@ pub(crate) async fn play(
 ) -> Result<FinishedMatch> {
     let workers = DuelWorkers::new(bots.map(|bot| match bot {
         AnalysisEngine::OpenSage(sage) => Some(sage.snapshot()),
-        AnalysisEngine::Gnubg(_) | AnalysisEngine::TachiAi(_) => None,
+        AnalysisEngine::Gnubg(_) | AnalysisEngine::TachiAi(_) | AnalysisEngine::PureTd(_) => None,
     }));
     let sides = std::array::from_fn(|side| (bots[side], depths[side]));
     let finished = play_with_workers(

@@ -16,6 +16,7 @@ pub enum MatchAnalysisEngine {
     #[serde(rename = "neongammon")]
     NeonGammonNative,
     Tachiai,
+    Puretd,
 }
 
 impl MatchAnalysisEngine {
@@ -30,6 +31,7 @@ impl From<&MatchAnalysisEngine> for crate::engines::EngineId {
             MatchAnalysisEngine::Gnubg => Self::Gnubg,
             MatchAnalysisEngine::NeonGammonNative => Self::NeonGammonNative,
             MatchAnalysisEngine::Tachiai => Self::TachiAi,
+            MatchAnalysisEngine::Puretd => Self::PureTd,
         }
     }
 }

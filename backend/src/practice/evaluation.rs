@@ -554,6 +554,26 @@ async fn fresh_checker(
                 best.equity,
             )
         }
+        AnalysisEngine::PureTd(engine) => {
+            let (analysis, played) = engine
+                .analyze_played(
+                    &position.position_id,
+                    &position.gnubg_match_id,
+                    plies,
+                    *board,
+                )
+                .await?;
+            let best = &analysis.candidates[0];
+            let chosen = &analysis.candidates[played];
+            (
+                analysis.engine.clone(),
+                analysis.plies,
+                chosen.notation.clone(),
+                best.notation.clone(),
+                chosen.equity,
+                best.equity,
+            )
+        }
     };
     PracticeEvaluation::scored(
         &chosen,

@@ -76,7 +76,9 @@ pub(crate) async fn execute(
         AnalysisEngine::TachiAi(engine) => {
             return execute_tachiai(state, job, token, &engine, saved).await;
         }
-        AnalysisEngine::Gnubg(_) => anyhow::bail!("Rollouts require NeonGammon or TachiAI"),
+        AnalysisEngine::Gnubg(_) | AnalysisEngine::PureTd(_) => {
+            anyhow::bail!("Rollouts require NeonGammon or TachiAI")
+        }
     };
     let context = context::Context::decode(&saved.evaluation_match_id)?;
     let checker = saved.subject == RolloutSubject::Checker;

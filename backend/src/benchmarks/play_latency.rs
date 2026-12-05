@@ -49,6 +49,9 @@ pub(super) fn reference_for(engine: &str, plies: i32) -> Result<PlayBenchmarkRef
             value.protocol_id =
                 format!("neongammon-checker-turn-v1-{plies}ply-2threads-gnubg-rules");
         }
+        crate::engines::EngineId::PureTd => {
+            anyhow::bail!("PureTD does not support play latency benchmarks yet");
+        }
     }
     Ok(value)
 }

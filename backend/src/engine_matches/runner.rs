@@ -181,9 +181,9 @@ async fn execute(
     }
     let workers = crate::engines::DuelWorkers::new([&a, &b].map(|bot| match bot {
         crate::engines::AnalysisEngine::OpenSage(sage) => Some(sage.snapshot()),
-        crate::engines::AnalysisEngine::Gnubg(_) | crate::engines::AnalysisEngine::TachiAi(_) => {
-            None
-        }
+        crate::engines::AnalysisEngine::Gnubg(_)
+        | crate::engines::AnalysisEngine::TachiAi(_)
+        | crate::engines::AnalysisEngine::PureTd(_) => None,
     }));
     let configuration = &series.configuration;
     let unit = configuration.unit()?;

@@ -15796,7 +15796,8 @@
         "enum": [
           "gnubg",
           "neongammon",
-          "tachiai"
+          "tachiai",
+          "puretd"
         ]
       },
       "ConfigurationGeneral": {
@@ -17889,6 +17890,16 @@
               }
             ]
           },
+          "puretd": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PureTdSnapshot"
+              }
+            ]
+          },
           "tachiai": {
             "oneOf": [
               {
@@ -19626,7 +19637,8 @@
         "enum": [
           "gnubg",
           "neongammon",
-          "tachiai"
+          "tachiai",
+          "puretd"
         ]
       },
       "MatchAnalysisRequest": {
@@ -23325,6 +23337,40 @@
           "keep",
           "save_current"
         ]
+      },
+      "PureTdSnapshot": {
+        "type": "object",
+        "description": "A verified PureTD installation, saved immutably with every job that uses it.",
+        "required": [
+          "puretd_home",
+          "weights_fingerprint",
+          "engine_version",
+          "threads"
+        ],
+        "properties": {
+          "cubeless": {
+            "type": "boolean",
+            "description": "Checker plays valued without the doubling cube (games without a cube)."
+          },
+          "engine_version": {
+            "type": "string",
+            "description": "Version of NeonDojo's PureTD integration."
+          },
+          "puretd_home": {
+            "type": "string",
+            "description": "Directory holding the BGNV weight files and `bg_bearoff_c.bin`."
+          },
+          "threads": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "weights_fingerprint": {
+            "type": "string",
+            "description": "SHA-256 over the weight and bearoff files in [`data_files`] order."
+          }
+        },
+        "additionalProperties": false
       },
       "Rating": {
         "type": "string",

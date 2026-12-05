@@ -48,6 +48,7 @@ pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngi
         ConfigurationEngine::Gnubg => MatchAnalysisEngine::Gnubg,
         ConfigurationEngine::NeonGammonNative => MatchAnalysisEngine::NeonGammonNative,
         ConfigurationEngine::TachiAi => MatchAnalysisEngine::Tachiai,
+        ConfigurationEngine::PureTd => MatchAnalysisEngine::Puretd,
     }
 }
 
@@ -56,6 +57,7 @@ pub(crate) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
         MatchAnalysisEngine::Gnubg => "gnubg",
         MatchAnalysisEngine::NeonGammonNative => "neongammon",
         MatchAnalysisEngine::Tachiai => "tachiai",
+        MatchAnalysisEngine::Puretd => "puretd",
     }
 }
 
@@ -71,6 +73,7 @@ pub(crate) fn configuration_engine(engine: MatchAnalysisEngine) -> Configuration
         MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
         MatchAnalysisEngine::NeonGammonNative => ConfigurationEngine::NeonGammonNative,
         MatchAnalysisEngine::Tachiai => ConfigurationEngine::TachiAi,
+        MatchAnalysisEngine::Puretd => ConfigurationEngine::PureTd,
     }
 }
 
@@ -82,13 +85,20 @@ pub(crate) enum EnginePurpose {
 
 impl EnginePurpose {
     /// The engines offered for this purpose, with their default names.
-    /// Every engine analyses and plays.
     pub(crate) fn engines(self) -> &'static [(MatchAnalysisEngine, &'static str)] {
-        &[
-            (MatchAnalysisEngine::Gnubg, "GNUbg"),
-            (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
-            (MatchAnalysisEngine::Tachiai, "TachiAI"),
-        ]
+        match self {
+            Self::Analysis => &[
+                (MatchAnalysisEngine::Gnubg, "GNUbg"),
+                (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
+                (MatchAnalysisEngine::Tachiai, "TachiAI"),
+                (MatchAnalysisEngine::Puretd, "PureTD"),
+            ],
+            Self::Play => &[
+                (MatchAnalysisEngine::Gnubg, "GNUbg"),
+                (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
+                (MatchAnalysisEngine::Tachiai, "TachiAI"),
+            ],
+        }
     }
 
     pub(crate) fn supported_depths(

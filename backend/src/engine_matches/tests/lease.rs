@@ -51,6 +51,7 @@ elif '-t' in sys.argv:
         gnubg_move_filter: None,
         open_sage: Some(fakes[side].profile.clone()),
         tachiai: None,
+        puretd: None,
     };
     let competitor = |plies| Competitor {
         engine_id: "neongammon".into(),
@@ -212,6 +213,7 @@ async fn runner_rejects_unverified_host_paths_without_spawning(pool: PgPool) {
         gnubg_move_filter: None,
         open_sage: Some(SageSnapshot::native(2, 2)),
         tachiai: None,
+        puretd: None,
     };
     let config = SeriesConfig {
         a: Competitor {
