@@ -208,6 +208,8 @@ pub struct DiagnosticsSnapshot {
     pub storage: StorageDiagnostics,
     pub gnubg: EngineDiagnostics,
     pub neongammon: EngineDiagnostics,
+    pub neongammon_native: EngineDiagnostics,
+    pub tachiai: EngineDiagnostics,
     pub active_analysis_jobs: usize,
     pub tracked_bulk_job_ids: Vec<Uuid>,
     pub active_play_session_id: Option<Uuid>,
@@ -268,39 +270,30 @@ impl DiagnosticsSnapshot {
             lines.push(format!("Storage error: {}", redact_postgres_uri(err)));
         }
 
-        let gnubg_text = self
-            .gnubg
-            .version
-            .as_deref()
-            .filter(|d| !d.trim().is_empty())
-            .map(redact_postgres_uri)
-            .unwrap_or_else(|| {
-                if !self.gnubg.status.is_empty() {
-                    self.gnubg.status.clone()
-                } else if self.gnubg.available {
-                    available.to_string()
-                } else {
-                    unavailable.to_string()
-                }
-            });
-        lines.push(format!("GNU Backgammon: {gnubg_text}"));
-
-        let sage_text = self
-            .neongammon
-            .version
-            .as_deref()
-            .filter(|d| !d.trim().is_empty())
-            .map(redact_postgres_uri)
-            .unwrap_or_else(|| {
-                if !self.neongammon.status.is_empty() {
-                    self.neongammon.status.clone()
-                } else if self.neongammon.available {
-                    available.to_string()
-                } else {
-                    unavailable.to_string()
-                }
-            });
-        lines.push(format!("NeonGammon: {sage_text}"));
+        // An engine's version, else its status.
+        let engine_text = |engine: &EngineDiagnostics| {
+            engine
+                .version
+                .as_deref()
+                .filter(|d| !d.trim().is_empty())
+                .map(redact_postgres_uri)
+                .unwrap_or_else(|| {
+                    if !engine.status.is_empty() {
+                        engine.status.clone()
+                    } else if engine.available {
+                        available.to_string()
+                    } else {
+                        unavailable.to_string()
+                    }
+                })
+        };
+        lines.push(format!("GNU Backgammon: {}", engine_text(&self.gnubg)));
+        lines.push(format!("NeonGammon: {}", engine_text(&self.neongammon)));
+        lines.push(format!(
+            "NeonGammon (native): {}",
+            engine_text(&self.neongammon_native)
+        ));
+        lines.push(format!("TachiAI: {}", engine_text(&self.tachiai)));
 
         if let Some(url) = self.neongammon.fork_url.as_deref() {
             lines.push(format!(
@@ -710,6 +703,18 @@ mod tests {
                 version: Some("NeonGammon 3.2.2".into()),
                 fork_url: Some("https://github.com/HendrikReh/neongammon/commit/81aec61".into()),
             },
+            neongammon_native: EngineDiagnostics {
+                available: true,
+                status: "Ready".into(),
+                version: Some("4.1.0; model abcd".into()),
+                fork_url: None,
+            },
+            tachiai: EngineDiagnostics {
+                available: false,
+                status: "Unavailable".into(),
+                version: None,
+                fork_url: None,
+            },
             active_analysis_jobs: 2,
             tracked_bulk_job_ids: vec![job_id],
             active_play_session_id: Some(session_id),
@@ -722,6 +727,8 @@ mod tests {
         assert!(report.contains("abc1234"));
         assert!(report.contains("GNU Backgammon 1.08.003"));
         assert!(report.contains("NeonGammon 3.2.2"));
+        assert!(report.contains("NeonGammon (native): 4.1.0; model abcd"));
+        assert!(report.contains("TachiAI: Unavailable"));
         assert!(report.contains(&job_id.to_string()));
         assert!(report.contains(&session_id.to_string()));
         assert!(report.contains("Conflict (database_busy)"));
