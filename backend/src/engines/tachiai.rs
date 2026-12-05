@@ -11,7 +11,7 @@ use super::replay::{PreparedGame, PreparedMatch};
 use crate::backgammon::ids::{Field, MatchId};
 use crate::engine::{Analysis, Candidate, CubeEquities};
 use crate::match_analysis::{
-    AnalyzedGame, decision, evaluated_cube_decision, requires_cube_analysis,
+    AnalyzedGame, decision, evaluated_cube_decision, requires_cube_analysis, unavailable_decision,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use neondojo_tachiai::{
@@ -629,14 +629,22 @@ impl TachiEngine {
             };
             if needs_cube {
                 let turn = Turn::decode(&event.position_id, &event.match_id)?;
-                let cube = self
-                    .run(move |evaluator| cube_equities(evaluator, &turn, depth))
-                    .await?;
                 let played = if checker {
                     "no double".into()
                 } else {
                     event.notation.to_ascii_lowercase()
                 };
+                if !checker && !turn.can_double {
+                    // A recorded double the rules do not allow (a dead cube,
+                    // the Crawford game, the opponent's cube): importers keep
+                    // it, TachiAI has no cube decision to value. The double and
+                    // its answer stay unevaluated and the game partial.
+                    decisions.push(unavailable_decision(event.player, "cube", &played));
+                    continue;
+                }
+                let cube = self
+                    .run(move |evaluator| cube_equities(evaluator, &turn, depth))
+                    .await?;
                 let response = matches!(played.as_str(), "take" | "drop");
                 let sign = if response { -1.0 } else { 1.0 };
                 let mut result = evaluated_cube_decision(
@@ -1712,6 +1720,109 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A recorded double the rules do not allow (a dead cube: the doubler's
+    /// score plus the cube reaches the match length) leaves that cube
+    /// decision and its answer unevaluated; every other decision of the game
+    /// is analysed, the legal double as before. Both colours.
+    #[tokio::test]
+    async fn a_dead_cube_double_leaves_only_that_cube_action_unevaluated() {
+        let Some(engine) = installed().await else {
+            return;
+        };
+        // 3-point match. The trailer doubles legally (0 + 1 < 3), the leader
+        // takes and redoubles a dead cube (1 + 2 = 3).
+        let games = [
+            (
+                0,
+                "(;GM[6]MI[length:3][ws:1][bs:0];W[31hefe];B[double];W[take];B[42qusu]\
+                 ;W[double];B[take];W[31mjfe];B[63agad])",
+                [
+                    (0, "checker", "evaluated"),
+                    (1, "cube", "evaluated"),
+                    (0, "cube", "evaluated"),
+                    (1, "checker", "evaluated"),
+                    (0, "cube", "unavailable"),
+                    (1, "cube", "unavailable"),
+                    (0, "checker", "evaluated"),
+                    (1, "checker", "evaluated"),
+                ]
+                .as_slice(),
+            ),
+            (
+                1,
+                "(;GM[6]MI[length:3][ws:0][bs:1];B[31qtst];W[double];B[take];W[42hdfd]\
+                 ;B[double];W[drop])",
+                [
+                    (1, "checker", "evaluated"),
+                    (0, "cube", "evaluated"),
+                    (1, "cube", "evaluated"),
+                    (0, "checker", "evaluated"),
+                    (1, "cube", "unavailable"),
+                    (0, "cube", "unavailable"),
+                ]
+                .as_slice(),
+            ),
+        ];
+        for (leader, sgf, expected) in games {
+            let game = engine.analyze_game(sgf, 1, 1).await.unwrap();
+            let shape: Vec<_> = game
+                .decisions
+                .iter()
+                .map(|d| (d.player, d.kind.as_str(), d.evaluation_status.as_str()))
+                .collect();
+            assert_eq!(shape, expected, "leader {leader}");
+            let played: Vec<_> = game
+                .decisions
+                .iter()
+                .filter(|d| d.kind == "cube")
+                .map(|d| d.played.as_str())
+                .collect();
+            assert_eq!(played[..2], ["double", "take"], "leader {leader}");
+            for (index, decision) in game.decisions.iter().enumerate() {
+                assert_eq!(decision.decision_no, index as i32 + 1);
+                if decision.evaluation_status == "unavailable" {
+                    assert_eq!(decision.player == leader, decision.played == "double");
+                    assert_eq!((decision.played_equity, decision.best_equity), (None, None));
+                    assert_eq!(decision.equity_loss, 0.0);
+                    assert_eq!(decision.severity, "none");
+                    assert!(decision.cube_evaluation.is_none());
+                    assert!(decision.best.is_empty());
+                } else {
+                    assert!(
+                        crate::match_analysis::evaluated_equities(decision).is_some(),
+                        "leader {leader}: {decision:?}"
+                    );
+                }
+            }
+            // The legal double is valued exactly as a cube decision alone.
+            let prepared = PreparedMatch::parse(sgf).unwrap();
+            let offer = prepared
+                .game(1)
+                .unwrap()
+                .events
+                .iter()
+                .find(|event| event.kind == "cube")
+                .unwrap();
+            let (_, _, cube) = engine
+                .cube_equities(&offer.position_id, &offer.match_id, 1)
+                .await
+                .unwrap();
+            let doubled = &game.decisions[1];
+            let evaluation = doubled.cube_evaluation.as_ref().unwrap();
+            assert_eq!(
+                (
+                    evaluation.no_double,
+                    evaluation.double_take,
+                    evaluation.double_pass
+                ),
+                (cube.no_double, cube.take, cube.pass),
+                "leader {leader}"
+            );
+            let answer = game.decisions[2].cube_evaluation.as_ref().unwrap();
+            assert_eq!(answer.double_take, -cube.take, "leader {leader}");
+        }
     }
 
     /// Position and Match IDs for `absolute` with `player` on roll.
