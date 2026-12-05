@@ -1,6 +1,7 @@
 //! Global keyboard actions, `KeyContext` predicates, key bindings, and native
 //! macOS menu bar construction for NeonDojo.
 
+use crate::shell::WorkspaceId;
 use crate::theme::{NeonPaletteId, ThemeMode};
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SharedString, SystemMenuType, actions};
 use neondojo_i18n::{I18n, Locale};
@@ -265,6 +266,11 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
     let l = state.locale;
     let menu = |key| I18n::t(l, "app", key);
     let analysis_active = state.active_workspace_index == Some(1) && state.has_open_match;
+    let workspace = state
+        .active_workspace_index
+        .and_then(|index| WorkspaceId::ALL.get(index).copied());
+    let can_find = workspace.is_some_and(WorkspaceId::has_search);
+    let can_reset_widths = workspace.is_some_and(WorkspaceId::has_resizable_panes);
     let profile_header = if state.profile_modified {
         format!(
             "{}: {} · {}",
@@ -329,7 +335,7 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                 .into_iter()
                 .chain([
                     MenuItem::separator(),
-                    MenuItem::action(menu("menu.find"), FocusSearch),
+                    MenuItem::action(menu("menu.find"), FocusSearch).disabled(!can_find),
                     MenuItem::action(I18n::t(l, "app", "app.positionId"), CopyPositionId)
                         .disabled(!analysis_active),
                 ])
@@ -384,7 +390,8 @@ pub fn build_app_menus(state: &MenuState) -> Vec<Menu> {
                     ],
                     disabled: false,
                 }),
-                MenuItem::action(menu("menu.resetWidths"), ResetPaneWidths),
+                MenuItem::action(menu("menu.resetWidths"), ResetPaneWidths)
+                    .disabled(!can_reset_widths),
             ],
             disabled: false,
         },
@@ -649,6 +656,54 @@ mod tests {
                 "Help -> Diagnostics must dispatch OpenDiagnostics, not OpenAbout"
             );
             assert!(!diag_item.as_any().is::<OpenAbout>());
+        }
+    }
+
+    /// Whether the named action item in the named menu is enabled.
+    fn enabled(menus: &[Menu], menu: &str, item: &str) -> bool {
+        menus
+            .iter()
+            .find(|m| m.name.as_ref() == menu)
+            .and_then(|m| {
+                m.items.iter().find_map(|i| match i {
+                    MenuItem::Action { name, disabled, .. } if name.as_ref() == item => {
+                        Some(!*disabled)
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| panic!("{menu} -> {item}"))
+    }
+
+    #[test]
+    fn find_and_reset_pane_widths_are_enabled_only_where_they_act() {
+        let views = std::iter::once(None).chain(WorkspaceId::ALL.iter().copied().map(Some));
+        for workspace in views {
+            let menus = build_app_menus(&MenuState {
+                locale: Locale::En,
+                active_workspace_index: workspace.map(WorkspaceId::index),
+                ..Default::default()
+            });
+            let searchable = matches!(
+                workspace,
+                Some(
+                    WorkspaceId::Study
+                        | WorkspaceId::Positions
+                        | WorkspaceId::Library
+                        | WorkspaceId::Players
+                )
+            );
+            let resizable = matches!(workspace, Some(WorkspaceId::Analysis | WorkspaceId::Study));
+            assert_eq!(
+                enabled(&menus, "Edit", "Find…"),
+                searchable,
+                "{workspace:?}"
+            );
+            assert_eq!(
+                enabled(&menus, "View", "Reset Pane Widths"),
+                resizable,
+                "{workspace:?}"
+            );
         }
     }
 
