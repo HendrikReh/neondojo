@@ -16437,7 +16437,7 @@
               "string",
               "null"
             ],
-            "description": "The engine that rolls out: `neongammon` (NeonGammon (native), the default) or `tachiai`."
+            "description": "The engine that rolls out: `neongammon` (NeonGammon (native), the default), `tachiai` or `puretd`."
           },
           "move_id": {
             "type": [
@@ -19559,7 +19559,7 @@
               "format": "int32",
               "minimum": 0
             },
-            "description": "The dice seed of each line. NeonGammon rolls out the two checker\nplays on independent dice; TachiAI, as BGBlitz, on the same."
+            "description": "The dice seed of each line. NeonGammon rolls out the two checker\nplays on independent dice; TachiAI (BGBlitz) and PureTD on the same."
           },
           "subject": {
             "$ref": "#/components/schemas/RolloutSubject"
@@ -19577,7 +19577,7 @@
           },
           "variance_reduction": {
             "type": "boolean",
-            "description": "Each roll's luck is taken out of the result (TachiAI's cubeless rollouts)."
+            "description": "Each roll's luck is taken out of the result (TachiAI's cubeless rollouts and PureTD)."
           }
         }
       },

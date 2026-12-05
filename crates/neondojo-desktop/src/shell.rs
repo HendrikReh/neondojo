@@ -227,6 +227,20 @@ impl WorkspaceId {
         }
     }
 
+    /// Whether **Find** (⌘F) has a search field to focus here. Keep in step
+    /// with [`AppShell::focus_active_search`].
+    pub const fn has_search(self) -> bool {
+        matches!(
+            self,
+            Self::Study | Self::Positions | Self::Library | Self::Players
+        )
+    }
+
+    /// Whether **Reset Pane Widths** has resizable panes to reset here.
+    pub const fn has_resizable_panes(self) -> bool {
+        matches!(self, Self::Analysis | Self::Study)
+    }
+
     pub const fn index(self) -> usize {
         match self {
             Self::Play => 0,
@@ -2274,6 +2288,7 @@ impl AppShell {
     }
 
     /// Focuses the primary search input of the currently active workspace (`⌘F`).
+    /// Keep in step with [`WorkspaceId::has_search`].
     pub fn focus_active_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.view {
             AppView::Workspace(WorkspaceId::Library) => {
@@ -3330,6 +3345,10 @@ impl Render for AppShell {
         let p = NeonTheme::current_palette(cx);
         let shell_for_dismiss = cx.entity();
         let shell_for_db_retry = cx.entity();
+        let active = match self.view {
+            AppView::Home => None,
+            AppView::Workspace(id) => Some(id),
+        };
 
         let db_failure =
             cx.try_global::<DesktopAppContext>()
@@ -3443,11 +3462,15 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.open_command_palette(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                if !window.has_active_dialog(cx) {
-                    this.focus_active_search(window, cx);
-                }
-            }))
+            // macOS enables a menu item when its action has a handler, so these
+            // handlers exist only where the action does something.
+            .when(active.is_some_and(WorkspaceId::has_search), |el| {
+                el.on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                    if !window.has_active_dialog(cx) {
+                        this.focus_active_search(window, cx);
+                    }
+                }))
+            })
             .on_action(cx.listener(|this, _: &OpenAbout, window, cx| {
                 if !window.has_active_dialog(cx) {
                     this.open_about_modal(window, cx);
@@ -3596,18 +3619,20 @@ impl Render for AppShell {
                     ws.on_copy_position_id(action, window, cx);
                 });
             }))
-            .on_action(cx.listener(|this, action: &ResetPaneWidths, window, cx| {
-                if this.view == AppView::Workspace(WorkspaceId::Study)
-                    && !window.has_active_dialog(cx)
-                    && let Some(study) = this.workspaces.study.clone()
-                {
-                    study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
-                    return;
-                }
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_reset_pane_widths(action, window, cx);
-                });
-            }))
+            .when(active.is_some_and(WorkspaceId::has_resizable_panes), |el| {
+                el.on_action(cx.listener(|this, action: &ResetPaneWidths, window, cx| {
+                    if this.view == AppView::Workspace(WorkspaceId::Study)
+                        && !window.has_active_dialog(cx)
+                        && let Some(study) = this.workspaces.study.clone()
+                    {
+                        study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+                        return;
+                    }
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_reset_pane_widths(action, window, cx);
+                    });
+                }))
+            })
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" && this.open_popover.is_some() {
                     this.set_open_popover(None, cx);
@@ -4222,6 +4247,58 @@ mod tests {
                     .any(|n| n.id.as_ref() == "backup-restored")
             );
         });
+    }
+
+    /// The macOS menu enables an item when its action has a handler, so Find
+    /// and Reset Pane Widths must have none where they do nothing.
+    #[gpui_kit::test]
+    async fn find_and_reset_pane_widths_are_available_only_where_they_act(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .expect("open shell window")
+        });
+        let views = std::iter::once(None).chain(
+            [
+                WorkspaceId::Library,
+                WorkspaceId::Extras,
+                WorkspaceId::Analysis,
+                WorkspaceId::Players,
+                WorkspaceId::Play,
+            ]
+            .map(Some),
+        );
+        for view in views {
+            cx.update_window(window, |_, window, cx| {
+                if let Some(id) = view {
+                    shell.update(cx, |shell, cx| shell.select_workspace(id, window, cx));
+                }
+                let focus = shell.read(cx).focus_handle(cx);
+                focus.focus(window, cx);
+                window.render_frame(cx);
+                // The test platform has no active window, so ask the window
+                // that menu validation would ask on macOS.
+                assert_eq!(
+                    window.is_action_available(&FocusSearch, cx),
+                    view.is_some_and(WorkspaceId::has_search),
+                    "Find in {view:?}"
+                );
+                assert_eq!(
+                    window.is_action_available(&ResetPaneWidths, cx),
+                    view.is_some_and(WorkspaceId::has_resizable_panes),
+                    "Reset pane widths in {view:?}"
+                );
+            })
+            .expect("switch view");
+            cx.run_until_parked();
+        }
     }
 
     #[gpui_kit::test]
