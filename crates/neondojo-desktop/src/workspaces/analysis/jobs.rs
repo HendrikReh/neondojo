@@ -253,10 +253,11 @@ impl MatchAnalysisJobEntity {
                 if (state.options.engine, state.options.plies) == initial_selection
                     && let Some(s) = settings
                 {
-                    state.options.engine = if s.analysis_engine == "bgsage" {
-                        MatchAnalysisEngine::Bgsage
-                    } else {
-                        MatchAnalysisEngine::Gnubg
+                    state.options.engine = match s.analysis_engine.as_str() {
+                        "bgsage" => MatchAnalysisEngine::Bgsage,
+                        "neongammon" => MatchAnalysisEngine::NeonGammonNative,
+                        "tachiai" => MatchAnalysisEngine::Tachiai,
+                        _ => MatchAnalysisEngine::Gnubg,
                     };
                     state.options.plies = s.analysis_plies;
                 }

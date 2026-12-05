@@ -269,6 +269,20 @@ pub(crate) async fn estimate_match_analysis(
         return Ok(result.unavailable(EstimateUnavailableReason::NoCheckerMoves));
     }
     let identity = match provider {
+        EngineId::TachiAi => {
+            let Some(identity) = crate::engines::TachiSnapshot::installed().await else {
+                return Ok(result.unavailable(EstimateUnavailableReason::EngineUnavailable));
+            };
+            // Benchmarks measure TachiAI with its configured analysis threads;
+            // a host budget below them has no matching run.
+            if crate::settings::tachiai_threads("analysis").await
+                != crate::settings::tachiai_default_threads("analysis")
+            {
+                result.engine_version = Some(identity.1);
+                return Ok(result.unavailable(EstimateUnavailableReason::NoMatchingBenchmark));
+            }
+            Some(identity)
+        }
         EngineId::NeonGammon => {
             if let Some(engine) = crate::settings::open_sage::load(state)
                 .await
@@ -296,6 +310,26 @@ pub(crate) async fn estimate_match_analysis(
             } else {
                 None
             }
+        }
+        EngineId::NeonGammonNative => {
+            // The version string of the profile a job would save; the worker
+            // loads and checks the assets when the analysis starts.
+            crate::engines::native_assets_available()
+                .then(|| {
+                    crate::engines::SageEngine::new(crate::engines::SageSnapshot::native(
+                        plies,
+                        crate::settings::sage_threads(
+                            open_sage_threads,
+                            crate::settings::sage_default_analysis_threads(),
+                        ),
+                    ))
+                    .ok()
+                })
+                .flatten()
+                .and_then(|engine| {
+                    let version = engine.saved_version()?.to_owned();
+                    Some((engine.binary().to_owned(), version))
+                })
         }
         EngineId::Gnubg => {
             if let Ok(path) = resolve_binary_async(&binary).await {
@@ -484,6 +518,7 @@ mod tests {
             one_ply_verified: true,
             rollouts: None,
             cubeless: false,
+            native: false,
         };
         sqlx::query(
             "UPDATE engine_installations SET python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",

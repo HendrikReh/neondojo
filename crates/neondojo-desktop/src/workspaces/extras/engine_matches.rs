@@ -196,7 +196,7 @@ pub fn duel_depths_for_engine(engine_id: &str, engines: &[DuelEngineOption]) -> 
     engine_depths(engine_id, "duel")
         .into_iter()
         .filter(|&depth| {
-            engine_id != "bgsage"
+            !matches!(engine_id, "bgsage" | "neongammon")
                 || depth != 1
                 || engines
                     .iter()

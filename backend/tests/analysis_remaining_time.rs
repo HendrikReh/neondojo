@@ -244,6 +244,7 @@ async fn timing_calibration_uses_saved_job_installation_and_plies(pool: PgPool) 
         gnubg_threads: None,
         gnubg_move_filter: None,
         open_sage: None,
+        tachiai: None,
         engine_id: "gnubg".into(),
         gnubg_path: run["engine_path"].as_str().unwrap().into(),
         engine_version: Some(run["engine_version"].as_str().unwrap().into()),

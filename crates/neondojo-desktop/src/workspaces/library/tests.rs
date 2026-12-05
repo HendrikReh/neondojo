@@ -146,6 +146,78 @@ fn validates_14_char_gnubg_position_ids_strictly() {
 }
 
 #[test]
+fn parses_iso_german_and_english_filter_dates() {
+    let dec_1 = NaiveDate::from_ymd_opt(2026, 12, 1);
+    assert_eq!(parse_filter_date("2026-12-01"), dec_1);
+    assert_eq!(parse_filter_date(" 2026-12-1 "), dec_1);
+    assert_eq!(parse_filter_date("01.12.2026"), dec_1);
+    assert_eq!(parse_filter_date("1.12.2026"), dec_1);
+    assert_eq!(parse_filter_date("12/1/2026"), dec_1);
+    assert_eq!(parse_filter_date("12/01/2026"), dec_1);
+    assert_eq!(
+        parse_filter_date("29.02.2028"),
+        NaiveDate::from_ymd_opt(2028, 2, 29)
+    );
+
+    for raw in [
+        "",
+        "abc",
+        "2026-13-01",
+        "31.02.2026",
+        "01.12.26",
+        "12/1/26",
+        "26-12-01",
+        "2026/12/01",
+        "1.12.2026.",
+        "+1.12.2026",
+        "1. 12.2026",
+        "001.12.2026",
+        "2026-12-01T10:00",
+    ] {
+        assert_eq!(parse_filter_date(raw), None, "{raw:?}");
+    }
+}
+
+#[test]
+fn date_filters_apply_locale_dates_and_drop_unreadable_ones() {
+    let mut filters = LibraryFilterState {
+        date_from: "01.12.2026".to_string(),
+        date_to: "12/31/2026".to_string(),
+        ..LibraryFilterState::default()
+    };
+    assert!(!filters.has_invalid_date());
+    let query = filters.to_library_query(None, "created_at", SortDirection::Desc, 1);
+    assert_eq!(query.date_from, NaiveDate::from_ymd_opt(2026, 12, 1));
+    assert_eq!(query.date_to, NaiveDate::from_ymd_opt(2026, 12, 31));
+    let values = |filters: &LibraryFilterState, locale| {
+        filters
+            .applied_chips(locale)
+            .into_iter()
+            .map(|chip| format!("{}={}", chip.id, chip.value.unwrap_or_default()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        values(&filters, Locale::De),
+        ["date_from=01.12.2026", "date_to=31.12.2026"]
+    );
+    assert_eq!(
+        values(&filters, Locale::En),
+        ["date_from=Dec 1, 2026", "date_to=Dec 31, 2026"]
+    );
+
+    // An unreadable date stays out of the query and gets no chip.
+    filters.date_from = "31.02.2026".to_string();
+    assert!(filters.has_invalid_date());
+    let query = filters.to_library_query(None, "created_at", SortDirection::Desc, 1);
+    assert_eq!(query.date_from, None);
+    assert_eq!(query.date_to, NaiveDate::from_ymd_opt(2026, 12, 31));
+    assert_eq!(values(&filters, Locale::En), ["date_to=Dec 31, 2026"]);
+
+    filters.date_from = "  ".to_string();
+    assert!(!filters.has_invalid_date());
+}
+
+#[test]
 fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_failures() {
     let db_id = Uuid::from_u128(1);
     let mut sel = LibrarySelectionState::default();
@@ -236,6 +308,54 @@ fn cross_page_selection_dedupes_enforces_100_and_50_export_caps_and_retains_fail
     assert!(sel.contains(err_id));
     assert!(!sel.contains(ok_id));
     assert!(!sel.contains(dup_id));
+}
+
+#[test]
+fn stopped_batch_keeps_failed_and_skipped_matches_selected_with_localized_reasons() {
+    let db_id = Uuid::from_u128(1);
+    let matches: Vec<DatabaseMatch> = (1..=3)
+        .map(|i| sample_match(Uuid::from_u128(2000 + i), i as i64, db_id))
+        .collect();
+    let (moved_id, failed_id, skipped_id) = (matches[0].id, matches[1].id, matches[2].id);
+    let mut sel = LibrarySelectionState::default();
+    sel.set_many(&matches, true);
+
+    let item = |match_id, status: &str| ActionItem {
+        match_id,
+        status: status.to_string(),
+        created_id: None,
+        existing_id: None,
+        error: None,
+        error_code: None,
+    };
+    let response = ActionResponse {
+        results: vec![
+            item(moved_id, "moved"),
+            ActionItem {
+                error_code: Some(LibraryActionErrorCode::ActionFailed),
+                error: Some(
+                    "A database error stopped the action; the remaining matches were not changed"
+                        .to_string(),
+                ),
+                ..item(failed_id, "failed")
+            },
+            item(skipped_id, "skipped"),
+        ],
+    };
+    let summary = sel.retain_failed(&response);
+    assert_eq!(summary.succeeded, 1);
+    assert_eq!(summary.failed, 2);
+    let german = summary.format_message(Locale::De);
+    assert!(german.contains("Ein Datenbankfehler hat die Aktion abgebrochen"));
+    assert!(german.contains("Nicht geändert; bleibt ausgewählt"));
+    assert!(!german.contains("remaining matches were not changed"));
+    let english = summary.format_message(Locale::En);
+    assert!(english.contains("A database error stopped the action"));
+    assert!(english.contains("Not changed; still selected"));
+    assert_eq!(sel.len(), 2);
+    assert!(sel.contains(failed_id));
+    assert!(sel.contains(skipped_id));
+    assert!(!sel.contains(moved_id));
 }
 
 #[test]

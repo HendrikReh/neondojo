@@ -146,7 +146,12 @@ async fn verify_host_paths(pool: &PgPool, series: &Series, default_gnubg: &str) 
             "Saved duel GNUbg executable does not match the configured host installation"
         );
     }
-    let needs_sage = series.engines.a.open_sage.is_some() || series.engines.b.open_sage.is_some();
+    // The native engine runs in process from bundled assets: it has no host
+    // installation to match.
+    let python_side = |side: &crate::settings::EngineSnapshot| {
+        side.open_sage.as_ref().is_some_and(|sage| !sage.native)
+    };
+    let needs_sage = python_side(&series.engines.a) || python_side(&series.engines.b);
     if needs_sage {
         let installation = crate::settings::open_sage::load_postgres(pool)
             .await
@@ -156,7 +161,7 @@ async fn verify_host_paths(pool: &PgPool, series: &Series, default_gnubg: &str) 
             .as_ref()
             .context("NeonGammon is not verified on this host")?;
         for side in [&series.engines.a, &series.engines.b] {
-            if let Some(sage) = side.open_sage.as_ref() {
+            if let Some(sage) = side.open_sage.as_ref().filter(|sage| !sage.native) {
                 ensure!(
                     !sage.python.is_empty()
                         && (sage.python == installation.python_path
@@ -192,9 +197,18 @@ async fn execute(
         .with_expected_version(Some(series.engines.rules_version.clone()));
     let a = series.engines.a.engine()?;
     let b = series.engines.b.engine()?;
+    for bot in [&a, &b] {
+        ensure!(
+            bot.id().plays(),
+            "{} cannot play engine duels",
+            bot.id().display_name()
+        );
+    }
     let workers = crate::engines::DuelWorkers::new([&a, &b].map(|bot| match bot {
         crate::engines::AnalysisEngine::OpenSage(sage) => Some(sage.snapshot()),
-        crate::engines::AnalysisEngine::Gnubg(_) => None,
+        crate::engines::AnalysisEngine::Gnubg(_) | crate::engines::AnalysisEngine::TachiAi(_) => {
+            None
+        }
     }));
     let configuration = &series.configuration;
     let unit = configuration.unit()?;

@@ -145,6 +145,12 @@ fn normalize_analysis(analysis: &ConfigurationAnalysis) -> Result<()> {
 
 fn normalize_play(play: &ConfigurationPlay) -> Result<()> {
     let engine = crate::engines::EngineId::from(&play.engine);
+    if !engine.plays() {
+        return Err(ConfigurationError::invalid(
+            "play.engine",
+            "The selected engine cannot play",
+        ));
+    }
     if !crate::settings::valid_engine_depth(engine.id(), "play", play.plies) {
         return Err(ConfigurationError::invalid(
             "play.plies",
@@ -649,16 +655,38 @@ async fn unavailable(
                 settings.sage_play_threads(),
             ),
         ] {
-            if crate::engines::EngineId::from(selected).requires_verified_profile()
-                && crate::settings::open_sage::verified_profile(state, plies, threads)
-                    .await
-                    .is_err()
+            let engine = crate::engines::EngineId::from(selected);
+            if engine.requires_verified_profile()
+                && crate::settings::open_sage::verified_engine_profile(
+                    state, engine, plies, threads,
+                )
+                .await
+                .is_err()
             {
                 issues.push(ConfigurationIssue {
                     path: path.into(),
                     code: "engine_unavailable".into(),
                     message: "The configured NeonGammon installation or requested depth is unavailable or changed".into(),
                     engine: Some(selected.clone()),
+                });
+            }
+        }
+        let tachiai_paths: Vec<&str> = [
+            ("analysis.engine", &config.analysis.engine),
+            ("play.engine", &config.play.engine),
+        ]
+        .into_iter()
+        .filter(|(_, engine)| **engine == ConfigurationEngine::TachiAi)
+        .map(|(path, _)| path)
+        .collect();
+        if !tachiai_paths.is_empty() && crate::engines::TachiSnapshot::probe(1).await.is_err() {
+            for path in tachiai_paths {
+                issues.push(ConfigurationIssue {
+                    path: path.into(),
+                    code: "engine_unavailable".into(),
+                    message: "The BGBlitz install TachiAI reads its weights from is unavailable"
+                        .into(),
+                    engine: Some(ConfigurationEngine::TachiAi),
                 });
             }
         }

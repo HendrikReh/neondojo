@@ -120,6 +120,50 @@ class PackageMacosAppGuardTest(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertNotIn("Warning:", res.stderr)
 
+    def test_bundles_neongammon_assets(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td).resolve()
+            app_out = tmp / "NeonDojo.app"
+            binary = tmp / "neondojo-desktop"
+            binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            assets = tmp / "_assets"
+            (assets / "models").mkdir(parents=True)
+            (assets / "data").mkdir()
+            (assets / "models" / "sl_s9_purerace.weights.best").write_bytes(b"w")
+            (assets / "models" / "README").write_text("not a model", encoding="utf-8")
+            (assets / "data" / "bearoff_1sided.db").write_bytes(b"b")
+            env = self._make_stub_env(tmp, ps_body="#!/bin/sh\nexit 0\n")
+
+            res = self._run_packager(
+                binary, app_out, env, ["--neongammon-assets", str(assets)]
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            bundled = app_out / "Contents" / "Resources" / "neongammon"
+            self.assertEqual(
+                sorted(p.name for p in (bundled / "models").iterdir()),
+                ["sl_s9_purerace.weights.best"],
+            )
+            self.assertEqual((bundled / "data" / "bearoff_1sided.db").read_bytes(), b"b")
+
+    def test_incomplete_neongammon_assets_fail_without_replacing_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td).resolve()
+            app_out = tmp / "NeonDojo.app"
+            (app_out / "Contents").mkdir(parents=True)
+            binary = tmp / "neondojo-desktop"
+            binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            assets = tmp / "_assets"
+            (assets / "models").mkdir(parents=True)
+            (assets / "models" / "sl_s9_purerace.weights.best").write_bytes(b"w")
+            env = self._make_stub_env(tmp, ps_body="#!/bin/sh\nexit 0\n")
+
+            res = self._run_packager(
+                binary, app_out, env, ["--neongammon-assets", str(assets)]
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("bearoff_1sided.db", res.stderr)
+            self.assertFalse((app_out / "Contents" / "MacOS").exists())
+
     def test_ps_failure_degrades_gracefully_without_restart_and_errors_with_restart(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td).resolve()

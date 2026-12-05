@@ -710,6 +710,12 @@ async fn upgraded_nocube_sgf_rebuilds_derived_indexes_without_cube_decisions(poo
     // Resolving cube rules invalidates the stale derived rows; rebuilding the
     // decision index produces zero cube decisions for the NoCube game.
     neondojo::schema_migrations::run(&pool).await.unwrap();
+    neondojo::schema_migrations::resolve_game_cube_rules(
+        &pool,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let cube_enabled: bool = sqlx::query_scalar(
         "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 AND game_no=1",
     )

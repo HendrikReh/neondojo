@@ -11,6 +11,7 @@ fn snapshot() -> SageSnapshot {
         one_ply_verified: false,
         rollouts: None,
         cubeless: false,
+        native: false,
     }
 }
 
