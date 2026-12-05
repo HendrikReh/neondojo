@@ -1,6 +1,8 @@
 use super::*;
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 
+pub(super) mod sqlite;
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PracticeRound {
     pub id: Uuid,
@@ -160,6 +162,10 @@ pub(super) async fn start(
             "Practice rounds use a limit of 10 or 20 and no cursor",
         ));
     }
+    if let Some(library) = state.library() {
+        let round = sqlite::start(library, filters, limit).await?;
+        return Ok((StatusCode::CREATED, Json(round)));
+    }
     search::prepare_game_plans(&state.pool, &filters).await?;
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     if let Some(deck) = filters.deck_id {
@@ -220,21 +226,26 @@ async fn load_card(connection: &mut PgConnection, id: Uuid) -> ApiResult<Option<
         .map_err(anyhow::Error::from)?)
 }
 
+/// The card of a transfer item, which keeps its question instead of a card.
+fn question_card(id: Uuid, question: &CardContent) -> CardRow {
+    CardRow {
+        id,
+        version: 0,
+        payload: CardPayload::Decision(Box::new(question.clone())),
+        due_at: DateTime::UNIX_EPOCH,
+        review_count: 0,
+        anki_review_count: 0,
+        stability: None,
+        difficulty: None,
+        last_review: None,
+        tags: Vec::new(),
+        tags_version: 0,
+    }
+}
+
 async fn item_card(connection: &mut PgConnection, item: &Item) -> ApiResult<Option<CardRow>> {
     if let Some(question) = &item.question {
-        return Ok(Some(CardRow {
-            id: item.card_id,
-            version: 0,
-            payload: CardPayload::Decision(Box::new(question.clone())),
-            due_at: DateTime::UNIX_EPOCH,
-            review_count: 0,
-            anki_review_count: 0,
-            stability: None,
-            difficulty: None,
-            last_review: None,
-            tags: Vec::new(),
-            tags_version: 0,
-        }));
+        return Ok(Some(question_card(item.card_id, question)));
     }
     load_card(connection, item.card_id).await
 }
@@ -290,7 +301,19 @@ async fn snapshot(connection: &mut PgConnection, round: Round) -> ApiResult<Prac
                 count(*) FILTER (WHERE pass=1 AND {RETRY_PREDICATE}) AS retry_count
          FROM card_practice_items WHERE round_id=$1 AND pass=$2"
     )).bind(round.id).bind(round.pass).fetch_one(connection).await.map_err(anyhow::Error::from)?;
-    Ok(PracticeRound {
+    Ok(practice_round(&round, item, card, (total, index), summary))
+}
+
+/// The round `round` at its current item `item`, whose card is `card`, with
+/// `total` items in its pass and `index` of them advanced.
+fn practice_round(
+    round: &Round,
+    item: Option<Item>,
+    card: Option<CardRow>,
+    (total, index): (i64, i64),
+    summary: RoundSummary,
+) -> PracticeRound {
+    PracticeRound {
         id: round.id,
         version: round.version,
         pass: round.pass,
@@ -302,7 +325,35 @@ async fn snapshot(connection: &mut PgConnection, round: Round) -> ApiResult<Prac
         result: item.and_then(|item| item.result),
         summary,
         transfer: round.transfer.is_some(),
-    })
+    }
+}
+
+/// The answer to a transfer item: its saved solution.
+fn question_answer(content: CardContent) -> CardAnswer {
+    CardAnswer {
+        solution: Some(content.solution),
+        notes: String::new(),
+        tags: Vec::new(),
+        played: content.played,
+    }
+}
+
+/// An advance's diagnosis and lesson, as they are saved.
+fn advance_notes(
+    diagnosis: Option<String>,
+    lesson: Option<String>,
+) -> ApiResult<(Option<String>, Option<String>)> {
+    let diagnosis = diagnosis.filter(|value| !value.is_empty());
+    if diagnosis
+        .as_deref()
+        .is_some_and(|value| !matches!(value, "pattern" | "principle" | "calculation"))
+        || lesson
+            .as_ref()
+            .is_some_and(|value| value.chars().count() > 500)
+    {
+        return Err(ApiError::invalid("Invalid practice diagnosis or lesson"));
+    }
+    Ok((diagnosis, lesson.filter(|value| !value.trim().is_empty())))
 }
 
 async fn finish(
@@ -347,6 +398,9 @@ pub(super) async fn read(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<PracticeRound>> {
+    if let Some(library) = state.library() {
+        return Ok(Json(sqlite::read(library, id).await?));
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let round = lock(&mut tx, id).await?;
     finish(tx, round).await
@@ -364,6 +418,11 @@ pub(super) async fn answer(
         .map(serde_json::to_value)
         .transpose()
         .map_err(anyhow::Error::from)?;
+    if let Some(library) = state.library() {
+        return Ok(Json(
+            sqlite::answer(&state, library, id, body, submitted).await?,
+        ));
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let round = lock(&mut tx, id).await?;
     let item = current(&mut tx, &round)
@@ -414,12 +473,7 @@ pub(super) async fn answer(
     }
     let result = RoundResult {
         answer: if let (Some(_), Some(content)) = (&item.question, content) {
-            CardAnswer {
-                solution: Some(content.solution),
-                notes: String::new(),
-                tags: Vec::new(),
-                played: content.played,
-            }
+            question_answer(content)
         } else {
             card.answer(&mut tx).await?
         },
@@ -451,6 +505,9 @@ pub(super) async fn advance(
     Path(id): Path<Uuid>,
     Json(body): Json<RoundAdvance>,
 ) -> ApiResult<Json<PracticeRound>> {
+    if let Some(library) = state.library() {
+        return Ok(Json(sqlite::advance(library, id, body).await?));
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let round = lock(&mut tx, id).await?;
     check_version(&round, body.version)?;
@@ -461,20 +518,10 @@ pub(super) async fn advance(
     if !answered && item_card(&mut tx, &item).await?.is_some() {
         return Err(conflict("Answer the practice card before advancing"));
     }
-    let diagnosis = body.diagnosis.filter(|value| !value.is_empty());
-    if diagnosis
-        .as_deref()
-        .is_some_and(|value| !matches!(value, "pattern" | "principle" | "calculation"))
-        || body
-            .lesson
-            .as_ref()
-            .is_some_and(|value| value.chars().count() > 500)
-    {
-        return Err(ApiError::invalid("Invalid practice diagnosis or lesson"));
-    }
+    let (diagnosis, lesson) = advance_notes(body.diagnosis, body.lesson)?;
     sqlx::query("UPDATE card_practice_items SET advanced=true,marked=$4,diagnosis=$5,lesson=$6 WHERE round_id=$1 AND pass=$2 AND ordinal=$3")
         .bind(id).bind(round.pass).bind(item.ordinal).bind(answered && (body.marked || item.marked))
-        .bind(diagnosis).bind(body.lesson.filter(|value| !value.trim().is_empty()))
+        .bind(diagnosis).bind(lesson)
         .execute(&mut *tx).await.map_err(anyhow::Error::from)?;
     let pass = round.pass;
     let round = bump(&mut tx, round, pass).await?;
@@ -487,6 +534,9 @@ pub(super) async fn mark(
     Path(id): Path<Uuid>,
     Json(body): Json<RoundAdvance>,
 ) -> ApiResult<Json<PracticeRound>> {
+    if let Some(library) = state.library() {
+        return Ok(Json(sqlite::mark(library, id, body).await?));
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let round = lock(&mut tx, id).await?;
     check_version(&round, body.version)?;
@@ -515,6 +565,9 @@ pub(super) async fn retry(
     Path(id): Path<Uuid>,
     Json(body): Json<RoundVersion>,
 ) -> ApiResult<Json<PracticeRound>> {
+    if let Some(library) = state.library() {
+        return Ok(Json(sqlite::retry(library, id, body.version).await?));
+    }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     let round = lock(&mut tx, id).await?;
     check_version(&round, body.version)?;

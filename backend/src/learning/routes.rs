@@ -199,13 +199,6 @@ pub fn daily_doc() -> utoipa::openapi::OpenApi {
 }
 
 /// [`require_deck`] on the store `state` opens.
-async fn require_deck_in(state: &AppState, id: Uuid) -> ApiResult<()> {
-    match state.library() {
-        Some(library) => super::sqlite::require_deck(library, id).await,
-        None => require_deck(&state.pool, id).await,
-    }
-}
-
 pub(crate) async fn list_decks_service(
     state: &AppState,
 ) -> Result<Vec<Deck>, crate::domain_error::DomainError> {
@@ -541,6 +534,9 @@ pub(super) async fn add_decisions(
 pub(crate) async fn learning_summary_service(
     state: &AppState,
 ) -> Result<LearningSummary, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(reviews::sqlite::summary(library).await?);
+    }
     Ok(queue::summary(&state.pool).await?)
 }
 
@@ -555,6 +551,9 @@ pub(crate) async fn next_card_service(
     state: &AppState,
     id: Uuid,
 ) -> Result<NextCard, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(reviews::sqlite::next(library, id).await?);
+    }
     Ok(queue::next(&state.pool, id).await?)
 }
 
@@ -571,6 +570,9 @@ pub(crate) async fn reveal_card_service(
     id: Uuid,
     expected_version: i64,
 ) -> Result<RevealedCard, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(reviews::sqlite::reveal(library, id, expected_version).await?);
+    }
     Ok(reviews::reveal_card(&state.pool, id, expected_version).await?)
 }
 
@@ -607,6 +609,9 @@ pub(crate) async fn review_card_service(
     id: Uuid,
     body: ReviewCard,
 ) -> Result<ReviewResult, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(reviews::sqlite::rate(library, id, body).await?);
+    }
     Ok(reviews::rate_card(&state.pool, id, body).await?)
 }
 

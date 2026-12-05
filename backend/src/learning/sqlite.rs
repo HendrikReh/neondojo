@@ -53,10 +53,11 @@ fn deck(row: &Row<'_>) -> rusqlite::Result<Deck> {
 }
 
 /// The columns [`card_row`] reads, of `learning_cards` aliased `c`.
-const CARD: &str = "c.id, c.version, c.payload, c.due_at, c.review_count, c.anki_review_count,
+pub(super) const CARD: &str =
+    "c.id, c.version, c.payload, c.due_at, c.review_count, c.anki_review_count,
     c.stability, c.difficulty, c.last_review, c.tags, c.tags_version";
 
-fn card_row(row: &Row<'_>) -> rusqlite::Result<CardRow> {
+pub(super) fn card_row(row: &Row<'_>) -> rusqlite::Result<CardRow> {
     Ok(CardRow {
         id: row.get::<_, Id>(0)?.into(),
         version: row.get(1)?,
