@@ -1,14 +1,25 @@
-//! Asks a window's view before the app quits or the window closes, so unsaved
-//! edits get a Save / Don't Save / Cancel prompt instead of being dropped.
+//! Asks a window's view before the app quits or the window closes, so the user
+//! confirms closing NeonDojo and unsaved edits get a Save / Don't Save / Cancel
+//! prompt instead of being dropped.
 //!
-//! ⌘Q, the Quit and Close Window menu items, ⌘W and the window's close button
-//! all end up here. A Dock "Quit" or logout terminates the app without asking:
-//! GPUI does not implement `applicationShouldTerminate:`.
+//! ⌘Q, the Quit and Close Window menu items, ⌘W, the window's close button,
+//! Dock "Quit" and macOS logout/restart all end up here. On macOS we attach
+//! `applicationShouldTerminate:` to GPUI's `NSApplicationDelegate` so external
+//! termination requests use `NSTerminateLater`, run the same confirmation and
+//! 5-second graceful backend shutdown, and finish via
+//! `replyToApplicationShouldTerminate:`.
 use crate::app_context::{DesktopAppContext, shutdown_core_runtime};
+use crate::i18n::current_locale;
 use crate::local_state::LocalUiState;
 use crate::tokio_bridge::TokioBridge;
-use gpui_kit::{AnyWindowHandle, App, BorrowAppContext, Global, Window};
-use std::{future::Future, rc::Rc, time::Instant};
+use gpui_kit::{AnyWindowHandle, App, BorrowAppContext, Global, PromptButton, PromptLevel, Window};
+use neondojo_i18n::{I18n, Param};
+use std::{
+    future::Future,
+    rc::Rc,
+    sync::atomic::{AtomicU8, Ordering},
+    time::Instant,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExitIntent {
@@ -16,8 +27,58 @@ pub(crate) enum ExitIntent {
     CloseWindow,
 }
 
+/// Coordinates macOS `applicationShouldTerminate:` with NeonDojo's async exit
+/// confirmation and graceful backend shutdown.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TerminationState {
+    /// No AppKit `NSTerminateLater` reply is pending.
+    Idle = 0,
+    /// `applicationShouldTerminate:` returned `NSTerminateLater`; AppKit is
+    /// waiting for `replyToApplicationShouldTerminate:`.
+    PendingReply = 1,
+    /// `exit_guard::quit` finished shutting down and called `App::quit`; the
+    /// resulting `applicationShouldTerminate:` must return `NSTerminateNow`.
+    AllowImmediate = 2,
+}
+
+static TERMINATION_STATE: AtomicU8 = AtomicU8::new(TerminationState::Idle as u8);
+
+fn take_pending_reply() -> bool {
+    TERMINATION_STATE
+        .compare_exchange(
+            TerminationState::PendingReply as u8,
+            TerminationState::Idle as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
+/// Installs the macOS `applicationShouldTerminate:` delegate method so Dock
+/// "Quit", AppleEvent quits, and macOS logout/restart route through this guard.
+/// No-op in headless tests and on non-macOS targets.
+pub(crate) fn install_macos_termination_hook(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    macos::install(cx);
+    #[cfg(not(target_os = "macos"))]
+    let _ = cx;
+}
+
+/// Cancels any pending macOS `NSTerminateLater` request when a quit prompt is
+/// cancelled or blocked.
+pub(crate) fn cancel_quit() {
+    cancel_quit_with(PLATFORM);
+}
+
+fn cancel_quit_with(platform: Platform) {
+    if take_pending_reply() {
+        (platform.reply_to_termination)(false);
+    }
+}
+
 /// Returns `false` to keep the window open. The guard then owns the follow-up,
-/// such as a prompt that later calls [`finish`].
+/// such as a prompt that later calls [`finish`] or [`cancel_quit`].
 type Guard = Rc<dyn Fn(ExitIntent, &mut Window, &mut App) -> bool>;
 
 #[derive(Default)]
@@ -113,12 +174,35 @@ async fn shut_down(runtime: std::sync::Arc<neondojo::runtime::CoreRuntime>) {
 struct Platform {
     hide: fn(&App),
     quit: fn(&App),
+    reply_to_termination: fn(bool),
+}
+
+fn platform_quit(cx: &App) {
+    #[cfg(target_os = "macos")]
+    TERMINATION_STATE.store(TerminationState::AllowImmediate as u8, Ordering::Release);
+    cx.quit();
+}
+
+fn platform_reply_to_termination(should_terminate: bool) {
+    #[cfg(target_os = "macos")]
+    macos::reply(should_terminate);
+    #[cfg(not(target_os = "macos"))]
+    let _ = should_terminate;
 }
 
 const PLATFORM: Platform = Platform {
     hide: App::hide,
-    quit: App::quit,
+    quit: platform_quit,
+    reply_to_termination: platform_reply_to_termination,
 };
+
+fn complete_platform_quit(cx: &App, platform: Platform) {
+    if take_pending_reply() {
+        (platform.reply_to_termination)(true);
+    } else {
+        (platform.quit)(cx);
+    }
+}
 
 fn quit_after<F>(shutdown: Option<F>, cx: &mut App, platform: Platform)
 where
@@ -129,16 +213,207 @@ where
     }
     LocalUiState::flush_pending_saves();
     let Some(shutdown) = shutdown else {
-        (platform.quit)(cx);
+        complete_platform_quit(cx, platform);
         return;
     };
     cx.set_global(Quitting);
     (platform.hide)(cx);
     cx.spawn(async move |cx| {
         shutdown.await;
-        cx.update(|cx| (platform.quit)(cx));
+        cx.update(|cx| complete_platform_quit(cx, platform));
     })
     .detach();
+}
+
+/// Handles a macOS `applicationShouldTerminate:` request on GPUI's main
+/// executor after returning `NSTerminateLater`.
+fn handle_system_terminate(cx: &mut App) {
+    if cx.has_global::<Quitting>() {
+        // Backend shutdown is already running; its completion will send the
+        // pending termination reply.
+        return;
+    }
+    if !cx.windows().is_empty() {
+        cx.activate(true);
+    }
+    if may_quit(cx) {
+        quit(cx);
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::{TERMINATION_STATE, TerminationState, handle_system_terminate};
+    use gpui_kit::{App, AsyncApp, ForegroundExecutor};
+    use objc2::runtime::{AnyObject, Imp, Sel};
+    use objc2::{MainThreadMarker, sel};
+    use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
+    use std::ffi::CStr;
+    use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, OnceLock};
+
+    struct HookContext {
+        executor: ForegroundExecutor,
+        app: AsyncApp,
+    }
+
+    // SAFETY: `HookContext` is only accessed on the macOS main thread inside
+    // `install` and `application_should_terminate`. `ForegroundExecutor` is
+    // `Send + Sync`, and `AsyncApp` is only used on its originating main thread.
+    unsafe impl Send for HookContext {}
+
+    static HOOK_CONTEXT: OnceLock<Mutex<Option<HookContext>>> = OnceLock::new();
+
+    pub(super) fn install(cx: &mut App) {
+        if cx.is_test() {
+            return;
+        }
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let slot = HOOK_CONTEXT.get_or_init(|| Mutex::new(None));
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(HookContext {
+            executor: cx.foreground_executor().clone(),
+            app: cx.to_async(),
+        });
+
+        let app = NSApplication::sharedApplication(mtm);
+        let Some(delegate) = app.delegate() else {
+            tracing::warn!(
+                "NSApplication delegate unavailable; skipping applicationShouldTerminate: hook"
+            );
+            return;
+        };
+
+        let selector = sel!(applicationShouldTerminate:);
+        // SAFETY: `delegate` is a valid Objective-C object on the main thread.
+        let cls =
+            unsafe { objc2::ffi::object_getClass(objc2::rc::Retained::as_ptr(&delegate).cast()) };
+        let Some(cls_ref) = (unsafe { cls.as_ref() }) else {
+            return;
+        };
+        if cls_ref.instance_method(selector).is_some() {
+            return;
+        }
+
+        // Objective-C type encoding for:
+        // -(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
+        // On 64-bit macOS, NSApplicationTerminateReply (NSUInteger) is `Q` (unsigned long).
+        const TYPES: &CStr = c"Q@:@";
+        // SAFETY: `application_should_terminate` matches the ObjC ABI for
+        // `applicationShouldTerminate:` and `cls` is GPUI's live delegate class.
+        let imp: Imp = unsafe {
+            std::mem::transmute::<
+                unsafe extern "C" fn(&AnyObject, Sel, &AnyObject) -> NSApplicationTerminateReply,
+                Imp,
+            >(application_should_terminate)
+        };
+        let added =
+            unsafe { objc2::ffi::class_addMethod(cls.cast_mut(), selector, imp, TYPES.as_ptr()) };
+        if !added.as_bool() {
+            tracing::warn!("Failed to attach applicationShouldTerminate: to NSApplicationDelegate");
+        }
+    }
+
+    pub(super) fn reply(should_terminate: bool) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(should_terminate);
+    }
+
+    unsafe extern "C" fn application_should_terminate(
+        _this: &AnyObject,
+        _sel: Sel,
+        _sender: &AnyObject,
+    ) -> NSApplicationTerminateReply {
+        // If `exit_guard::quit` already confirmed and finished shutting down,
+        // let AppKit terminate immediately.
+        if TERMINATION_STATE
+            .compare_exchange(
+                TerminationState::AllowImmediate as u8,
+                TerminationState::Idle as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            return NSApplicationTerminateReply::TerminateNow;
+        }
+
+        // Already waiting for an in-flight termination reply.
+        if TERMINATION_STATE.load(Ordering::Acquire) == TerminationState::PendingReply as u8 {
+            return NSApplicationTerminateReply::TerminateLater;
+        }
+
+        let Some(ctx) = HOOK_CONTEXT.get().and_then(|slot| {
+            slot.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|h| (h.executor.clone(), h.app.clone()))
+        }) else {
+            return NSApplicationTerminateReply::TerminateNow;
+        };
+
+        TERMINATION_STATE.store(TerminationState::PendingReply as u8, Ordering::Release);
+        let (executor, async_app) = ctx;
+        executor
+            .spawn(async move {
+                let mut ran = false;
+                async_app.update(|cx| {
+                    ran = true;
+                    handle_system_terminate(cx);
+                });
+                if !ran && super::take_pending_reply() {
+                    reply(true);
+                }
+            })
+            .detach();
+        NSApplicationTerminateReply::TerminateLater
+    }
+}
+
+/// Prompts the user to confirm quitting NeonDojo or closing the window.
+/// Resolves to `true` when the user confirms the exit.
+pub(crate) fn prompt_confirm(
+    intent: ExitIntent,
+    active_jobs: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl Future<Output = bool> + use<> {
+    let locale = current_locale(cx);
+    let text = |key| I18n::t(locale, "app", key);
+    let (title, detail, confirm_label) = match intent {
+        ExitIntent::Quit => {
+            let detail = if active_jobs > 0 {
+                I18n::format(
+                    locale,
+                    "app",
+                    "exit.quitDetailActiveJobs",
+                    &[("count", Param::from(active_jobs as i64))],
+                )
+            } else {
+                text("exit.quitDetail").to_owned()
+            };
+            (text("exit.quitTitle"), detail, text("exit.confirmQuit"))
+        }
+        ExitIntent::CloseWindow => (
+            text("exit.closeTitle"),
+            text("exit.closeDetail").to_owned(),
+            text("exit.confirmClose"),
+        ),
+    };
+    let choice = window.prompt(
+        PromptLevel::Warning,
+        title,
+        Some(&detail),
+        &[
+            PromptButton::new(confirm_label),
+            PromptButton::cancel(text("exit.cancel")),
+        ],
+        cx,
+    );
+    async move { matches!(choice.await, Ok(0)) }
 }
 
 /// Completes an exit that a guard confirmed after a prompt. Quitting asks the
@@ -169,26 +444,42 @@ pub(crate) fn finish(intent: ExitIntent, window: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+    use std::sync::Mutex;
+
+    static STATE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     thread_local! {
         static FINISHED: Cell<usize> = const { Cell::new(0) };
+        static REPLIES: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
     }
 
     const TEST_PLATFORM: Platform = Platform {
         hide: |_| {},
         quit: |_| FINISHED.with(|finished| finished.set(finished.get() + 1)),
+        reply_to_termination: |allow| REPLIES.with(|replies| replies.borrow_mut().push(allow)),
     };
+
+    fn reset_test_counters() {
+        TERMINATION_STATE.store(TerminationState::Idle as u8, Ordering::SeqCst);
+        FINISHED.with(|finished| finished.set(0));
+        REPLIES.with(|replies| replies.borrow_mut().clear());
+    }
 
     fn finished() -> usize {
         FINISHED.with(Cell::get)
+    }
+
+    fn replies() -> Vec<bool> {
+        REPLIES.with(|replies| replies.borrow().clone())
     }
 
     #[gpui_kit::test]
     fn quitting_waits_for_the_backend_and_ignores_repeated_requests(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        FINISHED.with(|finished| finished.set(0));
+        let _guard = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_test_counters();
         let (done, shutdown) = tokio::sync::oneshot::channel::<()>();
         cx.update(|cx| quit_after(Some(shutdown), cx, TEST_PLATFORM));
         cx.run_until_parked();
@@ -205,13 +496,69 @@ mod tests {
         done.send(()).unwrap();
         cx.run_until_parked();
         assert_eq!(finished(), 1);
+        assert!(replies().is_empty());
     }
 
     #[gpui_kit::test]
     fn quitting_without_a_backend_finishes_at_once(cx: &mut gpui_kit::TestAppContext) {
-        FINISHED.with(|finished| finished.set(0));
+        let _guard = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_test_counters();
         cx.update(|cx| quit_after(None::<std::future::Ready<()>>, cx, TEST_PLATFORM));
         assert_eq!(finished(), 1);
+        assert!(replies().is_empty());
         assert!(!cx.update(|cx| cx.has_global::<Quitting>()));
+    }
+
+    #[gpui_kit::test]
+    fn pending_system_termination_replies_true_after_backend_shutdown(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let _guard = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_test_counters();
+        TERMINATION_STATE.store(TerminationState::PendingReply as u8, Ordering::SeqCst);
+
+        let (done, shutdown) = tokio::sync::oneshot::channel::<()>();
+        cx.update(|cx| quit_after(Some(shutdown), cx, TEST_PLATFORM));
+        cx.run_until_parked();
+        assert_eq!(finished(), 0);
+        assert!(replies().is_empty(), "replied before backend shut down");
+
+        done.send(()).unwrap();
+        cx.run_until_parked();
+        assert_eq!(finished(), 0, "should reply instead of calling App::quit");
+        assert_eq!(replies(), vec![true]);
+        assert_eq!(
+            TERMINATION_STATE.load(Ordering::SeqCst),
+            TerminationState::Idle as u8
+        );
+    }
+
+    #[test]
+    fn cancelling_pending_system_termination_replies_false_once() {
+        let _guard = STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_test_counters();
+        TERMINATION_STATE.store(TerminationState::PendingReply as u8, Ordering::SeqCst);
+
+        cancel_quit_with(TEST_PLATFORM);
+        cancel_quit_with(TEST_PLATFORM);
+        assert_eq!(replies(), vec![false]);
+        assert_eq!(
+            TERMINATION_STATE.load(Ordering::SeqCst),
+            TerminationState::Idle as u8
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_termination_reply_encoding_matches_hook() {
+        use objc2::Encode;
+        use objc2_app_kit::NSApplicationTerminateReply;
+
+        assert_eq!(
+            NSApplicationTerminateReply::ENCODING,
+            usize::ENCODING,
+            "class_addMethod type encoding c\"Q@:@\" expects 64-bit unsigned NSUInteger"
+        );
+        assert_eq!(std::mem::size_of::<NSApplicationTerminateReply>(), 8);
     }
 }

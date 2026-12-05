@@ -70,7 +70,7 @@ pub fn initialize(cx: &mut App, state: LocalUiState) {
     configure_app(state, false, cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
-            cx.quit();
+            exit_guard::quit(cx);
         }
     })
     .detach();
@@ -162,7 +162,8 @@ pub fn open_window(
     Ok(window)
 }
 
-/// Asks before quitting or closing the window with an unsaved note edit.
+/// Confirms quitting or closing the window, offering Save / Don't Save / Cancel
+/// when a note edit is unsaved.
 fn install_exit_guard(
     window: gpui_kit::AnyWindowHandle,
     review: &Entity<Review>,
@@ -233,9 +234,9 @@ struct Review {
     busy: bool,
     recovery: Option<RecoveryStatus>,
     error: Option<String>,
-    /// A Save / Don't Save prompt for the note is open.
-    exit_prompt_open: bool,
-    /// The user discarded the note edit; the pending exit may proceed.
+    /// An exit confirmation or Save / Don't Save prompt is open for this intent.
+    exit_prompt_intent: Option<ExitIntent>,
+    /// The user confirmed the pending exit; it may proceed without re-prompting.
     exit_confirmed: bool,
     /// Quit or close once the note has been saved.
     pending_exit: Option<ExitIntent>,
@@ -313,7 +314,7 @@ impl Review {
             recovery: None,
             error: None,
             decision: None,
-            exit_prompt_open: false,
+            exit_prompt_intent: None,
             exit_confirmed: false,
             pending_exit: None,
         }
@@ -540,21 +541,28 @@ impl Review {
         cx.notify();
     }
 
-    /// Asks Save / Don't Save / Cancel before the window closes or the app
-    /// quits with an unsaved note edit.
+    /// Confirms quitting or closing the window, offering Save / Don't Save / Cancel
+    /// when a note edit is unsaved.
     fn can_exit(
         &mut self,
         intent: ExitIntent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.exit_prompt_open {
+        if let Some(open_intent) = self.exit_prompt_intent {
+            if intent == ExitIntent::Quit && open_intent != ExitIntent::Quit {
+                exit_guard::cancel_quit();
+            }
             return false;
         }
-        if self.exit_confirmed || !self.dirty(cx) {
+        if self.exit_confirmed {
             return true;
         }
-        self.exit_prompt_open = true;
+        if !self.dirty(cx) {
+            self.confirm_exit(intent, window, cx);
+            return false;
+        }
+        self.exit_prompt_intent = Some(intent);
         let locale = current_locale(cx);
         let text = |key| I18n::t(locale, "annotation", key);
         let title = text(match intent {
@@ -580,14 +588,17 @@ impl Review {
         );
         cx.spawn_in(window, async move |this, cx| {
             let choice = choice.await;
-            let _ = this.update_in(cx, |view, window, cx| match choice {
+            let updated = this.update_in(cx, |view, window, cx| match choice {
                 Ok(0) => {
                     view.pending_exit = Some(intent);
                     view.continue_pending_exit(false, window, cx);
                 }
                 Ok(1) => view.finish_exit(intent, window, cx),
-                _ => view.exit_prompt_open = false,
+                _ => view.cancel_exit(intent),
             });
+            if updated.is_err() && intent == ExitIntent::Quit {
+                exit_guard::cancel_quit();
+            }
         })
         .detach();
         false
@@ -604,15 +615,41 @@ impl Review {
             self.finish_exit(intent, window, cx);
         } else if failed || self.db.is_none() {
             self.pending_exit = None;
-            self.exit_prompt_open = false;
+            self.cancel_exit(intent);
         } else if !self.busy {
             // Runs now, or after the operation in flight completes.
             self.save(window, cx);
         }
     }
 
+    fn confirm_exit(&mut self, intent: ExitIntent, window: &mut Window, cx: &mut Context<Self>) {
+        self.exit_prompt_intent = Some(intent);
+        let confirmed = exit_guard::prompt_confirm(intent, 0, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let confirmed = confirmed.await;
+            let updated = this.update_in(cx, |view, window, cx| {
+                if confirmed {
+                    view.finish_exit(intent, window, cx);
+                } else {
+                    view.cancel_exit(intent);
+                }
+            });
+            if updated.is_err() && intent == ExitIntent::Quit {
+                exit_guard::cancel_quit();
+            }
+        })
+        .detach();
+    }
+
+    fn cancel_exit(&mut self, intent: ExitIntent) {
+        self.exit_prompt_intent = None;
+        if intent == ExitIntent::Quit {
+            exit_guard::cancel_quit();
+        }
+    }
+
     fn finish_exit(&mut self, intent: ExitIntent, window: &mut Window, cx: &mut Context<Self>) {
-        self.exit_prompt_open = false;
+        self.exit_prompt_intent = None;
         self.exit_confirmed = true;
         exit_guard::finish(intent, window, cx);
     }
@@ -1210,6 +1247,62 @@ mod tests {
             assert_eq!(v.decision.as_ref().unwrap().comment, "Hold the anchor.");
             assert!(v.exit_confirmed, "quit proceeds after saving");
         });
+    }
+
+    #[gpui_kit::test]
+    async fn quit_and_close_confirm_without_unsaved_notes(cx: &mut TestAppContext) {
+        use crate::keybindings::{CloseWindow, Quit};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("review-exit-confirm.sqlite");
+        cx.update(|cx| {
+            cx.background_executor().allow_parking();
+            initialize(cx, LocalUiState::default());
+        });
+        let (window, view) = cx.update(|cx| {
+            let (window, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| {
+                        Review::new(
+                            Storage::SqliteUnchecked(db_path.clone()),
+                            Some(fixture_xg_path()),
+                            "SQLite",
+                            window,
+                            cx,
+                        )
+                    })
+                })
+                .unwrap();
+            install_exit_guard(window, &view, cx).unwrap();
+            (window, view)
+        });
+        wait_idle(cx, &view);
+
+        // Activate the window so ⌘W reaches the app-level CloseWindow handler even
+        // when no editor is focused.
+        cx.update_window(window, |_, window, _| window.activate_window())
+            .unwrap();
+
+        // Close Window asks to confirm; Cancel keeps the window open.
+        cx.dispatch_action(window, CloseWindow);
+        cx.run_until_parked();
+        let (title, detail) = cx.pending_prompt().expect("close asks for confirmation");
+        assert_eq!(title, "Close NeonDojo window?");
+        assert_eq!(detail, "Are you sure you want to close this window?");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+        assert!(!view.read_with(cx, |v, _| v.exit_confirmed));
+
+        // Quit asks to confirm; Quit NeonDojo confirms and proceeds.
+        cx.dispatch_action(window, Quit);
+        cx.run_until_parked();
+        let (title, detail) = cx.pending_prompt().expect("quit asks for confirmation");
+        assert_eq!(title, "Quit NeonDojo?");
+        assert_eq!(detail, "Are you sure you want to quit NeonDojo?");
+        cx.simulate_prompt_answer("Quit NeonDojo");
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| v.exit_confirmed));
     }
 
     #[gpui_kit::test]

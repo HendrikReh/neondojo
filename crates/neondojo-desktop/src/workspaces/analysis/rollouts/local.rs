@@ -8,14 +8,20 @@ use crate::{
     theme::{NeonTheme, NeonTypographyExt},
     tokio_bridge::TokioBridge,
     ui::{
-        action_button::ActionButton, engine_choices::depth_radios, modal::ModalBusyLock,
-        radios_by_id, searchable_select::searchable_select,
+        action_button::ActionButton,
+        engine_choices::{
+            ROLLOUT_ENGINES, depth_radios, engine_id, rollout_engine_available,
+            rollout_engine_radios, rollout_runtime,
+        },
+        modal::ModalBusyLock,
+        radios_by_id,
+        searchable_select::searchable_select,
     },
 };
 use futures_util::StreamExt;
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window,
+    SharedString, StatefulInteractiveElement, Styled, Task, TestSupportExt, Window,
     base::StyledExt,
     component::{
         input::{Input, InputState},
@@ -28,8 +34,10 @@ use gpui_kit::{
     px,
 };
 use neondojo::{
+    api::MatchAnalysisEngine,
     model::{Job, JobEvent, Position},
     position_rollouts::{CreateRolloutRequest, RolloutChoice, RolloutSubject, RolloutTargetQuery},
+    settings::{EngineInfo, EngineSnapshot},
 };
 use neondojo_board::{BoardPosition, BoardView, project_move};
 use neondojo_i18n::{I18n, Locale, Param, format_datetime_short_local, format_percent};
@@ -73,6 +81,10 @@ pub(super) fn open(
             validation_error: None,
             load_task: None,
             watchers: HashMap::new(),
+            engine: None,
+            engines: Vec::new(),
+            native: false,
+            cubeful: false,
             decision_plies: settings.decision_plies,
             trials: input(&settings.default_trials.to_string(), cx),
             truncation: input(&settings.truncation_plies.unwrap_or(5).to_string(), cx),
@@ -80,12 +92,13 @@ pub(super) fn open(
             full_game: settings.truncation_plies.is_none(),
         };
         state.load(cx);
+        state.load_engines(cx);
         state
     });
     show_dialog_with_busy(
         view,
         label(locale, title),
-        label(locale, "neongammon").to_owned(),
+        label(locale, "local").to_owned(),
         busy_lock,
         window,
         cx,
@@ -109,6 +122,16 @@ struct LocalDialog {
     validation_error: Option<String>,
     load_task: Option<Task<()>>,
     watchers: HashMap<Uuid, Task<()>>,
+    /// NeonGammon or TachiAI: the user's pick, else the engine a rollout
+    /// starts on. `None` while the installed engines are being read.
+    engine: Option<MatchAnalysisEngine>,
+    engines: Vec<EngineInfo>,
+    /// Whether NeonGammon (native) is the analysis engine: NeonGammon
+    /// rollouts then run on it.
+    native: bool,
+    /// TachiAI checker plays with the cube, which BGBlitz rolls out without
+    /// variance reduction.
+    cubeful: bool,
     decision_plies: i32,
     trials: Entity<InputState>,
     truncation: Entity<InputState>,
@@ -228,6 +251,43 @@ impl LocalDialog {
                 cx.notify();
             });
         }));
+    }
+
+    /// Reads which engines are installed and starts on the analysis engine
+    /// when it rolls out, else on the first installed one.
+    fn load_engines(&mut self, cx: &mut Context<Self>) {
+        let Some(facade) = facade(cx) else {
+            self.engines_read(Vec::new(), None);
+            return;
+        };
+        let read = TokioBridge::read(cx, move || async move {
+            let engines = facade.list_engines().await?;
+            let settings = facade.get_settings().await.ok();
+            Ok::<_, neondojo::domain_error::DomainError>((engines, settings))
+        });
+        cx.spawn(async move |this, cx| {
+            let (engines, settings) = match read.await {
+                Ok(Ok(read)) => read,
+                _ => (Vec::new(), None),
+            };
+            let _ = this.update(cx, |s, cx| {
+                s.engines_read(
+                    engines,
+                    settings.as_ref().map(|s| s.analysis_engine.as_str()),
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Takes the installed engines and, unless the user has picked an
+    /// engine meanwhile, the one a rollout starts on.
+    fn engines_read(&mut self, engines: Vec<EngineInfo>, analysis_engine: Option<&str>) {
+        let default = default_engine(&engines, analysis_engine);
+        self.engines = engines;
+        self.native = native_neongammon(analysis_engine);
+        self.engine.get_or_insert(default);
     }
 
     fn watch(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -376,6 +436,7 @@ impl LocalDialog {
         (36..=subject.settings().max_trials)
             .contains(&trials)
             .then_some(())?;
+        let engine = self.engine?;
         Some(CreateRolloutRequest {
             position_id: self.position_id(),
             move_id: self.move_id,
@@ -385,6 +446,9 @@ impl LocalDialog {
             trials,
             truncation_plies,
             seed,
+            engine: Some(engine_id(engine).to_owned()),
+            cubeful: (engine == MatchAnalysisEngine::Tachiai && subject == RolloutSubject::Checker)
+                .then_some(self.cubeful),
         })
     }
 
@@ -524,6 +588,38 @@ impl LocalDialog {
     }
 }
 
+/// Whether NeonGammon rollouts run on NeonGammon (native): when it is the
+/// analysis engine.
+fn native_neongammon(analysis_engine: Option<&str>) -> bool {
+    analysis_engine == Some(engine_id(MatchAnalysisEngine::NeonGammonNative))
+}
+
+/// The engine a new rollout starts on: the analysis engine when it rolls
+/// out and is installed, else the first installed one, else NeonGammon.
+fn default_engine(engines: &[EngineInfo], analysis_engine: Option<&str>) -> MatchAnalysisEngine {
+    let native = native_neongammon(analysis_engine);
+    let installed =
+        |engine: &MatchAnalysisEngine| rollout_engine_available(engines, *engine, native);
+    let mut options = ROLLOUT_ENGINES.iter().map(|(engine, _)| *engine);
+    options
+        .clone()
+        .find(|engine| {
+            Some(engine_id(rollout_runtime(*engine, native))) == analysis_engine
+                && installed(engine)
+        })
+        .or_else(|| options.find(installed))
+        .unwrap_or(MatchAnalysisEngine::Bgsage)
+}
+
+/// The engine of a saved rollout and its rollout heading.
+pub(super) fn job_engine(snapshot: Option<&EngineSnapshot>) -> (&'static str, &'static str) {
+    if snapshot.is_some_and(|snapshot| snapshot.engine_id == "tachiai") {
+        ("TachiAI", "tachiai")
+    } else {
+        ("NeonGammon", "neongammon")
+    }
+}
+
 fn active(j: &Job) -> bool {
     matches!(j.status.as_str(), "queued" | "running")
 }
@@ -595,6 +691,65 @@ impl Render for LocalDialog {
                 )
                 .child(Input::new(state).id(key))
         };
+        let tachiai = self.engine == Some(MatchAnalysisEngine::Tachiai);
+        let weak = cx.entity().downgrade();
+        body = body.child(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(7.))
+                .child(label(locale, "engine"))
+                .child(rollout_engine_radios(
+                    "rollout-engine",
+                    &self.engines,
+                    self.native,
+                    self.engine,
+                    locale,
+                    move |&engine, _, cx| {
+                        let _ = weak.update(cx, |s, cx| {
+                            s.engine = Some(engine);
+                            cx.notify();
+                        });
+                    },
+                ))
+                .when(tachiai && subject == RolloutSubject::Checker, |row| {
+                    row.child(
+                        Switch::new("rollout-cubeful")
+                            .label(label(locale, "cubeful"))
+                            .checked(self.cubeful)
+                            .on_change(cx.listener(|s, &checked, _, cx| {
+                                s.cubeful = checked;
+                                cx.notify();
+                            })),
+                    )
+                }),
+        );
+        if self.engine.is_none() {
+            body = body.child(
+                div()
+                    .id("rollout-engines-reading")
+                    .test_support()
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(label(locale, "enginesReading")),
+            );
+        }
+        if tachiai {
+            let hint = if subject == RolloutSubject::Cube {
+                "tachiaiCube"
+            } else if self.cubeful {
+                "tachiaiCubeful"
+            } else {
+                "tachiaiCubeless"
+            };
+            body = body.child(
+                div()
+                    .text_meta()
+                    .text_color(p.muted)
+                    .child(label(locale, hint)),
+            );
+        }
         body = body
             .child(
                 div()
@@ -645,6 +800,7 @@ impl Render for LocalDialog {
                     .tab_stop()
                     .disabled(
                         self.busy
+                            || self.engine.is_none()
                             || (self.move_id.is_none()
                                 && (self.selected[0].is_none() || self.selected[1].is_none())),
                     )
@@ -661,12 +817,16 @@ impl Render for LocalDialog {
                         } else {
                             job.status.as_str()
                         };
-                        let caption = format!(
+                        let mut caption = format!(
                             "{} · {} · {}",
                             format_datetime_short_local(locale, job.created_at),
                             I18n::t(locale, "rollouts", status),
                             format_percent(locale, f64::from(job.progress) / 100., 0),
                         );
+                        if job.engine_snapshot.is_some() {
+                            let (engine, _) = job_engine(job.engine_snapshot.as_ref());
+                            caption = format!("{engine} · {caption}");
+                        }
                         (job.id, caption)
                     }),
                     self.selected_job,
@@ -713,7 +873,12 @@ impl Render for LocalDialog {
                         .text_meta()
                         .text_color(p.muted)
                         .child(format!(
-                            "NeonGammon {} · {}",
+                            "{} {} · {}",
+                            if engine.native {
+                                "NeonGammon (native)"
+                            } else {
+                                "NeonGammon"
+                            },
                             engine.package_version,
                             field(locale, "threads", engine.threads),
                         ))
@@ -727,12 +892,39 @@ impl Render for LocalDialog {
                         ),
                 );
             }
+            if let Some(engine) = j.engine_snapshot.as_ref().and_then(|s| s.tachiai.as_ref()) {
+                let full_fp = engine.weights_fingerprint.clone();
+                let short_fp: String = full_fp.chars().take(12).collect();
+                body = body.child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_meta()
+                        .text_color(p.muted)
+                        .child(format!(
+                            "{} · {}",
+                            engine.name(),
+                            field(locale, "threads", engine.threads),
+                        ))
+                        .child(
+                            div()
+                                .id("rollout-weights-fingerprint")
+                                .tab_index(0)
+                                .mono_font()
+                                .tooltip(move |w, cx| Tooltip::new(full_fp.clone()).build(w, cx))
+                                .child(field(locale, "weights", format!("{short_fp}…"))),
+                        ),
+                );
+            }
             if let Some(v) = &j.result {
                 match serde_json::from_value(v.clone()) {
                     Ok(result) => {
                         let preview = self.preview.clone();
                         body = body.child(results::local(
                             locale,
+                            job_engine(j.engine_snapshot.as_ref()).1,
                             &result,
                             self.pos.as_ref(),
                             preview,
@@ -966,6 +1158,190 @@ mod tests {
             })
             .unwrap();
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_engine_choice_reaches_the_request(cx: &mut TestAppContext) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let _loaded = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(Default::default(), false, cx);
+            cx.observe_new(move |dialog: &mut LocalDialog, _, cx| {
+                if let Some(pos) = dialog.pos.as_ref() {
+                    dialog.choices = ["8/5 6/5", "24/21 24/23"]
+                        .into_iter()
+                        .map(|notation| RolloutChoice {
+                            notation: notation.into(),
+                            board: project_move(
+                                pos.board.as_slice().try_into().unwrap(),
+                                0,
+                                &[3, 1],
+                                notation,
+                            )
+                            .after_board()
+                            .unwrap()
+                            .to_vec(),
+                            played: false,
+                        })
+                        .collect();
+                    dialog.selected = [Some(0), Some(1)];
+                }
+                dialog.loaded = true;
+                dialog.error = None;
+                sender.send(cx.entity()).unwrap();
+                cx.notify();
+            })
+        });
+        let (group, cubeful) = ("rollout-engine", "rollout-cubeful");
+        for checker in [true, false] {
+            let (window, _) = cx.update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| gpui_kit::Empty)
+                })
+                .unwrap()
+            });
+            cx.update_window(window, |_, window, cx| {
+                let pos = checker.then(|| sample_position(Uuid::new_v4(), 1, 1));
+                let move_id = (!checker).then(Uuid::new_v4);
+                open(pos, move_id, vec![], None, window, cx);
+            })
+            .unwrap();
+            let dialog = receiver.try_recv().unwrap();
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                // NeonGammon, as before, until TachiAI is picked.
+                assert_eq!(
+                    window.within(group).find_by_label("NeonGammon").checked(),
+                    Some(true)
+                );
+                assert!(window.try_find(cubeful).is_none());
+                let request = dialog.read(cx).request(cx).unwrap();
+                assert_eq!(
+                    (request.engine.as_deref(), request.cubeful),
+                    (Some("bgsage"), None)
+                );
+                window.within(group).click(1usize, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(group).find_by_label("TachiAI").checked(),
+                    Some(true)
+                );
+                // Only checker plays choose between cubeless and cubeful trials.
+                assert_eq!(window.try_find(cubeful).is_some(), checker);
+                let request = dialog.read(cx).request(cx).unwrap();
+                assert_eq!(
+                    (request.engine.as_deref(), request.cubeful),
+                    (Some("tachiai"), checker.then_some(false))
+                );
+                if checker {
+                    window.click(cubeful, cx);
+                    window.render_frame(cx);
+                    assert_eq!(window.find(cubeful).checked(), Some(true));
+                    let request = dialog.read(cx).request(cx).unwrap();
+                    assert_eq!(request.cubeful, Some(true));
+                }
+                // The settings no longer move a choice the user made.
+                dialog.update(cx, |dialog, _| {
+                    dialog.engines_read(Vec::new(), Some("bgsage"))
+                });
+                assert_eq!(dialog.read(cx).engine, Some(MatchAnalysisEngine::Tachiai));
+                // Until the installed engines are known no engine is shown
+                // as chosen and no rollout starts.
+                dialog.update(cx, |dialog, cx| {
+                    dialog.engine = None;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                for engine in ["NeonGammon", "TachiAI"] {
+                    assert_ne!(
+                        window.within(group).find_by_label(engine).checked(),
+                        Some(true)
+                    );
+                }
+                assert!(window.try_find(cubeful).is_none());
+                assert!(window.find("rollout-engines-reading").visible());
+                assert_eq!(window.find("rollout-start").disabled(), Some(true));
+                assert!(dialog.read(cx).request(cx).is_none());
+                dialog.update(cx, |dialog, cx| {
+                    dialog.engines_read(Vec::new(), Some("tachiai"));
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert_eq!(
+                    window.within(group).find_by_label("TachiAI").checked(),
+                    Some(true)
+                );
+                assert!(window.try_find("rollout-engines-reading").is_none());
+                assert_ne!(window.find("rollout-start").disabled(), Some(true));
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_rollout_starts_on_the_analysis_engine_when_it_rolls_out() {
+        let info = |id: &str, available| EngineInfo {
+            id: id.into(),
+            name: id.into(),
+            available,
+            version: None,
+            fork: None,
+            plies: vec![1, 2],
+            difficulty_presets: None,
+            max_parallel_threads: None,
+        };
+        let both = [
+            info("gnubg", true),
+            info("bgsage", true),
+            info("tachiai", true),
+        ];
+        let (sage, tachi) = (MatchAnalysisEngine::Bgsage, MatchAnalysisEngine::Tachiai);
+        assert_eq!(default_engine(&both, Some("tachiai")), tachi);
+        assert_eq!(default_engine(&both, Some("bgsage")), sage);
+        // GNUbg does not roll out: the first installed engine that does.
+        assert_eq!(default_engine(&both, Some("gnubg")), sage);
+        assert_eq!(default_engine(&both, None), sage);
+        let no_sage = [info("bgsage", false), info("tachiai", true)];
+        assert_eq!(default_engine(&no_sage, Some("bgsage")), tachi);
+        let no_tachi = [info("bgsage", true), info("tachiai", false)];
+        assert_eq!(default_engine(&no_tachi, Some("tachiai")), sage);
+        let none = [info("bgsage", false), info("tachiai", false)];
+        assert_eq!(default_engine(&none, Some("tachiai")), sage);
+        // Before the engines are known, nothing is ruled out.
+        assert_eq!(default_engine(&[], Some("tachiai")), tachi);
+        // With NeonGammon (native) as the analysis engine, NeonGammon
+        // rollouts run on it: the Python NeonGammon need not be installed.
+        let native = [
+            info("bgsage", false),
+            info("neongammon", true),
+            info("tachiai", true),
+        ];
+        assert_eq!(default_engine(&native, Some("neongammon")), sage);
+        assert!(rollout_engine_available(&native, sage, true));
+        assert!(!rollout_engine_available(&native, sage, false));
+        assert_eq!(default_engine(&native, Some("gnubg")), tachi);
+    }
+
+    #[test]
+    fn saved_rollouts_name_their_engine() {
+        assert_eq!(job_engine(None), ("NeonGammon", "neongammon"));
+        let snapshot = |id: &str| EngineSnapshot {
+            engine_id: id.into(),
+            gnubg_path: "gnubg".into(),
+            engine_version: None,
+            gnubg_threads: None,
+            gnubg_move_filter: None,
+            open_sage: None,
+            tachiai: None,
+        };
+        assert_eq!(
+            job_engine(Some(&snapshot("bgsage"))),
+            ("NeonGammon", "neongammon")
+        );
+        assert_eq!(
+            job_engine(Some(&snapshot("tachiai"))),
+            ("TachiAI", "tachiai")
+        );
     }
 
     #[test]

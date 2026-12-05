@@ -69,6 +69,7 @@ fn sage_snapshot() -> (Value, String) {
         one_ply_verified: true,
         rollouts: None,
         cubeless: false,
+        native: false,
     };
     let engine = sage.describe("cubeless");
     (

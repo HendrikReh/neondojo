@@ -20,9 +20,11 @@ mod tab_view;
 use tab_view::StudyTabView;
 
 use self::common::{
-    ALL_CARDS_DECK, DEFAULT_CARD_PREVIEW_WIDTH, MAX_CARD_PREVIEW_WIDTH, MIN_CARD_PREVIEW_WIDTH,
-    StudyTab, clamp_new_cards_per_day, clamp_preview_width, game_plan_label, mistake_kind_label,
-    update_local_ui_state,
+    ALL_CARDS_DECK, DEFAULT_CARD_PREVIEW_WIDTH, DEFAULT_STUDY_BOARD_WIDTH, MAX_CARD_PREVIEW_WIDTH,
+    MAX_STUDY_BOARD_WIDTH, MIN_CARD_PREVIEW_WIDTH, MIN_STUDY_BOARD_WIDTH, StudyTab,
+    clamp_new_cards_per_day, clamp_preview_width, clamp_preview_width_for_viewport,
+    clamp_study_board_width, clamp_study_board_width_for_viewport, game_plan_label,
+    mistake_kind_label, update_local_ui_state,
 };
 use self::flashcards::{
     AnkiSyncOverviewCallbacks, AnkiSyncOverviewModalState, BatchCardAction, BatchDeckPicker,
@@ -32,9 +34,10 @@ use self::flashcards::{
 };
 use self::fsrs_review::{
     FsrsReviewCallbacks, FsrsReviewState, PipPracticeModalState, PracticeRoundCallbacks,
-    PracticeRoundState, ScoreVariantsModalState, TimedPreviewModalState, TransferPracticeCallbacks,
-    open_pip_practice_modal, open_score_variants_modal, open_timed_preview_modal,
-    render_fsrs_review, render_practice_round, render_transfer_practice_section,
+    PracticeRoundState, ScoreVariantsModalState, StudyBoardResizeProps, TimedPreviewModalState,
+    TransferPracticeCallbacks, open_pip_practice_modal, open_score_variants_modal,
+    open_timed_preview_modal, render_fsrs_review, render_practice_round,
+    render_transfer_practice_section,
 };
 use self::history::{
     HistoryCallbacks, PracticeHistoryState, SelectedHistoryEntry, render_practice_history,
@@ -138,6 +141,13 @@ pub struct StudyWorkspace {
     dragging_preview_splitter: bool,
     preview_drag_start_x: f32,
     preview_drag_start_width: u32,
+    // Resizable FSRS Review & Practice Round board pane state
+    study_board_width: u32,
+    board_splitter_focus: FocusHandle,
+    dragging_board_splitter: bool,
+    board_drag_start_x: f32,
+    board_drag_start_width: u32,
+    last_viewport_width: f32,
 
     // Broadcast dirty flags set while workspace is hidden and flushed on set_visible(true)
     assessment_dirty_while_hidden: bool,
@@ -411,6 +421,14 @@ impl StudyWorkspace {
             dragging_preview_splitter: false,
             preview_drag_start_x: 0.0,
             preview_drag_start_width: DEFAULT_CARD_PREVIEW_WIDTH,
+            study_board_width: clamp_study_board_width(
+                local.study_board_width.unwrap_or(DEFAULT_STUDY_BOARD_WIDTH),
+            ),
+            board_splitter_focus: cx.focus_handle(),
+            dragging_board_splitter: false,
+            board_drag_start_x: 0.0,
+            board_drag_start_width: DEFAULT_STUDY_BOARD_WIDTH,
+            last_viewport_width: 0.0,
             assessment_dirty_while_hidden: false,
             anki_sync_dirty_while_hidden: false,
             _board_subs: vec![fsrs_sub, round_sub],
@@ -3563,10 +3581,19 @@ impl StudyWorkspace {
 
     // ── Keyboard Shortcuts (Study Exercise + Splitter + Report Escape/Arrows)
 
+    fn is_review_board_active(&self, cx: &App) -> bool {
+        self.active_tab == StudyTab::Flashcards
+            && (self.fsrs.read(cx).active || self.practice_round.read(cx).round.is_some())
+    }
+
     fn adjust_preview_width(&mut self, delta: i32, cx: &mut Context<Self>) {
-        let next = clamp_preview_width(
-            (self.flashcards.read(cx).preview_width as i32 + delta)
-                .max(MIN_CARD_PREVIEW_WIDTH as i32) as u32,
+        let base = clamp_preview_width_for_viewport(
+            self.flashcards.read(cx).preview_width,
+            self.last_viewport_width,
+        );
+        let next = clamp_preview_width_for_viewport(
+            (base as i32 + delta).max(MIN_CARD_PREVIEW_WIDTH as i32) as u32,
+            self.last_viewport_width,
         );
         self.flashcards.as_mut(cx).preview_width = next;
         update_local_ui_state(cx, |s| s.card_preview_width = Some(next));
@@ -3574,10 +3601,57 @@ impl StudyWorkspace {
     }
 
     fn set_preview_width(&mut self, width: u32, cx: &mut Context<Self>) {
-        let next = clamp_preview_width(width);
+        let next = clamp_preview_width_for_viewport(width, self.last_viewport_width);
         self.flashcards.as_mut(cx).preview_width = next;
         update_local_ui_state(cx, |s| s.card_preview_width = Some(next));
         cx.notify();
+    }
+
+    fn adjust_study_board_width(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let base =
+            clamp_study_board_width_for_viewport(self.study_board_width, self.last_viewport_width);
+        let next = clamp_study_board_width_for_viewport(
+            (base as i32 + delta).max(MIN_STUDY_BOARD_WIDTH as i32) as u32,
+            self.last_viewport_width,
+        );
+        self.study_board_width = next;
+        update_local_ui_state(cx, |s| s.study_board_width = Some(next));
+        cx.notify();
+    }
+
+    fn set_study_board_width(&mut self, width: u32, cx: &mut Context<Self>) {
+        let next = clamp_study_board_width_for_viewport(width, self.last_viewport_width);
+        self.study_board_width = next;
+        update_local_ui_state(cx, |s| s.study_board_width = Some(next));
+        cx.notify();
+    }
+
+    /// Resets both the Flashcards preview pane and review board pane widths to defaults.
+    pub fn reset_pane_widths(&mut self, cx: &mut Context<Self>) {
+        self.dragging_preview_splitter = false;
+        self.dragging_board_splitter = false;
+        self.flashcards.as_mut(cx).preview_width = DEFAULT_CARD_PREVIEW_WIDTH;
+        self.study_board_width = DEFAULT_STUDY_BOARD_WIDTH;
+        update_local_ui_state(cx, |s| {
+            s.card_preview_width = Some(DEFAULT_CARD_PREVIEW_WIDTH);
+            s.study_board_width = Some(DEFAULT_STUDY_BOARD_WIDTH);
+        });
+        cx.notify();
+    }
+
+    fn finish_splitter_drag(&mut self, cx: &mut Context<Self>) {
+        if self.dragging_preview_splitter {
+            self.dragging_preview_splitter = false;
+            let width = self.flashcards.read(cx).preview_width;
+            update_local_ui_state(cx, |s| s.card_preview_width = Some(width));
+            cx.notify();
+        }
+        if self.dragging_board_splitter {
+            self.dragging_board_splitter = false;
+            let width = self.study_board_width;
+            update_local_ui_state(cx, |s| s.study_board_width = Some(width));
+            cx.notify();
+        }
     }
 
     fn handle_key_down(
@@ -3586,6 +3660,23 @@ impl StudyWorkspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.keystroke.key == "escape" {
+            if self.dragging_preview_splitter {
+                self.dragging_preview_splitter = false;
+                self.flashcards.as_mut(cx).preview_width =
+                    clamp_preview_width(self.preview_drag_start_width);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if self.dragging_board_splitter {
+                self.dragging_board_splitter = false;
+                self.study_board_width = clamp_study_board_width(self.board_drag_start_width);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
         if event.keystroke.key == "space"
             && !event.keystroke.modifiers.control
             && !event.keystroke.modifiers.alt
@@ -3668,10 +3759,11 @@ impl StudyWorkspace {
 }
 
 impl Render for StudyWorkspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.visible {
             return div().id("study-workspace-hidden").test_support();
         }
+        self.last_viewport_width = f32::from(window.bounds().size.width);
         self.try_init_backend(cx);
 
         let palette = NeonTheme::current_palette(cx);
@@ -3854,28 +3946,57 @@ impl Render for StudyWorkspace {
             .on_action(cx.listener(|this, _: &RateEasy, _, cx| {
                 this.submit_fsrs_rating(Rating::Easy, cx);
             }))
-            // Splitter keyboard actions for resizable right-side card preview pane:
-            // moving the divider Left grows the right preview pane, Right shrinks it.
+            // Splitter keyboard actions:
+            // - In FSRS Review / Practice Round, the board sits on the left so Right grows it.
+            // - In Flashcards browser, the preview sits on the right so Left grows it.
             .on_action(cx.listener(|this, _: &SplitterShrink, _, cx| {
-                this.adjust_preview_width(24, cx);
+                if this.is_review_board_active(cx) {
+                    this.adjust_study_board_width(-24, cx);
+                } else {
+                    this.adjust_preview_width(24, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SplitterGrow, _, cx| {
-                this.adjust_preview_width(-24, cx);
+                if this.is_review_board_active(cx) {
+                    this.adjust_study_board_width(24, cx);
+                } else {
+                    this.adjust_preview_width(-24, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SplitterShrinkFast, _, cx| {
-                this.adjust_preview_width(80, cx);
+                if this.is_review_board_active(cx) {
+                    this.adjust_study_board_width(-80, cx);
+                } else {
+                    this.adjust_preview_width(80, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SplitterGrowFast, _, cx| {
-                this.adjust_preview_width(-80, cx);
+                if this.is_review_board_active(cx) {
+                    this.adjust_study_board_width(80, cx);
+                } else {
+                    this.adjust_preview_width(-80, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SplitterMin, _, cx| {
-                this.set_preview_width(MIN_CARD_PREVIEW_WIDTH, cx);
+                if this.is_review_board_active(cx) {
+                    this.set_study_board_width(MIN_STUDY_BOARD_WIDTH, cx);
+                } else {
+                    this.set_preview_width(MIN_CARD_PREVIEW_WIDTH, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SplitterMax, _, cx| {
-                this.set_preview_width(MAX_CARD_PREVIEW_WIDTH, cx);
+                if this.is_review_board_active(cx) {
+                    this.set_study_board_width(MAX_STUDY_BOARD_WIDTH, cx);
+                } else {
+                    this.set_preview_width(MAX_CARD_PREVIEW_WIDTH, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &SplitterReset, _, cx| {
-                this.set_preview_width(DEFAULT_CARD_PREVIEW_WIDTH, cx);
+                if this.is_review_board_active(cx) {
+                    this.set_study_board_width(DEFAULT_STUDY_BOARD_WIDTH, cx);
+                } else {
+                    this.set_preview_width(DEFAULT_CARD_PREVIEW_WIDTH, cx);
+                }
             }))
             .on_mouse_move(cx.listener(|this, ev: &gpui_kit::MouseMoveEvent, _, cx| {
                 if this.dragging_preview_splitter {
@@ -3883,19 +4004,28 @@ impl Render for StudyWorkspace {
                     // Dragging left (dx < 0) widens the right preview pane; dragging right shrinks it.
                     let target =
                         (this.preview_drag_start_width as f32 - dx).round().max(0.0) as u32;
-                    this.flashcards.as_mut(cx).preview_width = clamp_preview_width(target);
+                    this.flashcards.as_mut(cx).preview_width =
+                        clamp_preview_width_for_viewport(target, this.last_viewport_width);
+                    cx.notify();
+                } else if this.dragging_board_splitter {
+                    let dx = f32::from(ev.position.x) - this.board_drag_start_x;
+                    // Dragging right (dx > 0) widens the left board pane; dragging left shrinks it.
+                    let target = (this.board_drag_start_width as f32 + dx).round().max(0.0) as u32;
+                    this.study_board_width =
+                        clamp_study_board_width_for_viewport(target, this.last_viewport_width);
                     cx.notify();
                 }
             }))
             .on_mouse_up(
                 gpui_kit::MouseButton::Left,
                 cx.listener(|this, _: &gpui_kit::MouseUpEvent, _, cx| {
-                    if this.dragging_preview_splitter {
-                        this.dragging_preview_splitter = false;
-                        let width = this.flashcards.read(cx).preview_width;
-                        update_local_ui_state(cx, |s| s.card_preview_width = Some(width));
-                        cx.notify();
-                    }
+                    this.finish_splitter_drag(cx);
+                }),
+            )
+            .on_mouse_up_out(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, _: &gpui_kit::MouseUpEvent, _, cx| {
+                    this.finish_splitter_drag(cx);
                 }),
             )
             .v_flex()
@@ -5893,5 +6023,318 @@ mod tests {
             assert!(fsrs.anki_face_view.read(cx).request().is_none());
             assert!(!fsrs.can_submit_rating());
         });
+    }
+
+    #[gpui_kit::test]
+    async fn flashcards_preview_splitter_drag_grows_board_proportionally_and_persists(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{
+            Bounds, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+            WindowBounds, WindowOptions, point, size, test::TestWindowExt,
+        };
+        use neondojo::learning::{CardBrowseContext, CardBrowseItem, CardPage, CardQuestion};
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.0), px(0.0)),
+                    size(px(1440.0), px(900.0)),
+                ))),
+                ..WindowOptions::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .expect("open study window")
+        });
+
+        let card_id = Uuid::new_v4();
+        cx.update_window(window, |_, window, cx| {
+            study.update(cx, |ws, cx| {
+                ws.select_tab(StudyTab::Flashcards, window, cx);
+                ws.flashcards.update(cx, |fc, cx| {
+                    fc.card_page = Some(CardPage {
+                        items: vec![CardBrowseItem {
+                            card: CardQuestion {
+                                id: card_id,
+                                version: 1,
+                                kind: "checker".into(),
+                                position: Some(Position {
+                                    cube_enabled: Some(true),
+                                    id: Uuid::new_v4(),
+                                    match_uuid: Uuid::new_v4(),
+                                    ordinal: 1,
+                                    game_no: 1,
+                                    ply: 1,
+                                    player: 0,
+                                    dice: vec![3, 1],
+                                    board: neondojo::backgammon::initial_board().to_vec(),
+                                    position_id: "4HPwATDgc/ABMA".into(),
+                                    gnubg_match_id: "cAgAAAAAAAAA".into(),
+                                    notation: String::new(),
+                                }),
+                                players: ["Alice".into(), "Bob".into()],
+                                prompt: "Opening 3-1".into(),
+                                source: None,
+                                due_at: Utc::now(),
+                                review_count: 0,
+                                tags_version: 1,
+                            },
+                            browse: CardBrowseContext::default(),
+                        }],
+                        next_cursor: None,
+                        total: 1,
+                    });
+                    fc.preview_card_id = Some(card_id);
+                    fc.sync_preview_visuals(true, cx);
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+
+            let initial_pane = window.find("study-card-preview-pane").bounds();
+            let initial_board = window.find("study-preview-board-frame").bounds();
+            assert_eq!(initial_pane.size.width, px(DEFAULT_CARD_PREVIEW_WIDTH as f32));
+
+            let start = window.find("card-preview-splitter").bounds().center();
+            let finish = point(start.x - px(240.0), start.y);
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: start,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: finish,
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+
+            let grown_pane = window.find("study-card-preview-pane").bounds();
+            let grown_board = window.find("study-preview-board-frame").bounds();
+            assert!(
+                grown_pane.size.width >= initial_pane.size.width + px(230.0),
+                "preview pane should widen on splitter drag: initial={:?}, grown={:?}",
+                initial_pane.size.width,
+                grown_pane.size.width
+            );
+            assert!(
+                grown_board.size.height >= initial_board.size.height + px(150.0),
+                "preview board height must scale with preview width instead of staying fixed: initial={:?}, grown={:?}",
+                initial_board.size.height,
+                grown_board.size.height
+            );
+
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: finish,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>().card_preview_width,
+                Some(DEFAULT_CARD_PREVIEW_WIDTH + 240)
+            );
+        })
+        .expect("flashcards preview splitter drag test");
+    }
+
+    #[gpui_kit::test]
+    async fn fsrs_and_practice_round_board_splitter_drag_grows_board_and_resets(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{
+            Bounds, InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+            WindowBounds, WindowOptions, point, size, test::TestWindowExt,
+        };
+        use neondojo::learning::{CardQuestion, NextCard, ReviewCounts};
+
+        let (window, study) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.0), px(0.0)),
+                    size(px(1440.0), px(900.0)),
+                ))),
+                ..WindowOptions::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| StudyWorkspace::new(window, cx))
+            })
+            .expect("open study window")
+        });
+
+        let sample_card = || CardQuestion {
+            id: Uuid::new_v4(),
+            version: 1,
+            kind: "checker".into(),
+            position: Some(Position {
+                cube_enabled: Some(true),
+                id: Uuid::new_v4(),
+                match_uuid: Uuid::new_v4(),
+                ordinal: 1,
+                game_no: 1,
+                ply: 1,
+                player: 0,
+                dice: vec![3, 1],
+                board: neondojo::backgammon::initial_board().to_vec(),
+                position_id: "4HPwATDgc/ABMA".into(),
+                gnubg_match_id: "cAgAAAAAAAAA".into(),
+                notation: String::new(),
+            }),
+            players: ["Alice".into(), "Bob".into()],
+            prompt: "Opening 3-1".into(),
+            source: None,
+            due_at: Utc::now(),
+            review_count: 1,
+            tags_version: 1,
+        };
+
+        cx.update_window(window, |_, window, cx| {
+            study.update(cx, |ws, cx| {
+                ws.select_tab(StudyTab::Flashcards, window, cx);
+                ws.fsrs.update(cx, |fsrs, cx| {
+                    fsrs.active = true;
+                    fsrs.deck_id = None;
+                    fsrs.deck_name = "All cards".into();
+                    fsrs.apply_next_card(
+                        NextCard {
+                            card: Some(sample_card()),
+                            counts: ReviewCounts {
+                                total: 1,
+                                due: 1,
+                                new: 0,
+                                new_available: 0,
+                            },
+                            active_attempt: None,
+                        },
+                        None,
+                        cx,
+                    );
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+
+            let initial_pane = window.find("fsrs-board-pane").bounds();
+            let initial_board = window.find("fsrs-board-canvas-frame").bounds();
+            assert_eq!(initial_pane.size.width, px(DEFAULT_STUDY_BOARD_WIDTH as f32));
+
+            let start = window.find("fsrs-board-splitter").bounds().center();
+            let finish = point(start.x + px(200.0), start.y);
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: start,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    position: finish,
+                    modifiers: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+
+            let grown_pane = window.find("fsrs-board-pane").bounds();
+            let grown_board = window.find("fsrs-board-canvas-frame").bounds();
+            assert_eq!(
+                grown_pane.size.width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 200) as f32)
+            );
+            assert!(
+                grown_board.size.height >= initial_board.size.height + px(130.0),
+                "FSRS board height must grow proportionally with dragged width: initial={:?}, grown={:?}",
+                initial_board.size.height,
+                grown_board.size.height
+            );
+
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: finish,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>().study_board_width,
+                Some(DEFAULT_STUDY_BOARD_WIDTH + 200)
+            );
+
+            // Double-clicking the splitter resets to default width.
+            let splitter_center = window.find("fsrs-board-splitter").bounds().center();
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: splitter_center,
+                    modifiers: Default::default(),
+                    click_count: 2,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("fsrs-board-pane").bounds().size.width,
+                px(DEFAULT_STUDY_BOARD_WIDTH as f32)
+            );
+            assert_eq!(
+                cx.global::<LocalUiState>().study_board_width,
+                Some(DEFAULT_STUDY_BOARD_WIDTH)
+            );
+
+            // Practice Round shares the same resizable board pane and splitter.
+            study.update(cx, |ws, cx| {
+                ws.fsrs.update(cx, |fsrs, cx| fsrs.stop(cx));
+                ws.practice_round.update(cx, |pr, cx| {
+                    pr.apply_round(cube_practice_round("checker"), None, window, cx);
+                });
+                ws.set_study_board_width(DEFAULT_STUDY_BOARD_WIDTH + 160, cx);
+            });
+            window.render_frame(cx);
+
+            let round_pane = window.find("round-board-pane").bounds();
+            let round_board = window.find("round-board-canvas-frame").bounds();
+            assert!(window.find("round-board-splitter").visible());
+            assert_eq!(
+                round_pane.size.width,
+                px((DEFAULT_STUDY_BOARD_WIDTH + 160) as f32)
+            );
+            assert!(
+                round_board.size.height > initial_board.size.height + px(100.0),
+                "Practice Round board height must scale with study_board_width"
+            );
+        })
+        .expect("FSRS and Practice Round board splitter drag test");
     }
 }

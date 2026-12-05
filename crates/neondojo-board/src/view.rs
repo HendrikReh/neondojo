@@ -2747,15 +2747,53 @@ const GALLERY_PREVIEW_BOARD: [i32; 26] = [
     -1, -1, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, -4, 4, 0, 0, 0, -3, 0, -5, 0, 0, 0, 0, 1, 1,
 ];
 
+/// Optional artwork overrides for rendering a mixed-theme miniature preview in
+/// [`BoardGalleryTile::render_composite_with_badge`].
+#[derive(Clone, Default)]
+pub struct BoardGalleryOverrides {
+    pub checker_theme: Option<BuiltInThemeId>,
+    pub checker_bgblitz: Option<BgBlitzThemeEntry>,
+    pub cube_theme: Option<BuiltInThemeId>,
+    pub dice_theme: Option<BuiltInThemeId>,
+}
+
+fn ensure_builtin_gallery_assets(
+    theme: BuiltInThemeId,
+    cx: &mut App,
+) -> Option<BuiltInGalleryAssets> {
+    let _ = cx.try_global::<BoardAtlasGeneration>();
+    let cached = try_builtin_gallery_assets(theme);
+    if cached.is_none() && claim_builtin_gallery_decode(theme) {
+        let bg = cx.background_executor().spawn(async move {
+            let _ = decode_builtin_gallery_assets(theme);
+        });
+        cx.spawn(async move |cx| {
+            bg.await;
+            cx.update(|cx| {
+                BoardAtlasGeneration::bump(cx);
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
+    cached
+}
+
 /// Paints a full 1:1 miniature built-in board preview matching the browser
 /// `BoardSettingsSection.tsx` gallery tiles (`<Board position={previewPosition} />`):
 /// frame, rail gradient & inlay, felt + `resvg` surface texture, bar, bear-off
 /// tray, 24 alternating points, all preview checkers (points, bars & trays),
 /// doubling cube, and themed dice.
+#[allow(clippy::too_many_arguments)]
 fn paint_builtin_gallery_preview(
     theme: BuiltInThemeId,
+    checker_theme: BuiltInThemeId,
+    dice_theme: BuiltInThemeId,
     bounds: Bounds<Pixels>,
-    assets: Option<&BuiltInGalleryAssets>,
+    surface_assets: Option<&BuiltInGalleryAssets>,
+    checker_assets: Option<&BuiltInGalleryAssets>,
+    checker_bgblitz: Option<&BgBlitzThemeEntry>,
+    cube_assets: Option<&BuiltInGalleryAssets>,
     window: &mut Window,
 ) {
     let w = f32::from(bounds.size.width);
@@ -2824,7 +2862,7 @@ fn paint_builtin_gallery_preview(
         Hsla::transparent_black(),
         BorderStyle::Solid,
     ));
-    if let Some(surf) = assets.and_then(|a| a.surface.as_ref()) {
+    if let Some(surf) = surface_assets.and_then(|a| a.surface.as_ref()) {
         let _ = window.paint_image(
             field_bounds,
             field_bounds,
@@ -2913,19 +2951,28 @@ fn paint_builtin_gallery_preview(
         stacks.push((-1, off[0]));
     }
 
+    let checker_pal = checker_theme.palette();
     for (pt, count) in stacks {
         if count == 0 {
             continue;
         }
         let stack = point_stack_geometry(pt, count, &BoardGeometry::BuiltIn);
         let white = count > 0;
-        let sprite = assets.and_then(|a| {
-            if white {
-                a.white_checker.as_ref()
+        let sprite = if let Some(bg) = checker_bgblitz {
+            Some(if white {
+                &bg.thumbnail_white_checker
             } else {
-                a.black_checker.as_ref()
-            }
-        });
+                &bg.thumbnail_black_checker
+            })
+        } else {
+            checker_assets.and_then(|a| {
+                if white {
+                    a.white_checker.as_ref()
+                } else {
+                    a.black_checker.as_ref()
+                }
+            })
+        };
         for slot in stack.checker_rects() {
             let b = map_rect(slot);
             if let Some(img_sprite) = sprite {
@@ -2933,9 +2980,9 @@ fn paint_builtin_gallery_preview(
                     window.paint_image(b, b, Corners::default(), Arc::clone(img_sprite), 0, false);
             } else {
                 let fill_col: Hsla = rgb(if white {
-                    pal.white_checker
+                    checker_pal.white_checker
                 } else {
-                    pal.black_checker
+                    checker_pal.black_checker
                 })
                 .into();
                 let stroke_col: Hsla = if white {
@@ -2956,7 +3003,7 @@ fn paint_builtin_gallery_preview(
     }
 
     // Centered left-rail doubling cube at exact built-in board coordinates.
-    if let Some(cube_img) = assets.and_then(|a| a.cube.as_ref()) {
+    if let Some(cube_img) = cube_assets.and_then(|a| a.cube.as_ref()) {
         let cube_logical = cube_rect(&BoardGeometry::BuiltIn, None, None);
         let cb = map_rect(cube_logical);
         let _ = window.paint_image(
@@ -2981,7 +3028,7 @@ fn paint_builtin_gallery_preview(
         paint_themed_die(
             window,
             db,
-            theme,
+            dice_theme,
             true,
             die.value,
             DieUsage::Unused,
@@ -3017,7 +3064,65 @@ impl BoardGalleryTile {
         id: impl Into<ElementId>,
         selected_badge: Option<(SharedString, Hsla)>,
     ) -> impl IntoElement {
+        self.render_composite_with_badge(id, selected_badge, BoardGalleryOverrides::default())
+    }
+
+    pub fn render_composite_with_badge(
+        self,
+        id: impl Into<ElementId>,
+        selected_badge: Option<(SharedString, Hsla)>,
+        overrides: BoardGalleryOverrides,
+    ) -> impl IntoElement {
         let mut thumb = if let Some(entry) = self.bgblitz_entry {
+            let (white_checker, black_checker) = if let Some(c) = overrides.checker_bgblitz {
+                (
+                    img(c.thumbnail_white_checker)
+                        .size_full()
+                        .into_any_element(),
+                    img(c.thumbnail_black_checker)
+                        .size_full()
+                        .into_any_element(),
+                )
+            } else if let Some(builtin) = overrides.checker_theme {
+                let pal = builtin.palette();
+                let assets = try_builtin_gallery_assets(builtin);
+                let white_el = assets
+                    .as_ref()
+                    .and_then(|a| a.white_checker.clone())
+                    .map(|sprite| img(sprite).size_full().into_any_element())
+                    .unwrap_or_else(|| {
+                        div()
+                            .size_full()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(0xb4b4a0))
+                            .bg(rgb(pal.white_checker))
+                            .into_any_element()
+                    });
+                let black_el = assets
+                    .as_ref()
+                    .and_then(|a| a.black_checker.clone())
+                    .map(|sprite| img(sprite).size_full().into_any_element())
+                    .unwrap_or_else(|| {
+                        div()
+                            .size_full()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(0x1c362b))
+                            .bg(rgb(pal.black_checker))
+                            .into_any_element()
+                    });
+                (white_el, black_el)
+            } else {
+                (
+                    img(entry.thumbnail_white_checker)
+                        .size_full()
+                        .into_any_element(),
+                    img(entry.thumbnail_black_checker)
+                        .size_full()
+                        .into_any_element(),
+                )
+            };
             div()
                 .relative()
                 .w_full()
@@ -3032,7 +3137,7 @@ impl BoardGalleryTile {
                         .left(px(14.0))
                         .w(px(13.0))
                         .h(px(13.0))
-                        .child(img(entry.thumbnail_white_checker).size_full()),
+                        .child(white_checker),
                 )
                 .child(
                     div()
@@ -3041,10 +3146,14 @@ impl BoardGalleryTile {
                         .right(px(14.0))
                         .w(px(13.0))
                         .h(px(13.0))
-                        .child(img(entry.thumbnail_black_checker).size_full()),
+                        .child(black_checker),
                 )
         } else {
             let theme = BuiltInThemeId::parse(&self.theme_id).unwrap_or(BuiltInThemeId::Forest);
+            let checker_theme = overrides.checker_theme.unwrap_or(theme);
+            let cube_theme = overrides.cube_theme.unwrap_or(theme);
+            let dice_theme = overrides.dice_theme.unwrap_or(theme);
+            let checker_bgblitz = overrides.checker_bgblitz;
             div()
                 .relative()
                 .w_full()
@@ -3054,25 +3163,33 @@ impl BoardGalleryTile {
                 .child(
                     canvas(
                         move |_, _, cx| {
-                            let _ = cx.try_global::<BoardAtlasGeneration>();
-                            let cached = try_builtin_gallery_assets(theme);
-                            if cached.is_none() && claim_builtin_gallery_decode(theme) {
-                                let bg = cx.background_executor().spawn(async move {
-                                    let _ = decode_builtin_gallery_assets(theme);
-                                });
-                                cx.spawn(async move |cx| {
-                                    bg.await;
-                                    cx.update(|cx| {
-                                        BoardAtlasGeneration::bump(cx);
-                                        cx.refresh_windows();
-                                    });
-                                })
-                                .detach();
-                            }
-                            cached
+                            let surface_assets = ensure_builtin_gallery_assets(theme, cx);
+                            let checker_assets = if checker_theme == theme {
+                                surface_assets.clone()
+                            } else {
+                                ensure_builtin_gallery_assets(checker_theme, cx)
+                            };
+                            let cube_assets = if cube_theme == theme {
+                                surface_assets.clone()
+                            } else if cube_theme == checker_theme {
+                                checker_assets.clone()
+                            } else {
+                                ensure_builtin_gallery_assets(cube_theme, cx)
+                            };
+                            (surface_assets, checker_assets, cube_assets)
                         },
-                        move |bounds, cached, window, _| {
-                            paint_builtin_gallery_preview(theme, bounds, cached.as_ref(), window);
+                        move |bounds, (surface_assets, checker_assets, cube_assets), window, _| {
+                            paint_builtin_gallery_preview(
+                                theme,
+                                checker_theme,
+                                dice_theme,
+                                bounds,
+                                surface_assets.as_ref(),
+                                checker_assets.as_ref(),
+                                checker_bgblitz.as_ref(),
+                                cube_assets.as_ref(),
+                                window,
+                            );
                         },
                     )
                     .size_full(),
@@ -3114,7 +3231,7 @@ impl BoardGalleryTile {
         } else {
             card = card.border_1().border_color(self.border);
         }
-        let mut label_el = div().text_xs().child(self.label);
+        let mut label_el = div().text_xs().w_full().truncate().child(self.label);
         if self.selected {
             label_el = label_el.font_weight(FontWeight::SEMIBOLD);
         }
@@ -3433,12 +3550,33 @@ mod tests {
                 }
                 .render_element("tile-viridian");
 
+                let tile_composite = BoardGalleryTile {
+                    theme_id: "walnut".into(),
+                    label: "Custom Club".into(),
+                    selected: true,
+                    bgblitz_entry: None,
+                    accent: rgb(0x315bc5).into(),
+                    border: rgb(0xdce2ea).into(),
+                    surface_selected: rgb(0xeaf0ff).into(),
+                }
+                .render_composite_with_badge(
+                    "tile-custom-club",
+                    Some(("Selected".into(), rgb(0xffffff).into())),
+                    BoardGalleryOverrides {
+                        checker_theme: Some(BuiltInThemeId::Ion),
+                        checker_bgblitz: None,
+                        cube_theme: Some(BuiltInThemeId::Slate),
+                        dice_theme: Some(BuiltInThemeId::TerraRossa),
+                    },
+                );
+
                 let mut row = div()
                     .flex()
                     .flex_row()
                     .gap(px(8.0))
                     .child(tile_builtin)
-                    .child(tile_textured);
+                    .child(tile_textured)
+                    .child(tile_composite);
                 if let Some(entry) = self.entry.clone() {
                     let tile_bgblitz = BoardGalleryTile {
                         theme_id: entry.id.clone(),
