@@ -677,13 +677,13 @@ async fn new_match_explains_disabled_presets_and_accepts_supported_strengths(
     for locale in Locale::LANGUAGES {
         let (unavailable, unsupported, missing_one, missing_three) = match locale {
             Locale::En => (
-                "NeonGammon is unavailable.",
+                "NeonGammon is unavailable because its networks are missing.",
                 "does not support difficulty presets",
                 "Beginner, Casual, and Intermediate requires verified 1-ply",
                 "Full Strength requires verified 3-ply",
             ),
             Locale::De => (
-                "NeonGammon ist nicht verfügbar.",
+                "NeonGammon ist nicht verfügbar, weil seine Netze fehlen.",
                 "unterstützt keine Spielstufen",
                 "Einstieg, Hobby und Fortgeschritten muss die Suchtiefe 1-ply",
                 "Volle Stärke muss die Suchtiefe 3-ply",
