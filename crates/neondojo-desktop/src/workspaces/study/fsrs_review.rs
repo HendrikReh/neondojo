@@ -387,7 +387,7 @@ pub struct StudyBoardResizeProps {
     pub on_reset_width: UiAction,
 }
 
-fn render_study_board_splitter(
+pub(crate) fn render_study_board_splitter(
     id: &'static str,
     effective_width: u32,
     resize: &StudyBoardResizeProps,
