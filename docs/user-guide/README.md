@@ -483,6 +483,8 @@ stateDiagram-v2
 
 A legal answer that loses less than 0.040 equity counts as **playable**.
 
+Drag the vertical divider between the board and the controls panel to make the board larger or smaller (double-click it or choose **View → Reset Pane Widths** to restore the default). NeonDojo saves the board size and reuses it across flashcard reviews, practice rounds, and recurring-mistake practice.
+
 > **Novice:** Be honest when you rate a card. *Again* only means you will see the card again soon. It is not a penalty.
 >
 > **Advanced:** Rate **after** you have read the explanation. The rating is for your memory, while the check grades your play. NeonDojo keeps the two separate.
@@ -516,7 +518,7 @@ Choose a **Player**, and optionally a **Database**, a **Game plan** and a **Mini
 | Earlier → recent | Error rate in the older half of the player's matches compared with the newer half. |
 | Equity loss per 100 decisions | The cost of the mistake group, a good guide for what to practice first. |
 
-**Practice** opens a shuffled round of up to 20 saved examples from this group, starting with the largest losses. Play the checker move, or choose the cube action, and compare your answer with the original decision. Rounds about missed doubles, wrong takes or wrong passes also include correct examples, so the answer cannot be guessed from the topic.
+**Practice** opens a shuffled round of up to 20 saved examples from this group, starting with the largest losses. Play the checker move, or choose the cube action, and compare your answer with the original decision. Drag the vertical divider between the board and the controls panel to resize the board (and dialog) to fit your screen; double-click the divider to reset, or press **Escape** mid-drag to cancel without closing the dialog. Rounds about missed doubles, wrong takes or wrong passes also include correct examples, so the answer cannot be guessed from the topic.
 
 **Only matches played without learning aids** limits the statistics to imported matches and Competition games played without hints.
 
