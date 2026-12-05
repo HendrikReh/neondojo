@@ -14,6 +14,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use neongammon_engine::board::{Board, STARTING_BOARD, is_race};
 use neongammon_engine::cube::CubeOwner;
 use neongammon_engine::moves::possible_boards;
+use neongammon_engine::nn::nested_probs;
 use neongammon_engine::{
     Assets, CubeContext, Difficulty, DifficultyPolicy, Engine, MatchInfo, RolloutConfig,
     RolloutControl, ScoredMove, move_notation,
@@ -99,9 +100,13 @@ fn process_cpu_us() -> u64 {
     us(usage.ru_utime) + us(usage.ru_stime)
 }
 
-/// The sidecar's `probabilities`: five values within float32 rounding of
-/// `[0, 1]`, clamped, nested and widened to six.
+/// The sidecar's `probabilities` of an analyzer result: five values within
+/// float32 rounding of `[0, 1]`, clamped, nested and widened to six. The
+/// engine reports raw network values; the wheel's analyzer first caps
+/// gammons by wins and backgammons by gammons (`Probabilities.clamp_list`),
+/// which a bearing-off position with a tiny loss chance needs.
 fn probabilities(values: [f64; 5]) -> Result<Vec<f64>> {
+    let values = nested_probs(values);
     ensure!(
         values.iter().all(
             |x| x.is_finite() && (-PROBABILITY_EPSILON..=1.0 + PROBABILITY_EPSILON).contains(x)
