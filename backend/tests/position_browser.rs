@@ -485,7 +485,7 @@ async fn similar_practice_scores_with_neongammon_and_never_falls_back_to_gnubg(p
         .unwrap();
     let app = api::router(AppState::new(pool, Engine::new(gnubg)));
     let uri = format!("/api/positions/{}/practice-score", positions[0].id);
-    // NeonGammon (native) scores when its assets are present and is
+    // NeonGammon scores when its assets are present and is
     // unavailable otherwise. Practice evaluations run one at a time per
     // process; wait for other tests' turns.
     let assets = neondojo::engines::SageEngine::probe(2, 2).await.is_ok();

@@ -87,7 +87,7 @@ if [ ! -f "$logo_svg" ]; then
     exit 1
 fi
 
-# NeonGammon (native) runs on the networks and bearoff database of the
+# NeonGammon runs on the networks and bearoff database of the
 # NeonGammon 4.1.1 wheel (identical SHA-256-verified assets to 4.1.0). Without
 # --neongammon-assets or NEONDOJO_NEONGAMMON_ASSETS, use the locked local
 # install in this checkout or a parent checkout (worktrees live under
@@ -119,7 +119,7 @@ if [ -n "$neongammon_assets" ]; then
         exit 1
     fi
 else
-    printf 'Note: NeonGammon 4.1.1 assets not found; NeonGammon (native) will be unavailable in this bundle.\n' >&2
+    printf 'Note: NeonGammon 4.1.1 assets not found; NeonGammon will be unavailable in this bundle.\n' >&2
     printf 'Install NeonGammon 4.1.1 as docs/open-sage-local.md describes, or pass --neongammon-assets DIR.\n' >&2
 fi
 

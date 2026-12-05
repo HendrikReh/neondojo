@@ -75,6 +75,6 @@ These rules apply to areas still on PostgreSQL. Put new schema in the SQLite sto
 ## Engine integration
 
 - Convert GNUbg's native 0-ply numbering only at the GNUbg process boundary (`engine::gnubg_plies`); keep everything stored and exposed in NeonDojo's unified 1-ply convention.
-- NeonGammon runs in process as **NeonGammon (native)** with the engine ID `neongammon`: the Rust port of release 4.1.1 in [neongammon-engine](../crates/neongammon-engine/), served by [native.rs](src/engines/native.rs) through the worker slots of [process.rs](src/engines/process.rs). The Python engine `bgsage` is retired; migration 0113 removed its saved work.
+- NeonGammon runs in process as **NeonGammon** with the engine ID `neongammon`: the Rust port of release 4.1.1 in [neongammon-engine](../crates/neongammon-engine/), served by [native.rs](src/engines/native.rs) through the worker slots of [process.rs](src/engines/process.rs). The Python engine `bgsage` is retired; migration 0113 removed its saved work.
 - Verify the bundled assets against the digests 4.1.1 pins and the opening position before serving a profile, and never silently fall back to another engine on failure. Check engine changes against the wheel's recorded answers in [native_tests.rs](src/engines/native_tests.rs).
 - Run Python tests for the helper scripts with `python3 -m unittest discover -s tools -p 'test_*.py'`. [Verification](../docs/development/testing.md#verification)

@@ -1,4 +1,4 @@
-//! NeonGammon (native) profiles and, with the assets, its analyses.
+//! NeonGammon profiles and, with the assets, its analyses.
 use neondojo::engines::{SageEngine, SageSnapshot};
 
 fn snapshot() -> SageSnapshot {
