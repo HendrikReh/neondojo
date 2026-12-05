@@ -25,6 +25,7 @@ mod runner;
 pub(crate) mod sqlite;
 use play_latency::PlayBenchmarkReference;
 pub use runner::{recover_interrupted, run_one};
+pub(crate) use runner::{release, run_with_token};
 pub const REFERENCE_SGF: &str = include_str!("benchmarks/reference.sgf");
 // Workload for the immutable wc2014-v1 protocol, verified against the bundled SGF.
 const REFERENCE_CHECKER_COUNTS: [i32; 10] = [8, 11, 30, 9, 46, 76, 57, 83, 75, 65];
