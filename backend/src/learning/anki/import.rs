@@ -34,7 +34,7 @@ async fn import_deck_apkg_bytes(
         .map(|(content, tags)| (card_signature(&content), (content, tags)))
         .collect();
     let written = write_cards_with_policy(
-        &state.pool,
+        state,
         id,
         unique,
         CardConflictPolicy::PreserveExistingPayload,

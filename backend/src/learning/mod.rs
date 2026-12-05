@@ -56,6 +56,7 @@ pub(crate) use rounds::{
 mod routes;
 mod scheduler;
 mod search;
+mod sqlite;
 mod suggestions;
 pub use suggestions::{
     CardSuggestion, CardSuggestions, SaveSuggestions, SuggestionQuery, SuggestionReference,

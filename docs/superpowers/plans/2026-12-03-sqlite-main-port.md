@@ -80,7 +80,7 @@ Version 1 holds tables and B-tree indexes. Each area adds the objects below to v
 | System collections | `databases_protect_system`: two SQLite triggers (done) | 3 |
 | Note search text | `annotations_search_text`: Rust in `library::derived`, written by every note save and copy (done) | 3 |
 | Name and note search | 8 trigram indexes on `matches` and `annotations`: a `LIKE` scan (done; [timings](#notes-bookmarks-and-saved-filters-as-built)) | 3 |
-| Tag lookup | `annotations_tags`: `json_each` over the tag array (done); `learning_cards_tags` | 3 and 5 |
+| Tag lookup | `annotations_tags`: `json_each` over the tag array (done); `learning_cards_tags`: `json_each` over the card's tags (done for the tag suggestions; the card search's tag filter follows with it) | 3 and 5 |
 | Either-die filter | `positions_browser_dice_any`: none, the browse checks both dice of each saved row (done) | 3 |
 | Job source revision and progress pruning | `jobs_source_revision`, `jobs_prune_finished_progress`, `jobs_revision_update`: Rust in [`jobs::sqlite`](../../../backend/src/jobs/sqlite.rs), written by every job write (done) | 4 |
 | Analysis revisions and review hits | `imported_analyses_revision_*` (the import's insert done in `library::derived`), `imported_analyses_drop_review_hits`, `match_analysis_games_revision_*` and `move_analyses_revision_*` (inserts done in [`match_jobs::sqlite`](../../../backend/src/match_jobs/sqlite.rs); deleting a job deletes its revision row with it; nothing updates them; the imported delete done in [`analysis_catalog::sqlite`](../../../backend/src/analysis_catalog/sqlite.rs)), `move_analyses_drop_review_hits` (none: nothing updates a saved decision) | 4 |
@@ -472,6 +472,47 @@ It compares the index entries (with each store's revision tokens named kept or n
 ### 5. Study
 
 Cards, decks, FSRS schedules, rounds, queue, search, topics, transfer practice, reports, and Anki import, media and sync. About 175 statements in `learning` and `study`. The match assessment worker moves here from step 4, since it reports through `study::report_checkpoint`. Issue 448 builds the native flashcard system directly on this schema.
+
+Step 4's position rollouts and benchmarks wait for the open TachiAI pull requests, which rewrite the same files and add migrations; step 5 starts meanwhile. It lands in slices, each a pull request:
+
+- [x] **Decks and card writes.** Deck lists and changes; cards added from a position, a match, a job, saved positions and analysed decisions; memberships added, moved and removed; cards deleted; duplicates listed and merged; card tags, tag suggestions and saved topics.
+- [ ] **Card search and reviews.** Card search and the card view, previews, reviews and attempts, the queue, the daily plan and card suggestions.
+- [ ] **Rounds and exercises.** Practice rounds, transfer practice, pip and score exercises.
+- [ ] **Reports and match assessments.** Study reports and their history, match assessments and their worker.
+- [ ] **Anki.** Package import and export, media, AnkiConnect sync and its worker.
+
+#### Decks and card writes as built
+
+**Writes.** [`learning::sqlite`](../../../backend/src/learning/sqlite.rs) holds the deck, membership, duplicate, tag and topic writes. Each runs in one write, whose lock from `BEGIN IMMEDIATE` replaces PostgreSQL's deck and card row locks, their lock order and the topic limit's advisory lock. Requests are validated by the shared handlers before they dispatch, and the refusals keep PostgreSQL's order and messages. A new card's due, creation and update times are the write's start time, as PostgreSQL's column defaults are. A card's payload is compared with the stored one as parsed JSON, as `jsonb IS DISTINCT FROM` does: a transferred payload keeps PostgreSQL's key order and spacing. The tag edit (`topics::next_tags`) and the duplicate identity check (`management::duplicate_identity`) are shared.
+
+**Card content.** The readers that build a card from a position, a match, a job or an analysed decision take the app state, and [`learning::content::sqlite`](../../../backend/src/learning/content/sqlite.rs) reads their rows from a library: a position's cards from a requested analysis or each match's selection (the saved-position query, now with the requested analysis and an option for unsaved positions), a match's primary imported records, a whole-match job's match and decisions, and the owners of imported records. The library's `primary_imported_analyses` view ranks without a window, so requested records filter it directly. A selection loads the match's imported catalog first, as PostgreSQL's does; the cards from imported records catalogue the match's moves first.
+
+**Duplicates.** The identity is the card signature built from the payload with `card_signature_sql!`. JSON's `false` is compared with `->`, since `->>` turns it into 0. A card in more than one deck needs `LIMIT -1 OFFSET 1`.
+
+**Known differences.** Tag suggestions, the duplicates' deck names and saved topic names compare by code point (topics and deck names lowercased with `nd_lower`); PostgreSQL uses its database collation, which may place a name such as `Ärger` before `Zug`; the library always places it after. Cards a store creates get new ids, so pages of duplicates that hold them list them in a different order on each store.
+
+**Parity.** [`library/cards_tests.rs`](../../../backend/src/library/cards_tests.rs) reuses the saved-positions seed, whose two decks hold the saved positions' cards. It adds dice to the GNU Backgammon match's checker decisions, a later copy of its whole-match analysis at one more ply, a copy of a card under a legacy signature with Anki reviews, a cubeless card with a legacy copy of its own, and a cubeless game to the rollout match, whose cards it puts in two more decks: more than a page of duplicates, with ids the transfer keeps. One scenario runs on PostgreSQL and on a library transferred from it:
+- decks created, renamed and refused;
+- cards from a position (again, with a high minimum loss, from each of the match's two analyses), from imported and native matches and jobs by game, player and minimum loss, from the rollout match's imported analysis by game and player, and every refusal;
+- saved positions and analysed decisions added, with missing, unanalysed and blocked ones and an imported record whose position is gone;
+- duplicates by cursor and by page with their peers;
+- tags added, kept and refused, and tag suggestions;
+- topics saved, refused, listed and deleted, then saved up to the limit of 200 and refused past it;
+- memberships added (once more with cards the deck already holds), moved and removed, and their refusals, among them a move from a missing deck to a stale one;
+- cards deleted, merges refused and done (the legacy copy taking the signature of the card it replaced, the cubeless card keeping its own), and a deck deleted.
+
+It compares every answer, with due times blanked, and the decks, memberships, cards (by signature, with payload, versions, tags and whether due and update times equal the creation time) and topics row by row. It also checks that the scenario reached a payload change, tags on cards, the cubeless signature and the legacy copy's merge.
+
+**Mutations.** 65 mutations of the library code: the first run caught 48. A change that adds nothing, a move from a missing deck, more than a page of duplicates, Anki reviews, the topic limit, the imported player filter, a cubeless imported game and a record whose position is gone then caught 9 more. Of the 8 left:
+- **Three are equivalent.**
+  - Every caller checks the deck before a card write does.
+  - The requested records' filter only matters past the size limit: cards of other records are dropped either way.
+  - A missing match is reported by the selection itself.
+- **Five are not reached.**
+  - The 1,000-card deck limit.
+  - The collection-only filter of imported records and of a whole-match job's match: the fixture has no analysed collection-only copy.
+  - A whole-match job's game catalog: every match's catalog equals its replay.
+  - The order of a whole-match job's decisions across games: a read of every game stops at the first game's unusable decisions in either order.
 
 ### 6. Play and engine duels
 

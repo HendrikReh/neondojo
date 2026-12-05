@@ -198,9 +198,20 @@ pub fn daily_doc() -> utoipa::openapi::OpenApi {
     daily::DailyDoc::openapi()
 }
 
+/// [`require_deck`] on the store `state` opens.
+async fn require_deck_in(state: &AppState, id: Uuid) -> ApiResult<()> {
+    match state.library() {
+        Some(library) => super::sqlite::require_deck(library, id).await,
+        None => require_deck(&state.pool, id).await,
+    }
+}
+
 pub(crate) async fn list_decks_service(
     state: &AppState,
 ) -> Result<Vec<Deck>, crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        return Ok(super::sqlite::list_decks(library).await?);
+    }
     Ok(list_decks(&state.pool).await?)
 }
 
@@ -214,6 +225,9 @@ pub(crate) async fn create_deck_service(
     body: CreateDeck,
 ) -> Result<Deck, crate::domain_error::DomainError> {
     let name = deck_name(&body.name)?;
+    if let Some(library) = state.library() {
+        return Ok(super::sqlite::insert_deck(library, name.to_owned()).await?);
+    }
     Ok(insert_deck(&state.pool, name).await?)
 }
 
@@ -234,6 +248,11 @@ pub(crate) async fn rename_deck_service(
     body: RenameDeck,
 ) -> Result<Deck, crate::domain_error::DomainError> {
     let name = deck_name(&body.name)?;
+    if let Some(library) = state.library() {
+        return Ok(
+            super::sqlite::update_deck(library, id, body.expected_version, name.to_owned()).await?,
+        );
+    }
     Ok(update_deck(&state.pool, id, body.expected_version, name).await?)
 }
 
@@ -252,6 +271,10 @@ pub(crate) async fn delete_deck_service(
     id: Uuid,
     expected_version: i64,
 ) -> Result<(), crate::domain_error::DomainError> {
+    if let Some(library) = state.library() {
+        super::sqlite::remove_deck(library, id, expected_version).await?;
+        return Ok(());
+    }
     remove_deck(&state.pool, id, expected_version).await?;
     Ok(())
 }
@@ -282,7 +305,7 @@ pub(crate) async fn add_cards_to_deck_service(
     id: Uuid,
     body: AddCards,
 ) -> Result<AddCardsResult, crate::domain_error::DomainError> {
-    require_deck(&state.pool, id).await?;
+    require_deck_in(state, id).await?;
     if body.position_id.is_some() && body.job_id.is_some()
         || body.position_id.is_none() && body.job_id.is_none() && body.match_id.is_none()
     {
@@ -302,7 +325,7 @@ pub(crate) async fn add_cards_to_deck_service(
             "game_no must be positive",
         ));
     }
-    let contents = content::from_source(&state.pool, &body).await?;
+    let contents = content::from_source(state, &body).await?;
     if contents.len() > MAX_CARDS as usize {
         return Err(crate::domain_error::DomainError::invalid(
             "Batch exceeds 1000 cards; narrow the player or minimum-loss filter",
@@ -314,7 +337,7 @@ pub(crate) async fn add_cards_to_deck_service(
         unique.insert(card_signature(&c), c);
     }
     let tags = topics::tags(body.tags)?;
-    Ok(write_match_cards(&state.pool, id, unique, &tags).await?)
+    Ok(write_match_cards(state, id, unique, &tags).await?)
 }
 
 #[utoipa::path(post,path="/api/decks/{id}/cards",params(("id"=Uuid,Path)),request_body=AddCards,responses((status=200,body=AddCardsResult),(status=404,body=ErrorBody),(status=422,body=ErrorBody)),tag="Learning")]
@@ -339,7 +362,7 @@ struct BatchAddOutcome<I> {
 }
 
 async fn batch_add_cards<'a, K, S, I>(
-    pool: &PgPool,
+    state: &AppState,
     deck_id: Uuid,
     keys: Vec<K>,
     mut resolve: impl FnMut(&K) -> BatchAddSource<'a>,
@@ -373,7 +396,7 @@ where
             }
         }
     }
-    let written = write_cards(pool, deck_id, unique, &BTreeSet::new()).await?;
+    let written = write_cards(state, deck_id, unique, &BTreeSet::new()).await?;
     let mut added = 0;
     let mut updated = 0;
     let mut items = Vec::with_capacity(pending.len());
@@ -405,11 +428,14 @@ pub(crate) async fn add_positions_to_deck_service(
     id: Uuid,
     body: AddPositions,
 ) -> Result<AddPositionsResult, crate::domain_error::DomainError> {
-    require_deck(&state.pool, id).await?;
+    require_deck_in(state, id).await?;
     let ids = body.validated_ids()?;
-    let sources = saved_position_cards(&state.pool, &ids).await?;
+    let sources = match state.library() {
+        Some(library) => content::sqlite::saved_position_cards(library, &ids).await?,
+        None => saved_position_cards(&state.pool, &ids).await?,
+    };
     let outcome = batch_add_cards(
-        &state.pool,
+        state,
         id,
         ids,
         |position_id| match sources.get(position_id) {
@@ -462,11 +488,11 @@ pub(crate) async fn add_decisions_to_deck_service(
     id: Uuid,
     body: AddDecisions,
 ) -> Result<AddDecisionsResult, crate::domain_error::DomainError> {
-    require_deck(&state.pool, id).await?;
+    require_deck_in(state, id).await?;
     let references = body.validated()?;
-    let sources = content::decision_cards(&state.pool, &references).await?;
+    let sources = content::decision_cards(state, &references).await?;
     let outcome = batch_add_cards(
-        &state.pool,
+        state,
         id,
         references,
         |reference| match sources.get(reference) {

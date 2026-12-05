@@ -349,6 +349,6 @@ pub(super) async fn save(
         ));
     }
     Ok(Json(
-        write_match_cards(pool, id, unique, &BTreeSet::new()).await?,
+        write_match_cards(&state, id, unique, &BTreeSet::new()).await?,
     ))
 }
