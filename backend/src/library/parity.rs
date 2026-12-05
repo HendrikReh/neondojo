@@ -19,6 +19,24 @@ use uuid::Uuid;
 /// An executable path that cannot be started.
 pub(crate) const MISSING_GNUBG: &str = "/missing/gnubg";
 
+/// Selects the unavailable GNUbg engine in `app_settings` so parity tests
+/// that verify behavior without a live engine do not fall back to the
+/// built-in NeonGammon default introduced by migration 0113.
+pub(crate) async fn use_missing_gnubg(pool: &PgPool) {
+    sqlx::query(
+        "INSERT INTO app_settings (singleton, gnubg_path, analysis_engine, play_engine)
+         VALUES (true, $1, 'gnubg', 'gnubg')
+         ON CONFLICT (singleton) DO UPDATE
+         SET gnubg_path = EXCLUDED.gnubg_path,
+             analysis_engine = EXCLUDED.analysis_engine,
+             play_engine = EXCLUDED.play_engine",
+    )
+    .bind(MISSING_GNUBG)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 /// What a scenario was answered, step by step, without the values that
 /// legitimately differ between two runs: new ids are numbered in the order
 /// they appear, and times are blanked.

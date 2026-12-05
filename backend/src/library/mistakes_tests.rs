@@ -775,6 +775,7 @@ async fn compare(pool: PgPool) -> (parity::OnLibrary, Transcript, String, Uuid) 
     seed_catalog(&pool).await;
     seed_statistics(&pool).await;
     seed_mistakes(&pool).await;
+    parity::use_missing_gnubg(&pool).await;
     let before: HashSet<String> = sqlx::query_scalar(
         "SELECT revision FROM native_analysis_revisions
          UNION SELECT revision FROM imported_analysis_revisions",
