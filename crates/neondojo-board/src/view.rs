@@ -3510,7 +3510,8 @@ mod tests {
             gpui_kit::init(cx);
         });
 
-        let repo_themes = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes");
+        let repo_themes =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes");
         let atlas = Arc::new(Mutex::new(ThemeAtlasCache::new(Some(repo_themes), 1)));
         let bgblitz_entry = {
             let mut guard = atlas.lock().unwrap();
