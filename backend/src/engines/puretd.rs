@@ -24,14 +24,16 @@ use crate::match_analysis::{
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use puretd_search::{
-    AnalysisPreset, BearoffLookup, BearoffStore, CubeLevels, CubeOwner, CubeState, Engine,
-    EngineMode, MatchContext, MatchCubeOwner, MatchEquityTable, SearchConfig, SearchError,
+    AnalysisPreset, BearoffLookup, BearoffStore, CancelToken, CandidateRolloutStats, CubeLevels,
+    CubeOwner, CubeState, Engine, EngineMode, MatchContext, MatchCubeOwner, MatchEquityTable,
+    RolloutConfig, SearchConfig, SearchError, default_all_core_threads,
 };
-use puretd_sys::{BAR_SENTINEL, BoardState, OFF_SENTINEL, Play};
+use puretd_sys::{BAR_SENTINEL, BoardState, MAX_PLAYS, OFF_SENTINEL, Play, get_legal_plays};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use utoipa::ToSchema;
@@ -434,6 +436,17 @@ fn successor_probabilities(
     }
     let (opp, _) = prob5.value_prob5(after, scratch).map_err(search_err)?;
     Ok(flip_prob5_to_six(opp.map(f64::from)))
+}
+
+/// Linear scale factor converting a match winning chance delta/standard error
+/// to Equivalent Money Game (EMG) units at `ctx.cube_value`.
+pub(crate) fn match_mwc_emg_scale(ctx: &MatchContext, met: &MatchEquityTable) -> f64 {
+    let span = (ctx.terminal_win_mwc(1, met) - ctx.terminal_loss_mwc(1, met)).abs();
+    if span <= f64::EPSILON {
+        2.0
+    } else {
+        2.0 / span
+    }
 }
 
 /// Convert match winning chance `mwc ∈ [0, 1]` to Equivalent Money Game (EMG)
@@ -1550,6 +1563,358 @@ impl PureTdEngine {
             played,
         ))
     }
+
+    /// Physical core count used by PureTD's all-core rollout worker pool
+    /// (e.g. 14 on M4 Pro: 10P + 4E, 0-ULP bit-identical to 1 thread).
+    pub(crate) fn rollout_threads() -> u32 {
+        u32::try_from(default_all_core_threads())
+            .unwrap_or(1)
+            .max(1)
+    }
+
+    /// Runs a PureTD truncated/full-game stratified variance-reduced rollout
+    /// over `request.after` (checker plays) or the pre-roll cube decision,
+    /// reporting completed trials to `progress`; an error from `progress`
+    /// cancels the rollout within milliseconds.
+    pub(crate) async fn rollout<F, Fut>(
+        &self,
+        request: PureTdRollout,
+        mut progress: F,
+    ) -> Result<PureTdRolloutLines>
+    where
+        F: FnMut(u32) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let playout_plies = puretd_plies(request.plies)?;
+        ensure!(
+            playout_plies <= 1,
+            "PureTD rollouts support 1-ply or 2-ply playouts, not {}-ply",
+            request.plies
+        );
+        let turn = Turn::at(request.before, &request.match_id)?;
+        ensure!(
+            turn.dice.is_some() != request.after.is_empty(),
+            "A PureTD rollout needs the dice for checker plays and none for a cube decision"
+        );
+        let candidates = if request.after.is_empty() {
+            ensure!(
+                request.cubeful,
+                "A PureTD cube rollout requires the doubling cube"
+            );
+            ensure!(
+                turn.can_double,
+                "PureTD cannot roll out a cube decision when doubling is unavailable"
+            );
+            Vec::new()
+        } else {
+            let (d1, d2) = turn
+                .dice
+                .context("PureTD needs the dice to roll out checker plays")?;
+            let targets: Vec<BoardState> = request
+                .after
+                .iter()
+                .map(|board| board_from_absolute(board, 1 - turn.player))
+                .collect::<Result<_>>()?;
+            ensure!(
+                targets
+                    .iter()
+                    .enumerate()
+                    .all(|(i, board)| !targets[..i].contains(board)),
+                "A PureTD rollout compares different plays"
+            );
+            let mut legal = vec![Play::default(); MAX_PLAYS];
+            let n = get_legal_plays(&turn.board, d1, d2, &mut legal);
+            legal.truncate(n);
+            targets
+                .iter()
+                .map(|target| {
+                    legal
+                        .iter()
+                        .copied()
+                        .find(|play| play.resulting_state == *target)
+                        .context("PureTD rollout play is not legal for the roll")
+                })
+                .collect::<Result<Vec<_>>>()?
+        };
+
+        let truncate_plies = request
+            .truncation
+            .map(u16::try_from)
+            .transpose()
+            .context("Invalid PureTD rollout truncation")?;
+        let config = RolloutConfig {
+            trials: request.trials,
+            batch_size: 36,
+            truncate_plies,
+            vr_plies: rollout_vr_plies(request.variance_reduction, request.truncation),
+            playout_plies,
+            stratified: true,
+            seed: u64::from(request.seed),
+            threads: (self.snapshot.threads as usize).max(1),
+            disable_playout_bearoff: false,
+        };
+        config.validate().map_err(search_err)?;
+
+        let cancel = CancelToken::new();
+        let _stop = StopPureTdRollout(cancel.clone());
+        let completed = Arc::new(AtomicU32::new(0));
+        let trials = request.trials;
+        let cubeful = request.cubeful;
+
+        let work = self.run({
+            let cancel = cancel.clone();
+            let completed = Arc::clone(&completed);
+            move |loaded| {
+                rolled_out(
+                    loaded,
+                    &turn,
+                    &candidates,
+                    &config,
+                    cubeful,
+                    &cancel,
+                    &completed,
+                )
+            }
+        });
+        tokio::pin!(work);
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            tokio::select! {
+                lines = &mut work => return lines,
+                _ = tick.tick() => {
+                    let done = completed.load(Ordering::Relaxed).min(trials);
+                    progress(done).await?;
+                }
+            }
+        }
+    }
+}
+
+/// A PureTD position rollout request (checker comparison or pre-roll cube).
+#[derive(Debug, Clone)]
+pub(crate) struct PureTdRollout {
+    /// The Match ID of the decision. Its side on roll decides: the mover of
+    /// checker plays, or the doubler (before the roll) of a cube decision.
+    pub match_id: String,
+    /// The absolute board before the decision.
+    pub before: [i32; 26],
+    /// Absolute boards after the checker plays to roll out on common dice;
+    /// empty rolls out the pre-roll cube decision.
+    pub after: Vec<[i32; 26]>,
+    /// NeonDojo unified simulation depth (`1` = 0-ply static NN, `2` = 1-ply).
+    pub plies: i32,
+    pub trials: u32,
+    /// Half-moves after which a trial is truncated (`None` = full game).
+    pub truncation: Option<u32>,
+    /// Deterministic rollout seed.
+    pub seed: u32,
+    /// Whether trials are played with the doubling cube.
+    pub cubeful: bool,
+    /// Whether exact 1-ply luck control variate variance reduction is enabled.
+    pub variance_reduction: bool,
+}
+
+/// One rolled-out line for the side on roll, normalised to the current cube
+/// (EMG in match play).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PureTdRolloutLine {
+    pub equity: f64,
+    pub standard_error: f64,
+    pub probabilities: Vec<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PureTdRolloutLines {
+    pub trials: u32,
+    /// Checker lines in the caller's requested order, or `[no_double, double_take]`.
+    pub lines: Vec<PureTdRolloutLine>,
+    /// Paired standard error of `lines[0].equity - lines[1].equity` exploiting
+    /// common random dice (`None` for cube rollouts).
+    pub gap_error: Option<f64>,
+}
+
+/// Cancels an active PureTD rollout when the awaiting task drops or errors.
+struct StopPureTdRollout(CancelToken);
+
+impl Drop for StopPureTdRollout {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+/// Number of opening plies using exact 1-ply luck control variate VR:
+/// matches PureTD's `Std` (full horizon up to 12 plies) and `Deep` (6 plies
+/// for full-game rollouts) presets.
+fn rollout_vr_plies(variance_reduction: bool, truncation: Option<u32>) -> u16 {
+    if !variance_reduction {
+        return 0;
+    }
+    match truncation {
+        Some(plies) => u16::try_from(plies).unwrap_or(12).min(12),
+        None => 6,
+    }
+}
+
+fn rolled_out(
+    loaded: &LoadedPureTd,
+    turn: &Turn,
+    candidates: &[Play],
+    config: &RolloutConfig,
+    cubeful: bool,
+    cancel: &CancelToken,
+    completed: &AtomicU32,
+) -> Result<PureTdRolloutLines> {
+    let to_money_line = |stats: &CandidateRolloutStats| PureTdRolloutLine {
+        equity: stats.mean,
+        standard_error: stats.std_err,
+        probabilities: widen_and_clamp_prob5(stats.probs5_mean).to_vec(),
+    };
+    let to_match_line =
+        |stats: &CandidateRolloutStats, ctx: &MatchContext, met: &MatchEquityTable| {
+            let scale = match_mwc_emg_scale(ctx, met);
+            PureTdRolloutLine {
+                equity: match_mwc_to_emg(stats.mean, ctx, met),
+                standard_error: stats.std_err * scale,
+                probabilities: widen_and_clamp_prob5(stats.probs5_mean).to_vec(),
+            }
+        };
+
+    let (lines, gap_error) = if candidates.is_empty() {
+        match turn.scoring {
+            Scoring::Money { cube } => {
+                let res = loaded
+                    .cubeful_money
+                    .rollout_cube(&turn.board, cube, config, cancel, |prog| {
+                        completed.store(prog.completed_trials, Ordering::Relaxed);
+                    })
+                    .map_err(search_err)?;
+                ensure!(
+                    !res.cancelled && res.completed_trials == config.trials,
+                    "The PureTD rollout was stopped"
+                );
+                (
+                    vec![
+                        to_money_line(&res.no_double),
+                        to_money_line(&res.double_take),
+                    ],
+                    None,
+                )
+            }
+            Scoring::Match { ctx } => {
+                ensure!(
+                    ctx.can_offer(),
+                    "The player on roll cannot double at this match score"
+                );
+                let res = loaded
+                    .prob5_match
+                    .rollout_match_cube(&turn.board, ctx, config, cancel, |prog| {
+                        completed.store(prog.completed_trials, Ordering::Relaxed);
+                    })
+                    .map_err(search_err)?;
+                ensure!(
+                    !res.cancelled && res.completed_trials == config.trials,
+                    "The PureTD rollout was stopped"
+                );
+                let met = loaded.prob5_match.met();
+                (
+                    vec![
+                        to_match_line(&res.no_double, &ctx, met),
+                        to_match_line(&res.double_take, &ctx, met),
+                    ],
+                    None,
+                )
+            }
+        }
+    } else {
+        match turn.scoring {
+            Scoring::Money { cube } => {
+                let (eng, cube_arg) = if cubeful {
+                    (&loaded.cubeful_money, Some(cube))
+                } else {
+                    (&loaded.prob5_cubeless, None)
+                };
+                let res = eng
+                    .rollout_moves(&turn.board, cube_arg, candidates, config, cancel, |prog| {
+                        completed.store(prog.completed_trials, Ordering::Relaxed);
+                    })
+                    .map_err(search_err)?;
+                ensure!(
+                    !res.cancelled && res.completed_trials == config.trials,
+                    "The PureTD rollout was stopped"
+                );
+                let ordered = order_candidate_stats(&res.candidates, candidates.len())?;
+                let gap_error =
+                    (res.candidates.len() >= 2).then(|| res.candidates[1].stats.diff_std_err);
+                (ordered.iter().map(to_money_line).collect(), gap_error)
+            }
+            Scoring::Match { ctx } => {
+                let eng = if cubeful {
+                    &loaded.prob5_match
+                } else {
+                    &loaded.prob5_cubeless
+                };
+                let res = eng
+                    .rollout_match_moves(&turn.board, ctx, candidates, config, cancel, |prog| {
+                        completed.store(prog.completed_trials, Ordering::Relaxed);
+                    })
+                    .map_err(search_err)?;
+                ensure!(
+                    !res.cancelled && res.completed_trials == config.trials,
+                    "The PureTD rollout was stopped"
+                );
+                let met = eng.met();
+                let scale = match_mwc_emg_scale(&ctx, met);
+                let ordered = order_candidate_stats(&res.candidates, candidates.len())?;
+                let gap_error = (res.candidates.len() >= 2)
+                    .then(|| res.candidates[1].stats.diff_std_err * scale);
+                (
+                    ordered
+                        .iter()
+                        .map(|stats| to_match_line(stats, &ctx, met))
+                        .collect(),
+                    gap_error,
+                )
+            }
+        }
+    };
+
+    ensure!(
+        lines.iter().all(|line| {
+            line.equity.is_finite()
+                && line.standard_error.is_finite()
+                && line.standard_error >= 0.0
+                && super::validate_evaluation(line.equity, &line.probabilities).is_ok()
+        }) && gap_error.is_none_or(|se| se.is_finite() && se >= 0.0),
+        "Invalid PureTD rollout result"
+    );
+
+    Ok(PureTdRolloutLines {
+        trials: config.trials,
+        lines,
+        gap_error,
+    })
+}
+
+/// Restores sorted `RolloutCandidateResult` entries back into the caller's
+/// original candidate order (`0..expected`).
+fn order_candidate_stats(
+    sorted: &[puretd_search::RolloutCandidateResult],
+    expected: usize,
+) -> Result<Vec<CandidateRolloutStats>> {
+    ensure!(
+        sorted.len() == expected,
+        "PureTD returned {} rollout lines instead of {expected}",
+        sorted.len()
+    );
+    (0..expected)
+        .map(|index| {
+            sorted
+                .iter()
+                .find(|cand| cand.index == index)
+                .map(|cand| cand.stats)
+                .context("PureTD omitted a rollout candidate")
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1770,5 +2135,139 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn rollout_vr_plies_follows_truncation_policy() {
+        assert_eq!(rollout_vr_plies(false, None), 0);
+        assert_eq!(rollout_vr_plies(false, Some(5)), 0);
+        assert_eq!(rollout_vr_plies(true, None), 6);
+        assert_eq!(rollout_vr_plies(true, Some(5)), 5);
+        assert_eq!(rollout_vr_plies(true, Some(12)), 12);
+        assert_eq!(rollout_vr_plies(true, Some(24)), 12);
+    }
+
+    #[tokio::test]
+    async fn real_puretd_rolls_out_money_and_match_checker_and_cube() {
+        let Some(_) = puretd_home() else {
+            return;
+        };
+        let snapshot = PureTdSnapshot::probe(2).await.unwrap();
+        let engine = PureTdEngine::new(snapshot);
+        let init = crate::backgammon::initial_board();
+        let money_mid = ids::match_id(0, [0, 0], 1, 3, false, true, 0, [3, 1]);
+        let match_mid = ids::match_id(7, [2, 4], 1, 3, false, false, 0, [3, 1]);
+        let cube_money_mid = ids::match_id(0, [0, 0], 1, 3, false, true, 0, [0, 0]);
+        let cube_match_mid = ids::match_id(7, [2, 4], 1, 3, false, false, 0, [0, 0]);
+
+        // Two distinct legal plays for opening 3-1: 8/5 6/5 vs 24/21 24/23.
+        let paths = crate::backgammon::checker_paths(&init, 0, [3, 1]).unwrap();
+        let mut distinct = Vec::new();
+        for path in paths {
+            if !distinct.contains(&path.board) {
+                distinct.push(path.board);
+            }
+            if distinct.len() == 2 {
+                break;
+            }
+        }
+        assert_eq!(distinct.len(), 2);
+
+        // 1. Money cubeful checker rollout (with VR) is deterministic for same seed.
+        let money_req = PureTdRollout {
+            match_id: money_mid.clone(),
+            before: init,
+            after: distinct.clone(),
+            plies: 1,
+            trials: 36,
+            truncation: Some(4),
+            seed: 42,
+            cubeful: true,
+            variance_reduction: true,
+        };
+        let mut progress_seen = Vec::new();
+        let first = engine
+            .rollout(money_req.clone(), |done| {
+                progress_seen.push(done);
+                async { Ok(()) }
+            })
+            .await
+            .unwrap();
+        let repeat = engine
+            .rollout(money_req, |_| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(first, repeat);
+        assert_eq!(first.trials, 36);
+        assert_eq!(first.lines.len(), 2);
+        assert!(first.gap_error.unwrap() > 0.0);
+        for line in &first.lines {
+            assert!(line.standard_error > 0.0);
+            assert_eq!(line.probabilities.len(), 6);
+        }
+
+        // 2. Money cubeless checker rollout.
+        let cubeless_req = PureTdRollout {
+            match_id: ids::match_id(0, [0, 0], 1, 3, false, false, 0, [3, 1]),
+            before: init,
+            after: distinct.clone(),
+            plies: 1,
+            trials: 36,
+            truncation: Some(4),
+            seed: 42,
+            cubeful: false,
+            variance_reduction: true,
+        };
+        let cubeless = engine
+            .rollout(cubeless_req, |_| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(cubeless.lines.len(), 2);
+        assert!(cubeless.gap_error.unwrap() > 0.0);
+
+        // 3. Match cubeful checker rollout (EMG units, paired SE, 6 probabilities).
+        let match_req = PureTdRollout {
+            match_id: match_mid,
+            before: init,
+            after: distinct,
+            plies: 1,
+            trials: 36,
+            truncation: Some(4),
+            seed: 42,
+            cubeful: true,
+            variance_reduction: true,
+        };
+        let match_res = engine
+            .rollout(match_req, |_| async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(match_res.lines.len(), 2);
+        assert!(match_res.gap_error.unwrap() > 0.0);
+        for line in &match_res.lines {
+            assert!(line.standard_error > 0.0);
+            assert_eq!(line.probabilities.len(), 6);
+        }
+
+        // 4. Money & match cube rollouts (no_double > double_take at opening).
+        for mid in [cube_money_mid, cube_match_mid] {
+            let cube_req = PureTdRollout {
+                match_id: mid,
+                before: init,
+                after: Vec::new(),
+                plies: 1,
+                trials: 36,
+                truncation: Some(4),
+                seed: 7,
+                cubeful: true,
+                variance_reduction: true,
+            };
+            let cube_res = engine
+                .rollout(cube_req, |_| async { Ok(()) })
+                .await
+                .unwrap();
+            assert_eq!(cube_res.lines.len(), 2);
+            assert_eq!(cube_res.gap_error, None);
+            assert!(cube_res.lines[0].equity > cube_res.lines[1].equity);
+        }
     }
 }

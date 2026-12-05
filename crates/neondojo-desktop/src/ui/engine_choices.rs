@@ -150,6 +150,7 @@ pub(crate) fn engine_radios(
 pub(crate) const ROLLOUT_ENGINES: &[(MatchAnalysisEngine, &str)] = &[
     (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
     (MatchAnalysisEngine::Tachiai, "TachiAI"),
+    (MatchAnalysisEngine::Puretd, "PureTD"),
 ];
 
 /// Whether `engine` is installed, as far as `engines` knows.
