@@ -234,7 +234,7 @@ The values TachiAI shows for checker plays are checked against BGBlitz's own ana
 python3 tools/tachiai-oracle/analysis_cmds.py \
   local-data/tachiai-oracle/search/positions.txt \
   local-data/tachiai-oracle/positions-large.txt local-data/tachiai-oracle/analysis
-for set in money match; do
+for set in money match order; do
   TACHIAI_ORACLE_MAIN=AnalysisOracle tools/tachiai-oracle/run.sh \
     < local-data/tachiai-oracle/analysis/cmds_$set.txt | grep '^{' \
     > local-data/tachiai-oracle/analysis/ref_$set.jsonl
@@ -242,7 +242,7 @@ done
 cargo test --release -p neondojo-tachiai --test analysis
 ```
 
-The release run compares 14,441 plays of 3,060 lists (half in money play, half in match play) and 218 played moves the list leaves out, bit for bit: the plays, their order, their cubeless evaluation and their value, at 1–3 ply, with and without the cube, with centred and owned cubes, Jacoby, Crawford and plays that end the game. A debug run skips the 3-ply rows. Without the reference files the tests report that they were skipped.
+The release run compares 14,441 plays of 3,060 lists (half in money play, half in match play) and 218 played moves the list leaves out, bit for bit: the plays, their order, their cubeless evaluation and their value, at 1–3 ply, with and without the cube, with centred and owned cubes, Jacoby, Crawford and plays that end the game. A debug run skips the 3-ply rows. The search hands BGBlitz its plays ordered by cubeless value already, so these lists do not show how plays of equal cubeful value are ordered. `cmds_order.txt` covers that: BGBlitz's list comparator sorts 400 lists of made-up values, 277 of them decided by the cubeless value, and the port must return the same order. Without the reference files the tests report that they were skipped.
 
 ### TachiAI rollout checks
 

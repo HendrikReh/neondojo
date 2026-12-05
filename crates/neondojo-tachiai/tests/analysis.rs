@@ -18,13 +18,18 @@
 //! in the rows asked without the cube. `played` rows value a play the list
 //! leaves out ([`Evaluator::rank_position`]). In debug builds rows above
 //! 2-ply are skipped.
+//!
+//! The search hands BGBlitz its plays ordered by cubeless value already, so
+//! those lists do not show how plays of equal cubeful value are ordered.
+//! `ref_order.jsonl` (from `cmds_order.txt`) does: made-up values, sorted by
+//! the comparator BGBlitz sorts its list with ([`list_order`]).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use neondojo_tachiai::{
     Board, CubeState, DEFAULT_BGBLITZ_HOME, DEFAULT_WEIGHT_SET, Evaluator, MatchContext, Met,
-    RankedPlay, Scoring, SearchEquity, Side,
+    RankedPlay, Scoring, SearchEquity, Side, list_order,
 };
 use serde_json::Value;
 
@@ -245,6 +250,46 @@ fn check(file: &str) {
         "{file}: {plays} plays of {lists} lists and {played} plays made match, \
          {skipped} rows above 2-ply skipped"
     );
+}
+
+#[test]
+fn list_order_matches_bgblitz() {
+    let Some(text) = read("ref_order.jsonl") else {
+        return;
+    };
+    let (mut lists, mut tied) = (0, 0);
+    for (index, line) in text.lines().enumerate() {
+        let row: Value = serde_json::from_str(line).expect("oracle line is JSON");
+        assert!(row.get("error").is_none(), "oracle error: {row}");
+        let bits = |v: &Value| f64::from_bits(v.as_u64().expect("IEEE bits"));
+        let values: Vec<(f64, f64)> = row["values"]
+            .as_array()
+            .expect("values")
+            .iter()
+            .map(|pair| (bits(&pair[0]), bits(&pair[1])))
+            .collect();
+        let expected: Vec<usize> = row["order"]
+            .as_array()
+            .expect("order")
+            .iter()
+            .map(|n| n.as_u64().expect("index") as usize)
+            .collect();
+        assert_eq!(
+            list_order(&values),
+            expected,
+            "ref_order.jsonl:{}: {values:?}",
+            index + 1
+        );
+        // Lists in which the cubeless value decides between two plays.
+        let decided = expected.windows(2).any(|pair| {
+            let (a, b) = (values[pair[0]], values[pair[1]]);
+            a.0 == b.0 && a.1 != b.1
+        });
+        tied += usize::from(decided);
+        lists += 1;
+    }
+    assert!(tied > 0, "no list has plays of equal cubeful value");
+    eprintln!("ref_order.jsonl: {lists} lists match, {tied} decided by the cubeless value");
 }
 
 #[test]

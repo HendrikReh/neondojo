@@ -8,7 +8,13 @@ plus generated short bearoffs (plays that end the game, cube life reduced
 by JCube.a(Board)), blitzes with the opponent on the bar (the opponent's
 double after the play matters) and a sample of positions-large.txt. Each
 position gets random dice, cube states and scores.
+
+Also writes cmds_order.txt: lists of (cubeful, cubeless) values for the
+`order` command, which sorts them with BGBlitz's list comparator. A real
+list reaches that comparator already ordered by cubeless value, so only
+made-up values show how it orders plays of equal cubeful value.
 """
+import math
 import random
 import sys
 
@@ -113,6 +119,32 @@ def write(path, ids, state, cubeful, cubeless):
                 f.write(f"played 1 {cubeless} 3 {R.randint(0, 99)} {dice()} {x} {state()}\n")
 
 
+def write_order(path):
+    """Lists with few distinct cubeful values, so that most plays tie on
+    it, and cubeless values that repeat (equal plays keep their order),
+    differ by one unit in the last place or by the sign of zero."""
+    rng = random.Random(20261206)
+    with open(path, 'w') as f:
+        for i in range(400):
+            match = i % 2 == 1
+            low, high = (0.0, 1.0) if match else (-3.0, 3.0)
+
+            def value():
+                x = rng.choice([rng.uniform(low, high), round(rng.uniform(low, high), 1)])
+                kind = rng.random()
+                if kind < 0.15:
+                    x = math.nextafter(x, rng.choice([low, high]))
+                elif kind < 0.2 and not match:
+                    x = rng.choice([0.0, -0.0])
+                return x
+
+            cubeful = [value() for _ in range(rng.randint(1, 3))]
+            cubeless = [value() for _ in range(rng.randint(1, 5))]
+            k = rng.randint(2, 12)
+            pairs = ' '.join(f"{rng.choice(cubeful)!r} {rng.choice(cubeless)!r}" for _ in range(k))
+            f.write(f"order {'match' if match else 'money'} {k} {pairs}\n")
+
+
 def main():
     search_pos, large, out = sys.argv[1], sys.argv[2], sys.argv[3]
     ids = [l.split()[1] for l in open(search_pos) if l.strip()]
@@ -127,6 +159,7 @@ def main():
     ids.extend(R.sample(big, 100))
     write(f"{out}/cmds_money.txt", ids, money_state, 1, 0)
     write(f"{out}/cmds_match.txt", ids, match_state, 5, 4)
+    write_order(f"{out}/cmds_order.txt")
 
 
 main()

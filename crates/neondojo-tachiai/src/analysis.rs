@@ -12,8 +12,8 @@
 //! equity, turned to the mover's view, when the opponent doubles or
 //! redoubles; otherwise it keeps the value of the first question. The list
 //! is then ordered by that value, plays of equal value by their cubeless
-//! one. Without the cube the plays keep the order of the search.
-//! `tests/analysis.rs` compares both with BGBlitz.
+//! one ([`list_order`]). Without the cube the plays keep the order of the
+//! search. `tests/analysis.rs` compares both with BGBlitz.
 
 use std::cmp::Ordering;
 
@@ -117,6 +117,20 @@ fn descending(a: f64, b: f64) -> Ordering {
     }
 }
 
+/// The order in which BGBlitz lists plays valued with the cube
+/// (`bgblitz.play.aJ`, a stable sort): the larger cubeful value first, plays
+/// of equal cubeful value by the larger cubeless one, the rest as given.
+/// `values` holds each play's `(cubeful, cubeless)` value; the result
+/// indexes it.
+pub fn list_order(values: &[(f64, f64)]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&a, &b| {
+        let ((cubeful_a, cubeless_a), (cubeful_b, cubeless_b)) = (values[a], values[b]);
+        descending(cubeful_a, cubeful_b).then(descending(cubeless_a, cubeless_b))
+    });
+    order
+}
+
 impl Evaluator {
     /// The plays of `on_roll` for `dice` that BGBlitz's search keeps to
     /// the end at `ply` ([`Evaluator::search_plays`]), valued as
@@ -196,9 +210,8 @@ impl Evaluator {
         Ok(self.valued(play, mover, scoring, cubeful)?.ranked)
     }
 
-    /// The search's `plays` as BGBlitz lists them: with the cube ordered
-    /// by cubeful value, equal ones by the cubeless value (a stable sort,
-    /// as Java's); without it in the search's order.
+    /// The search's `plays` as BGBlitz lists them: with the cube in
+    /// [`list_order`]; without it in the search's order.
     fn listed(
         &self,
         plays: Vec<Play>,
@@ -206,16 +219,20 @@ impl Evaluator {
         scoring: &Scoring,
         cubeful: bool,
     ) -> Result<Vec<RankedPlay>, MetError> {
-        let mut valued = plays
+        let valued = plays
             .into_iter()
             .map(|play| self.valued(play, mover, scoring, cubeful))
             .collect::<Result<Vec<_>, MetError>>()?;
-        if cubeful {
-            valued.sort_by(|a, b| {
-                descending(a.cubeful, b.cubeful).then(descending(a.cubeless, b.cubeless))
-            });
+        if !cubeful {
+            return Ok(valued.into_iter().map(|v| v.ranked).collect());
         }
-        Ok(valued.into_iter().map(|v| v.ranked).collect())
+        let values: Vec<(f64, f64)> = valued.iter().map(|v| (v.cubeful, v.cubeless)).collect();
+        let mut ranked: Vec<Option<RankedPlay>> =
+            valued.into_iter().map(|v| Some(v.ranked)).collect();
+        Ok(list_order(&values)
+            .into_iter()
+            .filter_map(|index| ranked[index].take())
+            .collect())
     }
 
     fn valued(

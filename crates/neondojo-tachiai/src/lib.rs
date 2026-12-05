@@ -48,7 +48,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub use activation::SigmoidTable;
-pub use analysis::{CubeAnalysis, RankedPlay, Scoring};
+pub use analysis::{CubeAnalysis, RankedPlay, Scoring, list_order};
 pub use bebop::{Bebop, BebopError};
 pub use board::{Board, BoardError, Side};
 pub use cube::{CubeAction, CubeDecision, CubeParams, CubeResponse, CubeState, MetError};

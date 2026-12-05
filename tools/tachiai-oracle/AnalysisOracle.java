@@ -16,6 +16,13 @@
 //       getBestMoves(pos, move, mode) where `move` is the k-th play (modulo
 //       their number) of the 1-ply ranking of all plays: the play made,
 //       valued with the list. "playedBoard" is its resulting board.
+//   order <money|match> <k> <cubeful> <cubeless> ... (k pairs)
+//       Sorts k plays carrying these values with the evaluator's own list
+//       comparator (bgblitz.play.aJ, as getBestMoves does with
+//       ArrayList.sort) and prints the resulting order as indices into the
+//       input. <cubeful> becomes Equity.getCubeful(), <cubeless>
+//       Equity.getEffectiveEquity(true): the equity in money play, the
+//       match equity in match play. Values are printed as IEEE bits.
 //   <mode>: PosEvaluator.MODE_CUBEFUL (1) | MODE_CALC_EMG (4).
 //   <state> = money <jacoby 0|1> <cube> <owner 0|x|o>
 //           | match <len> <awayX> <awayY> <crawford 0|1> <cube> <owner 0|x|o>
@@ -23,6 +30,8 @@
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 public final class AnalysisOracle {
@@ -69,6 +78,7 @@ public final class AnalysisOracle {
                 switch (a[0]) {
                     case "plays" -> System.out.println(plays(a, false));
                     case "played" -> System.out.println(plays(a, true));
+                    case "order" -> System.out.println(order(a));
                     default -> System.out.println("{\"error\":\"unknown command\"}");
                 }
             } catch (Throwable t) {
@@ -166,6 +176,48 @@ public final class AnalysisOracle {
                 .append(",\"cubeful\":").append(num(EQ.getMethod("getCubeful").invoke(eq)))
                 .append(",\"emg\":").append(num(EQ.getMethod("getEMG", boolean.class).invoke(eq, true)))
                 .append(",\"cd\":").append(cdJson(EQ.getMethod("getCubeDecision").invoke(eq))).append('}');
+        }
+        return sb.append("]}").toString();
+    }
+
+    @SuppressWarnings("unchecked")
+    static String order(String[] a) throws Exception {
+        boolean match = a[1].equals("match");
+        int k = Integer.parseInt(a[2]);
+        // The comparator getBestMoves sorts its list with.
+        Field lf = TPE.getDeclaredField("l");
+        lf.setAccessible(true);
+        Comparator<Object> comparator = (Comparator<Object>) lf.get(evaluator);
+        Field cubefulField = CD.getDeclaredField("j");
+        cubefulField.setAccessible(true);
+        List<Object> input = new ArrayList<>();
+        StringBuilder values = new StringBuilder();
+        for (int n = 0; n < k; n++) {
+            double cubeful = Double.parseDouble(a[3 + 2 * n]), cubeless = Double.parseDouble(a[4 + 2 * n]);
+            Object eq = EQ.getConstructor().newInstance();
+            eqFields[match ? 8 : 0].setDouble(eq, cubeless);
+            eqFields[9].setBoolean(eq, match);
+            Object cd = CD.getConstructor().newInstance();
+            cubefulField.setDouble(cd, cubeful);
+            EQ.getMethod("setCubeDecision", CD).invoke(eq, cd);
+            if ((double) EQ.getMethod("getCubeful").invoke(eq) != cubeful
+                    || (double) EQ.getMethod("getEffectiveEquity", boolean.class).invoke(eq, true) != cubeless) {
+                throw new IllegalStateException("Equity does not return the values set");
+            }
+            input.add(MEP.getConstructor(MOVE, EQ).newInstance(null, eq));
+            values.append(n == 0 ? "" : ",").append('[').append(Long.toUnsignedString(Double.doubleToRawLongBits(cubeful)))
+                .append(',').append(Long.toUnsignedString(Double.doubleToRawLongBits(cubeless))).append(']');
+        }
+        ArrayList<Object> sorted = new ArrayList<>(input);
+        sorted.sort(comparator);
+        StringBuilder sb = new StringBuilder("{\"cmd\":\"order\",\"match\":").append(match)
+            .append(",\"comparator\":").append(q(comparator.getClass().getName()))
+            .append(",\"values\":[").append(values).append("],\"order\":[");
+        for (int n = 0; n < k; n++) {
+            Object mep = sorted.get(n);
+            int index = -1;
+            for (int m = 0; m < k; m++) if (input.get(m) == mep) index = m;
+            sb.append(n == 0 ? "" : ",").append(index);
         }
         return sb.append("]}").toString();
     }
