@@ -9,7 +9,7 @@ use gpui_kit::Global;
 use neondojo_rules::options::analysis_board_width_bounds;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub const UI_STATE_SCHEMA_VERSION: u32 = 1;
+pub const MAX_SAVED_BOARD_THEME_NAME_LEN: usize = 80;
 const DEFAULT_LOCALE: &str = "en";
 const DEFAULT_BOARD_THEME: &str = "forest";
 const DEFAULT_EXTRAS_TOOL: &str = "benchmark";
@@ -224,6 +225,69 @@ impl TableSort {
     }
 }
 
+/// User-saved combination of board surface, checker set, doubling cube, and dice artwork.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedBoardTheme {
+    pub id: Uuid,
+    pub name: String,
+    pub board_theme: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checker_theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cube_theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dice_theme: Option<String>,
+}
+
+impl SavedBoardTheme {
+    /// Returns a normalized case-folded key for uniqueness and alphabetical sorting.
+    pub fn name_key(name: &str) -> String {
+        name.trim().to_lowercase()
+    }
+
+    /// Validates a user-entered saved theme name (trimmed, 1..=80 Unicode scalar values).
+    pub fn validate_name(name: &str) -> Option<String> {
+        let trimmed = name.trim();
+        let len = trimmed.chars().count();
+        if len == 0 || len > MAX_SAVED_BOARD_THEME_NAME_LEN {
+            return None;
+        }
+        Some(trimmed.to_string())
+    }
+
+    /// Returns true if this saved theme's four artwork slots match the given values.
+    pub fn matches_slots(
+        &self,
+        board_theme: &str,
+        checker_theme: Option<&str>,
+        cube_theme: Option<&str>,
+        dice_theme: Option<&str>,
+    ) -> bool {
+        self.board_theme == board_theme
+            && self.checker_theme.as_deref() == checker_theme
+            && self.cube_theme.as_deref() == cube_theme
+            && self.dice_theme.as_deref() == dice_theme
+    }
+
+    fn sanitized(mut self) -> Option<Self> {
+        self.name = Self::validate_name(&self.name)?;
+        self.board_theme = self.board_theme.trim().to_string();
+        if self.board_theme.is_empty() {
+            return None;
+        }
+        let clean_opt = |slot: Option<String>| {
+            slot.and_then(|s| {
+                let t = s.trim();
+                (!t.is_empty()).then(|| t.to_string())
+            })
+        };
+        self.checker_theme = clean_opt(self.checker_theme);
+        self.cube_theme = clean_opt(self.cube_theme);
+        self.dice_theme = clean_opt(self.dice_theme);
+        Some(self)
+    }
+}
+
 /// Authoritative local desktop UI state covering all 15 web local/session keys.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalUiState {
@@ -255,6 +319,8 @@ pub struct LocalUiState {
     pub tables: BTreeMap<String, TablePreferences>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_preview_width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study_board_width: Option<u32>,
     #[serde(default = "default_extras_tool")]
     pub extras_tool: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -267,6 +333,8 @@ pub struct LocalUiState {
     pub bootstrap: BootstrapPrefs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBoundsPref>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_board_themes: Vec<SavedBoardTheme>,
 }
 
 impl Global for LocalUiState {}
@@ -288,12 +356,14 @@ impl Default for LocalUiState {
             positions: PositionsUiPrefs::default(),
             tables: BTreeMap::new(),
             card_preview_width: None,
+            study_board_width: None,
             extras_tool: default_extras_tool(),
             play_session_id: None,
             study: StudyUiPrefs::default(),
             pending_configuration_journal: None,
             bootstrap: BootstrapPrefs::default(),
             window_bounds: None,
+            saved_board_themes: Vec::new(),
         }
     }
 }
@@ -370,6 +440,9 @@ impl LocalUiState {
         if let Some(width) = &mut self.card_preview_width {
             *width = (*width).clamp(240, 1680);
         }
+        if let Some(width) = &mut self.study_board_width {
+            *width = (*width).clamp(360, 1680);
+        }
         if !matches!(self.extras_tool.as_str(), "benchmark" | "duels" | "backup") {
             self.extras_tool = default_extras_tool();
         }
@@ -377,6 +450,18 @@ impl LocalUiState {
             self.study.deck_id = default_deck_id();
         }
         self.window_bounds = self.window_bounds.and_then(WindowBoundsPref::sanitized);
+        let mut seen_ids = HashSet::new();
+        let mut seen_names = HashSet::new();
+        let mut sanitized_themes = Vec::with_capacity(self.saved_board_themes.len());
+        for theme in self.saved_board_themes.drain(..) {
+            if let Some(clean) = theme.sanitized() {
+                let key = SavedBoardTheme::name_key(&clean.name);
+                if seen_ids.insert(clean.id) && seen_names.insert(key) {
+                    sanitized_themes.push(clean);
+                }
+            }
+        }
+        self.saved_board_themes = sanitized_themes;
     }
 
     /// Persists state atomically by writing a sibling temp file and renaming.
@@ -623,6 +708,7 @@ mod tests {
                 show_played: true,
             },
             card_preview_width: Some(500),
+            study_board_width: Some(860),
             extras_tool: "duels".into(),
             play_session_id: Some(play_id),
             study: StudyUiPrefs {
@@ -655,6 +741,8 @@ mod tests {
         assert_eq!(loaded.analysis_board_widths.overview, Some(820));
         assert_eq!(loaded.analysis_board_widths.errors, Some(1680));
         assert_eq!(loaded.library.column_widths.get("huge"), Some(&2400));
+        assert_eq!(loaded.card_preview_width, Some(500));
+        assert_eq!(loaded.study_board_width, Some(860));
         assert_eq!(loaded.play_session_id, Some(play_id));
         assert!(loaded.study.independent_only);
         assert_eq!(loaded.study.pending_similar_practice.len(), 1);
@@ -719,6 +807,72 @@ mod tests {
                 height: 840.0,
                 maximized: false,
             })
+        );
+    }
+
+    #[test]
+    fn saved_board_themes_round_trip_and_sanitize() {
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("saved-themes-ui-state.json");
+        let id_a = Uuid::new_v4();
+        let id_b = Uuid::new_v4();
+        let state = LocalUiState {
+            saved_board_themes: vec![
+                SavedBoardTheme {
+                    id: id_a,
+                    name: "  Club Night  ".into(),
+                    board_theme: "walnut".into(),
+                    checker_theme: Some("ion".into()),
+                    cube_theme: Some("slate".into()),
+                    dice_theme: Some("terra-rossa".into()),
+                },
+                // Duplicate case-insensitive name should be dropped.
+                SavedBoardTheme {
+                    id: Uuid::new_v4(),
+                    name: "club night".into(),
+                    board_theme: "forest".into(),
+                    checker_theme: None,
+                    cube_theme: None,
+                    dice_theme: None,
+                },
+                // Blank name should be dropped.
+                SavedBoardTheme {
+                    id: Uuid::new_v4(),
+                    name: "   ".into(),
+                    board_theme: "forest".into(),
+                    checker_theme: None,
+                    cube_theme: None,
+                    dice_theme: None,
+                },
+                // Blank optional slots normalize to None.
+                SavedBoardTheme {
+                    id: id_b,
+                    name: "Tourney".into(),
+                    board_theme: "bgblitz:cl_green".into(),
+                    checker_theme: Some(" ".into()),
+                    cube_theme: None,
+                    dice_theme: Some("match-board".into()),
+                },
+            ],
+            ..LocalUiState::default()
+        };
+
+        state.save_atomic(&path).expect("save");
+        let loaded = LocalUiState::load_or_default(&path);
+        assert_eq!(loaded.saved_board_themes.len(), 2);
+        assert_eq!(loaded.saved_board_themes[0].id, id_a);
+        assert_eq!(loaded.saved_board_themes[0].name, "Club Night");
+        assert!(loaded.saved_board_themes[0].matches_slots(
+            "walnut",
+            Some("ion"),
+            Some("slate"),
+            Some("terra-rossa"),
+        ));
+        assert_eq!(loaded.saved_board_themes[1].id, id_b);
+        assert_eq!(loaded.saved_board_themes[1].checker_theme, None);
+        assert_eq!(
+            loaded.saved_board_themes[1].dice_theme.as_deref(),
+            Some("match-board")
         );
     }
 }

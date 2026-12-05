@@ -2,10 +2,12 @@
 pub(crate) mod context;
 mod dispatch;
 mod game;
+mod native;
 mod process;
 mod provider;
 pub(crate) mod replay;
 mod sage;
+mod tachiai;
 
 pub(crate) use context::{ensure_supported_away, validate_match_id_away};
 pub use dispatch::{AnalysisEngine, EngineCost};
@@ -15,6 +17,11 @@ pub(crate) use game::GAME_TIMEOUT;
 pub(crate) use process::tests::{hold_general_worker, unstartable_engine};
 pub(crate) use process::{DuelWorkers, VerifiedBatch, shutdown_workers};
 pub(crate) use provider::{EngineId, display_name};
+
+/// Whether the native engine's assets are installed (not yet verified).
+pub(crate) fn native_assets_available() -> bool {
+    native::assets_dir().is_some()
+}
 use sage::{CheckerScope, CubeScope, RELEASES_JSON, cube_request};
 pub use sage::{
     EngineFork, RolloutCapabilities, SUPPORTED_SAGE_PACKAGE_VERSIONS, SageCheckerCandidate,
@@ -23,3 +30,5 @@ pub use sage::{
 pub(crate) use sage::{
     RolloutEvaluation, SageOpponentCube, sage_version_has_cubeful_depth, valid_sage_depth,
 };
+pub use tachiai::{TachiEngine, TachiSnapshot};
+pub(crate) use tachiai::{TachiRollout, TachiRolloutLine, TachiRolloutLines};

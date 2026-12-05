@@ -187,6 +187,7 @@ async fn cancel_on_postgres(pool: &PgPool, id: Uuid) -> Result<Option<(bool, Job
 /// heartbeat and checkpoints. Stopping the worker aborts running tasks and
 /// proactively releases the leases this worker owns back to `'queued'` so the
 /// next runtime can resume them immediately without waiting for lease expiry.
+/// A running benchmark cannot resume partial times, so it fails instead.
 pub async fn worker(state: AppState, stop: CancellationToken) {
     let mut running = JoinSet::new();
     let mut benchmark = None;
@@ -210,7 +211,7 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
                     Ok((id, _)) => *id,
                     Err(error) => error.id(),
                 };
-                if benchmark == Some(id) {
+                if benchmark.is_some_and(|(task, _)| task == id) {
                     benchmark = None;
                 }
                 owned_claims.remove(&id);
@@ -227,6 +228,9 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
         }
     }
     running.shutdown().await;
+    if let Some((_, token)) = benchmark {
+        release_benchmark(&state, token).await;
+    }
     let claims: Vec<(Uuid, Uuid)> = owned_claims.into_values().collect();
     if !claims.is_empty() {
         match tokio::time::timeout(Duration::from_secs(5), release_leases_in(&state, claims)).await
@@ -251,13 +255,34 @@ pub async fn worker(state: AppState, stop: CancellationToken) {
     }
 }
 
+/// Fail the benchmark this worker claimed before it stopped, so the next
+/// start can measure again without waiting out the lease.
+async fn release_benchmark(state: &AppState, token: Uuid) {
+    match tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::benchmarks::release(&state.pool, token),
+    )
+    .await
+    {
+        Ok(Ok(Some(id))) => {
+            state.notify_benchmark_update(id);
+            tracing::info!(%id, "Stopped the running benchmark on shutdown");
+        }
+        Ok(Ok(None)) => {}
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "Could not stop the running benchmark on shutdown");
+        }
+        Err(_) => tracing::warn!("Timed out stopping the running benchmark on shutdown"),
+    }
+}
+
 /// Starts work until all slots are busy. A benchmark takes one slot and has
 /// priority: while it is queued or running, no new analysis job starts.
 async fn fill(
     state: &AppState,
     stop: &CancellationToken,
     running: &mut JoinSet<Result<bool>>,
-    benchmark: &mut Option<tokio::task::Id>,
+    benchmark: &mut Option<(tokio::task::Id, Uuid)>,
     owned_claims: &mut std::collections::HashMap<tokio::task::Id, (Uuid, Uuid)>,
 ) -> Result<()> {
     if benchmark.is_some() {
@@ -278,14 +303,15 @@ async fn fill(
         {
             let state = state.clone();
             let stop = stop.clone();
+            let token = Uuid::new_v4();
             let task = running.spawn(async move {
                 let _access = access;
                 if stop.is_cancelled() {
                     return Ok(false);
                 }
-                crate::benchmarks::run_one(&state).await
+                crate::benchmarks::run_with_token(&state, token).await
             });
-            *benchmark = Some(task.id());
+            *benchmark = Some((task.id(), token));
         }
         return Ok(());
     }

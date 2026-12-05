@@ -33,6 +33,16 @@ use neondojo_i18n::{I18n, Locale};
 
 pub const NEONDOJO_GITHUB_URL: &str = "https://github.com/HendrikReh/neondojo";
 
+/// The source in TachiAI's engine name: `"TachiAI (BGBlitz 3.4.2, v6_192_nf)"`
+/// gives `"BGBlitz 3.4.2, v6_192_nf"`.
+pub fn tachiai_source(version: &str) -> String {
+    version
+        .strip_prefix("TachiAI (")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or(version)
+        .to_owned()
+}
+
 /// Extracts a concise numeric version token (e.g. `"1.08.003"` or `"3.2.2"`)
 /// from a full engine version details string.
 pub fn short_engine_version(engine_id: &str, details: Option<&str>) -> Option<String> {
@@ -43,6 +53,10 @@ pub fn short_engine_version(engine_id: &str, details: Option<&str>) -> Option<St
     let stripped = if engine_id == "gnubg" {
         raw.strip_prefix("GNU Backgammon")
             .or_else(|| raw.strip_prefix("GNUbg"))
+            .unwrap_or(raw)
+            .trim_start()
+    } else if engine_id == "neongammon" {
+        raw.strip_prefix("NeonGammon (native)")
             .unwrap_or(raw)
             .trim_start()
     } else if engine_id == "bgsage" {
@@ -276,6 +290,19 @@ impl VersionInfoView {
         }
     }
 
+    /// The bundled native engine: no separate install check, the engine list
+    /// probe already loads and verifies its assets.
+    fn native_info(&self) -> (bool, Option<String>) {
+        let eng = self
+            .engines
+            .as_ref()
+            .and_then(|list| list.iter().find(|e| e.id == "neongammon"));
+        match eng {
+            Some(e) if e.available => (true, e.version.clone()),
+            _ => (false, None),
+        }
+    }
+
     fn sage_info(&self) -> (bool, Option<String>, Option<(String, String)>) {
         if let CheckStatus::Ready(install) = &self.sage_install
             && let Some(snap) = &install.snapshot
@@ -304,6 +331,19 @@ impl VersionInfoView {
                     .map(|f| (f.repository.to_string(), f.revision.to_string())),
             ),
             _ => (false, None, None),
+        }
+    }
+
+    /// Whether TachiAI is available, and its source: the BGBlitz version and
+    /// weight set it reads (`"BGBlitz 3.4.2, v6_192_nf"`).
+    fn tachiai_info(&self) -> (bool, Option<String>) {
+        let engine = self
+            .engines
+            .as_ref()
+            .and_then(|list| list.iter().find(|e| e.id == "tachiai"));
+        match engine {
+            Some(e) if e.available => (true, e.version.as_deref().map(tachiai_source)),
+            _ => (false, None),
         }
     }
 
@@ -411,7 +451,11 @@ impl Render for VersionInfoView {
 
         let (sage_avail, sage_details, fork) = self.sage_info();
         let sage_short = short_engine_version("bgsage", sage_details.as_deref());
+        let (tachiai_avail, tachiai_source) = self.tachiai_info();
         let sage_checking = matches!(self.sage_install, CheckStatus::Checking);
+        let (native_avail, native_details) = self.native_info();
+        let native_short = short_engine_version("neongammon", native_details.as_deref());
+        let native_checking = self.engines.is_none();
         let fork_url = fork
             .as_ref()
             .map(|(repo, rev)| format!("https://github.com/{repo}/commit/{rev}"));
@@ -576,7 +620,9 @@ impl Render for VersionInfoView {
                                         .h_flex()
                                         .items_center()
                                         .justify_between()
-                                        .pt(px(2.0))
+                                        .py(px(6.0))
+                                        .border_b_1()
+                                        .border_color(p.border)
                                         .child(
                                             div()
                                                 .text_label()
@@ -617,6 +663,68 @@ impl Render for VersionInfoView {
                                                             });
                                                         }),
                                                 ),
+                                        ),
+                                )
+                                // NeonGammon (native) row: bundled with the app.
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .pt(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_label()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .child("NeonGammon (native)"),
+                                        )
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .when_some(native_short, |this, ver| {
+                                                    this.child(
+                                                        div()
+                                                            .mono_font()
+                                                            .text_body()
+                                                            .text_color(p.text)
+                                                            .child(ver),
+                                                    )
+                                                })
+                                                .child(status_badge(native_avail, native_checking)),
+                                        ),
+                                )
+                                // TachiAI row: the evaluator and the BGBlitz install it reads.
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .pt(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_label()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .child("TachiAI"),
+                                        )
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .when_some(tachiai_source, |this, source| {
+                                                    this.child(
+                                                        div()
+                                                            .mono_font()
+                                                            .text_body()
+                                                            .text_color(p.text)
+                                                            .child(source),
+                                                    )
+                                                })
+                                                .child(status_badge(tachiai_avail, false)),
                                         ),
                                 ),
                         )
@@ -714,6 +822,9 @@ impl Render for VersionInfoView {
                                                         .mono_font()
                                                         .child(format!("NeonGammon: {s}")),
                                                 )
+                                            })
+                                            .when_some(native_details.clone(), |d, s| {
+                                                d.child(div().mono_font().child(s))
                                             })
                                             .when_some(fork_url.clone(), |d, url| {
                                                 let label = fork
@@ -816,6 +927,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tachiai_source_names_bgblitz() {
+        assert_eq!(
+            tachiai_source("TachiAI (BGBlitz 3.4.2, v6_192_nf)"),
+            "BGBlitz 3.4.2, v6_192_nf"
+        );
+        assert_eq!(tachiai_source("other"), "other");
+    }
+
+    #[test]
     fn extracts_short_engine_version_and_formats_diagnostics_clipboard() {
         assert_eq!(
             short_engine_version("gnubg", Some("GNU Backgammon 1.08.003 (macOS)")).as_deref(),
@@ -824,6 +944,15 @@ mod tests {
         assert_eq!(
             short_engine_version("bgsage", Some("NeonGammon 3.2.2; model abcd")).as_deref(),
             Some("3.2.2")
+        );
+        assert_eq!(
+            short_engine_version("neongammon", Some("NeonGammon (native) 4.1.0; model abcd"))
+                .as_deref(),
+            Some("4.1.0")
+        );
+        assert_eq!(
+            crate::review::engine_display_name("neongammon"),
+            "NeonGammon (native)"
         );
         let clip = format_diagnostics_clipboard(
             Locale::En,

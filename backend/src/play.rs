@@ -1,6 +1,7 @@
 //! Durable native GNUbg matches. Each action runs in a bounded isolated process;
 //! optimistic revisions fence concurrent requests without holding DB locks.
 pub(crate) mod engine_match;
+mod external;
 mod feedback;
 mod forfeit;
 mod library;
@@ -25,7 +26,7 @@ pub use library::{
     BOT_DATABASE_ID, PAUSED_MATCHES_DATABASE_ID, backfill as backfill_library_matches,
 };
 use native::*;
-pub(crate) use native::{benchmark_checker_turn, benchmark_sage_checker_turn, probe_native};
+pub(crate) use native::{benchmark_checker_turn, benchmark_external_checker_turn, probe_native};
 use repo::*;
 pub(crate) use review_gate::ACTIVE_COMPETITION_SQLITE;
 pub(crate) use review_gate::{
@@ -476,7 +477,7 @@ pub struct CreatePlaySession {
     /// Name of the second human side in Human vs Human matches; invalid for bot matches.
     #[schema(max_length = 120)]
     pub opponent_name: Option<String>,
-    /// Bot engine for this match only (`gnubg` or `bgsage`); defaults to the saved play engine.
+    /// Bot engine for this match only (`gnubg`, `bgsage` or `neongammon`); defaults to the saved play engine.
     pub play_engine: Option<String>,
     /// Bot checker depth for this match only. A named preset pins its own depth.
     pub play_plies: Option<i32>,

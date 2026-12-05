@@ -220,6 +220,7 @@ mod tests {
                 one_ply_verified: false,
                 rollouts: None,
                 cubeless,
+                native: false,
             };
             let saved = RetainedChecker::new(
                 format!("{}:{}", m.position_id, m.match_id),
@@ -307,6 +308,12 @@ mod tests {
         assert_eq!(cached, vec![before[0].0, before[2].0]);
 
         crate::schema_migrations::run(&pool).await.unwrap();
+        crate::schema_migrations::resolve_game_cube_rules(
+            &pool,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         let after: Vec<(uuid::Uuid, serde_json::Value)> = sqlx::query_as(
             "SELECT id,data FROM imported_analyses WHERE match_uuid=$1 ORDER BY game_no",
         )

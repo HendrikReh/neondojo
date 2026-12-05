@@ -1681,6 +1681,7 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
                 jobs.engines = vec![
                     engine_info("gnubg", "GNUbg", vec![1, 3, 4, 5]),
                     engine_info("bgsage", "NeonGammon", vec![2, 4]),
+                    engine_info("neongammon", "NeonGammon (native)", vec![1, 2, 3, 4]),
                 ];
                 jobs.open_recalculate_dialog(
                     position_id,
@@ -1725,12 +1726,14 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
             });
             window.render_frame(cx);
             assert_eq!(window.within(engines).find(0usize).disabled(), Some(true));
+            // GNUbg, NeonGammon, NeonGammon (native) and TachiAI; NeonGammon
+            // reports no depths.
             assert_eq!(
                 window
                     .within("recalc-dialog-body")
                     .find_all_by_role(Role::RadioButton)
                     .len(),
-                2
+                4
             );
             window.click("recalc-submit", cx);
             window.render_frame(cx);

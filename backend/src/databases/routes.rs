@@ -154,19 +154,49 @@ pub(crate) async fn apply_actions_service(
     let a = std::sync::Arc::new(a);
     let mut seen = HashSet::new();
     let mut results = Vec::new();
+    // Each match commits on its own. After a database error the batch stops,
+    // but still reports what earlier matches committed, so the client keeps
+    // only the failed and skipped matches selected.
+    let mut stopped = false;
     for &id in &a.match_ids {
         if !seen.insert(id) {
             results.push(action_item(id, "duplicate_request", None, None));
             continue;
         }
-        results.push(match state.library() {
+        if stopped {
+            results.push(action_item(id, "skipped", None, None));
+            continue;
+        }
+        let outcome = match state.library() {
             Some(library) => {
                 let a = a.clone();
                 library
                     .write(move |tx| actions::sqlite::action_one(tx, &a, id))
-                    .await?
+                    .await
             }
-            None => action_one(&state.pool, &a, id).await?,
+            None => action_one(&state.pool, &a, id).await,
+        };
+        results.push(match outcome {
+            Ok(item) => item,
+            Err(error) => {
+                // Converting the storage error into `ApiError` already logged
+                // its cause; this entry names the match and the batch.
+                tracing::warn!(
+                    match_id = %id,
+                    action = %a.action,
+                    status = %error.0,
+                    "Library batch action stopped"
+                );
+                stopped = true;
+                ActionItem {
+                    error_code: Some(LibraryActionErrorCode::ActionFailed),
+                    error: Some(
+                        "A database error stopped the action; the remaining matches were not changed"
+                            .into(),
+                    ),
+                    ..action_item(id, "failed", None, None)
+                }
+            }
         })
     }
     state.wake_browse_matches(
