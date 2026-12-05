@@ -93,10 +93,6 @@ fn version_1(tx: &Transaction<'_>) -> Result<()> {
     for statement in SEED {
         tx.execute(statement, [now])?;
     }
-    tx.execute(
-        "INSERT INTO engine_installations (engine_id) VALUES ('bgsage')",
-        [],
-    )?;
     Ok(())
 }
 

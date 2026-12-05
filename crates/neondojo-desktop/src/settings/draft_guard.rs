@@ -352,9 +352,6 @@ pub struct SettingsDraft {
     pub saved_host: AppSettings,
     pub draft_host: AppSettings,
 
-    pub saved_sage_path: String,
-    pub draft_sage_path: String,
-
     pub saved_my_player_profile: Option<Uuid>,
     pub draft_my_player_profile: Option<Uuid>,
 
@@ -379,8 +376,6 @@ impl SettingsDraft {
             config_revision,
             saved_host: host.clone(),
             draft_host: host,
-            saved_sage_path: String::new(),
-            draft_sage_path: String::new(),
             saved_my_player_profile: my_player_profile,
             draft_my_player_profile: my_player_profile,
             thresholds,
@@ -424,8 +419,7 @@ impl SettingsDraft {
             || serde_json::to_value(&self.draft_config).ok()
                 != serde_json::to_value(&self.saved_config).ok();
 
-        let host_dirty = !same_host_fields(&self.draft_host, &self.saved_host)
-            || self.draft_sage_path.trim() != self.saved_sage_path.trim();
+        let host_dirty = !same_host_fields(&self.draft_host, &self.saved_host);
 
         let my_profile_dirty = self.draft_my_player_profile != self.saved_my_player_profile;
 
@@ -448,7 +442,6 @@ impl SettingsDraft {
     pub fn discard(&mut self) {
         self.draft_config = self.saved_config.clone();
         self.draft_host = self.saved_host.clone();
-        self.draft_sage_path = self.saved_sage_path.clone();
         self.draft_my_player_profile = self.saved_my_player_profile;
         self.thresholds =
             ThresholdStrings::from_thresholds(self.saved_config.analysis.error_thresholds);
@@ -494,16 +487,16 @@ impl SettingsDraft {
         s.player_name = self.draft_config.general.player_name.clone();
         s.analysis_engine = match self.draft_config.analysis.engine {
             ConfigurationEngine::Gnubg => "gnubg".into(),
-            ConfigurationEngine::OpenSage => "bgsage".into(),
             ConfigurationEngine::NeonGammonNative => "neongammon".into(),
             ConfigurationEngine::TachiAi => "tachiai".into(),
+            ConfigurationEngine::PureTd => "puretd".into(),
         };
         s.analysis_plies = self.draft_config.analysis.plies;
         s.play_engine = match self.draft_config.play.engine {
             ConfigurationEngine::Gnubg => "gnubg".into(),
-            ConfigurationEngine::OpenSage => "bgsage".into(),
             ConfigurationEngine::NeonGammonNative => "neongammon".into(),
             ConfigurationEngine::TachiAi => "tachiai".into(),
+            ConfigurationEngine::PureTd => "puretd".into(),
         };
         s.play_plies = self.draft_config.play.plies;
         s.play_top_two = self.draft_config.play.top_two;

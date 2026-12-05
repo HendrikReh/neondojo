@@ -226,6 +226,20 @@ impl WorkspaceId {
         }
     }
 
+    /// Whether **Find** (⌘F) has a search field to focus here. Keep in step
+    /// with [`AppShell::focus_active_search`].
+    pub const fn has_search(self) -> bool {
+        matches!(
+            self,
+            Self::Study | Self::Positions | Self::Library | Self::Players
+        )
+    }
+
+    /// Whether **Reset Pane Widths** has resizable panes to reset here.
+    pub const fn has_resizable_panes(self) -> bool {
+        matches!(self, Self::Analysis | Self::Study)
+    }
+
     pub const fn index(self) -> usize {
         match self {
             Self::Play => 0,
@@ -318,10 +332,8 @@ impl Default for ProfileHeaderSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FooterEngineStatus {
     pub gnubg_health: EngineHealth,
+    /// NeonGammon (native): the bundled Rust port.
     pub neongammon_health: EngineHealth,
-    /// NeonGammon (native): the bundled Rust port, independent of the
-    /// Python installation that `neongammon_health` reports.
-    pub neongammon_native_health: EngineHealth,
 }
 
 impl Default for FooterEngineStatus {
@@ -329,7 +341,6 @@ impl Default for FooterEngineStatus {
         Self {
             gnubg_health: EngineHealth::Ready,
             neongammon_health: EngineHealth::Ready,
-            neongammon_native_health: EngineHealth::Ready,
         }
     }
 }
@@ -853,7 +864,6 @@ impl AppShell {
                 }
                 self.engine_status.gnubg_health = EngineHealth::Unavailable;
                 self.engine_status.neongammon_health = EngineHealth::Unavailable;
-                self.engine_status.neongammon_native_health = EngineHealth::Unavailable;
                 cx.notify();
                 return;
             }
@@ -868,7 +878,6 @@ impl AppShell {
             });
         self.engine_status.gnubg_health = EngineHealth::Busy;
         self.engine_status.neongammon_health = EngineHealth::Busy;
-        self.engine_status.neongammon_native_health = EngineHealth::Busy;
         cx.notify();
 
         if let Some(themes_dir) = themes_dir_for_scan
@@ -988,8 +997,6 @@ impl AppShell {
                             cx.set_global(app_ctx);
                             shell.engine_status.gnubg_health = EngineHealth::Unavailable;
                             shell.engine_status.neongammon_health = EngineHealth::Unavailable;
-                            shell.engine_status.neongammon_native_health =
-                                EngineHealth::Unavailable;
                         }
                     }
                 }
@@ -1029,7 +1036,7 @@ impl AppShell {
                             .find(|e| e.id == "gnubg")
                             .and_then(|e| e.version.clone()),
                         list.iter()
-                            .find(|e| e.id == "bgsage")
+                            .find(|e| e.id == "neongammon")
                             .and_then(|e| e.version.clone()),
                     );
                 } else if let Ok(Err(err)) = &result {
@@ -1043,8 +1050,7 @@ impl AppShell {
                         } else {
                             shell.engine_status.gnubg_health
                         },
-                        neongammon_health: health("bgsage"),
-                        neongammon_native_health: health("neongammon"),
+                        neongammon_health: health("neongammon"),
                     },
                     cx,
                 );
@@ -2265,6 +2271,7 @@ impl AppShell {
     }
 
     /// Focuses the primary search input of the currently active workspace (`⌘F`).
+    /// Keep in step with [`WorkspaceId::has_search`].
     pub fn focus_active_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.view {
             AppView::Workspace(WorkspaceId::Library) => {
@@ -3121,15 +3128,10 @@ impl Render for ShellFooterView {
             "GNUbg",
             self.state.engine_status.gnubg_health,
         );
-        let sage_label = FooterEngineStatus::engine_label(
-            locale,
-            "NeonGammon",
-            self.state.engine_status.neongammon_health,
-        );
-        let native_label = FooterEngineStatus::engine_label(
+        let neongammon_label = FooterEngineStatus::engine_label(
             locale,
             "NeonGammon (native)",
-            self.state.engine_status.neongammon_native_health,
+            self.state.engine_status.neongammon_health,
         );
         let palette_label = I18n::t(locale, "ui-appearance", p.id.as_str());
         let mode_label = I18n::t(
@@ -3145,7 +3147,6 @@ impl Render for ShellFooterView {
         );
         let shell_engines_a = self.shell.clone();
         let shell_engines_b = self.shell.clone();
-        let shell_engines_c = self.shell.clone();
         let shell_appearance = self.shell.clone();
         let shell_jobs = self.shell.clone();
 
@@ -3153,14 +3154,8 @@ impl Render for ShellFooterView {
             .use_keyed_state("footer-gnubg-trigger-focus", cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
-        let sage_focus = window
+        let neongammon_focus = window
             .use_keyed_state("footer-neongammon-trigger-focus", cx, |_, cx| {
-                cx.focus_handle()
-            })
-            .read(cx)
-            .clone();
-        let native_focus = window
-            .use_keyed_state("footer-neongammon-native-trigger-focus", cx, |_, cx| {
                 cx.focus_handle()
             })
             .read(cx)
@@ -3224,8 +3219,8 @@ impl Render for ShellFooterView {
                         .child(
                             gpui_kit::base::Button::new("footer-neongammon-trigger")
                                 .tab_stop(true)
-                                .track_focus(&sage_focus)
-                                .accessibility_label(sage_label.clone())
+                                .track_focus(&neongammon_focus)
+                                .accessibility_label(neongammon_label.clone())
                                 .px(px(6.0))
                                 .py(px(2.0))
                                 .rounded(px(4.0))
@@ -3247,38 +3242,7 @@ impl Render for ShellFooterView {
                                     EngineStatusDot::new(
                                         "footer-neongammon-status",
                                         self.state.engine_status.neongammon_health,
-                                        sage_label,
-                                    )
-                                    .palette(p),
-                                ),
-                        )
-                        .child(
-                            gpui_kit::base::Button::new("footer-neongammon-native-trigger")
-                                .tab_stop(true)
-                                .track_focus(&native_focus)
-                                .accessibility_label(native_label.clone())
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded(px(4.0))
-                                .border_1()
-                                .border_color(transparent)
-                                .focus_visible(move |s| s.border_2().border_color(p.accent))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.surface_alt))
-                                .on_click(move |_, window, cx| {
-                                    let _ = shell_engines_c.update(cx, |s, cx| {
-                                        s.open_settings_modal_at(
-                                            SettingsCategory::Engines,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                })
-                                .child(
-                                    EngineStatusDot::new(
-                                        "footer-neongammon-native-status",
-                                        self.state.engine_status.neongammon_native_health,
-                                        native_label,
+                                        neongammon_label,
                                     )
                                     .palette(p),
                                 ),
@@ -3364,6 +3328,10 @@ impl Render for AppShell {
         let p = NeonTheme::current_palette(cx);
         let shell_for_dismiss = cx.entity();
         let shell_for_db_retry = cx.entity();
+        let active = match self.view {
+            AppView::Home => None,
+            AppView::Workspace(id) => Some(id),
+        };
 
         let db_failure =
             cx.try_global::<DesktopAppContext>()
@@ -3477,11 +3445,15 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.open_command_palette(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                if !window.has_active_dialog(cx) {
-                    this.focus_active_search(window, cx);
-                }
-            }))
+            // macOS enables a menu item when its action has a handler, so these
+            // handlers exist only where the action does something.
+            .when(active.is_some_and(WorkspaceId::has_search), |el| {
+                el.on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                    if !window.has_active_dialog(cx) {
+                        this.focus_active_search(window, cx);
+                    }
+                }))
+            })
             .on_action(cx.listener(|this, _: &OpenAbout, window, cx| {
                 if !window.has_active_dialog(cx) {
                     this.open_about_modal(window, cx);
@@ -3630,18 +3602,20 @@ impl Render for AppShell {
                     ws.on_copy_position_id(action, window, cx);
                 });
             }))
-            .on_action(cx.listener(|this, action: &ResetPaneWidths, window, cx| {
-                if this.view == AppView::Workspace(WorkspaceId::Study)
-                    && !window.has_active_dialog(cx)
-                    && let Some(study) = this.workspaces.study.clone()
-                {
-                    study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
-                    return;
-                }
-                this.forward_analysis_action(window, cx, |ws, window, cx| {
-                    ws.on_reset_pane_widths(action, window, cx);
-                });
-            }))
+            .when(active.is_some_and(WorkspaceId::has_resizable_panes), |el| {
+                el.on_action(cx.listener(|this, action: &ResetPaneWidths, window, cx| {
+                    if this.view == AppView::Workspace(WorkspaceId::Study)
+                        && !window.has_active_dialog(cx)
+                        && let Some(study) = this.workspaces.study.clone()
+                    {
+                        study.update(cx, |ws, cx| ws.reset_pane_widths(cx));
+                        return;
+                    }
+                    this.forward_analysis_action(window, cx, |ws, window, cx| {
+                        ws.on_reset_pane_widths(action, window, cx);
+                    });
+                }))
+            })
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" && this.open_popover.is_some() {
                     this.set_open_popover(None, cx);
@@ -4258,6 +4232,58 @@ mod tests {
         });
     }
 
+    /// The macOS menu enables an item when its action has a handler, so Find
+    /// and Reset Pane Widths must have none where they do nothing.
+    #[gpui_kit::test]
+    async fn find_and_reset_pane_widths_are_available_only_where_they_act(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{WindowOptions, test::TestWindowExt};
+
+        let (window, shell) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::configure_app(LocalUiState::default(), false, cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| AppShell::new(None, window, cx))
+            })
+            .expect("open shell window")
+        });
+        let views = std::iter::once(None).chain(
+            [
+                WorkspaceId::Library,
+                WorkspaceId::Extras,
+                WorkspaceId::Analysis,
+                WorkspaceId::Players,
+                WorkspaceId::Play,
+            ]
+            .map(Some),
+        );
+        for view in views {
+            cx.update_window(window, |_, window, cx| {
+                if let Some(id) = view {
+                    shell.update(cx, |shell, cx| shell.select_workspace(id, window, cx));
+                }
+                let focus = shell.read(cx).focus_handle(cx);
+                focus.focus(window, cx);
+                window.render_frame(cx);
+                // The test platform has no active window, so ask the window
+                // that menu validation would ask on macOS.
+                assert_eq!(
+                    window.is_action_available(&FocusSearch, cx),
+                    view.is_some_and(WorkspaceId::has_search),
+                    "Find in {view:?}"
+                );
+                assert_eq!(
+                    window.is_action_available(&ResetPaneWidths, cx),
+                    view.is_some_and(WorkspaceId::has_resizable_panes),
+                    "Reset pane widths in {view:?}"
+                );
+            })
+            .expect("switch view");
+            cx.run_until_parked();
+        }
+    }
+
     #[gpui_kit::test]
     async fn open_about_and_open_diagnostics_route_to_distinct_modals_with_privacy_safe_report(
         cx: &mut gpui_kit::TestAppContext,
@@ -4338,7 +4364,6 @@ mod tests {
             assert!(window.find("version-info-view").visible());
             assert!(window.find("version-open-github").visible());
             assert!(window.find("version-check-gnubg").visible());
-            assert!(window.find("version-check-sage").visible());
             assert!(window.find("version-details-toggle").visible());
             assert!(window.find("version-copy-btn").visible());
             assert!(window.try_find("version-details-content").is_none());

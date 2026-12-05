@@ -8,71 +8,35 @@ use sqlx::PgPool;
 use support::call;
 
 #[sqlx::test(migrations = "./migrations")]
-async fn installation_is_separate_revisioned_and_rejects_invalid_python(pool: PgPool) {
-    let app = api::router(AppState::new(pool, Engine::new("gnubg".into())));
-    let (status, initial) = call(app.clone(), "GET", "/api/engines/bgsage", Value::Null).await;
-    assert_eq!(status, 200, "{initial}");
-    assert_eq!(initial["version"], 0);
-    assert!(initial["snapshot"].is_null());
-    let (status, _) = call(
-        app.clone(),
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":1,"path":"/missing/python"}),
-    )
-    .await;
-    assert_eq!(status, 409, "revision conflict must precede probe");
-    let (status, _) = call(
-        app.clone(),
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":0,"path":"/missing/python"}),
-    )
-    .await;
-    assert_eq!(status, 422);
-    assert_eq!(
-        call(app, "GET", "/api/engines/bgsage", Value::Null).await.1,
-        initial
-    );
-}
-
-#[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires isolated PostgreSQL and OPEN_SAGE_TEST_PYTHON with locked weights"]
-async fn verified_installation_allows_independent_analysis_and_preserves_snapshot(pool: PgPool) {
-    let python =
-        std::env::var("OPEN_SAGE_TEST_PYTHON").expect("test requires explicit NeonGammon Python");
+#[ignore = "requires the NeonGammon assets"]
+async fn native_analysis_is_independent_of_play_and_limits_depths(pool: PgPool) {
     let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
-    let (status, installation) = call(
-        app.clone(),
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":0,"path":python}),
-    )
-    .await;
-    assert_eq!(status, 200, "{installation}");
-    assert_eq!(installation["version"], 1);
-    assert_eq!(installation["snapshot"]["plies"], 2);
-    assert!(
-        installation["snapshot"]["artifact_fingerprint"]
-            .as_str()
-            .unwrap()
-            .len()
-            >= 64
+    let (_, mut retired) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
+    retired["analysis_engine"] = json!("bgsage");
+    retired["analysis_plies"] = json!(2);
+    assert_eq!(
+        call(app.clone(), "PUT", "/api/settings", retired).await.0,
+        422
     );
     let (_, mut settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
-    settings["analysis_engine"] = json!("bgsage");
+    settings["play_engine"] = json!("gnubg");
+    settings["play_plies"] = json!(1);
+    let (status, settings) = call(app.clone(), "PUT", "/api/settings", settings).await;
+    assert_eq!(status, 200, "{settings}");
+    let mut settings = settings;
+    settings["analysis_engine"] = json!("neongammon");
     settings["analysis_plies"] = json!(2);
     let (status, changed) = call(app.clone(), "PUT", "/api/settings", settings).await;
     assert_eq!(status, 200, "{changed}");
     assert_eq!(changed["play_engine"], "gnubg");
-    assert_eq!(changed["analysis_engine"], "bgsage");
+    assert_eq!(changed["analysis_engine"], "neongammon");
     let (status, catalog) = call(app.clone(), "GET", "/api/engines", Value::Null).await;
     assert_eq!(status, 200);
     let sage = catalog
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["id"] == "bgsage")
+        .find(|e| e["id"] == "neongammon")
         .unwrap();
     assert_eq!(sage["available"], true);
     assert_eq!(sage["plies"], json!([1, 2, 3, 4]));
@@ -104,7 +68,10 @@ async fn saved_result_catalog_is_engine_independent_and_legacy_remains_gnubg(poo
         .unwrap();
     let legacy = Uuid::new_v4();
     let sage = Uuid::new_v4();
-    for (id, snapshot) in [(legacy, Value::Null), (sage, json!({"engine_id":"bgsage"}))] {
+    for (id, snapshot) in [
+        (legacy, Value::Null),
+        (sage, json!({"engine_id":"neongammon"})),
+    ] {
         sqlx::query("INSERT INTO jobs(id,kind,plies,status,engine_snapshot,position_uuid,result) VALUES($1,'analysis',2,'completed',$2,$3,'{\"engine\":\"fixture\",\"plies\":2,\"candidates\":[{\"rank\":1,\"notation\":\"8/5 6/5\",\"equity\":0.1,\"probabilities\":[]}]}')")
             .bind(id).bind(if snapshot.is_null() {None} else {Some(snapshot)}).bind(position).execute(&pool).await.unwrap();
     }
@@ -117,7 +84,7 @@ async fn saved_result_catalog_is_engine_independent_and_legacy_remains_gnubg(poo
     let mut expected = vec![legacy, sage];
     expected.sort();
     assert_eq!(selected, expected);
-    sqlx::query("UPDATE app_settings SET analysis_engine='bgsage',analysis_plies=2")
+    sqlx::query("UPDATE app_settings SET analysis_engine='neongammon',analysis_plies=2")
         .execute(&pool)
         .await
         .unwrap();
@@ -151,32 +118,30 @@ async fn saved_result_catalog_is_engine_independent_and_legacy_remains_gnubg(poo
 }
 
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires isolated PostgreSQL and locked NeonGammon installation"]
+#[ignore = "requires the NeonGammon assets"]
 async fn sage_benchmark_snapshots_are_independent_and_complete(pool: PgPool) {
-    let python = std::env::var("OPEN_SAGE_TEST_PYTHON").expect("explicit native interpreter");
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
     let app = api::router(state.clone());
+    let (_, mut settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
+    settings["analysis_engine"] = json!("gnubg");
+    settings["analysis_plies"] = json!(3);
     assert_eq!(
-        call(
-            app.clone(),
-            "PUT",
-            "/api/engines/bgsage",
-            json!({"version":0,"path":python})
-        )
-        .await
-        .0,
+        call(app.clone(), "PUT", "/api/settings", settings).await.0,
         200
     );
     let (status, runs) = call(
         app.clone(),
         "POST",
         "/api/benchmarks",
-        json!({"engine_id":"bgsage","plies":[2]}),
+        json!({"engine_id":"neongammon","plies":[2]}),
     )
     .await;
     assert_eq!(status, 202, "{runs}");
-    assert_eq!(runs[0]["engine_id"], "bgsage");
-    assert_eq!(runs[0]["protocol"]["id"], "bgsage-match-v5-2ply-4threads");
+    assert_eq!(runs[0]["engine_id"], "neongammon");
+    assert_eq!(
+        runs[0]["protocol"]["id"],
+        "neongammon-match-v1-2ply-4threads"
+    );
     assert_eq!(
         call(app.clone(), "GET", "/api/settings", Value::Null)
             .await
@@ -188,7 +153,7 @@ async fn sage_benchmark_snapshots_are_independent_and_complete(pool: PgPool) {
             app.clone(),
             "POST",
             "/api/benchmarks",
-            json!({"engine_id":"bgsage","plies":[5]})
+            json!({"engine_id":"neongammon","plies":[5]})
         )
         .await
         .0,
@@ -203,9 +168,9 @@ async fn sage_benchmark_snapshots_are_independent_and_complete(pool: PgPool) {
     let startup = run["startup_elapsed_ms"].as_f64().unwrap();
     assert!(startup > 0.0 && run["total_elapsed_ms"].as_f64().unwrap() > startup);
     let benchmark_id = run["id"].clone();
-    // The venv symlink identity must match both pre-job and running-job ETA.
+    // The engine identity must match both pre-job and running-job ETA.
     let (_, mut settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
-    settings["analysis_engine"] = json!("bgsage");
+    settings["analysis_engine"] = json!("neongammon");
     settings["analysis_plies"] = json!(2);
     assert_eq!(
         call(app.clone(), "PUT", "/api/settings", settings).await.0,
@@ -243,7 +208,7 @@ async fn sage_benchmark_snapshots_are_independent_and_complete(pool: PgPool) {
         app.clone(),
         "POST",
         "/api/benchmarks/play",
-        json!({"engine_id":"bgsage","plies":2}),
+        json!({"engine_id":"neongammon","plies":2}),
     )
     .await;
     assert_eq!(status, 202, "{play}");
@@ -257,23 +222,11 @@ async fn sage_benchmark_snapshots_are_independent_and_complete(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires isolated PostgreSQL, GNUbg and locked NeonGammon"]
+#[ignore = "requires GNUbg and the NeonGammon assets"]
 async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool: PgPool) {
     use neondojo::{import, jobs, store};
-    let python = std::env::var("OPEN_SAGE_TEST_PYTHON").expect("explicit native interpreter");
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
     let app = api::router(state.clone());
-    assert_eq!(
-        call(
-            app.clone(),
-            "PUT",
-            "/api/engines/bgsage",
-            json!({"version":0,"path":python})
-        )
-        .await
-        .0,
-        200
-    );
     let sgf = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0];W[31hefe])";
     let imported = store::import_match(
         &pool,
@@ -292,7 +245,7 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
             .await
             .unwrap();
     let (_, mut settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
-    settings["analysis_engine"] = json!("bgsage");
+    settings["analysis_engine"] = json!("neongammon");
     settings["analysis_plies"] = json!(2);
     let custom_threads = std::thread::available_parallelism().unwrap().get().min(6);
     settings["open_sage_threads"] = json!(custom_threads);
@@ -334,7 +287,11 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
     for _ in 0..3 {
         assert!(jobs::run_one(&state).await.unwrap());
     }
-    for (job, provider) in [(&sage, "bgsage"), (&gnu, "gnubg"), (&dice, "bgsage")] {
+    for (job, provider) in [
+        (&sage, "neongammon"),
+        (&gnu, "gnubg"),
+        (&dice, "neongammon"),
+    ] {
         let (_, done) = call(
             app.clone(),
             "GET",
@@ -345,7 +302,7 @@ async fn jobs_pin_provider_across_settings_changes_and_dice_keep_36_weight(pool:
         assert_eq!(done["status"], "completed", "{done}");
         assert_eq!(done["engine_snapshot"]["engine_id"], provider);
         assert_eq!(done["engine_snapshot"], job["engine_snapshot"]);
-        if provider == "bgsage" {
+        if provider == "neongammon" {
             assert_eq!(
                 done["engine_snapshot"]["open_sage"]["threads"],
                 json!(custom_threads)
@@ -392,14 +349,14 @@ async fn provider_lookup_uses_index_with_many_other_engine_results(pool: PgPool)
             .fetch_one(&pool)
             .await
             .unwrap();
-    sqlx::query("UPDATE app_settings SET analysis_engine='bgsage',analysis_plies=2")
+    sqlx::query("UPDATE app_settings SET analysis_engine='neongammon',analysis_plies=2")
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result,engine_snapshot) SELECT md5('provider-'||n)::uuid,$1,'analysis',CASE WHEN n=10000 THEN 2 ELSE 4 END,'completed','{}'::jsonb,CASE WHEN n=10000 THEN '{\"engine_id\":\"bgsage\"}'::jsonb END FROM generate_series(1,10000) n")
+    sqlx::query("INSERT INTO jobs(id,position_uuid,kind,plies,status,result,engine_snapshot) SELECT md5('provider-'||n)::uuid,$1,'analysis',CASE WHEN n=10000 THEN 2 ELSE 4 END,'completed','{}'::jsonb,CASE WHEN n=10000 THEN '{\"engine_id\":\"neongammon\"}'::jsonb END FROM generate_series(1,10000) n")
         .bind(position).execute(&pool).await.unwrap();
     sqlx::query("ANALYZE jobs").execute(&pool).await.unwrap();
-    let plan:Value=sqlx::query_scalar("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT id,result FROM jobs WHERE coalesce(engine_snapshot->>'engine_id','gnubg')='bgsage' AND position_uuid=$1 AND kind='analysis' AND status='completed' AND result IS NOT NULL ORDER BY plies DESC,created_at DESC,id DESC LIMIT 1")
+    let plan:Value=sqlx::query_scalar("EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT id,result FROM jobs WHERE coalesce(engine_snapshot->>'engine_id','gnubg')='neongammon' AND position_uuid=$1 AND kind='analysis' AND status='completed' AND result IS NOT NULL ORDER BY plies DESC,created_at DESC,id DESC LIMIT 1")
         .bind(position).fetch_one(&pool).await.unwrap();
     assert!(
         plan.to_string().contains("jobs_engine_position_ready"),
@@ -407,54 +364,23 @@ async fn provider_lookup_uses_index_with_many_other_engine_results(pool: PgPool)
     );
     assert_eq!(plan[0]["Plan"]["Actual Rows"], 1);
     println!(
-        "provider lookup: 10000 synthetic jobs, one matching Sage result; database execution_ms={}, shared_hit_blocks={}",
+        "provider lookup: 10000 synthetic jobs, one matching NeonGammon result; database execution_ms={}, shared_hit_blocks={}",
         plan[0]["Execution Time"], plan[0]["Plan"]["Shared Hit Blocks"]
     );
 }
 
 #[sqlx::test(migrations = "./migrations")]
-#[ignore = "requires isolated PostgreSQL, GNUbg and the NeonGammon fork interpreter"]
-async fn fork_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool) {
-    let fork = std::env::var("OPEN_SAGE_TEST_PYTHON").unwrap();
+#[ignore = "requires GNUbg and the NeonGammon assets"]
+async fn native_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool) {
     let state = AppState::new(pool.clone(), Engine::new("gnubg".into()));
     let app = api::router(state.clone());
-    let (status, initial) = call(
-        app.clone(),
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":0,"path":fork}),
-    )
-    .await;
-    assert_eq!(status, 200, "{initial}");
-    assert_eq!(initial["snapshot"]["one_ply_verified"], true, "{initial}");
-    // 1-ply stays gated on the saved capability check.
-    sqlx::query("UPDATE engine_installations SET snapshot=jsonb_set(snapshot,'{one_ply_verified}','false') WHERE engine_id='bgsage'")
-        .execute(&pool)
-        .await
-        .unwrap();
     let (_, mut settings) = call(app.clone(), "GET", "/api/settings", Value::Null).await;
-    settings["analysis_engine"] = json!("bgsage");
+    settings["analysis_engine"] = json!("neongammon");
     settings["analysis_plies"] = json!(1);
-    assert_eq!(
-        call(app.clone(), "PUT", "/api/settings", settings.clone())
-            .await
-            .0,
-        422
-    );
-    let (status, verified) = call(
-        app.clone(),
-        "PUT",
-        "/api/engines/bgsage",
-        json!({"version":1,"path":fork}),
-    )
-    .await;
-    assert_eq!(status, 200, "{verified}");
-    settings["play_engine"] = json!("bgsage");
+    settings["play_engine"] = json!("neongammon");
     settings["play_plies"] = json!(1);
-    assert_eq!(
-        call(app.clone(), "PUT", "/api/settings", settings).await.0,
-        200
-    );
+    let (status, saved) = call(app.clone(), "PUT", "/api/settings", settings).await;
+    assert_eq!(status, 200, "{saved}");
     let (status, session) = call(
         app.clone(),
         "POST",
@@ -464,13 +390,10 @@ async fn fork_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool) {
     .await;
     assert_eq!(status, 201, "{session}");
     for side in ["bot", "analysis"] {
+        assert_eq!(session["engine_snapshots"][side]["engine_id"], "neongammon");
         assert_eq!(session["engine_snapshots"][side]["open_sage"]["plies"], 1);
-        assert_eq!(
-            session["engine_snapshots"][side]["open_sage"]["python"],
-            fork
-        );
     }
-    let (status, series) = call(app.clone(), "POST", "/api/engine-matches", json!({"a":{"engine_id":"bgsage","plies":1},"b":{"engine_id":"bgsage","plies":2},"match_length":1,"count":1})).await;
+    let (status, series) = call(app.clone(), "POST", "/api/engine-matches", json!({"a":{"engine_id":"neongammon","plies":1},"b":{"engine_id":"neongammon","plies":2},"match_length":1,"count":1})).await;
     assert_eq!(status, 201, "{series}");
     let id = uuid::Uuid::parse_str(series["id"].as_str().unwrap()).unwrap();
     let engines: Value = sqlx::query_scalar("SELECT engines FROM engine_match_runs WHERE id=$1")
@@ -484,7 +407,7 @@ async fn fork_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool) {
         app.clone(),
         "POST",
         "/api/benchmarks",
-        json!({"engine_id":"bgsage","plies":[1,2]}),
+        json!({"engine_id":"neongammon","plies":[1,2]}),
     )
     .await;
     assert_eq!(status, 202, "{runs}");
@@ -497,10 +420,9 @@ async fn fork_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool) {
                 .await
                 .unwrap();
         assert_eq!(saved["engine"]["open_sage"]["plies"], depth);
-        assert_eq!(saved["engine"]["open_sage"]["python"], fork);
         assert_eq!(
             runs[index]["protocol"]["id"],
-            format!("bgsage-match-v5-{depth}ply-4threads")
+            format!("neongammon-match-v1-{depth}ply-4threads")
         );
     }
     // Exercise both complete analysis depths through the durable benchmark worker.
@@ -518,7 +440,7 @@ async fn fork_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool) {
         app.clone(),
         "POST",
         "/api/benchmarks/play",
-        json!({"engine_id":"bgsage","plies":1}),
+        json!({"engine_id":"neongammon","plies":1}),
     )
     .await;
     assert_eq!(status, 202, "{play}");
@@ -560,43 +482,8 @@ async fn fork_depths_are_pinned_in_sessions_duels_and_benchmarks(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires the NeonGammon assets"]
 async fn api_rejects_neongammon_submissions_above_25_away_with_422(pool: PgPool) {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let fake_python = dir.path().join("fake-python");
-    let fingerprint = "b".repeat(64);
-    let script = format!(
-        r#"#!/usr/bin/env python3
-import json, sys
-for line in sys.stdin:
-    req = json.loads(line)
-    if req["operation"] == "initialize":
-        print(json.dumps({{"id": req["id"], "result": {{"package_version": "3.2.2", "artifact_fingerprint": "{fingerprint}"}}}}), flush=True)
-"#
-    );
-    std::fs::write(&fake_python, script).unwrap();
-    std::fs::set_permissions(&fake_python, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let snapshot = neondojo::engines::SageSnapshot {
-        python: fake_python.to_string_lossy().into_owned(),
-        package_version: "3.2.2".into(),
-        artifact_fingerprint: fingerprint,
-        threads: 4,
-        plies: 2,
-        adapter_version: 1,
-        one_ply_verified: true,
-        rollouts: None,
-        cubeless: false,
-        native: false,
-    };
-    sqlx::query(
-        "UPDATE engine_installations SET version=1,python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",
-    )
-    .bind(&snapshot.python)
-    .bind(sqlx::types::Json(&snapshot))
-    .execute(&pool)
-    .await
-    .unwrap();
-
     let source = concat!(
         "(;GM[6]MI[length:31][ws:5][bs:5]RE[W+1R];W[31hefe])",
         "(;GM[6]MI[length:31][ws:6][bs:6];W[31hefe])",
@@ -625,7 +512,7 @@ for line in sys.stdin:
         app.clone(),
         "POST",
         "/api/jobs",
-        json!({"position_id": positions[0].0, "kind": "analysis", "engine_id": "bgsage", "plies": 2}),
+        json!({"position_id": positions[0].0, "kind": "analysis", "engine_id": "neongammon", "plies": 2}),
     )
     .await;
     assert_eq!(status, 422, "{rejected_pos}");
@@ -636,7 +523,7 @@ for line in sys.stdin:
         app.clone(),
         "POST",
         "/api/jobs",
-        json!({"position_id": positions[1].0, "kind": "analysis", "engine_id": "bgsage", "plies": 2}),
+        json!({"position_id": positions[1].0, "kind": "analysis", "engine_id": "neongammon", "plies": 2}),
     )
     .await;
     assert_eq!(status, 202, "{accepted_pos}");
@@ -644,8 +531,8 @@ for line in sys.stdin:
     // Whole-match and game-1 analysis submissions are rejected with 422.
     let analysis_uri = format!("/api/matches/{match_id}/analysis");
     for body in [
-        json!({"engine_id": "bgsage", "plies": 2}),
-        json!({"game_no": 1, "engine_id": "bgsage", "plies": 2}),
+        json!({"engine_id": "neongammon", "plies": 2}),
+        json!({"game_no": 1, "engine_id": "neongammon", "plies": 2}),
     ] {
         let (status, rejected) = call(app.clone(), "POST", &analysis_uri, body).await;
         assert_eq!(status, 422, "{rejected}");
@@ -657,35 +544,62 @@ for line in sys.stdin:
         app,
         "POST",
         &analysis_uri,
-        json!({"game_no": 2, "engine_id": "bgsage", "plies": 2}),
+        json!({"game_no": 2, "engine_id": "neongammon", "plies": 2}),
     )
     .await;
     assert_eq!(status, 202, "{accepted_game}");
 }
 
 #[sqlx::test(migrations = "./migrations")]
-async fn engine_catalog_reports_an_unusable_saved_installation_during_a_benchmark(pool: PgPool) {
-    // A snapshot this release no longer runs, e.g. after support for its package ended.
-    let snapshot = neondojo::engines::SageSnapshot {
-        python: "/saved/python".into(),
-        package_version: "0.0.0".into(),
-        artifact_fingerprint: "a".repeat(64),
-        threads: 4,
-        plies: 2,
-        adapter_version: 1,
-        one_ply_verified: false,
-        rollouts: None,
-        cubeless: false,
-        native: false,
-    };
-    sqlx::query(
-        "UPDATE engine_installations SET version=1,python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",
+async fn submissions_reject_the_retired_python_engine_with_422(pool: PgPool) {
+    let sgf = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0];W[31hefe])";
+    let imported = neondojo::store::import_match(
+        &pool,
+        "retired.sgf",
+        "sgf",
+        sgf.as_bytes(),
+        sgf,
+        &neondojo::import::parse_sgf(sgf).unwrap(),
     )
-    .bind(&snapshot.python)
-    .bind(sqlx::types::Json(&snapshot))
-    .execute(&pool)
     .await
     .unwrap();
+    let match_id = imported.r#match.id;
+    let position: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM positions WHERE match_uuid=$1 LIMIT 1")
+            .bind(match_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let app = api::router(AppState::new(pool.clone(), Engine::new("gnubg".into())));
+    for (uri, body) in [
+        (
+            "/api/jobs".to_owned(),
+            json!({"position_id": position, "kind": "analysis", "engine_id": "bgsage", "plies": 2}),
+        ),
+        (
+            format!("/api/matches/{match_id}/analysis"),
+            json!({"engine_id": "bgsage", "plies": 2}),
+        ),
+        (
+            "/api/benchmarks".to_owned(),
+            json!({"engine_id": "bgsage", "plies": [2]}),
+        ),
+    ] {
+        let (status, rejected) = call(app.clone(), "POST", &uri, body).await;
+        assert_eq!(status, 422, "POST {uri}: {rejected}");
+    }
+    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(jobs, 0);
+    let (status, _) = call(app, "GET", "/api/engines/bgsage", Value::Null).await;
+    assert_eq!(status, 404, "the installation routes are gone");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn engine_catalog_lists_the_engines_during_a_benchmark(pool: PgPool) {
+    // A running benchmark keeps the catalog from checking engines again.
     sqlx::query(
         "INSERT INTO benchmark_runs(id,status,lease_until,machine,engine_id,engine_name,
             engine_version,engine_path,plies,reference,protocol,reference_sgf)
@@ -699,13 +613,15 @@ async fn engine_catalog_reports_an_unusable_saved_installation_during_a_benchmar
     let app = api::router(AppState::new(pool, Engine::new("gnubg".into())));
     let (status, engines) = call(app, "GET", "/api/engines", Value::Null).await;
     assert_eq!(status, 200, "{engines}");
-    let sage = engines
+    let ids: Vec<&str> = engines
         .as_array()
         .unwrap()
         .iter()
-        .find(|engine| engine["id"] == "bgsage")
-        .unwrap();
-    assert_eq!(sage["available"], false, "{sage}");
-    assert!(sage["version"].is_null(), "{sage}");
-    assert_eq!(sage["difficulty_presets"], false, "{sage}");
+        .map(|engine| engine["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["gnubg", "neongammon", "tachiai", "puretd"],
+        "{engines}"
+    );
 }

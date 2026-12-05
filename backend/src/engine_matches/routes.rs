@@ -155,6 +155,7 @@ pub(crate) async fn create_series(
                     gnubg_move_filter: None,
                     open_sage: None,
                     tachiai: None,
+                    puretd: None,
                 })
             } else {
                 let name = EngineId::parse(&id).map_or("Engine", EngineId::display_name);
@@ -171,6 +172,8 @@ pub(crate) async fn create_series(
                         // TachiAI's checker plays are cubeless already; the
                         // flag keeps its cube out of the series.
                         tachiai.cubeless = true;
+                    } else if let Some(puretd) = snapshot.puretd.as_mut() {
+                        puretd.cubeless = true;
                     } else {
                         snapshot = settings::cubeless_sage(snapshot).await.map_err(|error| {
                             DomainError::invalid(format!(

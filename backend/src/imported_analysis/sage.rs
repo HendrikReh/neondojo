@@ -211,7 +211,6 @@ mod tests {
             let m = &moves[0];
             let original = evaluation();
             let snapshot = SageSnapshot {
-                python: "/host-local/python".into(),
                 package_version: original.package_version,
                 artifact_fingerprint: original.artifact_fingerprint,
                 plies: original.plies,
@@ -220,7 +219,6 @@ mod tests {
                 one_ply_verified: false,
                 rollouts: None,
                 cubeless,
-                native: false,
             };
             let saved = RetainedChecker::new(
                 format!("{}:{}", m.position_id, m.match_id),

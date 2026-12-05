@@ -114,13 +114,19 @@ pub(super) async fn native(
     let tachiai = bot
         .and_then(|bot| bot.tachiai.clone())
         .map(crate::engines::TachiEngine::new);
-    let external = match (&sage, &tachiai) {
-        (Some(sage), _) => Some(external::ExternalBot::Sage(sage)),
-        (None, Some(tachiai)) => Some(external::ExternalBot::TachiAi(
+    let puretd = bot
+        .and_then(|bot| bot.puretd.clone())
+        .map(crate::engines::PureTdEngine::new);
+    let external = match (&sage, &tachiai, &puretd) {
+        (Some(sage), _, _) => Some(external::ExternalBot::Sage(sage)),
+        (None, Some(tachiai), _) => Some(external::ExternalBot::TachiAi(
             tachiai,
             session.engine.plies,
         )),
-        (None, None) => None,
+        (None, None, Some(puretd)) => {
+            Some(external::ExternalBot::PureTd(puretd, session.engine.plies))
+        }
+        (None, None, None) => None,
     };
     if let Some(bot) = external {
         return external::advance(
@@ -348,6 +354,9 @@ pub(crate) async fn benchmark_external_checker_turn(
         }
         crate::engines::AnalysisEngine::Gnubg(_) => {
             anyhow::bail!("GNUbg plays its benchmark turns itself")
+        }
+        crate::engines::AnalysisEngine::PureTd(puretd) => {
+            external::ExternalBot::PureTd(puretd, plies)
         }
     };
     external::benchmark_checker_turn(&bot, rules, previous, bot_player, dice).await

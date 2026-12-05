@@ -363,8 +363,8 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         let depths = "settings-analysis-depth-group";
         settings.update(cx, |view, cx| {
             view.engines.push(EngineInfo {
-                id: "bgsage".into(),
-                name: "NeonGammon".into(),
+                id: "neongammon".into(),
+                name: "NeonGammon (native)".into(),
                 available: true,
                 version: None,
                 fork: None,
@@ -414,7 +414,10 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
             [(Some("2-ply"), Some(true)), (Some("4-ply"), Some(false))]
         );
         assert_eq!(
-            window.within(engines).find_by_label("NeonGammon").checked(),
+            window
+                .within(engines)
+                .find_by_label("NeonGammon (native)")
+                .checked(),
             Some(true)
         );
         window.within(depths).click(1usize, cx);
@@ -436,7 +439,7 @@ fn analysis_default_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         let draft = &settings.read(cx).draft;
         assert_eq!(
             draft.saved_config.analysis.engine,
-            ConfigurationEngine::OpenSage
+            ConfigurationEngine::NeonGammonNative
         );
         assert_eq!(draft.saved_config.analysis.plies, 4);
         assert_eq!(draft.saved_config.analysis.scope, ConfigurationScope::Match);
@@ -570,8 +573,8 @@ fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
 
         settings.update(cx, |view, cx| {
             view.engines.push(EngineInfo {
-                id: "bgsage".into(),
-                name: "NeonGammon".into(),
+                id: "neongammon".into(),
+                name: "NeonGammon (native)".into(),
                 available: true,
                 version: None,
                 fork: None,
@@ -598,7 +601,7 @@ fn playing_strength_radios_follow_engine_capabilities_and_apply(cx: &mut TestApp
         );
         window.click("settings-modal-apply", cx);
         let saved = &settings.read(cx).draft.saved_config.play;
-        assert_eq!(saved.engine, ConfigurationEngine::OpenSage);
+        assert_eq!(saved.engine, ConfigurationEngine::NeonGammonNative);
         assert_eq!((saved.plies, saved.top_two), (2, true));
 
         window.within(strengths).click(1usize, cx);
@@ -1027,7 +1030,6 @@ async fn apply_against(
         host_payload,
         saved_host,
         None,
-        None,
         move |input| async move {
             if input.expected_revision != cfg_store.revision.get() {
                 return Err(DomainError::conflict("revision conflict"));
@@ -1075,7 +1077,6 @@ async fn apply_against(
             host.version += 1;
             Ok(host.clone())
         },
-        |_, _| async { unreachable!("the NeonGammon path is unchanged") },
         |_| async { unreachable!("My player profile is unchanged") },
     )
     .await;
@@ -1258,34 +1259,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         );
     });
 
-    // 2. verify_sage clears `verifying_sage` and `busy` on JoinError.
-    let verify_task = cx
-        .update_window(window, |_, window, cx| {
-            settings.update(cx, |view, cx| {
-                view.verify_sage_generation = view.verify_sage_generation.wrapping_add(1);
-                let generation = view.verify_sage_generation;
-                view.verifying_sage = true;
-                view.busy.set_busy_cx(true, cx);
-                let panicking = TokioBridge::spawn_write(cx, async move {
-                    panic!("simulated open_sage verify panic");
-                });
-                view.observe_verify_sage(generation, panicking, window, cx);
-                view._verify_sage_task.take().unwrap()
-            })
-        })
-        .unwrap();
-    verify_task.await;
-    settings.read_with(cx, |view, cx| {
-        assert!(!view.verifying_sage);
-        assert!(!view.busy.is_busy_cx(cx));
-        assert!(
-            view.sage_error
-                .as_ref()
-                .is_some_and(|e| e.contains("panic"))
-        );
-    });
-
-    // 3. check_gnubg clears `checking_gnubg` on JoinError.
+    // 2. check_gnubg clears `checking_gnubg` on JoinError.
     let gnubg_task = cx
         .update_window(window, |_, window, cx| {
             settings.update(cx, |view, cx| {
@@ -1312,7 +1286,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         assert!(!view.checking_gnubg);
     });
 
-    // 4. load_from_backend clears `loading` on JoinError.
+    // 3. load_from_backend clears `loading` on JoinError.
     let load_task = cx
         .update_window(window, |_, window, cx| {
             settings.update(cx, |view, cx| {
@@ -1332,7 +1306,7 @@ async fn settings_busy_locks_recover_after_tokio_join_errors(cx: &mut TestAppCon
         assert!(!view.loading);
     });
 
-    // 5. apply_draft clears `saving` and `busy` and reports the failure on JoinError.
+    // 4. apply_draft clears `saving` and `busy` and reports the failure on JoinError.
     let apply_task = cx
         .update_window(window, |_, window, cx| {
             settings.update(cx, |view, cx| {

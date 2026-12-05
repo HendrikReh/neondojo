@@ -19,6 +19,9 @@ fsrs = { version = "=6.6.2", default-features = false }
 neondojo-rules = { path = "../crates/neondojo-rules" }
 neondojo-tachiai = { path = "../crates/neondojo-tachiai" }
 neongammon-engine = { path = "../crates/neongammon-engine" }
+puretd-nn = { path = "../../puretd/rust/puretd-nn" }
+puretd-search = { path = "../../puretd/rust/puretd-search" }
+puretd-sys = { path = "../../puretd/rust/puretd-sys" }
 rusqlite = { version = "0.32", features = ["bundled", "backup", "functions"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 regex = "1"

@@ -196,7 +196,7 @@ pub fn duel_depths_for_engine(engine_id: &str, engines: &[DuelEngineOption]) -> 
     engine_depths(engine_id, "duel")
         .into_iter()
         .filter(|&depth| {
-            !matches!(engine_id, "bgsage" | "neongammon")
+            engine_id != "neongammon"
                 || depth != 1
                 || engines
                     .iter()
@@ -2296,8 +2296,8 @@ mod tests {
                 plies: vec![1, 2, 3, 4, 5],
             },
             DuelEngineOption {
-                id: "bgsage".into(),
-                name: "NeonGammon".into(),
+                id: "neongammon".into(),
+                name: "NeonGammon (native)".into(),
                 available: true,
                 plies: vec![2, 3, 4],
             },
@@ -2315,7 +2315,7 @@ mod tests {
             assert_eq!(
                 window
                     .within(b_engine)
-                    .find_by_label("NeonGammon")
+                    .find_by_label("NeonGammon (native)")
                     .checked(),
                 Some(true)
             );
@@ -2339,7 +2339,7 @@ mod tests {
             window.render_frame(cx);
             let req = dialog.read(cx).draft.to_create_request().unwrap();
             assert_eq!((req.a.engine_id.as_str(), req.a.plies), ("gnubg", 5));
-            assert_eq!((req.b.engine_id.as_str(), req.b.plies), ("bgsage", 4));
+            assert_eq!((req.b.engine_id.as_str(), req.b.plies), ("neongammon", 4));
             dialog.update(cx, |dlg, cx| {
                 dlg.engines[1].available = false;
                 cx.notify();
@@ -2348,7 +2348,7 @@ mod tests {
             assert_eq!(
                 window
                     .within(a_engine)
-                    .find_by_label("NeonGammon")
+                    .find_by_label("NeonGammon (native)")
                     .disabled(),
                 Some(true)
             );

@@ -179,7 +179,7 @@ pub(crate) async fn play(
 ) -> Result<FinishedMatch> {
     let workers = DuelWorkers::new(bots.map(|bot| match bot {
         AnalysisEngine::OpenSage(sage) => Some(sage.snapshot()),
-        AnalysisEngine::Gnubg(_) | AnalysisEngine::TachiAi(_) => None,
+        AnalysisEngine::Gnubg(_) | AnalysisEngine::TachiAi(_) | AnalysisEngine::PureTd(_) => None,
     }));
     let sides = std::array::from_fn(|side| (bots[side], depths[side]));
     let finished = play_with_workers(
@@ -333,6 +333,9 @@ pub(crate) async fn play_with_workers<F: Future<Output = Result<()>>>(
                     }
                     Some((AnalysisEngine::TachiAi(bot), plies)) => {
                         external::choose_tachiai(bot, *plies, &snapshot).await?
+                    }
+                    Some((AnalysisEngine::PureTd(bot), plies)) => {
+                        external::choose_puretd(bot, *plies, &snapshot).await?
                     }
                     _ => anyhow::bail!("GNUbg did not yield to an external engine"),
                 };

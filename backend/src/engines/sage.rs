@@ -3,38 +3,16 @@ use crate::engine::{Analysis, Candidate};
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 use utoipa::ToSchema;
 
-pub(super) const RELEASES_JSON: &str = neondojo_rules::options::NEONGAMMON_RELEASES_JSON;
-
-#[derive(Deserialize)]
-struct Release {
-    presets: bool,
-    rollouts: bool,
-    fingerprint: Option<&'static str>,
-    #[serde(default)]
-    additional_fingerprints: Vec<&'static str>,
-    revision: Option<&'static str>,
-}
-
-impl Release {
-    fn matches_fingerprint(&self, fingerprint: &str) -> bool {
-        self.fingerprint == Some(fingerprint) || self.additional_fingerprints.contains(&fingerprint)
-    }
-}
-
-static RELEASES: std::sync::LazyLock<std::collections::BTreeMap<&str, Release>> =
-    std::sync::LazyLock::new(|| {
-        serde_json::from_str(RELEASES_JSON).expect("embedded NeonGammon releases")
-    });
-
-pub static SUPPORTED_SAGE_PACKAGE_VERSIONS: std::sync::LazyLock<Vec<&str>> =
-    std::sync::LazyLock::new(|| RELEASES.keys().copied().collect());
+/// The repository and revision of the NeonGammon release the engine
+/// reproduces.
+const REPOSITORY: &str = "HendrikReh/neongammon";
+const REVISION: &str = "913890d1f8f7acc5cc45aafba1acae7997780be9";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SageSnapshot {
-    pub python: String,
     pub package_version: String,
     pub artifact_fingerprint: String,
     pub threads: u32,
@@ -48,10 +26,6 @@ pub struct SageSnapshot {
     /// Cubeless evaluation for cubeless money duels; absent means cubeful.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cubeless: bool,
-    /// The Rust port in process (`neongammon`) instead of the Python wheel;
-    /// absent means the wheel. A native profile has no Python path.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub native: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -77,9 +51,8 @@ pub struct EngineFork {
 impl SageSnapshot {
     /// The native engine's profile at `plies` with the pinned assets, before
     /// any check: what a verified probe of intact assets records.
-    pub(crate) fn native(plies: i32, threads: u32) -> Self {
+    pub fn native(plies: i32, threads: u32) -> Self {
         Self {
-            python: String::new(),
             package_version: super::native::PACKAGE_VERSION.into(),
             artifact_fingerprint: super::native::pinned_fingerprint().into(),
             threads,
@@ -91,27 +64,17 @@ impl SageSnapshot {
                 cube: true,
             }),
             cubeless: false,
-            native: true,
         }
     }
 
-    /// The profile's engine: the wheel (`bgsage`) or the port (`neongammon`).
     pub(crate) fn engine_id(&self) -> EngineId {
-        if self.native {
-            EngineId::NeonGammonNative
-        } else {
-            EngineId::NeonGammon
-        }
+        EngineId::NeonGammonNative
     }
 
+    /// Whether the profile names the pinned release and its assets.
     pub fn has_verified_release_fingerprint(&self) -> bool {
-        if self.native {
-            return self.package_version == super::native::PACKAGE_VERSION
-                && self.artifact_fingerprint == super::native::pinned_fingerprint();
-        }
-        RELEASES
-            .get(self.package_version.as_str())
-            .is_some_and(|release| release.matches_fingerprint(&self.artifact_fingerprint))
+        self.package_version == super::native::PACKAGE_VERSION
+            && self.artifact_fingerprint == super::native::pinned_fingerprint()
     }
 
     pub(crate) fn describe(&self, cube_mode: &str) -> String {
@@ -133,40 +96,23 @@ impl SageSnapshot {
         )
     }
 
+    /// The engine reproduces NeonGammon 4.1.0, which has the opponent
+    /// presets.
     pub(crate) fn supports_difficulty_presets(&self) -> bool {
-        // The port reproduces 4.1.0, which has the presets and rollouts.
-        self.native
-            || RELEASES
-                .get(self.package_version.as_str())
-                .is_some_and(|release| release.presets)
-    }
-
-    pub(crate) fn release_supports_rollouts(&self) -> bool {
-        self.native
-            || RELEASES
-                .get(self.package_version.as_str())
-                .is_some_and(|release| release.rollouts)
+        true
     }
 
     pub(crate) fn supports_rollouts(&self) -> bool {
-        self.release_supports_rollouts() && self.has_verified_release_fingerprint()
+        self.has_verified_release_fingerprint()
     }
 
+    /// The release a verified profile reproduces.
     pub fn known_fork(&self) -> Option<EngineFork> {
-        // Identify documented releases only when both package version and full
-        // runtime fingerprint match `shared/neongammon-releases.json`.
-        // The port names the release it reproduces.
-        let release = RELEASES.get(self.package_version.as_str())?;
-        let verified = if self.native {
-            self.has_verified_release_fingerprint()
-        } else {
-            release.matches_fingerprint(&self.artifact_fingerprint)
-        };
-        let revision = release.revision.filter(|_| verified)?;
-        Some(EngineFork {
-            repository: "HendrikReh/neongammon",
-            revision,
-        })
+        self.has_verified_release_fingerprint()
+            .then_some(EngineFork {
+                repository: REPOSITORY,
+                revision: REVISION,
+            })
     }
 }
 
@@ -292,7 +238,7 @@ pub(crate) fn valid_sage_depth(plies: i32) -> bool {
 }
 
 fn valid_sage_threads(threads: u32) -> bool {
-    i32::try_from(threads).is_ok_and(|threads| threads >= EngineId::NeonGammon.min_threads())
+    i32::try_from(threads).is_ok_and(|threads| threads >= EngineId::NeonGammonNative.min_threads())
 }
 
 /// What benchmarks and engine lists name as the native engine's executable.
@@ -310,7 +256,7 @@ impl SageEngine {
         );
         ensure!(
             snapshot.adapter_version == 1
-                && SUPPORTED_SAGE_PACKAGE_VERSIONS.contains(&snapshot.package_version.as_str()),
+                && snapshot.package_version == super::native::PACKAGE_VERSION,
             "Unsupported NeonGammon adapter or package version"
         );
         ensure!(
@@ -321,23 +267,11 @@ impl SageEngine {
                     .all(|b| b.is_ascii_hexdigit()),
             "Invalid NeonGammon artifact fingerprint"
         );
-        if snapshot.native {
-            ensure!(
-                snapshot.python.is_empty()
-                    && snapshot.package_version == super::native::PACKAGE_VERSION,
-                "Invalid NeonGammon (native) profile"
-            );
-        } else {
-            ensure!(
-                Path::new(&snapshot.python).is_absolute(),
-                "NeonGammon Python path must be absolute"
-            );
-        }
         if !snapshot.has_verified_release_fingerprint() {
             tracing::warn!(
                 package_version = %snapshot.package_version,
                 artifact_fingerprint = %snapshot.artifact_fingerprint,
-                "NeonGammon artifact fingerprint does not match a pinned release in neongammon-releases.json"
+                "NeonGammon profile does not name the pinned assets"
             );
         }
         let version = snapshot.describe(if snapshot.cubeless {
@@ -378,29 +312,13 @@ impl SageEngine {
         process::warm_play(&self.snapshot).await
     }
 
-    pub async fn probe(python: String, threads: u32) -> Result<SageSnapshot> {
-        let mut snapshot = Self::probe_profile(python.clone(), 2, threads).await?;
-        // A failed 1-ply probe keeps the legacy 2-ply installation usable.
-        if let Ok(one_ply) = Self::probe_profile(python, 1, threads).await {
-            snapshot.one_ply_verified =
-                one_ply.artifact_fingerprint == snapshot.artifact_fingerprint;
-        }
-        if snapshot.release_supports_rollouts() {
-            snapshot.rollouts = Some(
-                Self::rollout_capabilities(&snapshot)
-                    .await
-                    .context("NeonGammon rollout capability probe failed")?,
-            );
-        }
-        Ok(snapshot)
-    }
-
+    /// Asks the engine which rollouts the profile's assets support.
     pub(crate) async fn rollout_capabilities(
         snapshot: &SageSnapshot,
     ) -> Result<RolloutCapabilities> {
         ensure!(
             snapshot.supports_rollouts(),
-            "Install and verify a rollout-capable locked NeonGammon release and models for rollouts"
+            "Rollouts need the pinned NeonGammon assets"
         );
         process::probe_rollouts(snapshot).await
     }
@@ -417,64 +335,14 @@ impl SageEngine {
         process::rollout(&self.snapshot, request, progress).await
     }
 
-    pub async fn probe_profile(python: String, plies: i32, threads: u32) -> Result<SageSnapshot> {
-        ensure!(valid_sage_depth(plies), "Unsupported NeonGammon depth");
-        ensure!(
-            valid_sage_threads(threads),
-            "Unsupported NeonGammon thread count"
-        );
-        let python = tokio::task::spawn_blocking(move || -> Result<_> {
-            // Preserve the venv executable symlink; canonicalizing it loses pyvenv.cfg.
-            let path = Path::new(&python);
-            if path.is_absolute() {
-                Ok(path.to_path_buf())
-            } else if python.contains(std::path::is_separator) {
-                Ok(std::env::current_dir()?.join(path))
-            } else {
-                std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-                    .map(|base| base.join(path))
-                    .find(|path| path.is_file())
-                    .context("NeonGammon Python was not found on PATH")
-            }
-        })
-        .await??;
-        let mut snapshot = SageSnapshot {
-            python: python
-                .to_str()
-                .context("NeonGammon Python path is not UTF-8")?
-                .into(),
-            // Replaced by the installation's own identity below.
-            package_version: String::new(),
-            artifact_fingerprint: String::new(),
-            threads,
-            plies,
-            adapter_version: 1,
-            one_ply_verified: plies == 1,
-            rollouts: None,
-            cubeless: false,
-            native: false,
-        };
-        let identity = process::probe(&snapshot).await?;
-        snapshot.package_version = identity["package_version"]
-            .as_str()
-            .context("Missing Sage package identity")?
-            .into();
-        snapshot.artifact_fingerprint = identity["artifact_fingerprint"]
-            .as_str()
-            .context("Missing Sage asset identity")?
-            .into();
-        Self::new(snapshot.clone())?;
-        Ok(snapshot)
-    }
-
     pub fn snapshot(&self) -> &SageSnapshot {
         &self.snapshot
     }
 
-    /// The verified profile of the native engine: the bundled assets checked
-    /// and the opening played at `plies`. The engine reproduces 4.1.0, so it
-    /// has 1-ply, the presets and both rollouts.
-    pub async fn probe_native(plies: i32, threads: u32) -> Result<SageSnapshot> {
+    /// The verified profile at `plies`: the bundled assets checked and the
+    /// opening played. The engine reproduces 4.1.0, so it has 1-ply, the
+    /// presets and both rollouts.
+    pub async fn probe(plies: i32, threads: u32) -> Result<SageSnapshot> {
         ensure!(valid_sage_depth(plies), "Unsupported NeonGammon depth");
         ensure!(
             valid_sage_threads(threads),
@@ -494,11 +362,7 @@ impl SageEngine {
     }
 
     pub fn binary(&self) -> &str {
-        if self.snapshot.native {
-            NATIVE_BINARY
-        } else {
-            &self.snapshot.python
-        }
+        NATIVE_BINARY
     }
 
     pub fn saved_version(&self) -> Option<&str> {
@@ -940,109 +804,44 @@ impl SageEngine {
 mod tests {
     use super::*;
 
-    fn snapshot_for(version: &str, artifact_fingerprint: &str) -> SageSnapshot {
-        SageSnapshot {
-            python: "/usr/bin/python3".into(),
-            package_version: version.into(),
-            artifact_fingerprint: artifact_fingerprint.into(),
-            threads: 4,
-            plies: 2,
-            adapter_version: 1,
-            one_ply_verified: true,
-            rollouts: None,
-            cubeless: false,
-            native: false,
-        }
-    }
+    // The digests of the 4.1.0 networks and bearoff database (not the wheel's
+    // runtime fingerprint, which also covered its Python modules).
+    const PINNED: &str = "49c0ccc217b64782fcea6daa934d943f19c7e64043368534973e4ff0d3c8c1be";
 
     fn snapshot(artifact_fingerprint: &str) -> SageSnapshot {
-        snapshot_for("3.0.0", artifact_fingerprint)
+        SageSnapshot {
+            artifact_fingerprint: artifact_fingerprint.into(),
+            ..SageSnapshot::native(2, 4)
+        }
     }
 
     #[test]
-    fn known_fork_names_the_documented_builds() {
-        for (version, fingerprint, expected_revision) in [
-            (
-                "3.0.0",
-                "621c35546142fe9d4762ad763e3c2dac3372a03c8a67c6d264fa634dfc69f7f7",
-                "cbfcb014c7f8cf33d75e7f06cbdfc77260cb53ed",
-            ),
-            (
-                "3.1.0",
-                "26e7701c27c6c5e0cd3cc864768e27675f0d72149c2ad545ffb0c5293ff705d5",
-                "04e0bb702c3f7549a05f91af4e862fdef2af954f",
-            ),
-            (
-                "3.1.1",
-                "eaa6f2a81b42320a80dc8ed2114dd84fc18239ce1f9cfcc1ca31b503e66bfebe",
-                "abaedf9799d442fb4d53b83f2e3079cf17d8b6ce",
-            ),
-            (
-                "3.1.2",
-                "02d3ad593cf480a0813858fdcb8373645b0b0048e2ce31080180730a90192199",
-                "758d701441cdaaa30c042c96b53953039ba2ba29",
-            ),
-            (
-                "3.2.0",
-                "e876576f9a9daabefb8a5e98b1f19d4f79272b1e49a66d332f91aa9a705cdd92",
-                "9d9486074fdabc6957e3694d20be354c008515d9",
-            ),
-            (
-                "3.2.1",
-                "32376db9d2ea5c39264ed153e835080ccbcb3c7201b46b764c3c5511c79f4a74",
-                "4553ed8727feb5f45a992a6c416da03d26e9ffe9",
-            ),
-            (
-                "3.2.2",
-                "d531c887a518ff89fefb05be621e3eb268f4510cb013852f5950b950aebc4682",
-                "81aec61a20131185269cdb2d2deedd243596b007",
-            ),
-            (
-                "3.2.2",
-                "428177ea8f2745ef49ed9b739796b09a4a515fbe22b55308353a55d9e97cba41",
-                "81aec61a20131185269cdb2d2deedd243596b007",
-            ),
-            (
-                "4.0.0",
-                "ed317baac01ab5920e45fdb7b46e7d504a3219d05a2a7f0214500ff06ab7196a",
-                "b59fd863675613881183b9923635392060ddd880",
-            ),
-            (
-                "4.0.1",
-                "189b62e3f3817ab4aeb23f16f46bb05f6cda1379d06f9934abaad94e48c00356",
-                "92bc8ce09671dd80d625d8a3eea77b4b7aa3ee17",
-            ),
-            (
-                "4.1.0",
-                "f8d20005d1ef6f2c594bdfa60e6825773b2d85f7d10978e1961bc6e42390b579",
-                "913890d1f8f7acc5cc45aafba1acae7997780be9",
-            ),
-        ] {
-            let snap = snapshot_for(version, fingerprint);
-            assert!(snap.has_verified_release_fingerprint(), "{version}");
-            let fork = snap
-                .known_fork()
-                .unwrap_or_else(|| panic!("release v{version} is recognized"));
-            assert_eq!(fork.repository, "HendrikReh/neongammon");
-            assert_eq!(fork.revision, expected_revision);
-        }
-
-        // Cross-version fingerprint spoofing must not be recognized as a known fork.
-        let mismatched = snapshot_for(
-            "4.1.0",
-            "621c35546142fe9d4762ad763e3c2dac3372a03c8a67c6d264fa634dfc69f7f7",
-        );
-        assert!(!mismatched.has_verified_release_fingerprint());
-        assert!(mismatched.known_fork().is_none());
+    fn known_fork_names_the_reproduced_release() {
+        assert_eq!(super::super::native::pinned_fingerprint(), PINNED);
+        let pinned = snapshot(PINNED);
+        assert!(pinned.has_verified_release_fingerprint());
+        assert!(pinned.supports_rollouts());
+        let fork = pinned
+            .known_fork()
+            .expect("the pinned release is recognized");
+        assert_eq!(fork.repository, "HendrikReh/neongammon");
+        assert_eq!(fork.revision, "913890d1f8f7acc5cc45aafba1acae7997780be9");
+        // Other assets, or the pinned assets under another version, are not.
+        let changed = snapshot(&"a".repeat(64));
+        assert!(!changed.has_verified_release_fingerprint());
+        assert!(!changed.supports_rollouts());
+        assert!(changed.known_fork().is_none());
+        let relabelled = SageSnapshot {
+            package_version: "4.0.0".into(),
+            ..pinned
+        };
+        assert!(!relabelled.has_verified_release_fingerprint());
+        assert!(relabelled.known_fork().is_none());
     }
 
     #[test]
     fn engine_surfaces_unverified_fingerprints_in_saved_version() {
-        let verified = SageEngine::new(snapshot_for(
-            "4.1.0",
-            "f8d20005d1ef6f2c594bdfa60e6825773b2d85f7d10978e1961bc6e42390b579",
-        ))
-        .unwrap();
+        let verified = SageEngine::new(snapshot(PINNED)).unwrap();
         assert!(verified.has_verified_release_fingerprint());
         assert!(
             !verified
@@ -1051,7 +850,7 @@ mod tests {
                 .contains("unverified fingerprint")
         );
 
-        let unverified = SageEngine::new(snapshot_for("4.1.0", &"a".repeat(64))).unwrap();
+        let unverified = SageEngine::new(snapshot(&"a".repeat(64))).unwrap();
         assert!(!unverified.has_verified_release_fingerprint());
         assert!(
             unverified
@@ -1063,21 +862,15 @@ mod tests {
     }
 
     #[test]
-    fn engine_accepts_only_supported_package_versions() {
-        for &version in SUPPORTED_SAGE_PACKAGE_VERSIONS.iter() {
+    fn engine_accepts_only_the_reproduced_package_version() {
+        assert!(SageEngine::new(snapshot(PINNED)).is_ok());
+        for version in ["4.0.1", "3.2.2", "2.0.20261118"] {
             let snapshot = SageSnapshot {
-                python: "/usr/bin/python3".into(),
                 package_version: version.into(),
-                ..snapshot(&"a".repeat(64))
+                ..snapshot(PINNED)
             };
-            assert!(SageEngine::new(snapshot).is_ok(), "{version}");
+            assert!(SageEngine::new(snapshot).is_err(), "{version}");
         }
-        let snapshot = SageSnapshot {
-            python: "/usr/bin/python3".into(),
-            package_version: "2.0.20261118".into(),
-            ..snapshot(&"a".repeat(64))
-        };
-        assert!(SageEngine::new(snapshot).is_err());
     }
 
     #[test]
@@ -1117,43 +910,5 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn known_fork_ignores_unknown_builds() {
-        assert!(snapshot(&"a".repeat(64)).known_fork().is_none());
-    }
-
-    #[test]
-    fn rollout_support_is_driven_by_manifest_flag_and_verified_fingerprint() {
-        for (&version, release) in RELEASES.iter() {
-            let verified = SageSnapshot {
-                python: "/usr/bin/python3".into(),
-                package_version: version.into(),
-                ..snapshot(release.fingerprint.expect("locked release fingerprint"))
-            };
-            assert_eq!(
-                verified.release_supports_rollouts(),
-                release.rollouts,
-                "{version} release_supports_rollouts"
-            );
-            assert_eq!(
-                verified.supports_rollouts(),
-                release.rollouts,
-                "{version} supports_rollouts"
-            );
-            // Tampered/unverified fingerprint must never pass rollout gate.
-            let unverified = SageSnapshot {
-                artifact_fingerprint: "0".repeat(64),
-                ..verified
-            };
-            assert!(
-                !unverified.supports_rollouts(),
-                "{version} unverified fingerprint must be rejected"
-            );
-        }
-        // Locked 3.x releases have rollouts=false; 4.0.0 has rollouts=true.
-        assert!(!RELEASES["3.2.2"].rollouts);
-        assert!(RELEASES["4.0.0"].rollouts);
     }
 }

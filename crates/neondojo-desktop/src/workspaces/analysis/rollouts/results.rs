@@ -50,13 +50,14 @@ pub(super) fn source_line(locale: Locale, name: &str) -> String {
 }
 
 /// The rules the trials were played under. `engine` is the rollout's heading
-/// key: BGBlitz's rollouts have no cube limit, so a TachiAI rollout names none.
+/// key: BGBlitz and PureTD rollouts enforce no custom cube limit.
 fn rules(locale: Locale, engine: &str, result: &LocalRolloutResult) -> String {
     let yn = |value: bool| label(locale, if value { "on" } else { "off" });
     [
         Some(field(locale, "bearoff", yn(result.bearoff_db))),
         Some(field(locale, "cubeAvailable", yn(result.cube_enabled))),
-        (engine != "tachiai").then(|| field(locale, "cubeLimit", result.max_cube_value)),
+        (!matches!(engine, "tachiai" | "puretd"))
+            .then(|| field(locale, "cubeLimit", result.max_cube_value)),
         Some(field(locale, "beaver", yn(result.beaver))),
     ]
     .into_iter()
@@ -85,7 +86,7 @@ fn stream_seeds(locale: Locale, result: &LocalRolloutResult) -> String {
     }
 }
 
-/// A finished rollout. `engine` is its heading key, `tachiai` or `neongammon`.
+/// A finished rollout. `engine` is its heading key: `tachiai`, `puretd` or `neongammon`.
 pub(super) fn local(
     locale: Locale,
     engine: &'static str,
@@ -420,24 +421,28 @@ mod tests {
                 gnubg_move_filter: None,
                 open_sage: None,
                 tachiai: None,
+                puretd: None,
             }))
             .1
         };
         let limit = label(Locale::En, "cubeLimit");
-        let neongammon = rules(Locale::En, engine("bgsage"), &result);
+        let neongammon = rules(Locale::En, engine("neongammon"), &result);
         assert!(
             neongammon.contains(&format!("{limit} · 32768")),
             "{neongammon}"
         );
-        // BGBlitz's rollouts have none.
-        let tachiai = rules(Locale::En, engine("tachiai"), &result);
-        assert!(
-            !tachiai.contains(limit) && !tachiai.contains("32768"),
-            "{tachiai}"
-        );
-        assert_eq!(tachiai.matches(" · ").count(), 5, "{tachiai}");
+        // BGBlitz and PureTD rollouts have none.
+        for id in ["tachiai", "puretd"] {
+            let line = rules(Locale::En, engine(id), &result);
+            assert!(!line.contains(limit) && !line.contains("32768"), "{line}");
+            assert_eq!(line.matches(" · ").count(), 5, "{line}");
+        }
         // Each key is also the rollout's heading in the catalog.
         assert_eq!(label(Locale::En, engine("tachiai")), "TachiAI rollout");
-        assert_eq!(label(Locale::En, engine("bgsage")), "NeonGammon rollout");
+        assert_eq!(label(Locale::En, engine("puretd")), "PureTD rollout");
+        assert_eq!(
+            label(Locale::En, engine("neongammon")),
+            "NeonGammon rollout"
+        );
     }
 }

@@ -34,7 +34,7 @@ pub struct StudyReportSummary {
     /// Library match name, or "<human> · <bot>" when the match has no name.
     #[sqlx(default)]
     pub name: String,
-    /// Engine ID the session was played against (`gnubg` or `bgsage`).
+    /// Engine ID the session was played against (`gnubg` or `neongammon`).
     pub engine_id: String,
     /// User-facing name of that engine, for example "NeonGammon".
     #[sqlx(default)]

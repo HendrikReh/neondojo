@@ -1,8 +1,8 @@
-//! Settings → Engines section (`EngineSettingsSection.tsx` & `OpenSageInstallation.tsx`).
+//! Settings → Engines section (`EngineSettingsSection.tsx`).
 //!
-//! Covers host-local GNUbg executable path & check (`check_gnubg`), NeonGammon
-//! Python path & immediate verify/save (`verify_open_sage`), 4 thread limits,
-//! and parallel analysis jobs (`1..=8`).
+//! Covers host-local GNUbg executable path & check (`check_gnubg`), 4 thread
+//! limits, and parallel analysis jobs (`1..=8`). NeonGammon (native) runs in
+//! process and needs no installation.
 
 use crate::i18n::current_locale;
 use crate::settings::draft_guard::SettingsDraft;
@@ -21,7 +21,6 @@ use gpui_kit::{
     prelude::FluentBuilder,
     px,
 };
-use neondojo::settings::OpenSageInstallation;
 use neondojo_i18n::{I18n, Param};
 use neondojo_rules::options::{engine_default_threads, engine_min_threads, parallel_analysis_jobs};
 use std::rc::Rc;
@@ -44,7 +43,6 @@ pub type ConcurrencyPickHandler =
 #[derive(Clone)]
 pub struct EngineSectionCallbacks {
     pub on_check_gnubg: EngineActionHandler,
-    pub on_verify_sage: EngineActionHandler,
     pub on_concurrency: ConcurrencyPickHandler,
 }
 
@@ -53,12 +51,8 @@ pub struct EngineSectionCallbacks {
 pub fn render_engines_section(
     draft: &SettingsDraft,
     gnubg_path_input: &Entity<InputState>,
-    sage_path_input: &Entity<InputState>,
-    sage_installation: Option<&OpenSageInstallation>,
     checking_gnubg: bool,
-    verifying_sage: bool,
     gnubg_check_error: Option<&str>,
-    sage_error: Option<&str>,
     disabled: bool,
     palette: NeonPalette,
     cb: EngineSectionCallbacks,
@@ -71,43 +65,6 @@ pub fn render_engines_section(
         .clamp(2, 16);
 
     let (min_jobs, max_jobs, default_jobs) = parallel_analysis_jobs();
-
-    let sage_status_summary = match sage_installation.and_then(|i| i.snapshot.as_ref()) {
-        Some(snap) => {
-            let mut lines = vec![
-                I18n::format(
-                    locale,
-                    "settings",
-                    "sageLastVersion",
-                    &[("version", Param::from(snap.package_version.as_str()))],
-                ),
-                I18n::format(
-                    locale,
-                    "settings",
-                    "sageModelIdentity",
-                    &[(
-                        "fingerprint",
-                        Param::from(
-                            &snap.artifact_fingerprint[..snap.artifact_fingerprint.len().min(12)],
-                        ),
-                    )],
-                ),
-            ];
-            let depths = if snap.one_ply_verified {
-                "1-ply, 2-ply, 3-ply, 4-ply"
-            } else {
-                "2-ply, 3-ply, 4-ply"
-            };
-            lines.push(I18n::format(
-                locale,
-                "settings",
-                "sageSupportedDepths",
-                &[("depths", Param::from(depths))],
-            ));
-            lines.join(" · ")
-        }
-        None => I18n::t(locale, "settings", "sageUnverified").to_string(),
-    };
 
     div()
         .id("settings-section-engines")
@@ -209,76 +166,6 @@ pub fn render_engines_section(
                     "checkHelp",
                 ))),
         )
-        // NeonGammon (bgsage) installation — verifies and saves immediately
-        .child(
-            div()
-                .v_flex()
-                .gap(px(8.0))
-                .p(px(12.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(palette.border)
-                .bg(palette.surface_alt)
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_panel()
-                                .text_color(palette.text)
-                                .child(I18n::t(locale, "settings", "planned")),
-                        )
-                        .child(div().text_meta().text_color(palette.muted).child(I18n::t(
-                            locale,
-                            "settings",
-                            "engineSaveImmediate",
-                        ))),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(sage_path_input).id("settings-sage-path-input")),
-                        )
-                        .child(
-                            ActionButton::new("settings-verify-sage")
-                                .icon(ActionIconName::Confirm)
-                                .label(if verifying_sage {
-                                    I18n::t(locale, "settings", "sageVerifying")
-                                } else {
-                                    I18n::t(locale, "settings", "sageVerify")
-                                })
-                                .disabled(disabled || verifying_sage)
-                                .palette(palette)
-                                .on_click({
-                                    let on_verify = cb.on_verify_sage.clone();
-                                    move |_, window, cx| on_verify(window, cx)
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_meta()
-                        .text_color(palette.muted)
-                        .child(sage_status_summary),
-                )
-                .when_some(sage_error, |this, err| {
-                    this.child(
-                        StatusBanner::new("sage-verify-err", BannerKind::Error, err.to_string())
-                            .palette(palette),
-                    )
-                })
-                .child(div().text_meta().text_color(palette.muted).child(I18n::t(
-                    locale,
-                    "settings",
-                    "verifySageTarget",
-                ))),
-        )
         // Threads & Parallel jobs
         .child(
             div()
@@ -325,9 +212,9 @@ pub fn render_engines_section(
                     I18n::t(locale, "settings", "sageAnalysisThreads"),
                     draft.draft_host.open_sage_threads,
                     draft.saved_host.open_sage_threads,
-                    engine_min_threads("bgsage"),
+                    engine_min_threads("neongammon"),
                     max_threads,
-                    engine_default_threads("bgsage", "analysis"),
+                    engine_default_threads("neongammon", "analysis"),
                     HostConcurrencyField::SageAnalysis,
                     disabled,
                     palette,
@@ -339,9 +226,9 @@ pub fn render_engines_section(
                     I18n::t(locale, "settings", "sagePlayThreads"),
                     draft.draft_host.open_sage_play_threads,
                     draft.saved_host.open_sage_play_threads,
-                    engine_min_threads("bgsage"),
+                    engine_min_threads("neongammon"),
                     max_threads,
-                    engine_default_threads("bgsage", "play"),
+                    engine_default_threads("neongammon", "play"),
                     HostConcurrencyField::SagePlay,
                     disabled,
                     palette,

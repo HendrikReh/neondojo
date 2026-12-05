@@ -10,6 +10,7 @@ pub(crate) enum MatchEvaluator<'a> {
     Gnubg(&'a crate::engine::Engine, String),
     NeonGammon(&'a super::SageEngine, PreparedMatch),
     TachiAi(&'a super::TachiEngine, PreparedMatch),
+    PureTd(&'a super::PureTdEngine, PreparedMatch),
 }
 
 impl<'a> MatchEvaluator<'a> {
@@ -25,6 +26,11 @@ impl<'a> MatchEvaluator<'a> {
                 let replay =
                     tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
                 Self::TachiAi(engine, replay)
+            }
+            super::AnalysisEngine::PureTd(engine) => {
+                let replay =
+                    tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
+                Self::PureTd(engine, replay)
             }
         })
     }
@@ -47,6 +53,11 @@ impl<'a> MatchEvaluator<'a> {
                     .await
             }
             Self::TachiAi(engine, replay) => {
+                engine
+                    .analyze_prepared_game(replay, game_no, plies, timeout)
+                    .await
+            }
+            Self::PureTd(engine, replay) => {
                 engine
                     .analyze_prepared_game(replay, game_no, plies, timeout)
                     .await
@@ -150,13 +161,7 @@ mod tests {
 #[tokio::test]
 #[ignore = "requires a locked NeonGammon installation"]
 async fn native_neongammon_nocube_checker_game() {
-    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
-    let engine = super::SageEngine::new(
-        super::SageEngine::probe_profile(python, 1, 2)
-            .await
-            .unwrap(),
-    )
-    .unwrap();
+    let engine = super::SageEngine::new(super::SageEngine::probe(1, 2).await.unwrap()).unwrap();
     for (rule, expected_cubes) in [("RU[NoCube]", 0), ("", 1)] {
         let source = format!("(;GM[6]MI[length:0]{rule};W[31hefe];B[42qusu])");
         let result = engine.analyze_game(&source, 1, 1).await.unwrap();

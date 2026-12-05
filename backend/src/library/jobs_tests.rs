@@ -36,7 +36,8 @@ fn position(offset: u32) -> String {
 const MATCH: &str = "(SELECT id FROM matches WHERE filename = 'analysis-game1.sgf')";
 /// A match in an unfinished competition, see the browse seed.
 const COMPETITION: &str = "(SELECT id FROM matches WHERE filename = 'WC2014.xg')";
-const SAGE: &str = r#"'{"engine_id": "bgsage", "gnubg_path": "gnubg", "engine_version": null}'"#;
+const SAGE: &str =
+    r#"'{"engine_id": "neongammon", "gnubg_path": "gnubg", "engine_version": null}'"#;
 
 /// Add jobs in every state the queue handles to the browse seed. Running
 /// jobs whose lease expired are recovered by the first claim: with fewer
@@ -133,8 +134,7 @@ async fn seed_jobs(pool: &PgPool) {
             job(8),
             position(4)
         ),
-        // Queued: a NeonGammon analysis that waits for the running one, and
-        // a legacy GNU Backgammon analysis.
+        // Queued: a NeonGammon analysis and a legacy GNU Backgammon analysis.
         format!(
             "INSERT INTO jobs (id, position_uuid, kind, plies, status, engine_config,
                  engine_snapshot, created_at)
@@ -396,7 +396,7 @@ async fn jobs(facade: &BackendFacade, t: &mut Transcript, at: &Positions) {
     )
     .unwrap();
 
-    // The NeonGammon analysis waits for the running one.
+    // The queued NeonGammon analysis.
     let (second, token) = crate::jobs::claim_for_test(state)
         .await
         .unwrap()
@@ -581,7 +581,8 @@ fn covered(found: &Transcript) {
     );
     assert_eq!(status(&jobs, &named(2)), "failed", "out of attempts");
     assert_eq!(status(&jobs, &named(7)), "running", "lease held");
-    assert_eq!(status(&jobs, &named(9)), "queued", "waits for NeonGammon");
+    // NeonGammon analyses no longer wait for a running one.
+    assert_eq!(status(&jobs, &named(9)), "failed", "claimed beside job 8");
     let progress = |n: u128| {
         jobs.iter().find(|row| row[0] == named(n).as_str()).unwrap()[4]
             .as_i64()
@@ -612,7 +613,7 @@ fn covered(found: &Transcript) {
         "the expired match job has a new revision"
     );
     assert_eq!(step("first claim")["ok"]["id"], named(1));
-    assert_eq!(step("second claim")["ok"]["id"], named(10));
+    assert_eq!(step("second claim")["ok"]["id"], named(9));
     assert!(step("progress of another lease")["ok"]["error"].is_string());
 }
 

@@ -290,11 +290,28 @@
       ]
     },
     {
+      "name": "PureTD analyses at 2-ply",
+      "changes": [
+        {
+          "path": "analysis.engine",
+          "value": "puretd"
+        },
+        {
+          "path": "analysis.plies",
+          "value": 2
+        }
+      ],
+      "expected_paths": [
+        "analysis.engine",
+        "analysis.plies"
+      ]
+    },
+    {
       "name": "independent NeonGammon playing engine",
       "changes": [
         {
           "path": "play.engine",
-          "value": "bgsage"
+          "value": "neongammon"
         },
         {
           "path": "play.plies",

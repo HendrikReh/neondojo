@@ -76,7 +76,7 @@ pub struct CreateRolloutRequest {
     #[schema(minimum = 1, maximum = 24)]
     pub truncation_plies: Option<i32>,
     pub seed: u32,
-    /// The engine that rolls out: `bgsage` (NeonGammon, the default) or `tachiai`.
+    /// The engine that rolls out: `neongammon` (NeonGammon (native), the default), `tachiai` or `puretd`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
     /// TachiAI checker rollouts only. True plays the trials with the cube,
@@ -89,11 +89,11 @@ pub struct CreateRolloutRequest {
 impl CreateRolloutRequest {
     fn engine(&self) -> anyhow::Result<EngineId> {
         match self.engine.as_deref().map(EngineId::parse) {
-            None => Ok(EngineId::NeonGammon),
+            None => Ok(EngineId::NeonGammonNative),
             Some(Some(
-                engine @ (EngineId::NeonGammon | EngineId::NeonGammonNative | EngineId::TachiAi),
+                engine @ (EngineId::NeonGammonNative | EngineId::TachiAi | EngineId::PureTd),
             )) => Ok(engine),
-            Some(_) => anyhow::bail!("Rollouts run on NeonGammon or TachiAI"),
+            Some(_) => anyhow::bail!("Rollouts run on NeonGammon, TachiAI or PureTD"),
         }
     }
 }
@@ -141,7 +141,7 @@ pub struct LocalRolloutResult {
     pub truncation_plies: Option<i32>,
     pub seed: u32,
     /// The dice seed of each line. NeonGammon rolls out the two checker
-    /// plays on independent dice; TachiAI, as BGBlitz, on the same.
+    /// plays on independent dice; TachiAI (BGBlitz) and PureTD on the same.
     pub stream_seeds: Vec<u32>,
     pub checker_plies: i32,
     pub cube_plies: i32,
@@ -150,7 +150,7 @@ pub struct LocalRolloutResult {
     pub cube_enabled: bool,
     pub beaver: bool,
     pub max_cube_value: i32,
-    /// Each roll's luck is taken out of the result (TachiAI's cubeless rollouts).
+    /// Each roll's luck is taken out of the result (TachiAI's cubeless rollouts and PureTD).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub variance_reduction: bool,
     pub equity_unit: String,
@@ -229,19 +229,8 @@ pub(crate) async fn submit(
             .await
             .map_err(anyhow::Error::from)?
             .map_err(invalid)?;
-    // A NeonGammon rollout runs on the runtime the analysis engine names,
-    // the wheel unless the native engine is selected. The probe of TachiAI's
-    // snapshot loads the weights and evaluates a position; its rollouts need
-    // nothing else.
-    let engine = match engine {
-        EngineId::NeonGammon
-            if crate::settings::load(state).await?.analysis_engine
-                == EngineId::NeonGammonNative.id() =>
-        {
-            EngineId::NeonGammonNative
-        }
-        engine => engine,
-    };
+    // The probe of TachiAI's and PureTD's snapshots loads their weights and
+    // evaluates a position; PureTD rollouts use all physical cores.
     let (_, mut snapshot) = crate::settings::snapshot_for_analysis(
         state,
         Some(result.checker_plies),
@@ -250,7 +239,9 @@ pub(crate) async fn submit(
     .await
     .map_err(invalid)?;
     if engine.is_neongammon() {
-        verify_sage_rollouts(state, &mut snapshot, result.subject).await?;
+        verify_sage_rollouts(&mut snapshot, result.subject).await?;
+    } else if let Some(puretd) = snapshot.puretd.as_mut() {
+        puretd.threads = crate::engines::PureTdEngine::rollout_threads();
     }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
     // Engine verification runs outside the parent lock. Retake FOR SHARE on the
@@ -281,26 +272,19 @@ pub(crate) async fn submit(
 /// Clamps the NeonGammon profile to the background budget and records that
 /// its installation rolls out `subject`.
 async fn verify_sage_rollouts(
-    state: &AppState,
     snapshot: &mut crate::settings::EngineSnapshot,
     subject: RolloutSubject,
 ) -> Result<(), DomainError> {
     let sage = snapshot
         .open_sage
         .as_mut()
-        .ok_or_else(|| DomainError::invalid("Verify the NeonGammon installation in Settings"))?;
-    let min_threads = u32::try_from(EngineId::NeonGammon.min_threads()).unwrap_or(2);
+        .ok_or_else(|| DomainError::invalid("NeonGammon (native) is not available"))?;
+    let min_threads = u32::try_from(EngineId::NeonGammonNative.min_threads()).unwrap_or(2);
     sage.threads = crate::engine::cpu::HostCpuBudget::host()
         .await
         .clamp_background_threads(sage.threads, min_threads);
-    let verified = if sage.native {
-        // The native profile carries its capabilities.
-        sage.rollouts
-    } else {
-        let installed = crate::settings::open_sage::load(state).await?.snapshot;
-        cached_rollout_capabilities(installed.as_ref(), sage)
-    };
-    let capabilities = match verified {
+    // The verified profile carries its capabilities.
+    let capabilities = match sage.rollouts {
         Some(known) => known,
         None => SageEngine::rollout_capabilities(sage)
             .await
@@ -412,18 +396,6 @@ async fn create(
 )]
 pub struct RolloutDoc;
 
-fn cached_rollout_capabilities(
-    installed: Option<&crate::engines::SageSnapshot>,
-    sage: &crate::engines::SageSnapshot,
-) -> Option<crate::engines::RolloutCapabilities> {
-    installed
-        .filter(|s| {
-            s.package_version == sage.package_version
-                && s.artifact_fingerprint == sage.artifact_fingerprint
-        })
-        .and_then(|s| s.rollouts)
-}
-
 fn rollout_fingerprint(
     result: &LocalRolloutResult,
     snapshot: &crate::settings::EngineSnapshot,
@@ -440,74 +412,18 @@ fn rollout_fingerprint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::{RolloutCapabilities, SageSnapshot};
-
-    fn sample_snapshot(
-        version: &str,
-        fingerprint: &str,
-        threads: u32,
-        rollouts: Option<RolloutCapabilities>,
-    ) -> SageSnapshot {
-        SageSnapshot {
-            python: "/usr/bin/python3".into(),
-            package_version: version.into(),
-            artifact_fingerprint: fingerprint.into(),
-            threads,
-            plies: 2,
-            adapter_version: 1,
-            one_ply_verified: true,
-            rollouts,
-            cubeless: false,
-            native: false,
-        }
-    }
-
-    #[tokio::test]
-    async fn cached_rollout_capabilities_ignores_thread_count_and_checks_identity() {
-        let caps = RolloutCapabilities {
-            checker: true,
-            cube: true,
-        };
-        let fp = "a".repeat(64);
-        let installed = sample_snapshot("4.0.0", &fp, 4, Some(caps));
-
-        // Different thread count with same (package_version, artifact_fingerprint) hits cache.
-        let non_default_threads = sample_snapshot("4.0.0", &fp, 7, None);
-        assert_eq!(
-            cached_rollout_capabilities(Some(&installed), &non_default_threads),
-            Some(caps)
-        );
-
-        // Different package_version misses cache.
-        let other_version = sample_snapshot("4.1.0", &fp, 4, None);
-        assert_eq!(
-            cached_rollout_capabilities(Some(&installed), &other_version),
-            None
-        );
-
-        // Different artifact_fingerprint misses cache.
-        let other_fp = sample_snapshot("4.0.0", &"b".repeat(64), 4, None);
-        assert_eq!(
-            cached_rollout_capabilities(Some(&installed), &other_fp),
-            None
-        );
-
-        // Missing installation misses cache.
-        assert_eq!(
-            cached_rollout_capabilities(None, &non_default_threads),
-            None
-        );
-    }
+    use crate::engines::SageSnapshot;
 
     fn rollout_request_fixture() -> (LocalRolloutResult, crate::settings::EngineSnapshot) {
         let snapshot = crate::settings::EngineSnapshot {
-            engine_id: "bgsage".into(),
+            engine_id: "neongammon".into(),
             gnubg_path: "gnubg".into(),
-            engine_version: Some("4.0.0".into()),
+            engine_version: Some("4.1.0".into()),
             gnubg_threads: None,
             gnubg_move_filter: None,
-            open_sage: Some(sample_snapshot("4.0.0", &"a".repeat(64), 4, None)),
+            open_sage: Some(SageSnapshot::native(2, 4)),
             tachiai: None,
+            puretd: None,
         };
         let result = LocalRolloutResult {
             subject: RolloutSubject::Cube,

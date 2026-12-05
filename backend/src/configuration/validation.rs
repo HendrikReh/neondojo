@@ -657,16 +657,14 @@ async fn unavailable(
         ] {
             let engine = crate::engines::EngineId::from(selected);
             if engine.requires_verified_profile()
-                && crate::settings::open_sage::verified_engine_profile(
-                    state, engine, plies, threads,
-                )
-                .await
-                .is_err()
+                && crate::settings::open_sage::verified_profile(plies, threads)
+                    .await
+                    .is_err()
             {
                 issues.push(ConfigurationIssue {
                     path: path.into(),
                     code: "engine_unavailable".into(),
-                    message: "The configured NeonGammon installation or requested depth is unavailable or changed".into(),
+                    message: "NeonGammon (native) is unavailable at the requested depth".into(),
                     engine: Some(selected.clone()),
                 });
             }
@@ -687,6 +685,24 @@ async fn unavailable(
                     message: "The BGBlitz install TachiAI reads its weights from is unavailable"
                         .into(),
                     engine: Some(ConfigurationEngine::TachiAi),
+                });
+            }
+        }
+        let puretd_paths: Vec<&str> = [
+            ("analysis.engine", &config.analysis.engine),
+            ("play.engine", &config.play.engine),
+        ]
+        .into_iter()
+        .filter(|(_, engine)| **engine == ConfigurationEngine::PureTd)
+        .map(|(path, _)| path)
+        .collect();
+        if !puretd_paths.is_empty() && crate::engines::PureTdSnapshot::probe(1).await.is_err() {
+            for path in puretd_paths {
+                issues.push(ConfigurationIssue {
+                    path: path.into(),
+                    code: "engine_unavailable".into(),
+                    message: "The PureTD weights and bearoff tables are unavailable".into(),
+                    engine: Some(ConfigurationEngine::PureTd),
                 });
             }
         }

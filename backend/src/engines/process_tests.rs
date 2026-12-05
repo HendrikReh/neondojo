@@ -52,27 +52,25 @@ fn serial_blocking() -> Serial {
     }
 }
 
-/// A NeonGammon engine that passes validation but whose process cannot start.
+/// The fingerprint of a profile whose engine fails its handshake.
+const UNSTARTABLE: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
+/// A NeonGammon engine that passes validation but cannot start.
 pub(crate) fn unstartable_engine(plies: i32) -> crate::settings::EngineSnapshot {
     crate::settings::EngineSnapshot {
-        engine_id: "bgsage".into(),
+        engine_id: "neongammon".into(),
         gnubg_path: "/missing/gnubg".into(),
         engine_version: None,
         gnubg_threads: None,
         gnubg_move_filter: None,
         open_sage: Some(SageSnapshot {
-            python: "/missing/python".into(),
-            package_version: "3.1.1".into(),
-            artifact_fingerprint: "a".repeat(64),
-            threads: 2,
-            plies,
-            adapter_version: 1,
+            artifact_fingerprint: UNSTARTABLE.into(),
             one_ply_verified: false,
             rollouts: None,
-            cubeless: false,
-            native: false,
+            ..SageSnapshot::native(plies, 2)
         }),
         tachiai: None,
+        puretd: None,
     }
 }
 
@@ -90,144 +88,285 @@ pub(crate) async fn hold_general_worker() -> GeneralWorkerHeld {
     }
 }
 
-struct FakeWorker {
+/// The scripted engines of the [`FakeWorker`]s, by the fingerprint of their
+/// profile: the directory each reports to and its mode.
+static FAKES: std::sync::Mutex<Vec<(String, std::path::PathBuf, String)>> =
+    std::sync::Mutex::new(Vec::new());
+/// The started fake engines that have not been dropped.
+static LIVE: std::sync::Mutex<std::collections::BTreeSet<u64>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+static NEXT_FAKE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A scripted engine in place of the native one. It reports to the
+/// directory of its [`FakeWorker`]: `pid` names the instance, `operations`
+/// lists the requests, `started` and `checker_started` mark the first
+/// evaluation and the first checker request, `profile_threads` the threads
+/// of its handshake; `checker_release` lets a gated checker request finish.
+pub(crate) struct FakeTransport {
+    id: u64,
+    root: Option<std::path::PathBuf>,
+    mode: String,
+    identity: Value,
+}
+
+impl Drop for FakeTransport {
+    fn drop(&mut self) {
+        LIVE.lock().unwrap().remove(&self.id);
+    }
+}
+
+impl FakeTransport {
+    /// The fake for `profile`, if it has one.
+    pub(super) fn start(profile: &SageSnapshot) -> Option<Self> {
+        let (root, mode) = if profile.artifact_fingerprint == UNSTARTABLE {
+            (None, "unstartable".to_owned())
+        } else {
+            let fakes = FAKES.lock().unwrap();
+            let (_, root, mode) = fakes
+                .iter()
+                .find(|(fingerprint, ..)| *fingerprint == profile.artifact_fingerprint)?;
+            (Some(root.clone()), mode.clone())
+        };
+        let id = NEXT_FAKE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        LIVE.lock().unwrap().insert(id);
+        let fake = Self {
+            id,
+            root,
+            mode,
+            identity: Value::Null,
+        };
+        fake.write("pid", &id.to_string());
+        Some(fake)
+    }
+
+    fn path(&self, name: &str) -> Option<std::path::PathBuf> {
+        self.root.as_ref().map(|root| root.join(name))
+    }
+
+    /// The fixture's directory outlives the engines of a passing test.
+    fn write(&self, name: &str, text: &str) {
+        if let Some(path) = self.path(name) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+
+    fn log(&self, operation: &str) {
+        use std::io::Write;
+        if let Some(path) = self.path("operations")
+            && let Ok(mut log) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+        {
+            let _ = writeln!(log, "{operation}");
+        }
+    }
+
+    pub(super) async fn exchange<F, Fut>(
+        &mut self,
+        request: Value,
+        total: Option<u64>,
+        progress: &mut F,
+    ) -> Result<(Value, Option<EngineCost>, u64)>
+    where
+        F: FnMut(u32) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let operation = request["operation"].as_str().unwrap_or_default().to_owned();
+        self.log(&operation);
+        let mode = self.mode.clone();
+        if operation == "initialize" {
+            anyhow::ensure!(mode != "unstartable", "Cannot start NeonGammon (fixture)");
+            let profile = &request["profile"];
+            self.write("profile_threads", &profile["threads"].to_string());
+            self.identity = json!({"package_version": profile["package_version"],
+                                   "artifact_fingerprint": profile["artifact_fingerprint"]});
+            return Ok((self.identity.clone(), None, 0));
+        }
+        self.write("started", "ready");
+        let mut last = 0;
+        if mode.starts_with("batch_") {
+            return self
+                .batch(&mode, &operation, &request)
+                .await
+                .map(|(result, cost)| (result, cost, last));
+        }
+        let result = if mode.starts_with("rollout_") {
+            frame(progress, &mut last, total, 1, 36).await?;
+            match mode.as_str() {
+                "rollout_duplicate" => frame(progress, &mut last, total, 1, 36).await?,
+                "rollout_bad_total" => frame(progress, &mut last, total, 2, 35).await?,
+                "rollout_missing_final" => {
+                    frame(progress, &mut last, total, 36, 36).await?;
+                    anyhow::bail!("NeonGammon (fixture) stopped without a result");
+                }
+                "rollout_block" => tokio::time::sleep(Duration::from_secs(60)).await,
+                "rollout_dropped_beaver" => {
+                    frame(progress, &mut last, total, 36, 36).await?;
+                    let result = json!({"equities": [-0.5, -1.35, 1.0, -2.0],
+                                        "errors": [0.015, 0.032, null, 0.0], "trials": 36,
+                                        "probabilities": [0.3, 0.02, 0.0, 0.7, 0.15, 0.01]});
+                    return Ok((result, None, last));
+                }
+                _ => frame(progress, &mut last, total, 36, 36).await?,
+            }
+            json!({"equities": [0.2], "errors": [0.03], "trials": 36,
+                   "probabilities": [0.6, 0.1, 0, 0.4, 0.1, 0]})
+        } else {
+            match mode.as_str() {
+                "block" => {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    self.identity.clone()
+                }
+                "bad_checker" => json!([{"board": vec![0; 26], "notation": "1/off", "equity": 0}]),
+                "bad_cube" => json!({"no_double": 0, "take": 0, "pass": 1,
+                                     "probabilities": [0.6, 0.9, 0, 0.4, 0, 0]}),
+                "bad_resignation" => json!({"accept": "yes", "continuation": 0, "offered": 1}),
+                "bad_identity" => {
+                    json!({"package_version": "changed", "artifact_fingerprint": "changed"})
+                }
+                _ => self.identity.clone(),
+            }
+        };
+        Ok((result, None, last))
+    }
+
+    async fn batch(
+        &self,
+        mode: &str,
+        operation: &str,
+        request: &Value,
+    ) -> Result<(Value, Option<EngineCost>)> {
+        if mode == "batch_end_block" && operation == "end_batch" {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+        let result = if matches!(operation, "checker" | "checker_batch") {
+            self.write("checker_started", "ready");
+            if mode == "batch_block" {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+            if mode == "batch_gated" {
+                while !self
+                    .path("checker_release")
+                    .is_some_and(|path| path.exists())
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+            let checker = |row: &Value| {
+                let dice: f64 = row["dice"]
+                    .as_array()
+                    .map_or(0.0, |dice| dice.iter().filter_map(Value::as_f64).sum());
+                let mut moves = json!([{
+                    "board": row.get("force_board").cloned().unwrap_or(json!(vec![0; 26])),
+                    "notation": "8/5 6/5",
+                    "equity": dice / 10.0,
+                    "probabilities": [0.6, 0.1, 0.01, 0.4, 0.1, 0.01],
+                }]);
+                if mode == "batch_bad_checker" {
+                    moves[0].as_object_mut().unwrap().remove("probabilities");
+                }
+                moves
+            };
+            let mut result = if operation == "checker_batch" {
+                Value::Array(
+                    request["rows"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(checker)
+                        .collect(),
+                )
+            } else {
+                checker(request)
+            };
+            if operation == "checker_batch" {
+                let rows = result.as_array().map_or(0, Vec::len);
+                if mode == "batch_split" && rows > 12 {
+                    result = json!({"split": true});
+                } else if mode == "batch_short" {
+                    result.as_array_mut().unwrap().pop();
+                }
+            }
+            anyhow::ensure!(
+                mode != "batch_bad_json",
+                "Invalid NeonGammon response (fixture)"
+            );
+            result
+        } else if operation == "cube" && mode == "batch_costed" {
+            json!({"no_double": 0.25, "take": 0.5, "pass": 1.0})
+        } else {
+            let mut result = self.identity.clone();
+            if (mode == "batch_bad_end" && operation == "end_batch")
+                || (mode == "batch_bad_begin" && operation == "begin_batch")
+            {
+                result["artifact_fingerprint"] = json!("changed");
+            }
+            result
+        };
+        let cost = (mode == "batch_costed").then(|| {
+            let (cpu_us, wall_us) = match operation {
+                "checker" => (31, 29),
+                "cube" => (7, 5),
+                _ => (999, 888),
+            };
+            EngineCost { cpu_us, wall_us }
+        });
+        Ok((result, cost))
+    }
+}
+
+/// A progress frame from the fake, checked as the native ones are.
+async fn frame<F, Fut>(
+    progress: &mut F,
+    last: &mut u64,
+    total: Option<u64>,
+    done: u64,
+    reported: u64,
+) -> Result<()>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
+    anyhow::ensure!(
+        total == Some(reported) && done <= reported && done > *last,
+        "Invalid rollout progress frame"
+    );
+    *last = done;
+    progress(u32::try_from(done)?).await
+}
+
+/// A profile served by a scripted engine in `mode` instead of the native one.
+pub(crate) struct FakeWorker {
     directory: tempfile::TempDir,
-    profile: SageSnapshot,
+    pub(crate) profile: SageSnapshot,
 }
 
 impl FakeWorker {
-    fn new(mode: &str) -> Self {
+    pub(crate) fn new(mode: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let executable = directory.path().join("fake-python");
-        let source = r#"#!/usr/bin/env python3
-import json, os, pathlib, sys, time
-root = pathlib.Path(__file__).parent
-(root / 'pid').write_text(str(os.getpid()))
-(root / 'environment').write_text(json.dumps({key: os.environ.get(key) for key in
-    ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS')}))
-mode = MODE
-for line in sys.stdin:
-    request = json.loads(line)
-    with (root / 'operations').open('a') as log:
-        log.write(request['operation'] + '\n')
-    if request['operation'] == 'initialize':
-        profile = request['profile']
-        (root / 'profile_threads').write_text(str(profile['threads']))
-        result = {key: profile[key] for key in ('package_version', 'artifact_fingerprint')}
-        print(json.dumps({'id': request['id'], 'result': result}), flush=True)
-        continue
-    (root / 'started').write_text('ready')
-    if mode.startswith('batch_'):
-        operation = request['operation']
-        if mode == 'batch_end_block' and operation == 'end_batch':
-            time.sleep(60)
-        if operation in ('checker', 'checker_batch'):
-            (root / 'checker_started').write_text('ready')
-            if mode == 'batch_block':
-                time.sleep(60)
-            if mode == 'batch_gated':
-                while not (root / 'checker_release').exists():
-                    time.sleep(.005)
-            def checker(row):
-                moves = [{'board': row.get('force_board', [0] * 26), 'notation': '8/5 6/5',
-                          'equity': sum(row.get('dice', [0, 0])) / 10,
-                          'probabilities': [.6, .1, .01, .4, .1, .01]}]
-                if mode == 'batch_bad_checker':
-                    del moves[0]['probabilities']
-                return moves
-            result = [checker(row) for row in request['rows']] if operation == 'checker_batch' else checker(request)
-            if operation == 'checker_batch' and mode == 'batch_split' and len(request['rows']) > 12:
-                result = {'split': True}
-            if operation == 'checker_batch' and mode == 'batch_short':
-                result = result[:-1]
-            if mode == 'batch_bad_json':
-                print('{invalid}', flush=True)
-                continue
-        elif operation == 'cube' and mode == 'batch_costed':
-            result = {'no_double': .25, 'take': .5, 'pass': 1.0}
-        else:
-            result = {key: profile[key] for key in ('package_version', 'artifact_fingerprint')}
-            if (mode == 'batch_bad_end' and operation == 'end_batch') or (mode == 'batch_bad_begin' and operation == 'begin_batch'):
-                result['artifact_fingerprint'] = 'changed'
-        envelope = {'id': request['id'], 'result': result}
-        if mode == 'batch_costed':
-            measured = {'checker': (31, 29), 'cube': (7, 5)}.get(operation, (999, 888))
-            envelope['cost'] = dict(zip(('cpu_us', 'wall_us'), measured))
-        print(json.dumps(envelope), flush=True)
-        continue
-    if mode.startswith('rollout_'):
-        def frame(done, total):
-            print(json.dumps({'id':request['id'],'progress':done,'total':total}), flush=True)
-        frame(1, 36)
-        if mode == 'rollout_duplicate':
-            frame(1, 36)
-        elif mode == 'rollout_bad_total':
-            frame(2, 35)
-        elif mode == 'rollout_missing_final':
-            frame(36, 36)
-            sys.exit(0)
-        elif mode == 'rollout_block':
-            time.sleep(60)
-        elif mode == 'rollout_dropped_beaver':
-            frame(36, 36)
-            result = {
-                'equities': [-0.5, -1.35, 1.0, -2.0],
-                'errors': [0.015, 0.032, None, 0.0],
-                'trials': 36,
-                'probabilities': [0.3, 0.02, 0.0, 0.7, 0.15, 0.01],
-            }
-            print(json.dumps({'id': request['id'], 'result': result}), flush=True)
-            continue
-        else:
-            frame(36, 36)
-        result = {'equities':[0.2],'errors':[0.03],'trials':36,'probabilities':[.6,.1,0,.4,.1,0]}
-    elif mode == 'block':
-        time.sleep(60)
-    elif mode == 'bad_checker':
-        result = [{'board': [0] * 26, 'notation': '1/off', 'equity': 0}]
-    elif mode == 'bad_cube':
-        result = {'no_double': 0, 'take': 0, 'pass': 1, 'probabilities': [.6, .9, 0, .4, 0, 0]}
-    elif mode == 'bad_resignation':
-        result = {'accept': 'yes', 'continuation': 0, 'offered': 1}
-    elif mode == 'bad_identity':
-        result = {'package_version': 'changed', 'artifact_fingerprint': 'changed'}
-    elif mode == 'wrong_id':
-        print(json.dumps({'id': request['id'] + 1, 'result': None}), flush=True)
-        continue
-    elif mode == 'bad_json':
-        print('{not json}', flush=True)
-        continue
-    elif mode == 'oversize':
-        print('x' * 2097153, flush=True)
-        continue
-    else:
-        result = {key: profile[key] for key in ('package_version', 'artifact_fingerprint')}
-    print(json.dumps({'id': request['id'], 'result': result}), flush=True)
-"#;
-        std::fs::write(
-            &executable,
-            source.replace("MODE", &serde_json::to_string(mode).unwrap()),
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let fingerprint = format!(
+            "fa{:062x}",
+            NEXT_FAKE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        FAKES.lock().unwrap().push((
+            fingerprint.clone(),
+            directory.path().to_path_buf(),
+            mode.into(),
+        ));
         Self {
             profile: SageSnapshot {
-                python: executable.to_str().unwrap().into(),
-                package_version: "3.0.0".into(),
-                artifact_fingerprint: "a".repeat(64),
-                threads: 2,
-                plies: 2,
-                adapter_version: 1,
+                artifact_fingerprint: fingerprint,
                 one_ply_verified: false,
                 rollouts: None,
-                cubeless: false,
-                native: false,
+                ..SageSnapshot::native(2, 2)
             },
             directory,
         }
     }
 
-    fn pid(&self) -> String {
+    /// The instance last started for this profile.
+    pub(crate) fn pid(&self) -> String {
         std::fs::read_to_string(self.directory.path().join("pid")).unwrap()
     }
 
@@ -246,25 +385,26 @@ for line in sys.stdin:
     }
 }
 
-async fn assert_reaped(pid: &str) {
+impl Drop for FakeWorker {
+    fn drop(&mut self) {
+        let fingerprint = &self.profile.artifact_fingerprint;
+        FAKES
+            .lock()
+            .unwrap()
+            .retain(|(registered, ..)| registered != fingerprint);
+    }
+}
+
+/// Waits until the engine instance `pid` has been dropped, not cached.
+pub(crate) async fn assert_reaped(pid: &str) {
+    let id: u64 = pid.parse().unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let alive = Command::new("/bin/kill")
-                .args(["-0", pid])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await
-                .unwrap()
-                .success();
-            if !alive {
-                break;
-            }
+        while LIVE.lock().unwrap().contains(&id) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("Sidecar process survived or was not reaped");
+    .expect("The engine survived or was cached");
 }
 
 const SINGLE_GAME: &str = "(;GM[6]FF[4]MI[length:5][ws:0][bs:0];W[31hefe])";
@@ -540,8 +680,8 @@ async fn game_timeout_discards_active_batch() {
     for mode in ["batch_block", "batch_end_block"] {
         let fake = FakeWorker::new(mode);
         let engine = super::super::SageEngine::new(fake.profile.clone()).unwrap();
-        // Start Python before measuring the active batch timeout. Process
-        // startup can exceed the short limit on a busy test machine.
+        // Start the engine before measuring the active batch timeout.
+        // Startup can exceed the short limit on a busy test machine.
         request(
             &fake.profile,
             json!({"operation": "identity"}),
@@ -610,7 +750,8 @@ async fn invalid_typed_payload_is_rejected_and_worker_reaped() {
 
 #[test]
 fn only_decision_only_cube_responses_may_omit_probabilities() {
-    let profile = FakeWorker::new("clean").profile;
+    let fake = FakeWorker::new("clean");
+    let profile = &fake.profile;
     let decision = json!({"no_double":0.2,"take":0.3,"pass":1.0});
     let full = json!({"no_double":0.2,"take":0.3,"pass":1.0,
                       "probabilities":[0.6,0.1,0.01,0.4,0.1,0.01]});
@@ -619,37 +760,18 @@ fn only_decision_only_cube_responses_may_omit_probabilities() {
         json!({"operation":"cube"}),
         json!({"operation":"cube","decision_only":false}),
     ] {
-        validate_payload(&profile, &request, &full).unwrap();
-        assert!(validate_payload(&profile, &request, &decision).is_err());
+        validate_payload(profile, &request, &full).unwrap();
+        assert!(validate_payload(profile, &request, &decision).is_err());
     }
-    validate_payload(&profile, &scoped, &decision).unwrap();
+    validate_payload(profile, &scoped, &decision).unwrap();
     assert!(
         validate_payload(
-            &profile,
+            profile,
             &scoped,
             &json!({"no_double":0.2,"take":null,"pass":1.0})
         )
         .is_err()
     );
-}
-
-#[tokio::test]
-async fn framing_faults_discard_and_reap_worker() {
-    let _serial = serial().await;
-    for mode in ["wrong_id", "bad_json", "oversize"] {
-        let fake = FakeWorker::new(mode);
-        assert!(
-            request(
-                &fake.profile,
-                json!({"operation":"identity"}),
-                Duration::from_secs(5)
-            )
-            .await
-            .is_err()
-        );
-        assert!(GENERAL.lock().await.is_none());
-        assert_reaped(&fake.pid()).await;
-    }
 }
 
 #[tokio::test]
@@ -713,48 +835,6 @@ async fn healthy_worker_is_reused_for_matching_snapshot() {
     assert_reaped(&pid).await;
 }
 
-#[test]
-fn diagnostic_probe_starts_its_worker_with_the_same_math_threads() {
-    let probe = include_str!("../../../tools/probe_open_sage.py");
-    let line = probe
-        .lines()
-        .find(|line| line.starts_with("SINGLE_THREADED_MATH = "))
-        .expect("probe lists its math library threads");
-    let listed: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
-    let expected: Vec<&str> = SINGLE_THREADED_MATH
-        .iter()
-        .flat_map(|(key, value)| [*key, *value])
-        .collect();
-    assert_eq!(listed, expected);
-}
-
-#[tokio::test]
-async fn workers_and_probes_disable_native_math_thread_pools() {
-    let _serial = serial().await;
-    let single = json!({"OMP_NUM_THREADS":"1","OPENBLAS_NUM_THREADS":"1",
-                        "VECLIB_MAXIMUM_THREADS":"1"});
-    let worker = FakeWorker::new("healthy");
-    request(
-        &worker.profile,
-        json!({"operation":"identity"}),
-        Duration::from_secs(5),
-    )
-    .await
-    .unwrap();
-    let check = FakeWorker::new("healthy");
-    probe(&check.profile).await.unwrap();
-    for fake in [&worker, &check] {
-        let environment: Value = serde_json::from_str(
-            &std::fs::read_to_string(fake.directory.path().join("environment")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(environment, single);
-    }
-    drop(GENERAL.lock().await.take());
-    assert_reaped(&worker.pid()).await;
-    assert_reaped(&check.pid()).await;
-}
-
 #[tokio::test]
 async fn installation_probe_leaves_verified_worker_available() {
     let _serial = serial().await;
@@ -773,7 +853,7 @@ async fn installation_probe_leaves_verified_worker_available() {
     let reused = cached.pid();
     drop(GENERAL.lock().await.take());
     assert_reaped(&reused).await;
-    assert_eq!(reused, pid, "An isolated probe evicted a healthy sidecar");
+    assert_eq!(reused, pid, "An isolated probe evicted a healthy worker");
 }
 
 #[tokio::test]
@@ -838,7 +918,7 @@ async fn invalid_play_response_is_reaped_without_losing_analysis_worker() {
 }
 
 #[tokio::test]
-async fn restart_reaps_cached_worker_and_handshakes_a_fresh_process() {
+async fn restart_discards_cached_worker_and_handshakes_a_fresh_one() {
     let _serial = serial().await;
     let fake = FakeWorker::new("healthy");
     request(
@@ -1348,16 +1428,15 @@ async fn waiting_requests_share_budget_between_verified_evaluations() {
 }
 
 #[tokio::test]
-#[ignore = "requires a locked NeonGammon installation and an isolated CPU benchmark"]
+#[ignore = "requires the NeonGammon assets and an isolated CPU benchmark"]
 async fn benchmark_play_with_analysis_thread_budget() {
     use super::super::SageEngine;
     use sha2::{Digest, Sha256};
 
     let _serial = serial().await;
-    let python = std::env::var("NEONDOJO_SAGE_PYTHON").unwrap();
     let capacity = HostCpuBudget::host().await.capacity();
     assert!(capacity >= 6, "Benchmark needs at least six logical CPUs");
-    let profile = SageEngine::probe_profile(python, 3, 2).await.unwrap();
+    let profile = SageEngine::probe(3, 2).await.unwrap();
     let play = SageEngine::for_play(profile.clone()).unwrap();
     let sgf = include_str!("../../tests/fixtures/WC2014.gnubg.sgf");
     let imported = crate::import::sgf::parse_sgf(sgf).unwrap();
@@ -1482,7 +1561,7 @@ async fn rollout_accepts_dropped_beaver_with_unbeavered_se_and_rejects_unrequest
 }
 
 #[tokio::test]
-async fn cancelled_rollout_reaps_its_process_and_play_can_continue() {
+async fn cancelled_rollout_discards_its_worker_and_play_can_continue() {
     let _serial = serial().await;
     let fake = FakeWorker::new("rollout_block");
     let profile = fake.profile.clone();
@@ -1557,7 +1636,7 @@ async fn foreground_play_and_interactive_admitted_during_wide_rollout() {
                 started.elapsed() < Duration::from_secs(2),
                 "foreground request starved behind active rollout"
             );
-            // Each slot starts its own process; the fake records the latest.
+            // Each slot starts its own worker; the fake records the latest.
             let pid = healthy.pid();
             drop(slot.worker().lock().await.take());
             assert_reaped(&pid).await;
@@ -1570,12 +1649,10 @@ async fn foreground_play_and_interactive_admitted_during_wide_rollout() {
 }
 
 #[tokio::test]
-#[ignore = "requires locked NeonGammon 4.0.0 in NEONDOJO_SAGE_PYTHON"]
+#[ignore = "requires the NeonGammon assets"]
 async fn rollout_verified_money_beaver_cap_and_exact_bearoff() {
     let _serial = serial().await;
-    let snapshot = SageEngine::probe_profile(std::env::var("NEONDOJO_SAGE_PYTHON").unwrap(), 1, 2)
-        .await
-        .unwrap();
+    let snapshot = SageEngine::probe(1, 2).await.unwrap();
     let engine = SageEngine::new(snapshot).unwrap();
     let board = super::super::context::to_sage(&crate::backgammon::initial_board(), 0);
     let mut request = json!({"operation":"rollout_cube","decision_plies":1,"bearoff_db":false,
