@@ -10,6 +10,7 @@ pub(crate) enum MatchEvaluator<'a> {
     Gnubg(&'a crate::engine::Engine, String),
     NeonGammon(&'a super::SageEngine, PreparedMatch),
     TachiAi(&'a super::TachiEngine, PreparedMatch),
+    PureTd(&'a super::PureTdEngine, PreparedMatch),
 }
 
 impl<'a> MatchEvaluator<'a> {
@@ -25,6 +26,11 @@ impl<'a> MatchEvaluator<'a> {
                 let replay =
                     tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
                 Self::TachiAi(engine, replay)
+            }
+            super::AnalysisEngine::PureTd(engine) => {
+                let replay =
+                    tokio::task::spawn_blocking(move || PreparedMatch::parse(&source)).await??;
+                Self::PureTd(engine, replay)
             }
         })
     }
@@ -47,6 +53,11 @@ impl<'a> MatchEvaluator<'a> {
                     .await
             }
             Self::TachiAi(engine, replay) => {
+                engine
+                    .analyze_prepared_game(replay, game_no, plies, timeout)
+                    .await
+            }
+            Self::PureTd(engine, replay) => {
                 engine
                     .analyze_prepared_game(replay, game_no, plies, timeout)
                     .await

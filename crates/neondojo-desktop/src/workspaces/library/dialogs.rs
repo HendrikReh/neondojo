@@ -1753,7 +1753,13 @@ mod tests {
                     }
                 };
             let gnubg_depths = ["1-ply", "2-ply", "3-ply", "4-ply", "5-ply"];
-            let engine_names = ["GNUbg", "NeonGammon", "NeonGammon (native)", "TachiAI"];
+            let engine_names = [
+                "GNUbg",
+                "NeonGammon",
+                "NeonGammon (native)",
+                "TachiAI",
+                "PureTD",
+            ];
             assert_radios(window, engines, &engine_names, 0);
             assert_radios(window, depths, &gnubg_depths, 2);
             window.within(depths).click(4usize, cx);
@@ -1791,8 +1797,8 @@ mod tests {
                 cx.notify();
             });
             window.render_frame(cx);
-            // The four engines; GNUbg reports no depths.
-            assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 4);
+            // The five engines; GNUbg reports no depths.
+            assert_eq!(window.find_all_by_role(Role::RadioButton).len(), 5);
             window.click("library-bulk-start", cx);
             assert!(!modal.read(cx).busy.is_busy_cx(cx));
         })

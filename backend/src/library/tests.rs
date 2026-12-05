@@ -571,3 +571,41 @@ async fn settings_accept_tachiai_at_its_playing_depths() -> Result<()> {
     assert_eq!(accepted, [true, true, false, false, false, false]);
     library.close().await
 }
+
+#[tokio::test]
+async fn settings_accept_puretd_at_its_analysis_depths() -> Result<()> {
+    let fixture = fixture();
+    let library = open(fixture.path.clone()).await?;
+    let accepted = library
+        .write(|tx| -> Result<Vec<bool>> {
+            tx.execute(
+                "INSERT INTO app_settings (singleton, gnubg_path) VALUES (1, '/opt/gnubg')",
+                [],
+            )?;
+            let set_analysis = |engine: &str, plies: i32| {
+                tx.execute(
+                    "UPDATE app_settings SET analysis_engine = ?1, analysis_plies = ?2",
+                    rusqlite::params![engine, plies],
+                )
+                .is_ok()
+            };
+            let set_play = |engine: &str, plies: i32| {
+                tx.execute(
+                    "UPDATE app_settings SET play_engine = ?1, play_plies = ?2",
+                    rusqlite::params![engine, plies],
+                )
+                .is_ok()
+            };
+            Ok(vec![
+                set_analysis("puretd", 1),
+                set_analysis("puretd", 2),
+                set_analysis("puretd", 3),
+                set_analysis("puretd", 4),
+                set_analysis("puretd", 0),
+                set_play("puretd", 1),
+            ])
+        })
+        .await?;
+    assert_eq!(accepted, [true, true, true, false, false, false]);
+    library.close().await
+}

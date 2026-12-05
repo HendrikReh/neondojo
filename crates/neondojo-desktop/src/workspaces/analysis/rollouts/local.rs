@@ -1333,6 +1333,7 @@ mod tests {
             gnubg_move_filter: None,
             open_sage: None,
             tachiai: None,
+            puretd: None,
         };
         assert_eq!(
             job_engine(Some(&snapshot("bgsage"))),

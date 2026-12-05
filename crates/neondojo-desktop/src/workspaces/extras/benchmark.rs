@@ -49,9 +49,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// The engines, each with analysis and play benchmark protocols, offered
-/// before the installed engines are known.
-const BENCHMARK_ENGINES: [&str; 4] = ["gnubg", "bgsage", "neongammon", "tachiai"];
+/// The engines offered for benchmarking before the installed engines are known.
+const BENCHMARK_ENGINES: [&str; 5] = ["gnubg", "bgsage", "neongammon", "tachiai", "puretd"];
 
 /// Every depth some engine has for `purpose` (`analysis` or `play`), for
 /// a depth bar that keeps its layout from engine to engine.
@@ -341,6 +340,11 @@ pub fn benchmark_thread_count(run: &BenchmarkRun) -> Option<i32> {
     if run.engine_id == "tachiai" {
         return engine
             .and_then(|e| e.tachiai.as_ref())
+            .and_then(|s| i32::try_from(s.threads).ok());
+    }
+    if run.engine_id == "puretd" {
+        return engine
+            .and_then(|e| e.puretd.as_ref())
             .and_then(|s| i32::try_from(s.threads).ok());
     }
     if !matches!(run.engine_id.as_str(), "bgsage" | "neongammon") {

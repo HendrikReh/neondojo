@@ -102,6 +102,13 @@ fn reference_for(
             value.move_filter =
                 "bgblitz-search-filter-plays-kept-at-final-depth-played-board-included".into();
         }
+        Some(EngineId::PureTd) => {
+            value.id = format!("puretd-match-v1-{plies}ply-4threads");
+            value.process_strategy = "in-process-evaluator-weights-loaded-before-timing".into();
+            value.timing_scope = "sum-of-game-analyses".into();
+            value.move_filter =
+                "puretd-analysis-filter-plays-kept-at-final-depth-played-board-included".into();
+        }
         // Unsupported engine IDs keep the base protocol, which no run of theirs records.
         None => {}
     }
@@ -423,6 +430,9 @@ async fn enqueue(
                 "analysis"
             });
         }
+        if let Some(puretd) = snapshot.puretd.as_mut() {
+            puretd.threads = crate::settings::puretd_default_threads("analysis");
+        }
         let engine = snapshot.engine()?;
         let path = engine
             .resolved_binary()
@@ -669,6 +679,7 @@ mod tests {
             EngineId::NeonGammon.id(),
             EngineId::NeonGammonNative.id(),
             EngineId::TachiAi.id(),
+            EngineId::PureTd.id(),
         ] {
             let depths = crate::configuration::engine_depths(engine, "analysis");
             assert!(!depths.is_empty(), "{engine} has analysis depths");

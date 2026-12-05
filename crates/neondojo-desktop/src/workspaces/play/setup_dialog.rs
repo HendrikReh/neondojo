@@ -276,7 +276,8 @@ impl PlaySetupChoices {
             MatchAnalysisEngine::Gnubg => 1,
             MatchAnalysisEngine::Bgsage
             | MatchAnalysisEngine::NeonGammonNative
-            | MatchAnalysisEngine::Tachiai => 2,
+            | MatchAnalysisEngine::Tachiai
+            | MatchAnalysisEngine::Puretd => 2,
         }))
     }
 

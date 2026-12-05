@@ -497,6 +497,7 @@ impl SettingsDraft {
             ConfigurationEngine::OpenSage => "bgsage".into(),
             ConfigurationEngine::NeonGammonNative => "neongammon".into(),
             ConfigurationEngine::TachiAi => "tachiai".into(),
+            ConfigurationEngine::PureTd => "puretd".into(),
         };
         s.analysis_plies = self.draft_config.analysis.plies;
         s.play_engine = match self.draft_config.play.engine {
@@ -504,6 +505,7 @@ impl SettingsDraft {
             ConfigurationEngine::OpenSage => "bgsage".into(),
             ConfigurationEngine::NeonGammonNative => "neongammon".into(),
             ConfigurationEngine::TachiAi => "tachiai".into(),
+            ConfigurationEngine::PureTd => "puretd".into(),
         };
         s.play_plies = self.draft_config.play.plies;
         s.play_top_two = self.draft_config.play.top_two;

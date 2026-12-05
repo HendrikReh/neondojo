@@ -264,6 +264,8 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
         "NeonGammon".to_string()
     } else if lower.contains("tachiai") {
         "TachiAI".to_string()
+    } else if lower.contains("puretd") {
+        "PureTD".to_string()
     } else if lower.contains("gnubg") || lower.contains("gnu") {
         "GNUbg".to_string()
     } else {

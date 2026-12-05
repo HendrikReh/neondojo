@@ -219,6 +219,8 @@ pub struct EngineSnapshot {
     pub open_sage: Option<SageSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tachiai: Option<crate::engines::TachiSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puretd: Option<crate::engines::PureTdSnapshot>,
 }
 impl EngineSnapshot {
     pub fn fingerprint(&self) -> String {
@@ -253,6 +255,13 @@ impl EngineSnapshot {
                     self.tachiai
                         .clone()
                         .ok_or_else(|| anyhow::anyhow!("Missing saved TachiAI installation"))?,
+                )))
+            }
+            Some(EngineId::PureTd) => {
+                Ok(AnalysisEngine::PureTd(crate::engines::PureTdEngine::new(
+                    self.puretd
+                        .clone()
+                        .ok_or_else(|| anyhow::anyhow!("Missing saved PureTD installation"))?,
                 )))
             }
             None => anyhow::bail!("Unsupported saved job engine"),
@@ -429,14 +438,20 @@ pub(crate) async fn snapshot_for(
     } else {
         None
     };
-    let engine_version = match (&open_sage, &tachiai) {
+    let puretd = if provider == EngineId::PureTd {
+        Some(crate::engines::PureTdSnapshot::probe(puretd_threads("analysis").await).await?)
+    } else {
+        None
+    };
+    let engine_version = match (&open_sage, &tachiai, &puretd) {
         // `verified_profile` has just checked this profile in its own process.
-        (Some(snapshot), _) => SageEngine::new(snapshot.clone())?
+        (Some(snapshot), _, _) => SageEngine::new(snapshot.clone())?
             .saved_version()
             .map(str::to_owned),
         // `probe` has just loaded these weights and evaluated a position.
-        (None, Some(snapshot)) => Some(snapshot.name()),
-        (None, None) => {
+        (None, Some(snapshot), _) => Some(snapshot.name()),
+        (None, None, Some(snapshot)) => Some(snapshot.name()),
+        (None, None, None) => {
             let current = Engine::new(gnubg_path.to_owned()).version().await.ok();
             let saved = load_row(state).await?;
             current.or_else(|| {
@@ -455,7 +470,23 @@ pub(crate) async fn snapshot_for(
         gnubg_move_filter: None,
         open_sage,
         tachiai,
+        puretd,
     })
+}
+
+/// PureTD's configured thread count for `purpose` (`analysis` or `play`).
+pub(crate) fn puretd_default_threads(purpose: &str) -> u32 {
+    u32::try_from(EngineId::PureTd.default_threads(purpose)).unwrap_or(1)
+}
+
+/// PureTD's search threads for `purpose` clamped to the host's background budget.
+pub(crate) async fn puretd_threads(purpose: &str) -> u32 {
+    let engine = EngineId::PureTd;
+    let requested = puretd_default_threads(purpose);
+    let min_threads = u32::try_from(engine.min_threads()).unwrap_or(1);
+    crate::engine::cpu::HostCpuBudget::host()
+        .await
+        .clamp_background_threads(requested, min_threads)
 }
 
 /// TachiAI's configured thread count for `purpose` (`analysis` or `play`),
@@ -705,6 +736,16 @@ async fn save_settings_update(
                 DomainError::invalid(format!("TachiAI installation check failed: {e:#}"))
             })?;
     }
+    let selects_puretd = |engine: &str, before: &str| {
+        engine != before && EngineId::parse(engine) == Some(EngineId::PureTd)
+    };
+    if selects_puretd(&settings.analysis_engine, &current.analysis_engine) {
+        crate::engines::PureTdSnapshot::probe(puretd_threads("analysis").await)
+            .await
+            .map_err(|e| {
+                DomainError::invalid(format!("PureTD installation check failed: {e:#}"))
+            })?;
+    }
     store_settings(state, settings, version).await
 }
 
@@ -847,6 +888,14 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
                 None
             }
         };
+    let puretd_version =
+        match crate::engines::PureTdSnapshot::probe(puretd_threads("analysis").await).await {
+            Ok(snapshot) => Some(snapshot.name()),
+            Err(error) => {
+                tracing::debug!(%error, "PureTD is not available");
+                None
+            }
+        };
     let cpu_threads = crate::engine::host_parallel_threads().await;
     let gnubg_parallel_limit = if !running
         && version.is_some()
@@ -900,6 +949,16 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
             version: tachiai_version,
             fork: None,
             plies: EngineId::TachiAi.depths("analysis"),
+            difficulty_presets: None,
+            max_parallel_threads: None,
+        },
+        EngineInfo {
+            id: EngineId::PureTd.id().into(),
+            name: EngineId::PureTd.display_name().into(),
+            available: puretd_version.is_some(),
+            version: puretd_version,
+            fork: None,
+            plies: EngineId::PureTd.depths("analysis"),
             difficulty_presets: None,
             max_parallel_threads: None,
         },

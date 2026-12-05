@@ -1084,6 +1084,7 @@ async fn snapshot_rejects_output_if_the_version_changes_during_evaluation() {
         gnubg_move_filter: None,
         open_sage: None,
         tachiai: None,
+        puretd: None,
         engine_id: "gnubg".into(),
         gnubg_path: engine.binary().into(),
         engine_version: Some(engine.version().await.unwrap()),

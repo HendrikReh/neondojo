@@ -283,6 +283,18 @@ pub(crate) async fn estimate_match_analysis(
             }
             Some(identity)
         }
+        EngineId::PureTd => {
+            let Some(identity) = crate::engines::PureTdSnapshot::installed().await else {
+                return Ok(result.unavailable(EstimateUnavailableReason::EngineUnavailable));
+            };
+            if crate::settings::puretd_threads("analysis").await
+                != crate::settings::puretd_default_threads("analysis")
+            {
+                result.engine_version = Some(identity.1);
+                return Ok(result.unavailable(EstimateUnavailableReason::NoMatchingBenchmark));
+            }
+            Some(identity)
+        }
         EngineId::NeonGammon => {
             if let Some(engine) = crate::settings::open_sage::load(state)
                 .await
