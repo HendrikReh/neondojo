@@ -363,7 +363,14 @@ async fn restore_succeeds_when_the_post_commit_cube_rule_backfill_fails(pool: Pg
     .execute(&pool)
     .await
     .unwrap();
-    neondojo::schema_migrations::run(&pool).await.unwrap();
+    // The next start reads the remaining rules in the background.
+    let replay = neondojo::schema_migrations::resolve_game_cube_rules(
+        &pool,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replay.resolved, 1);
     let rules: Vec<Option<bool>> = sqlx::query_scalar(
         "SELECT cube_enabled FROM match_games WHERE match_uuid=$1 ORDER BY game_no",
     )
