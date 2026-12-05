@@ -45,11 +45,12 @@ pub fn position_to_board_position_with_options(
     }
 }
 
-/// Maps internal engine identifiers (`"bgsage"`, `"gnubg"`, `"tachiai"`) to
-/// canonical user-facing names.
+/// Maps internal engine identifiers (`"bgsage"`, `"neongammon"`, `"gnubg"`,
+/// `"tachiai"`) to canonical user-facing names.
 pub fn engine_display_name(engine_id: &str) -> &str {
     match engine_id {
         "bgsage" => "NeonGammon",
+        "neongammon" => "NeonGammon (native)",
         "gnubg" => "GNUbg",
         "tachiai" => "TachiAI",
         other => other,

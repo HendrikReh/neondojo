@@ -236,11 +236,18 @@ impl EngineSnapshot {
                     .with_move_filter(self.gnubg_move_filter)
                     .with_expected_version(self.engine_version.clone()),
             )),
-            Some(EngineId::NeonGammon) => Ok(AnalysisEngine::OpenSage(SageEngine::new(
-                self.open_sage
+            Some(engine @ (EngineId::NeonGammon | EngineId::NeonGammonNative)) => {
+                let snapshot = self
+                    .open_sage
                     .clone()
-                    .ok_or_else(|| anyhow::anyhow!("Missing saved NeonGammon installation"))?,
-            )?)),
+                    .ok_or_else(|| anyhow::anyhow!("Missing saved NeonGammon installation"))?;
+                // The snapshot names the runtime; the stored ID must agree.
+                anyhow::ensure!(
+                    snapshot.engine_id() == engine,
+                    "Saved NeonGammon profile does not match the job's engine"
+                );
+                Ok(AnalysisEngine::OpenSage(SageEngine::new(snapshot)?))
+            }
             Some(EngineId::TachiAi) => {
                 Ok(AnalysisEngine::TachiAi(crate::engines::TachiEngine::new(
                     self.tachiai
@@ -413,7 +420,7 @@ pub(crate) async fn snapshot_for(
 ) -> anyhow::Result<EngineSnapshot> {
     let provider = EngineId::parse(id).ok_or_else(|| anyhow::anyhow!("Unsupported engine"))?;
     let open_sage = if provider.requires_verified_profile() {
-        Some(open_sage::verified_profile(state, plies, sage_threads).await?)
+        Some(open_sage::verified_engine_profile(state, provider, plies, sage_threads).await?)
     } else {
         None
     };
@@ -820,6 +827,17 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
             .filter(|&depth| depth != 1)
             .collect()
     };
+    // The native engine needs no installation: its bundled assets are
+    // checked by playing the opening, except during a benchmark.
+    let native = if running {
+        crate::engines::native_assets_available().then(|| SageSnapshot::native(2, threads))
+    } else {
+        SageEngine::probe_native(2, threads).await.ok()
+    };
+    let native_version = native
+        .clone()
+        .and_then(|snapshot| SageEngine::new(snapshot).ok())
+        .and_then(|engine| engine.saved_version().map(str::to_owned));
     // Loading is cached; the probe hashes the weights and evaluates a position.
     let tachiai_version =
         match crate::engines::TachiSnapshot::probe(tachiai_threads("analysis").await).await {
@@ -863,6 +881,16 @@ pub(crate) async fn list_engines(state: &AppState) -> Result<Vec<EngineInfo>, Do
                 sage.as_ref()
                     .is_some_and(SageSnapshot::supports_difficulty_presets),
             ),
+            max_parallel_threads: cpu_threads,
+        },
+        EngineInfo {
+            id: EngineId::NeonGammonNative.id().into(),
+            name: EngineId::NeonGammonNative.display_name().into(),
+            available: native_version.is_some(),
+            version: native_version,
+            fork: native.as_ref().and_then(SageSnapshot::known_fork),
+            plies: EngineId::NeonGammonNative.depths("analysis"),
+            difficulty_presets: Some(native.is_some()),
             max_parallel_threads: cpu_threads,
         },
         EngineInfo {

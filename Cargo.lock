@@ -4862,6 +4862,7 @@ dependencies = [
  "libc",
  "neondojo-rules",
  "neondojo-tachiai",
+ "neongammon-engine",
  "regex",
  "rusqlite",
  "serde",
@@ -4958,6 +4959,16 @@ version = "0.1.0"
 dependencies = [
  "neondojo-rules",
  "serde_json",
+]
+
+[[package]]
+name = "neongammon-engine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

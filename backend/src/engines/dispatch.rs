@@ -87,7 +87,7 @@ impl AnalysisEngine {
     pub(crate) fn id(&self) -> EngineId {
         match self {
             Self::Gnubg(_) => EngineId::Gnubg,
-            Self::OpenSage(_) => EngineId::NeonGammon,
+            Self::OpenSage(engine) => engine.snapshot().engine_id(),
             Self::TachiAi(_) => EngineId::TachiAi,
         }
     }
@@ -363,6 +363,7 @@ mod tests {
                 one_ply_verified: true,
                 rollouts: None,
                 cubeless: false,
+                native: false,
             })
             .unwrap(),
         );

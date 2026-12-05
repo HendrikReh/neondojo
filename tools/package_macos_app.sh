@@ -10,9 +10,10 @@ cargo_toml="$root/crates/neondojo-desktop/Cargo.toml"
 app_name=NeonDojo
 bundle_id=dev.neondojo.desktop
 restart_running=false
+neongammon_assets="${NEONDOJO_NEONGAMMON_ASSETS:-}"
 
 usage() {
-    printf 'Usage: %s [--binary PATH] [--output PATH] [--standalone-sqlite] [--restart]\n' "$(basename -- "$0")" >&2
+    printf 'Usage: %s [--binary PATH] [--output PATH] [--neongammon-assets DIR] [--standalone-sqlite] [--restart]\n' "$(basename -- "$0")" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -34,6 +35,11 @@ while [ "$#" -gt 0 ]; do
         --output)
             [ "$#" -ge 2 ] || { usage; exit 1; }
             app_out="$2"
+            shift 2
+            ;;
+        --neongammon-assets)
+            [ "$#" -ge 2 ] || { usage; exit 1; }
+            neongammon_assets="$2"
             shift 2
             ;;
         -h|--help)
@@ -88,6 +94,36 @@ done
 if [ -z "$logo_svg" ]; then
     printf 'Error: neondojo-logo.svg not found in desktop or shared assets\n' >&2
     exit 1
+fi
+
+# NeonGammon (native) runs on the networks and bearoff database of the
+# NeonGammon 4.1.0 wheel. Without --neongammon-assets or
+# NEONDOJO_NEONGAMMON_ASSETS, use the locked local install in this checkout or
+# a parent checkout (worktrees live under target/worktrees). The app verifies
+# every file against the pinned digests when it loads them.
+neongammon_wheel_assets="local-data/neongammon-4.1.0/venv/lib/python3.12/site-packages/neongammon/_assets"
+if [ -z "$neongammon_assets" ]; then
+    search_dir="$root"
+    while :; do
+        if [ -d "$search_dir/$neongammon_wheel_assets" ]; then
+            neongammon_assets="$search_dir/$neongammon_wheel_assets"
+            break
+        fi
+        [ "$search_dir" != "/" ] || break
+        search_dir=$(dirname -- "$search_dir")
+    done
+fi
+if [ -n "$neongammon_assets" ]; then
+    shopt -s nullglob
+    neongammon_models=("$neongammon_assets"/models/*.weights.best)
+    shopt -u nullglob
+    if [ "${#neongammon_models[@]}" -eq 0 ] || [ ! -f "$neongammon_assets/data/bearoff_1sided.db" ]; then
+        printf 'Error: %s holds no NeonGammon models/*.weights.best and data/bearoff_1sided.db\n' "$neongammon_assets" >&2
+        exit 1
+    fi
+else
+    printf 'Note: NeonGammon 4.1.0 assets not found; NeonGammon (native) will be unavailable in this bundle.\n' >&2
+    printf 'Install NeonGammon 4.1.0 as docs/open-sage-local.md describes, or pass --neongammon-assets DIR.\n' >&2
 fi
 
 out_parent=$(dirname -- "$app_out")
@@ -230,6 +266,11 @@ mkdir -p "$macos_dir" "$resources_dir"
 cp "$binary" "$macos_dir/neondojo-desktop"
 chmod 755 "$macos_dir/neondojo-desktop"
 cp "$logo_svg" "$resources_dir/neondojo-logo.svg"
+if [ -n "$neongammon_assets" ]; then
+    mkdir -p "$resources_dir/neongammon/models" "$resources_dir/neongammon/data"
+    cp "${neongammon_models[@]}" "$resources_dir/neongammon/models/"
+    cp "$neongammon_assets/data/bearoff_1sided.db" "$resources_dir/neongammon/data/"
+fi
 
 # Optional .icns generation when sips and iconutil (plus an SVG rasterizer or
 # explicit NEONDOJO_ICON_PNG) are available.

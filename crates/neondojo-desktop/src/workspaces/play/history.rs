@@ -4,7 +4,7 @@
 //! - Reuses `crate::review::move_history_row::MoveHistoryRow` and `PreviewBoardControls`.
 //! - Maps `rated_decisions(&session.decisions)` preferring checker decisions over
 //!   cube decisions at the same `history_index`.
-//! - Renders `GameResultSummaryView` dividers after completed games.
+//! - Renders `GameResultSummaryView` after a completed game.
 //! - Version-pins history snapshot reads (`session_id`, `version`) so `Escape`
 //!   always returns cleanly to the live board preserving uncommitted local steps.
 
@@ -18,25 +18,24 @@ use crate::workspaces::play::dialogs::{GameResultSummaryView, PlayArgCallback, P
 use crate::workspaces::play::interruption::parse_play_severity;
 use gpui_kit::{
     AnyElement, App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, TestSupportExt, base::StyledExt, div,
-    prelude::FluentBuilder, px, uniform_list,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, TestSupportExt,
+    base::StyledExt, div, prelude::FluentBuilder, px,
 };
 use neondojo::play::{
-    PlayDecision, PlayHistorySnapshot, PlayHistorySnapshots, PlayPhase, PlaySession,
+    PlayDecision, PlayHistory, PlayHistorySnapshot, PlayHistorySnapshots, PlayPhase, PlaySession,
 };
 use neondojo_board::BoardViewMode;
 use neondojo_i18n::{I18n, format_decimal, format_int, format_ply, localize_decision};
 use std::collections::HashMap;
-use std::rc::Rc;
 use uuid::Uuid;
 
 /// Returns the first `session.history` index shown in the live Move History panel.
 ///
-/// Point matches display the full match history with game-result dividers.
-/// Money games (`match_length == 0`) clear the panel whenever a new game in the
-/// series starts, showing only moves from the current game onward.
+/// Both point matches and money games clear the live Move History panel whenever
+/// a new game starts, showing only moves from the current game onward so each
+/// game begins at move 1.
 pub fn visible_history_start(session: &PlaySession) -> usize {
-    if session.match_length != 0 || session.game_no <= 1 {
+    if session.game_no <= 1 {
         return 0;
     }
     if let Some(prev) = session
@@ -56,6 +55,45 @@ pub fn visible_history_start(session: &PlaySession) -> usize {
         return session.history.len();
     }
     0
+}
+
+fn history_entry_eq(a: &PlayHistory, b: &PlayHistory) -> bool {
+    a.player == b.player && a.dice == b.dice && a.notation == b.notation
+}
+
+/// Returns true when the live Move History list should auto-scroll to its newest
+/// entry (session/game switch, a human or bot move added/replaced/taken back, or
+/// a newly recorded game result summary).
+pub fn should_autofocus_history(
+    previous: Option<&PlaySession>,
+    next: &PlaySession,
+    same_session: bool,
+    same_game: bool,
+) -> bool {
+    let Some(prev) = previous else {
+        return true;
+    };
+    if !same_session || !same_game {
+        return true;
+    }
+    let prev_start = visible_history_start(prev);
+    let next_start = visible_history_start(next);
+    if prev_start != next_start {
+        return true;
+    }
+    let prev_visible = prev.history.get(prev_start..).unwrap_or(&[]);
+    let next_visible = next.history.get(next_start..).unwrap_or(&[]);
+    if prev_visible.len() != next_visible.len() {
+        return true;
+    }
+    match (prev_visible.last(), next_visible.last()) {
+        (Some(a), Some(b)) if !history_entry_eq(a, b) => return true,
+        (Some(_), None) | (None, Some(_)) => return true,
+        _ => {}
+    }
+    let prev_results = prev.game_results.as_deref().unwrap_or(&[]).len();
+    let next_results = next.game_results.as_deref().unwrap_or(&[]).len();
+    prev_results != next_results
 }
 
 /// Version-pinned historical turn inspection state (`usePlayReview.ts`).
@@ -220,7 +258,9 @@ pub fn short_engine_label(engine_version: Option<&str>) -> String {
         return "GNUbg".to_string();
     };
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("neongammon") || lower.contains("bgsage") || lower.contains("sage") {
+    if lower.contains("neongammon (native)") {
+        "NeonGammon (native)".to_string()
+    } else if lower.contains("neongammon") || lower.contains("bgsage") || lower.contains("sage") {
         "NeonGammon".to_string()
     } else if lower.contains("tachiai") {
         "TachiAI".to_string()
@@ -247,6 +287,7 @@ pub fn render_play_history_panel(
     white_name: &str,
     black_name: &str,
     selected_index: Option<usize>,
+    scroll_handle: &ScrollHandle,
     disabled: bool,
     show_decisions: bool,
     show_review_actions: bool,
@@ -288,6 +329,7 @@ pub fn render_play_history_panel(
 
     struct PreparedHistoryItem {
         row_id: SharedString,
+        note_id: SharedString,
         result_id: SharedString,
         index: usize,
         display_index: usize,
@@ -302,142 +344,135 @@ pub fn render_play_history_panel(
     }
 
     let session_id = session.id;
-    let prepared: Rc<Vec<PreparedHistoryItem>> = Rc::new(
-        visible_history
-            .iter()
-            .enumerate()
-            .map(|(display_index, turn)| {
-                let index = start + display_index;
-                let decision = rated.get(&index).copied();
-                let assessment = decision.and_then(|d| {
-                    let loss = d.loss.or(d.first_loss)?;
-                    let sev_str = d.severity.as_deref().or(d.first_severity.as_deref())?;
-                    Some(MoveAssessmentBadge {
-                        equity_loss: loss,
-                        severity: parse_play_severity(Some(sev_str)),
-                        source: AssessmentSource::Engine,
-                        engine: SharedString::from(engine_label.clone()),
-                        depth: Some(SharedString::from(depth_label.clone())),
-                    })
-                });
-                let player_u8 = u8::try_from(turn.player).unwrap_or(0).min(1);
-                let pname = if player_u8 == 0 {
-                    white_name
-                } else {
-                    black_name
-                };
-                let dice: Vec<u8> = turn
-                    .dice
-                    .iter()
-                    .filter_map(|&d| u8::try_from(d).ok().filter(|&v| (1..=6).contains(&v)))
-                    .collect();
-                let corrected_note = decision.and_then(|d| {
-                    let orig = d.original_notation.as_deref()?;
-                    let final_n = d.notation.as_deref()?;
-                    if orig == final_n {
-                        return None;
-                    }
-                    let loss_part = d
-                        .first_loss
-                        .map(|l| format!(" · {}", format_decimal(locale, l, 3, 3)))
-                        .unwrap_or_default();
-                    Some(format!(
-                        "{}: {}{}",
-                        I18n::t(locale, "play-mode", "first"),
-                        localize_decision(locale, orig),
-                        loss_part
-                    ))
-                });
-                let game_result = results.get(&index).copied().cloned();
-                PreparedHistoryItem {
-                    row_id: SharedString::from(format!("play-history-row-{session_id}-{index}")),
-                    result_id: SharedString::from(format!(
-                        "play-history-result-{session_id}-{index}"
-                    )),
-                    index,
-                    display_index,
-                    player_u8,
-                    player_name: SharedString::from(pname.to_string()),
-                    notation: turn.notation.clone(),
-                    dice,
-                    assessment,
-                    selected: current == Some(index),
-                    corrected_note,
-                    game_result,
+    let prepared: Vec<PreparedHistoryItem> = visible_history
+        .iter()
+        .enumerate()
+        .map(|(display_index, turn)| {
+            let index = start + display_index;
+            let decision = rated.get(&index).copied();
+            let assessment = decision.and_then(|d| {
+                let loss = d.loss.or(d.first_loss)?;
+                let sev_str = d.severity.as_deref().or(d.first_severity.as_deref())?;
+                Some(MoveAssessmentBadge {
+                    equity_loss: loss,
+                    severity: parse_play_severity(Some(sev_str)),
+                    source: AssessmentSource::Engine,
+                    engine: SharedString::from(engine_label.clone()),
+                    depth: Some(SharedString::from(depth_label.clone())),
+                })
+            });
+            let player_u8 = u8::try_from(turn.player).unwrap_or(0).min(1);
+            let pname = if player_u8 == 0 {
+                white_name
+            } else {
+                black_name
+            };
+            let dice: Vec<u8> = turn
+                .dice
+                .iter()
+                .filter_map(|&d| u8::try_from(d).ok().filter(|&v| (1..=6).contains(&v)))
+                .collect();
+            let corrected_note = decision.and_then(|d| {
+                let orig = d.original_notation.as_deref()?;
+                let final_n = d.notation.as_deref()?;
+                if orig == final_n {
+                    return None;
                 }
-            })
-            .collect(),
-    );
+                let loss_part = d
+                    .first_loss
+                    .map(|l| format!(" · {}", format_decimal(locale, l, 3, 3)))
+                    .unwrap_or_default();
+                Some(format!(
+                    "{}: {}{}",
+                    I18n::t(locale, "play-mode", "first"),
+                    localize_decision(locale, orig),
+                    loss_part
+                ))
+            });
+            let game_result = results.get(&index).copied().cloned();
+            PreparedHistoryItem {
+                row_id: SharedString::from(format!("play-history-row-{session_id}-{index}")),
+                note_id: SharedString::from(format!("play-history-note-{session_id}-{index}")),
+                result_id: SharedString::from(format!("play-history-result-{session_id}-{index}")),
+                index,
+                display_index,
+                player_u8,
+                player_name: SharedString::from(pname.to_string()),
+                notation: turn.notation.clone(),
+                dice,
+                assessment,
+                selected: current == Some(index),
+                corrected_note,
+                game_result,
+            }
+        })
+        .collect();
 
     let total_turns = prepared.len();
     let on_select = cb.on_select.clone();
-    let white_owned = white_name.to_string();
-    let black_owned = black_name.to_string();
-    let list = uniform_list(
-        "play-history-list",
-        total_turns,
-        move |range, _window, _cx| {
-            let mut out = Vec::with_capacity(range.len());
-            for idx in range {
-                let Some(entry) = prepared.get(idx) else {
-                    continue;
-                };
-                let select_cb = on_select.clone();
-                let turn_idx = entry.index;
-                let mut row = MoveHistoryRow::new(
-                    entry.row_id.clone(),
-                    format!("{}", entry.display_index + 1),
-                    entry.player_u8,
-                    entry.player_name.clone(),
-                    entry.notation.clone(),
-                )
-                .dice(entry.dice.clone())
-                .assessment(entry.assessment.clone())
-                .selected(entry.selected)
-                .palette(p);
+    // Use a standard scrollable vertical flex container instead of `uniform_list`
+    // because rows with a retry note (`corrected_note`) or `GameResultSummaryView`
+    // are taller than a plain `MoveHistoryRow` and would overflow fixed-height slots.
+    let list = div()
+        .id("play-history-list")
+        .test_support()
+        .v_flex()
+        .flex_1()
+        .min_h(px(0.0))
+        .overflow_y_scroll()
+        .track_scroll(scroll_handle)
+        .pr(px(4.0))
+        .children(prepared.into_iter().map(|entry| {
+            let select_cb = on_select.clone();
+            let turn_idx = entry.index;
+            let mut row = MoveHistoryRow::new(
+                entry.row_id,
+                format!("{}", entry.display_index + 1),
+                entry.player_u8,
+                entry.player_name,
+                entry.notation,
+            )
+            .dice(entry.dice)
+            .assessment(entry.assessment)
+            .selected(entry.selected)
+            .palette(p);
 
-                if !disabled {
-                    row = row.on_click(move |_: &ClickEvent, window, cx| {
-                        select_cb(turn_idx, window, cx)
-                    });
-                }
-
-                let item = div()
-                    .w_full()
-                    .v_flex()
-                    .gap(px(4.0))
-                    .pb(px(4.0))
-                    .child(row)
-                    .when_some(entry.corrected_note.clone(), |this, note| {
-                        this.child(
-                            div()
-                                .pl(px(36.0))
-                                .text_micro()
-                                .tabular_nums()
-                                .text_color(p.muted)
-                                .child(note),
-                        )
-                    })
-                    .when_some(entry.game_result.clone(), |this, res| {
-                        this.child(
-                            GameResultSummaryView::new(
-                                entry.result_id.clone(),
-                                res,
-                                white_owned.clone(),
-                                black_owned.clone(),
-                            )
-                            .palette(p),
-                        )
-                    });
-                out.push(item.into_any_element());
+            if !disabled {
+                row =
+                    row.on_click(move |_: &ClickEvent, window, cx| select_cb(turn_idx, window, cx));
             }
-            out
-        },
-    )
-    .test_support()
-    .flex_1()
-    .min_h(px(0.0))
-    .pr(px(4.0));
+
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .v_flex()
+                .gap(px(4.0))
+                .pb(px(4.0))
+                .child(row)
+                .when_some(entry.corrected_note, |this, note| {
+                    this.child(
+                        div()
+                            .id(entry.note_id)
+                            .test_support()
+                            .pl(px(36.0))
+                            .text_micro()
+                            .tabular_nums()
+                            .text_color(p.muted)
+                            .child(note),
+                    )
+                })
+                .when_some(entry.game_result, |this, res| {
+                    this.child(
+                        GameResultSummaryView::new(
+                            entry.result_id,
+                            res,
+                            white_name.to_string(),
+                            black_name.to_string(),
+                        )
+                        .palette(p),
+                    )
+                })
+        }));
 
     let on_export = cb.on_export_sgf.clone();
     let on_review = cb.on_open_learning_review.clone();
@@ -653,4 +688,23 @@ pub fn render_play_history_review_toolbar(
             .when_some(mode_strip, |this, strip| this.child(strip))
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_engine_label;
+
+    #[test]
+    fn engine_labels_tell_the_neongammon_runtimes_apart() {
+        assert_eq!(short_engine_label(None), "GNUbg");
+        assert_eq!(
+            short_engine_label(Some("NeonGammon 4.1.0; model abcd")),
+            "NeonGammon"
+        );
+        assert_eq!(
+            short_engine_label(Some("NeonGammon (native) 4.1.0; model abcd")),
+            "NeonGammon (native)"
+        );
+        assert_eq!(short_engine_label(Some("gnubg 1.08.003")), "GNUbg");
+    }
 }

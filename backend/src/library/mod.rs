@@ -15,6 +15,8 @@ mod actions_tests;
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
+mod catalog_tests;
+#[cfg(test)]
 mod import_tests;
 #[cfg(test)]
 mod jobs_tests;
@@ -28,6 +30,8 @@ pub(crate) mod parity;
 mod players_tests;
 #[cfg(test)]
 mod positions_tests;
+#[cfg(test)]
+mod statistics_tests;
 #[cfg(test)]
 mod tests;
 

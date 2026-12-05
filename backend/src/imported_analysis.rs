@@ -2,6 +2,7 @@
 pub(crate) mod projections;
 pub(crate) mod rollout;
 pub(crate) mod sage;
+pub(crate) mod sqlite;
 use crate::import::MatchFormat;
 #[cfg(test)]
 use crate::import::sgf::parse_sgf_source_moves;
@@ -618,20 +619,38 @@ async fn match_summary_on(
     format: String,
 ) -> Result<ImportedAnalysisSummary> {
     let (count,checker,cube,engines,depths):(i64,i64,i64,Vec<String>,Vec<String>)=sqlx::query_as("SELECT count(*),count(*) FILTER(WHERE kind='checker'),count(*) FILTER(WHERE kind='cube'),coalesce(array_agg(DISTINCT data->>'engine') FILTER(WHERE data->>'engine' IS NOT NULL),'{}'::text[]),coalesce(array_agg(DISTINCT data->>'depth') FILTER(WHERE data->>'depth' IS NOT NULL),'{}'::text[]) FROM imported_analyses WHERE match_uuid=$1").bind(id).fetch_one(connection).await?;
-    Ok(ImportedAnalysisSummary {
-        status: if checker + cube > 0 {
-            "available"
-        } else {
-            "missing"
+    Ok(ImportedAnalysisSummary::of(
+        format, count, checker, cube, engines, depths,
+    ))
+}
+
+impl ImportedAnalysisSummary {
+    /// The summary of a match in `format` with `count` records, of which
+    /// `checker` checker and `cube` cube decisions, by the distinct
+    /// `engines` at the distinct `depths`.
+    pub(crate) fn of(
+        format: String,
+        count: i64,
+        checker: i64,
+        cube: i64,
+        engines: Vec<String>,
+        depths: Vec<String>,
+    ) -> Self {
+        Self {
+            status: if checker + cube > 0 {
+                "available"
+            } else {
+                "missing"
+            }
+            .into(),
+            source_format: format,
+            record_count: count,
+            checker_records: checker,
+            cube_records: cube,
+            engines,
+            depths,
         }
-        .into(),
-        source_format: format,
-        record_count: count,
-        checker_records: checker,
-        cube_records: cube,
-        engines,
-        depths,
-    })
+    }
 }
 pub(crate) async fn selected_position_records(
     executor: impl sqlx::PgExecutor<'_>,
@@ -684,27 +703,51 @@ async fn read_records(
         .await?;
     rows.into_iter()
         .map(|row| {
-            let data: ImportedAnalysisData = serde_json::from_value(row.data)?;
-            let xg = row.format == MatchFormat::Xg.id() && row.has_original;
-            Ok(ImportedAnalysisRecord {
-                rollout_slots: if xg {
-                    (0..data.candidates.len())
-                        .filter_map(|n| u8::try_from(n).ok())
-                        .filter(|&slot| data.xg_rollout_index(Some(slot)).is_some())
-                        .collect()
-                } else {
-                    Vec::new()
-                },
-                cube_rollout: xg && data.xg_rollout_index(None).is_some(),
-                evaluated: row.evaluated,
-                id: row.id,
-                match_uuid: row.match_uuid,
-                position_uuid: row.position_uuid,
-                source_format: row.format,
-                data,
-            })
+            ImportedAnalysisRecord::read(
+                row.id,
+                row.match_uuid,
+                row.position_uuid,
+                row.format,
+                row.has_original,
+                row.data,
+                row.evaluated,
+            )
         })
         .collect()
+}
+
+impl ImportedAnalysisRecord {
+    /// A stored record `data` of a match in `format`, with the rollouts its
+    /// original XG archive holds when `has_original`.
+    pub(crate) fn read(
+        id: Uuid,
+        match_uuid: Uuid,
+        position_uuid: Option<Uuid>,
+        format: String,
+        has_original: bool,
+        data: Value,
+        evaluated: bool,
+    ) -> Result<Self> {
+        let data: ImportedAnalysisData = serde_json::from_value(data)?;
+        let xg = format == MatchFormat::Xg.id() && has_original;
+        Ok(Self {
+            rollout_slots: if xg {
+                (0..data.candidates.len())
+                    .filter_map(|n| u8::try_from(n).ok())
+                    .filter(|&slot| data.xg_rollout_index(Some(slot)).is_some())
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            cube_rollout: xg && data.xg_rollout_index(None).is_some(),
+            evaluated,
+            id,
+            match_uuid,
+            position_uuid,
+            source_format: format,
+            data,
+        })
+    }
 }
 pub async fn position_records(
     pool: &PgPool,
@@ -737,6 +780,9 @@ pub(crate) async fn load_match_summary(
     s: &AppState,
     id: Uuid,
 ) -> Result<ImportedAnalysisSummary, crate::domain_error::DomainError> {
+    if s.library().is_some() {
+        return sqlite::match_summary(s, id).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
     crate::play::require_review_available_on(&mut *tx, id).await?;
     let row: Option<(String, bool)> =
@@ -766,6 +812,9 @@ pub(crate) async fn load_position_records(
     s: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportedAnalysisRecord>, crate::domain_error::DomainError> {
+    if s.library().is_some() {
+        return sqlite::position_records(s, id).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
     let row: Option<(Uuid, bool)> = sqlx::query_as(
         "SELECT m.id,m.imported_analysis_loaded FROM positions p JOIN matches m ON m.id=p.match_uuid WHERE p.id=$1",
@@ -796,6 +845,9 @@ pub(crate) async fn load_move_records(
     s: &AppState,
     id: Uuid,
 ) -> Result<Vec<ImportedAnalysisRecord>, crate::domain_error::DomainError> {
+    if s.library().is_some() {
+        return sqlite::move_records(s, id).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&s.pool).await?;
     let row: Option<(Uuid, i32, i32, bool)> = sqlx::query_as(
         "SELECT mm.match_uuid,mm.game_no,mm.move_no,m.imported_analysis_loaded FROM match_moves mm JOIN matches m ON m.id=mm.match_uuid WHERE mm.id=$1",

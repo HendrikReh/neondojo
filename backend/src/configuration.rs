@@ -28,13 +28,14 @@ macro_rules! string_enum {
     };
 }
 string_enum!(ConfigurationLocale { De=>"de", En=>"en" });
-string_enum!(ConfigurationEngine { Gnubg=>"gnubg", OpenSage=>"bgsage", TachiAi=>"tachiai" });
+string_enum!(ConfigurationEngine { Gnubg=>"gnubg", OpenSage=>"bgsage", NeonGammonNative=>"neongammon", TachiAi=>"tachiai" });
 
 impl From<&ConfigurationEngine> for crate::engines::EngineId {
     fn from(engine: &ConfigurationEngine) -> Self {
         match engine {
             ConfigurationEngine::Gnubg => Self::Gnubg,
             ConfigurationEngine::OpenSage => Self::NeonGammon,
+            ConfigurationEngine::NeonGammonNative => Self::NeonGammonNative,
             ConfigurationEngine::TachiAi => Self::TachiAi,
         }
     }
@@ -44,6 +45,7 @@ impl From<crate::engines::EngineId> for ConfigurationEngine {
         match engine {
             crate::engines::EngineId::Gnubg => Self::Gnubg,
             crate::engines::EngineId::NeonGammon => Self::OpenSage,
+            crate::engines::EngineId::NeonGammonNative => Self::NeonGammonNative,
             crate::engines::EngineId::TachiAi => Self::TachiAi,
         }
     }

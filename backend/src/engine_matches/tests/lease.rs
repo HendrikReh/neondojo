@@ -63,6 +63,7 @@ else:
             one_ply_verified: false,
             rollouts: None,
             cubeless: false,
+            native: false,
         }),
         tachiai: None,
     };
@@ -239,6 +240,7 @@ async fn runner_rejects_unverified_host_paths_without_spawning(pool: PgPool) {
             one_ply_verified: false,
             rollouts: None,
             cubeless: false,
+            native: false,
         }),
         tachiai: None,
     };

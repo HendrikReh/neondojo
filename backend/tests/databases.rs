@@ -1711,3 +1711,72 @@ async fn engine_duels_pr_exclusion_holds_on_move_and_copy(pool: PgPool) {
             .unwrap();
     assert_eq!(restored_count, 2);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_failed_batch_action_reports_committed_matches_and_skips_the_rest(pool: PgPool) {
+    let first = target(&pool, "First").await;
+    let broken = target(&pool, "Broken").await;
+    let last = target(&pool, "Last").await;
+    let custom = database(&pool, "Tournament").await;
+    // A database error on one match, as a lost connection or a failed
+    // constraint would raise it mid-batch.
+    sqlx::query(&format!(
+        "CREATE FUNCTION fail_batch_move() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN IF NEW.id = '{broken}' THEN RAISE EXCEPTION 'simulated storage failure'; END IF;
+         RETURN NEW; END $$"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER fail_batch_move BEFORE UPDATE OF database_id ON matches
+         FOR EACH ROW EXECUTE FUNCTION fail_batch_move()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, moved) = request(
+        &pool,
+        "POST",
+        "/api/library/actions",
+        Some(
+            json!({"action":"move","match_ids":[first,broken,last,first],
+            "target_database_id":custom}),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{moved}");
+    let results = moved["results"].as_array().unwrap();
+    let statuses = results
+        .iter()
+        .map(|r| r["status"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        statuses,
+        ["moved", "failed", "skipped", "duplicate_request"]
+    );
+    assert_eq!(results[1]["match_id"], json!(broken));
+    assert_eq!(results[1]["error_code"], "action_failed");
+    assert!(
+        results[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("remaining matches")
+    );
+    assert!(results[2].get("error_code").is_none());
+
+    let owner = |id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Uuid>("SELECT database_id FROM matches WHERE id=$1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(owner(first).await, custom, "the committed move stays");
+    assert_ne!(owner(broken).await, custom);
+    assert_ne!(owner(last).await, custom, "a skipped match is unchanged");
+}

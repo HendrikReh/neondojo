@@ -477,7 +477,7 @@ pub struct CreatePlaySession {
     /// Name of the second human side in Human vs Human matches; invalid for bot matches.
     #[schema(max_length = 120)]
     pub opponent_name: Option<String>,
-    /// Bot engine for this match only (`gnubg` or `bgsage`); defaults to the saved play engine.
+    /// Bot engine for this match only (`gnubg`, `bgsage` or `neongammon`); defaults to the saved play engine.
     pub play_engine: Option<String>,
     /// Bot checker depth for this match only. A named preset pins its own depth.
     pub play_plies: Option<i32>,

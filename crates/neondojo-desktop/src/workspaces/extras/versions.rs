@@ -55,6 +55,10 @@ pub fn short_engine_version(engine_id: &str, details: Option<&str>) -> Option<St
             .or_else(|| raw.strip_prefix("GNUbg"))
             .unwrap_or(raw)
             .trim_start()
+    } else if engine_id == "neongammon" {
+        raw.strip_prefix("NeonGammon (native)")
+            .unwrap_or(raw)
+            .trim_start()
     } else if engine_id == "bgsage" {
         raw.strip_prefix("NeonGammon").unwrap_or(raw).trim_start()
     } else {
@@ -286,6 +290,19 @@ impl VersionInfoView {
         }
     }
 
+    /// The bundled native engine: no separate install check, the engine list
+    /// probe already loads and verifies its assets.
+    fn native_info(&self) -> (bool, Option<String>) {
+        let eng = self
+            .engines
+            .as_ref()
+            .and_then(|list| list.iter().find(|e| e.id == "neongammon"));
+        match eng {
+            Some(e) if e.available => (true, e.version.clone()),
+            _ => (false, None),
+        }
+    }
+
     fn sage_info(&self) -> (bool, Option<String>, Option<(String, String)>) {
         if let CheckStatus::Ready(install) = &self.sage_install
             && let Some(snap) = &install.snapshot
@@ -436,6 +453,9 @@ impl Render for VersionInfoView {
         let sage_short = short_engine_version("bgsage", sage_details.as_deref());
         let (tachiai_avail, tachiai_source) = self.tachiai_info();
         let sage_checking = matches!(self.sage_install, CheckStatus::Checking);
+        let (native_avail, native_details) = self.native_info();
+        let native_short = short_engine_version("neongammon", native_details.as_deref());
+        let native_checking = self.engines.is_none();
         let fork_url = fork
             .as_ref()
             .map(|(repo, rev)| format!("https://github.com/{repo}/commit/{rev}"));
@@ -645,6 +665,37 @@ impl Render for VersionInfoView {
                                                 ),
                                         ),
                                 )
+                                // NeonGammon (native) row: bundled with the app.
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .pt(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_label()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .child("NeonGammon (native)"),
+                                        )
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .when_some(native_short, |this, ver| {
+                                                    this.child(
+                                                        div()
+                                                            .mono_font()
+                                                            .text_body()
+                                                            .text_color(p.text)
+                                                            .child(ver),
+                                                    )
+                                                })
+                                                .child(status_badge(native_avail, native_checking)),
+                                        ),
+                                )
                                 // TachiAI row: the evaluator and the BGBlitz install it reads.
                                 .child(
                                     div()
@@ -772,6 +823,9 @@ impl Render for VersionInfoView {
                                                         .child(format!("NeonGammon: {s}")),
                                                 )
                                             })
+                                            .when_some(native_details.clone(), |d, s| {
+                                                d.child(div().mono_font().child(s))
+                                            })
                                             .when_some(fork_url.clone(), |d, url| {
                                                 let label = fork
                                                     .as_ref()
@@ -890,6 +944,15 @@ mod tests {
         assert_eq!(
             short_engine_version("bgsage", Some("NeonGammon 3.2.2; model abcd")).as_deref(),
             Some("3.2.2")
+        );
+        assert_eq!(
+            short_engine_version("neongammon", Some("NeonGammon (native) 4.1.0; model abcd"))
+                .as_deref(),
+            Some("4.1.0")
+        );
+        assert_eq!(
+            crate::review::engine_display_name("neongammon"),
+            "NeonGammon (native)"
         );
         let clip = format_diagnostics_clipboard(
             Locale::En,

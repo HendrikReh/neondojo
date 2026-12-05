@@ -655,10 +655,13 @@ async fn unavailable(
                 settings.sage_play_threads(),
             ),
         ] {
-            if crate::engines::EngineId::from(selected).requires_verified_profile()
-                && crate::settings::open_sage::verified_profile(state, plies, threads)
-                    .await
-                    .is_err()
+            let engine = crate::engines::EngineId::from(selected);
+            if engine.requires_verified_profile()
+                && crate::settings::open_sage::verified_engine_profile(
+                    state, engine, plies, threads,
+                )
+                .await
+                .is_err()
             {
                 issues.push(ConfigurationIssue {
                     path: path.into(),

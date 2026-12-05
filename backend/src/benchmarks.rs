@@ -25,6 +25,7 @@ mod runner;
 pub(crate) mod sqlite;
 use play_latency::PlayBenchmarkReference;
 pub use runner::{recover_interrupted, run_one};
+pub(crate) use runner::{release, run_with_token};
 pub const REFERENCE_SGF: &str = include_str!("benchmarks/reference.sgf");
 // Workload for the immutable wc2014-v1 protocol, verified against the bundled SGF.
 const REFERENCE_CHECKER_COUNTS: [i32; 10] = [8, 11, 30, 9, 46, 76, 57, 83, 75, 65];
@@ -73,8 +74,12 @@ fn reference_for(
     let mut reference = reference();
     let value = &mut reference.protocol;
     match EngineId::parse(engine) {
-        Some(EngineId::NeonGammon) => {
-            value.id = format!("bgsage-match-v5-{plies}ply-4threads");
+        Some(engine @ (EngineId::NeonGammon | EngineId::NeonGammonNative)) => {
+            value.id = if engine == EngineId::NeonGammon {
+                format!("bgsage-match-v5-{plies}ply-4threads")
+            } else {
+                format!("neongammon-match-v1-{plies}ply-4threads")
+            };
             value.process_strategy =
                 "persistent-worker-batched-game-verified-at-both-boundaries".into();
             value.timing_scope = "cold-worker-startup-and-replay-once-plus-verified-games".into();
@@ -662,6 +667,7 @@ mod tests {
         for engine in [
             EngineId::Gnubg.id(),
             EngineId::NeonGammon.id(),
+            EngineId::NeonGammonNative.id(),
             EngineId::TachiAi.id(),
         ] {
             let depths = crate::configuration::engine_depths(engine, "analysis");

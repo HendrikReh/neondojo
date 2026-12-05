@@ -6,12 +6,14 @@ members = [
     "crates/neondojo-board",
     "crates/neondojo-desktop",
     "crates/neondojo-tachiai",
+    "crates/neongammon-engine",
 ]
 default-members = [
     "backend",
     "crates/neondojo-rules",
     "crates/neondojo-i18n",
     "crates/neondojo-tachiai",
+    "crates/neongammon-engine",
 ]
 resolver = "2"
 
@@ -24,6 +26,12 @@ strip = "none"
 
 [profile.dev.build-override]
 strip = "none"
+
+# The engine runs search and rollouts in process: optimise it in debug builds
+# too. Rust float arithmetic is the same at every level, so results do not
+# change.
+[profile.dev.package.neongammon-engine]
+opt-level = 3
 
 [profile.release]
 strip = "none"

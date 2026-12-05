@@ -15864,6 +15864,7 @@
         "enum": [
           "gnubg",
           "bgsage",
+          "neongammon",
           "tachiai"
         ]
       },
@@ -16404,7 +16405,7 @@
               "string",
               "null"
             ],
-            "description": "Bot engine for this match only (`gnubg` or `bgsage`); defaults to the saved play engine."
+            "description": "Bot engine for this match only (`gnubg`, `bgsage` or `neongammon`); defaults to the saved play engine."
           },
           "play_mode": {
             "oneOf": [
@@ -19340,7 +19341,8 @@
         "description": "Application-level reasons a Library batch action could not update a match.",
         "enum": [
           "too_many_tags",
-          "paused_match"
+          "paused_match",
+          "action_failed"
         ]
       },
       "LibraryOccurrence": {
@@ -19735,6 +19737,7 @@
         "enum": [
           "gnubg",
           "bgsage",
+          "neongammon",
           "tachiai"
         ]
       },
@@ -24197,6 +24200,10 @@
           "cubeless": {
             "type": "boolean",
             "description": "Cubeless evaluation for cubeless money duels; absent means cubeful."
+          },
+          "native": {
+            "type": "boolean",
+            "description": "The Rust port in process (`neongammon`) instead of the Python wheel;\nabsent means the wheel. A native profile has no Python path."
           },
           "one_ply_verified": {
             "type": "boolean",

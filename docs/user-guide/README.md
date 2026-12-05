@@ -668,7 +668,7 @@ Details: [Player database](../reference/library.md#player-database) · [Virtual 
 
 The benchmark measures how fast your computer runs the engines on a fixed reference match: WC2014, Yazawa against Mayfield, with 11 points, 10 games and 460 checker moves.
 
-1. Choose the **Benchmark engine**: GNUbg, NeonGammon or TachiAI.
+1. Choose the **Benchmark engine**: GNUbg, NeonGammon, NeonGammon (native) or TachiAI.
 2. Choose **Match analysis** or **Play-turn latency**.
 3. Tick one or more depths and select **Start benchmark** (or **Measure play-turn latency**). The depths run from lowest to highest in the background. **Cancel run** stops the run.
 

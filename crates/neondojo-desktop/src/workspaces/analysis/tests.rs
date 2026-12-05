@@ -1681,6 +1681,7 @@ fn recalculate_dialogs_offer_one_click_supported_depths(cx: &mut TestAppContext)
                 jobs.engines = vec![
                     engine_info("gnubg", "GNUbg", vec![1, 3, 4, 5]),
                     engine_info("bgsage", "NeonGammon", vec![2, 4]),
+                    engine_info("neongammon", "NeonGammon (native)", vec![1, 2, 3, 4]),
                 ];
                 jobs.open_recalculate_dialog(
                     position_id,

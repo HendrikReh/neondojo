@@ -311,6 +311,26 @@ pub(crate) async fn estimate_match_analysis(
                 None
             }
         }
+        EngineId::NeonGammonNative => {
+            // The version string of the profile a job would save; the worker
+            // loads and checks the assets when the analysis starts.
+            crate::engines::native_assets_available()
+                .then(|| {
+                    crate::engines::SageEngine::new(crate::engines::SageSnapshot::native(
+                        plies,
+                        crate::settings::sage_threads(
+                            open_sage_threads,
+                            crate::settings::sage_default_analysis_threads(),
+                        ),
+                    ))
+                    .ok()
+                })
+                .flatten()
+                .and_then(|engine| {
+                    let version = engine.saved_version()?.to_owned();
+                    Some((engine.binary().to_owned(), version))
+                })
+        }
         EngineId::Gnubg => {
             if let Ok(path) = resolve_binary_async(&binary).await {
                 // Benchmarks do not run on a library, so none holds the engine there.
@@ -498,6 +518,7 @@ mod tests {
             one_ply_verified: true,
             rollouts: None,
             cubeless: false,
+            native: false,
         };
         sqlx::query(
             "UPDATE engine_installations SET python_path=$1,snapshot=$2 WHERE engine_id='bgsage'",

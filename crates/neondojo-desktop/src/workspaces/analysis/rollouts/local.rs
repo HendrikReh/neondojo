@@ -11,7 +11,7 @@ use crate::{
         action_button::ActionButton,
         engine_choices::{
             ROLLOUT_ENGINES, depth_radios, engine_id, rollout_engine_available,
-            rollout_engine_radios,
+            rollout_engine_radios, rollout_runtime,
         },
         modal::ModalBusyLock,
         radios_by_id,
@@ -83,6 +83,7 @@ pub(super) fn open(
             watchers: HashMap::new(),
             engine: None,
             engines: Vec::new(),
+            native: false,
             cubeful: false,
             decision_plies: settings.decision_plies,
             trials: input(&settings.default_trials.to_string(), cx),
@@ -125,6 +126,9 @@ struct LocalDialog {
     /// starts on. `None` while the installed engines are being read.
     engine: Option<MatchAnalysisEngine>,
     engines: Vec<EngineInfo>,
+    /// Whether NeonGammon (native) is the analysis engine: NeonGammon
+    /// rollouts then run on it.
+    native: bool,
     /// TachiAI checker plays with the cube, which BGBlitz rolls out without
     /// variance reduction.
     cubeful: bool,
@@ -282,6 +286,7 @@ impl LocalDialog {
     fn engines_read(&mut self, engines: Vec<EngineInfo>, analysis_engine: Option<&str>) {
         let default = default_engine(&engines, analysis_engine);
         self.engines = engines;
+        self.native = native_neongammon(analysis_engine);
         self.engine.get_or_insert(default);
     }
 
@@ -583,14 +588,25 @@ impl LocalDialog {
     }
 }
 
+/// Whether NeonGammon rollouts run on NeonGammon (native): when it is the
+/// analysis engine.
+fn native_neongammon(analysis_engine: Option<&str>) -> bool {
+    analysis_engine == Some(engine_id(MatchAnalysisEngine::NeonGammonNative))
+}
+
 /// The engine a new rollout starts on: the analysis engine when it rolls
 /// out and is installed, else the first installed one, else NeonGammon.
 fn default_engine(engines: &[EngineInfo], analysis_engine: Option<&str>) -> MatchAnalysisEngine {
-    let installed = |engine: &MatchAnalysisEngine| rollout_engine_available(engines, *engine);
+    let native = native_neongammon(analysis_engine);
+    let installed =
+        |engine: &MatchAnalysisEngine| rollout_engine_available(engines, *engine, native);
     let mut options = ROLLOUT_ENGINES.iter().map(|(engine, _)| *engine);
     options
         .clone()
-        .find(|engine| Some(engine_id(*engine)) == analysis_engine && installed(engine))
+        .find(|engine| {
+            Some(engine_id(rollout_runtime(*engine, native))) == analysis_engine
+                && installed(engine)
+        })
         .or_else(|| options.find(installed))
         .unwrap_or(MatchAnalysisEngine::Bgsage)
 }
@@ -687,6 +703,7 @@ impl Render for LocalDialog {
                 .child(rollout_engine_radios(
                     "rollout-engine",
                     &self.engines,
+                    self.native,
                     self.engine,
                     locale,
                     move |&engine, _, cx| {
@@ -856,7 +873,12 @@ impl Render for LocalDialog {
                         .text_meta()
                         .text_color(p.muted)
                         .child(format!(
-                            "NeonGammon {} · {}",
+                            "{} {} · {}",
+                            if engine.native {
+                                "NeonGammon (native)"
+                            } else {
+                                "NeonGammon"
+                            },
                             engine.package_version,
                             field(locale, "threads", engine.threads),
                         ))
@@ -1287,6 +1309,17 @@ mod tests {
         assert_eq!(default_engine(&none, Some("tachiai")), sage);
         // Before the engines are known, nothing is ruled out.
         assert_eq!(default_engine(&[], Some("tachiai")), tachi);
+        // With NeonGammon (native) as the analysis engine, NeonGammon
+        // rollouts run on it: the Python NeonGammon need not be installed.
+        let native = [
+            info("bgsage", false),
+            info("neongammon", true),
+            info("tachiai", true),
+        ];
+        assert_eq!(default_engine(&native, Some("neongammon")), sage);
+        assert!(rollout_engine_available(&native, sage, true));
+        assert!(!rollout_engine_available(&native, sage, false));
+        assert_eq!(default_engine(&native, Some("gnubg")), tachi);
     }
 
     #[test]

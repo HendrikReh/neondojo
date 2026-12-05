@@ -13,6 +13,9 @@ use uuid::Uuid;
 pub enum MatchAnalysisEngine {
     Gnubg,
     Bgsage,
+    /// NeonGammon (native): the in-process Rust port of the NeonGammon wheel.
+    #[serde(rename = "neongammon")]
+    NeonGammonNative,
     Tachiai,
 }
 
@@ -27,6 +30,7 @@ impl From<&MatchAnalysisEngine> for crate::engines::EngineId {
         match engine {
             MatchAnalysisEngine::Gnubg => Self::Gnubg,
             MatchAnalysisEngine::Bgsage => Self::NeonGammon,
+            MatchAnalysisEngine::NeonGammonNative => Self::NeonGammonNative,
             MatchAnalysisEngine::Tachiai => Self::TachiAi,
         }
     }
@@ -78,7 +82,10 @@ async fn submit_match_analysis_checked(
         ));
     }
     let games = validate_game(state, id, request.game_no).await?;
-    if snapshot.provider() == Some(crate::engines::EngineId::NeonGammon) && source.match_length > 0
+    if snapshot
+        .provider()
+        .is_some_and(crate::engines::EngineId::is_neongammon)
+        && source.match_length > 0
     {
         for game in games
             .iter()

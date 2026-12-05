@@ -4,13 +4,13 @@
 ALTER TABLE app_settings
     DROP CONSTRAINT app_settings_analysis_engine_check,
     ADD CONSTRAINT app_settings_analysis_engine_check
-        CHECK (analysis_engine = ANY (ARRAY['gnubg'::text, 'bgsage'::text, 'tachiai'::text])),
+        CHECK (analysis_engine = ANY (ARRAY['gnubg'::text, 'bgsage'::text, 'neongammon'::text, 'tachiai'::text])),
     ADD CONSTRAINT app_settings_tachiai_analysis_depth_check
         CHECK ((analysis_engine <> 'tachiai'::text) OR ((analysis_plies >= 1) AND (analysis_plies <= 4)));
 
 -- Catalog rows of TachiAI jobs without a recorded engine name (running or
 -- failed) say TachiAI instead of falling back to GNU Backgammon. The view is
--- otherwise the baseline's.
+-- otherwise that of migration 0109.
 CREATE OR REPLACE VIEW public.analysis_catalog_sources AS
  SELECT m.id AS match_id,
     ('job:'::text || (j.id)::text) AS analysis_id,
@@ -28,6 +28,7 @@ CREATE OR REPLACE VIEW public.analysis_catalog_sources AS
     COALESCE(NULLIF((j.result ->> 'engine'::text), ''::text),
         CASE
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'bgsage'::text) THEN 'NeonGammon'::text
+            WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'neongammon'::text) THEN 'NeonGammon (native)'::text
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'tachiai'::text) THEN 'TachiAI'::text
             ELSE 'GNU Backgammon'::text
         END) AS engine,
@@ -66,6 +67,7 @@ UNION ALL
     COALESCE(NULLIF((j.result ->> 'engine'::text), ''::text),
         CASE
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'bgsage'::text) THEN 'NeonGammon'::text
+            WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'neongammon'::text) THEN 'NeonGammon (native)'::text
             WHEN ((j.engine_snapshot ->> 'engine_id'::text) = 'tachiai'::text) THEN 'TachiAI'::text
             ELSE 'GNU Backgammon'::text
         END) AS engine,

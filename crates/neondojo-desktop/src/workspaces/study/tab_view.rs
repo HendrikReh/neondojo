@@ -13,6 +13,10 @@ pub(super) enum TabInputs {
         player: String,
         recommended: Option<Uuid>,
         round: Option<Uuid>,
+        viewport_width_px: u32,
+        study_board_width: u32,
+        dragging_preview_splitter: bool,
+        dragging_board_splitter: bool,
     },
     Reports {
         find_query: Option<String>,
@@ -42,6 +46,10 @@ impl TabInputs {
                     .and_then(|s| s.next_deck.as_ref())
                     .map(|deck| deck.id),
                 round: ws.resumable_round_id,
+                viewport_width_px: ws.last_viewport_width.round().max(0.0) as u32,
+                study_board_width: ws.study_board_width,
+                dragging_preview_splitter: ws.dragging_preview_splitter,
+                dragging_board_splitter: ws.dragging_board_splitter,
             },
             StudyTab::Reports => Self::Reports {
                 find_query: ws
@@ -181,7 +189,37 @@ impl Render for StudyTabView {
                 player,
                 recommended,
                 round,
+                viewport_width_px,
+                study_board_width,
+                dragging_preview_splitter,
+                dragging_board_splitter,
             } => {
+                let viewport_width = *viewport_width_px as f32;
+                let build_board_resize = || StudyBoardResizeProps {
+                    board_width: *study_board_width,
+                    viewport_width,
+                    dragging: *dragging_board_splitter,
+                    splitter_focus: ws_entity.read(cx).board_splitter_focus.clone(),
+                    on_start_drag: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |start_x, start_width, _, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.dragging_board_splitter = true;
+                                w.board_drag_start_x = start_x;
+                                w.board_drag_start_width = start_width;
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_reset_width: Rc::new({
+                        let ws = ws_entity.clone();
+                        move |_, cx| {
+                            ws.update(cx, |w, cx| {
+                                w.set_study_board_width(DEFAULT_STUDY_BOARD_WIDTH, cx)
+                            })
+                        }
+                    }),
+                };
                 if self.fsrs.read(cx).active {
                     let cb = FsrsReviewCallbacks {
                         on_back: Rc::new({
@@ -263,7 +301,8 @@ impl Render for StudyTabView {
                             move |_, cx| ws.update(cx, |w, cx| w.load_next_fsrs_card(cx))
                         }),
                     };
-                    render_fsrs_review(self.fsrs.read(cx), palette, cb, cx).into_any_element()
+                    render_fsrs_review(self.fsrs.read(cx), build_board_resize(), palette, cb, cx)
+                        .into_any_element()
                 } else if self.practice_round.read(cx).round.is_some() {
                     let cb = PracticeRoundCallbacks {
                         on_close: Rc::new({
@@ -357,8 +396,14 @@ impl Render for StudyTabView {
                             }
                         }),
                     };
-                    render_practice_round(self.practice_round.read(cx), palette, cb, cx)
-                        .into_any_element()
+                    render_practice_round(
+                        self.practice_round.read(cx),
+                        build_board_resize(),
+                        palette,
+                        cb,
+                        cx,
+                    )
+                    .into_any_element()
                 } else {
                     let transfer_el = if self.flashcards.read(cx).show_tools_drawer {
                         Some(
@@ -957,8 +1002,10 @@ impl Render for StudyTabView {
                                 ws.update(cx, |w, cx| {
                                     w.dragging_preview_splitter = true;
                                     w.preview_drag_start_x = start_x;
-                                    w.preview_drag_start_width =
-                                        w.flashcards.read(cx).preview_width;
+                                    w.preview_drag_start_width = clamp_preview_width_for_viewport(
+                                        w.flashcards.read(cx).preview_width,
+                                        w.last_viewport_width,
+                                    );
                                     cx.notify();
                                 })
                             }
@@ -986,6 +1033,8 @@ impl Render for StudyTabView {
                         *recommended,
                         *round,
                         transfer_el,
+                        viewport_width,
+                        *dragging_preview_splitter,
                         palette,
                         cb,
                         cx,

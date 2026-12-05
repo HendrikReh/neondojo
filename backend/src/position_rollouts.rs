@@ -90,7 +90,9 @@ impl CreateRolloutRequest {
     fn engine(&self) -> anyhow::Result<EngineId> {
         match self.engine.as_deref().map(EngineId::parse) {
             None => Ok(EngineId::NeonGammon),
-            Some(Some(engine @ (EngineId::NeonGammon | EngineId::TachiAi))) => Ok(engine),
+            Some(Some(
+                engine @ (EngineId::NeonGammon | EngineId::NeonGammonNative | EngineId::TachiAi),
+            )) => Ok(engine),
             Some(_) => anyhow::bail!("Rollouts run on NeonGammon or TachiAI"),
         }
     }
@@ -227,8 +229,19 @@ pub(crate) async fn submit(
             .await
             .map_err(anyhow::Error::from)?
             .map_err(invalid)?;
-    // The probe of TachiAI's snapshot loads the weights and evaluates a
-    // position; its rollouts need nothing else.
+    // A NeonGammon rollout runs on the runtime the analysis engine names,
+    // the wheel unless the native engine is selected. The probe of TachiAI's
+    // snapshot loads the weights and evaluates a position; its rollouts need
+    // nothing else.
+    let engine = match engine {
+        EngineId::NeonGammon
+            if crate::settings::load(state).await?.analysis_engine
+                == EngineId::NeonGammonNative.id() =>
+        {
+            EngineId::NeonGammonNative
+        }
+        engine => engine,
+    };
     let (_, mut snapshot) = crate::settings::snapshot_for_analysis(
         state,
         Some(result.checker_plies),
@@ -236,7 +249,7 @@ pub(crate) async fn submit(
     )
     .await
     .map_err(invalid)?;
-    if engine == EngineId::NeonGammon {
+    if engine.is_neongammon() {
         verify_sage_rollouts(state, &mut snapshot, result.subject).await?;
     }
     let mut tx = state.pool.begin().await.map_err(anyhow::Error::from)?;
@@ -280,8 +293,13 @@ async fn verify_sage_rollouts(
     sage.threads = crate::engine::cpu::HostCpuBudget::host()
         .await
         .clamp_background_threads(sage.threads, min_threads);
-    let installed = crate::settings::open_sage::load(state).await?.snapshot;
-    let verified = cached_rollout_capabilities(installed.as_ref(), sage);
+    let verified = if sage.native {
+        // The native profile carries its capabilities.
+        sage.rollouts
+    } else {
+        let installed = crate::settings::open_sage::load(state).await?.snapshot;
+        cached_rollout_capabilities(installed.as_ref(), sage)
+    };
     let capabilities = match verified {
         Some(known) => known,
         None => SageEngine::rollout_capabilities(sage)
@@ -440,6 +458,7 @@ mod tests {
             one_ply_verified: true,
             rollouts,
             cubeless: false,
+            native: false,
         }
     }
 

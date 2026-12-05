@@ -575,7 +575,8 @@ pub fn render_decision_details(
                 )
                 .bg(if selected { p.selected } else { p.surface })
                 .when(is_move, |this| {
-                    this.cursor_pointer()
+                    table::activatable(this, p)
+                        .cursor_pointer()
                         .hover(move |s| s.bg(p.selected))
                         .on_click(move |_: &ClickEvent, window, cx| on_select(idx, window, cx))
                 })

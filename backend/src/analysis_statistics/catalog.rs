@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use utoipa::{IntoParams, OpenApi, ToSchema};
 use uuid::Uuid;
 
+mod sqlite;
+
 #[derive(Serialize, ToSchema)]
 pub struct CatalogAnalysisSummary {
     pub engine: String,
@@ -161,11 +163,7 @@ async fn load_imported_inputs_on(
     .fetch_all(&mut *tx)
     .await
     .map_err(anyhow::Error::from)?;
-    if positions.len() > 100_000 {
-        return Err(ApiError::invalid(
-            "Analysis exceeds supported position count",
-        ));
-    }
+    supported_positions(positions.len())?;
     let explicit_cubes: Vec<(i32, i64)> = sqlx::query_as(
         "SELECT game_no,count(*) FROM match_moves WHERE match_uuid=$1 AND kind='cube' AND ($2::integer IS NULL OR game_no=$2) GROUP BY game_no",
     )
@@ -180,6 +178,30 @@ async fn load_imported_inputs_on(
         positions,
         explicit_cubes,
     })
+}
+
+/// The most positions imported statistics summarize; a read asks for one
+/// more to tell.
+const POSITION_LIMIT: usize = 100_000;
+
+fn supported_positions(count: usize) -> ApiResult<()> {
+    if count > POSITION_LIMIT {
+        return Err(ApiError::invalid(
+            "Analysis exceeds supported position count",
+        ));
+    }
+    Ok(())
+}
+
+/// Statistics of a match whose chosen result is a single position's: none.
+fn no_statistics(analysis_id: Option<String>) -> MatchAnalysisStatistics {
+    MatchAnalysisStatistics {
+        needs_cube_rule_reanalysis: false,
+        analysis_id,
+        summary: None,
+        games: vec![],
+        error_breakdown: None,
+    }
 }
 
 fn summarize_imported_entry(
@@ -323,6 +345,9 @@ pub(crate) async fn load_match_statistics(
     if query.game_no.is_some_and(|g| g <= 0) {
         return Err(DomainError::invalid("game_no must be positive"));
     }
+    if let Some(library) = state.library() {
+        return sqlite::match_statistics(state, library, id, query).await;
+    }
     let mut tx = crate::database_pool::begin_read_snapshot(&state.pool).await?;
     let flags: Option<(bool, bool)> =
         sqlx::query_as("SELECT moves_cataloged,imported_analysis_loaded FROM matches WHERE id=$1")
@@ -348,13 +373,7 @@ pub(crate) async fn load_match_statistics(
     // A single-position result has no match statistics, even if it contains a loss.
     if !matches!(selected, Some(SelectedAnalysis::Imported { .. })) {
         tx.commit().await.map_err(anyhow::Error::from)?;
-        return Ok(MatchAnalysisStatistics {
-            needs_cube_rule_reanalysis: false,
-            analysis_id,
-            summary: None,
-            games: vec![],
-            error_breakdown: None,
-        });
+        return Ok(no_statistics(analysis_id));
     }
     if !moves_cataloged {
         return Err(crate::browse_indexes::preparing(state, "The match analysis catalog").into());

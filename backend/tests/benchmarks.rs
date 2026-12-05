@@ -502,6 +502,66 @@ os.execv(real,[real]+sys.argv[1:])
     assert!(list["runs"][0]["average_turn_ms"].is_null());
 }
 
+#[cfg(unix)]
+#[sqlx::test(migrations = "./migrations")]
+async fn stopping_the_worker_fails_its_benchmark_without_waiting_for_the_lease(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let script = directory.path().join("gnubg");
+    // Answer version probes; hang on the measurement itself.
+    std::fs::write(
+        &script,
+        "#!/bin/sh\ncase \"$*\" in *--version*) printf '%s\\n' 'GNU Backgammon test version';; *) exec sleep 30;; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let state = AppState::new(
+        pool.clone(),
+        Engine::new(script.to_string_lossy().into_owned()),
+    );
+    let app = api::router(state.clone());
+    // Queue the run directly: creating one through the API needs a real
+    // GNUbg evaluation.
+    let id = insert_run(&pool, "queued").await;
+    sqlx::query("UPDATE benchmark_runs SET engine_path=$2,engine_version='GNU Backgammon test version' WHERE id=$1")
+        .bind(id)
+        .bind(script.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stop = state.shutdown.clone();
+    let worker = tokio::spawn(neondojo::jobs::worker(state, stop.clone()));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT status='running' FROM benchmark_runs WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(10), worker)
+        .await
+        .unwrap()
+        .unwrap();
+    let (_, list) = call(app, "GET", "/api/benchmarks", Value::Null).await;
+    assert_eq!(list["runs"][0]["status"], "failed", "{list}");
+    assert!(
+        list["runs"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("restart")
+    );
+    assert_eq!(list["active"], false);
+    assert!(list["runs"][0]["total_elapsed_ms"].is_null());
+}
+
 #[sqlx::test(migrations = "./migrations")]
 async fn expired_worker_is_failed_without_resuming_or_publishing_partial_times(pool: PgPool) {
     let state = AppState::new(pool.clone(), engine());

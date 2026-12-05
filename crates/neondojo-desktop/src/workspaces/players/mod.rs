@@ -1574,7 +1574,7 @@ impl PlayersWorkspace {
                     format!("{}–{}", opp.wins, opp.losses)
                 };
                 tbl = tbl.child(
-                    table::row(SharedString::from(row_id), idx + 2, p)
+                    table::activatable(table::row(SharedString::from(row_id), idx + 2, p), p)
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.surface_alt))
                         .on_click(move |_, window, cx| {

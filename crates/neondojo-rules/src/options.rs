@@ -159,6 +159,15 @@ mod tests {
         assert_eq!(engine_min_threads("tachiai"), 1);
         assert_eq!(engine_default_threads("tachiai", "analysis"), 4);
         assert_eq!(engine_default_threads("tachiai", "play"), 2);
+        for purpose in ["analysis", "play", "duel"] {
+            assert_eq!(
+                engine_depths("neongammon", purpose),
+                engine_depths("bgsage", purpose)
+            );
+        }
+        assert_eq!(engine_min_threads("neongammon"), 2);
+        assert_eq!(engine_default_threads("neongammon", "analysis"), 4);
+        assert_eq!(engine_default_threads("neongammon", "play"), 2);
         assert_eq!(analysis_board_width_bounds(), (320, 1680));
         assert!(board_themes().contains(&"forest"));
         assert_eq!(default_move_preview_arrow_color(), "orange");

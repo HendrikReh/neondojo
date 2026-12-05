@@ -47,6 +47,7 @@ pub(crate) fn analysis_engine(engine: &ConfigurationEngine) -> MatchAnalysisEngi
     match engine {
         ConfigurationEngine::Gnubg => MatchAnalysisEngine::Gnubg,
         ConfigurationEngine::OpenSage => MatchAnalysisEngine::Bgsage,
+        ConfigurationEngine::NeonGammonNative => MatchAnalysisEngine::NeonGammonNative,
         ConfigurationEngine::TachiAi => MatchAnalysisEngine::Tachiai,
     }
 }
@@ -55,6 +56,7 @@ pub(crate) fn engine_id(engine: MatchAnalysisEngine) -> &'static str {
     match engine {
         MatchAnalysisEngine::Gnubg => "gnubg",
         MatchAnalysisEngine::Bgsage => "bgsage",
+        MatchAnalysisEngine::NeonGammonNative => "neongammon",
         MatchAnalysisEngine::Tachiai => "tachiai",
     }
 }
@@ -70,6 +72,7 @@ pub(crate) fn configuration_engine(engine: MatchAnalysisEngine) -> Configuration
     match engine {
         MatchAnalysisEngine::Gnubg => ConfigurationEngine::Gnubg,
         MatchAnalysisEngine::Bgsage => ConfigurationEngine::OpenSage,
+        MatchAnalysisEngine::NeonGammonNative => ConfigurationEngine::NeonGammonNative,
         MatchAnalysisEngine::Tachiai => ConfigurationEngine::TachiAi,
     }
 }
@@ -87,6 +90,7 @@ impl EnginePurpose {
         &[
             (MatchAnalysisEngine::Gnubg, "GNUbg"),
             (MatchAnalysisEngine::Bgsage, "NeonGammon"),
+            (MatchAnalysisEngine::NeonGammonNative, "NeonGammon (native)"),
             (MatchAnalysisEngine::Tachiai, "TachiAI"),
         ]
     }
@@ -149,18 +153,31 @@ pub(crate) const ROLLOUT_ENGINES: &[(MatchAnalysisEngine, &str)] = &[
     (MatchAnalysisEngine::Tachiai, "TachiAI"),
 ];
 
-/// Whether `engine` is installed, as far as `engines` knows.
+/// The engine a rollout on `engine` runs on. A NeonGammon rollout runs on
+/// NeonGammon (native) when that is the analysis engine (`native`), else on
+/// the Python NeonGammon.
+pub(crate) fn rollout_runtime(engine: MatchAnalysisEngine, native: bool) -> MatchAnalysisEngine {
+    match engine {
+        MatchAnalysisEngine::Bgsage if native => MatchAnalysisEngine::NeonGammonNative,
+        engine => engine,
+    }
+}
+
+/// Whether the engine a rollout on `engine` runs on is installed, as far as
+/// `engines` knows.
 pub(crate) fn rollout_engine_available(
     engines: &[EngineInfo],
     engine: MatchAnalysisEngine,
+    native: bool,
 ) -> bool {
-    engine_info(engines, engine).is_none_or(|info| info.available)
+    engine_info(engines, rollout_runtime(engine, native)).is_none_or(|info| info.available)
 }
 
 /// `selected` is `None` while no engine has been chosen yet.
 pub(crate) fn rollout_engine_radios(
     id: &'static str,
     engines: &[EngineInfo],
+    native: bool,
     selected: Option<MatchAnalysisEngine>,
     locale: Locale,
     on_change: impl Fn(&MatchAnalysisEngine, &mut Window, &mut App) + 'static,
@@ -168,7 +185,7 @@ pub(crate) fn rollout_engine_radios(
     radios_of(
         id,
         ROLLOUT_ENGINES,
-        |engine| rollout_engine_available(engines, engine),
+        |engine| rollout_engine_available(engines, engine, native),
         engines,
         selected,
         locale,
