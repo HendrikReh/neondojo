@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Rust port of NeonGammon 4.1.0's 2–4 ply analysis:
+// Rust port of NeonGammon 4.1.1's 2–4 ply analysis:
 // `AnalyzerSession::score_checker_position`, `score_checker_endpoints` and
 // `evaluate_cube_tree` (`cpp/src/analyzer_session.cpp`), and the N-ply paths
 // of the Python analyzer (`_MultiPlyAnalyzer` in `strategies.py`, the
@@ -18,7 +18,7 @@ use crate::analysis::{
     CubeAction, CubeContext, Engine, PostMove, ScoredMove, compare_by_cubeful,
     cubeless_equity_binding, janowski_1ply_equity, set_equity_diffs,
 };
-use crate::board::{Board, flip, is_race};
+use crate::board::{Board, flip, is_race, validate_board};
 use crate::cube::CubeInfo;
 use crate::moves::possible_boards;
 use crate::nn::{Probs, clamp_probs_to_board, compute_equity};
@@ -141,6 +141,7 @@ impl Engine {
         if plies == 1 {
             return self.checker_play_1ply(board, die1, die2, cube);
         }
+        validate_board(board)?;
         cube.validate()?;
         let opponent = cube.cube_info(plies).flip();
         let tree = self.checker_tree(board);
@@ -248,6 +249,10 @@ impl Engine {
         plies: u8,
     ) -> Result<Vec<ScoredMove>, EngineError> {
         validate_plies(plies)?;
+        validate_board(board)?;
+        for endpoint in endpoints {
+            validate_board(endpoint)?;
+        }
         cube.validate()?;
         let opponent = cube.cube_info(plies).flip();
         let tree = self.checker_tree(board);
@@ -281,6 +286,7 @@ impl Engine {
         force_boards: &[Board],
     ) -> Result<Vec<ScoredMove>, EngineError> {
         validate_plies(plies)?;
+        validate_board(board)?;
         let candidates = possible_boards(board, die1, die2)?;
         if plies == 1 {
             // Every play at 1-ply (`evaluate_board`): clamped probabilities.
@@ -372,6 +378,7 @@ impl Engine {
         if plies == 1 {
             return self.cube_action_1ply(board, cube);
         }
+        validate_board(board)?;
         cube.validate()?;
         let ci = cube.cube_info(plies);
         let tree = Tree::new(&self.model, self.bearoff.as_deref(), true, Some(board))
@@ -398,6 +405,7 @@ impl Engine {
         if plies == 1 {
             return self.post_move_1ply(board, cube);
         }
+        validate_board(board)?;
         cube.validate()?;
         let probs = self.cubeless_probs(board, board, plies);
         Ok(PostMove {
